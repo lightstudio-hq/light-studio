@@ -24,6 +24,6 @@
     "package": "pnpm run build:ui && pnpm run build && pnpm run fetch-git && pnpm run build:kernel && node scripts/make-icon.mjs && node scripts/package-app.mjs"
   },
   "devDependencies": {
-    "electron": "44.9.0"
+    "electron": "44.12.2"
   }
 }

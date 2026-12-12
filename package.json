@@ -58,7 +58,7 @@
     "@playwright/test": "1.64.1",
     "@types/node": "24.11.2",
     "dependency-cruiser": "18.9.1",
-    "electron-builder": "26.15.3",
+    "electron-builder": "26.18.0",
     "esbuild": "0.28.2",
     "eslint": "10.16.0",
     "eslint-config-prettier": "10.2.0",
