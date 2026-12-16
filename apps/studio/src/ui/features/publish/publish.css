@@ -505,6 +505,32 @@
   gap: 6px;
 }
 
+.pub-export-done-wrap {
+  display: grid;
+  gap: 8px;
+}
+
+.pub-export-guide {
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+
+.pub-export-guide-summary {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.pub-export-warning {
+  display: grid;
+  gap: 8px;
+}
+
 .pub-export-check {
   display: grid;
   gap: 6px;

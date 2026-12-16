@@ -109,7 +109,7 @@ test.describe('C3 AI 建站助手连接中心（#/ai）', () => {
     await expect(page.locator('[data-psb="ai-hub-site-stats"]')).toContainText('当前站点');
     await expect(page.locator('[data-psb="ai-config-snippet"]')).toContainText('light-studio');
     await expect(page.locator('[data-psb="ai-config-snippet"]')).toContainText('e2e-studio');
-    await expect(page.locator('[data-psb^="ai-wish-card-"]')).toHaveCount(6);
+    await expect(page.locator('[data-psb^="ai-wish-card-"]')).toHaveCount(9);
     await assertNoHorizontalOverflow(page);
 
     // 截图 1：简体中文 · 深色主题 · Claude Desktop · 1440×900

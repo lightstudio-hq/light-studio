@@ -21,6 +21,7 @@ import { useRuntimeContext } from '../../data/runtime-context.js';
 import type { PublishRecordPayload, PublishReleasesPayload } from '../../data/types.js';
 import { IconFolder } from '../library/u3-icons.js';
 import {
+  CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES,
   checkExportStateFromResult,
   exportStateFromResult,
   initialCheckExportState,
@@ -908,6 +909,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
 
           <ExportResult
             canReveal={props.canReveal}
+            lang={lang}
             onBuild={props.onBuild}
             onRevealPath={props.onRevealPath}
             state={props.exportState}
@@ -1131,9 +1133,73 @@ function RollbackPanel(props: {
   );
 }
 
+function exportGuideText(lang?: Locale): {
+  readonly summary: (files: number, size: string) => string;
+  readonly folderLayerTip: string;
+  readonly cloudflareDrop: string;
+  readonly netlifyDrop: string;
+  readonly askAi: string;
+  readonly overLimitWarning: (files: number) => string;
+} {
+  const target = lang ?? 'zh-CN';
+  if (target === 'zh-TW') {
+    return {
+      summary: (files, size) => `已打包 ${String(files)} 個檔案 · ${size}`,
+      folderLayerTip: '解壓後請直接上傳內含 index.html 的那一層資料夾。',
+      cloudflareDrop: 'Cloudflare 網頁拖曳上傳',
+      netlifyDrop: 'Netlify Drop 拖曳上傳',
+      askAi: '請 AI 助手代傳',
+      overLimitWarning: (files) =>
+        `本包共有 ${String(files)} 個檔案，已超過 Cloudflare 網頁拖曳上限（${String(CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES)} 個），請改用 AI 助手或命令列上傳。`,
+    };
+  }
+  if (target === 'en') {
+    return {
+      summary: (files, size) => `${String(files)} files · ${size}`,
+      folderLayerTip: 'Unzip and upload the folder level that contains index.html.',
+      cloudflareDrop: 'Cloudflare Pages Drop',
+      netlifyDrop: 'Netlify Drop',
+      askAi: 'Use AI Assistant',
+      overLimitWarning: (files) =>
+        `This export contains ${String(files)} files, exceeding Cloudflare's ${String(CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES)}-file web drag-and-drop limit. Use AI Assistant or CLI instead.`,
+    };
+  }
+  if (target === 'ja') {
+    return {
+      summary: (files, size) => `${String(files)} ファイル · ${size}`,
+      folderLayerTip: '展開後、index.html を含む階層のフォルダーごとアップロードしてください。',
+      cloudflareDrop: 'Cloudflare Pages にドロップ',
+      netlifyDrop: 'Netlify Drop にドロップ',
+      askAi: 'AI アシスタントで公開',
+      overLimitWarning: (files) =>
+        `出力ファイル数が ${String(files)} 個となり、Cloudflare Web ドロップ上限（${String(CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES)} 個）を超えています。AI アシスタントまたは CLI で公開してください。`,
+    };
+  }
+  return {
+    summary: (files, size) => `共 ${String(files)} 个文件 · ${size}`,
+    folderLayerTip: '解压后请直接上传含 index.html 的那一层文件夹。',
+    cloudflareDrop: 'Cloudflare 网页拖拽上传',
+    netlifyDrop: 'Netlify Drop 拖拽上传',
+    askAi: '用 AI 助手代传',
+    overLimitWarning: (files) =>
+      `本包共 ${String(files)} 个文件，已超过 Cloudflare 网页拖拽上限（${String(CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES)} 个），请改用 AI 助手或命令行上传。`,
+  };
+}
+
+function formatExportBytes(bytes: number | undefined): string {
+  if (bytes === undefined || bytes < 1024) {
+    return `${String(bytes ?? 0)} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KiB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+}
+
 function ExportResult(props: {
   state: ExportState;
   canReveal: boolean;
+  lang: Locale;
   onBuild: () => void;
   onRevealPath: (path: string) => void;
 }): ReactElement | null {
@@ -1160,23 +1226,88 @@ function ExportResult(props: {
         </div>
       );
     case 'done': {
-      if (!props.canReveal) {
+      const { outPath, files, bytes } = props.state;
+      const showGuide = files !== undefined;
+      if (!props.canReveal && !showGuide) {
         return null;
       }
-      const { outPath } = props.state;
+      const guide = exportGuideText(props.lang);
+      const overDirectUploadLimit =
+        files !== undefined && files > CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES;
       return (
-        <div className="pub-step-actions" data-testid="export-success">
-          <button
-            className="btn btn-sm btn-with-icon"
-            data-psb="export-reveal"
-            onClick={() => {
-              props.onRevealPath(outPath);
-            }}
-            type="button"
-          >
-            <IconFolder size={13} />
-            <span>{messages.publish.revealFolder}</span>
-          </button>
+        <div className="pub-export-done-wrap">
+          {props.canReveal ? (
+            <div className="pub-step-actions" data-testid="export-success">
+              <button
+                className="btn btn-sm btn-with-icon"
+                data-psb="export-reveal"
+                onClick={() => {
+                  props.onRevealPath(outPath);
+                }}
+                type="button"
+              >
+                <IconFolder size={13} />
+                <span>{messages.publish.revealFolder}</span>
+              </button>
+            </div>
+          ) : null}
+
+          {showGuide ? (
+            <div className="pub-export-guide" data-psb="export-deploy-guide">
+              <p className="pub-export-guide-summary num">
+                {guide.summary(files, formatExportBytes(bytes))}
+              </p>
+              {overDirectUploadLimit ? (
+                <div className="pub-export-warning" data-psb="export-direct-upload-warning">
+                  <InlineAlert tone="warning">{guide.overLimitWarning(files)}</InlineAlert>
+                  <div className="pub-step-actions">
+                    <a
+                      className="btn btn-sm btn-with-icon"
+                      data-psb="export-open-ai-hub"
+                      href="#/ai"
+                    >
+                      <IconExternalLink />
+                      <span>{guide.askAi}</span>
+                    </a>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <div className="pub-step-actions">
+                    <a
+                      className="btn btn-sm btn-with-icon"
+                      data-psb="export-drop-cloudflare"
+                      href="https://dash.cloudflare.com/?to=/:account/pages/new/upload"
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      <IconExternalLink />
+                      <span>{guide.cloudflareDrop}</span>
+                    </a>
+                    <a
+                      className="btn btn-sm btn-with-icon"
+                      data-psb="export-drop-netlify"
+                      href="https://app.netlify.com/drop"
+                      rel="noreferrer"
+                      target="_blank"
+                    >
+                      <IconExternalLink />
+                      <span>{guide.netlifyDrop}</span>
+                    </a>
+                    <a
+                      className="btn btn-sm btn-with-icon"
+                      data-psb="export-open-ai-hub"
+                      href="#/ai"
+                    >
+                      <IconExternalLink />
+                      <span>{guide.askAi}</span>
+                    </a>
+                  </div>
+                  <p className="pub-muted-note">{guide.folderLayerTip}</p>
+                </>
+              )}
+            </div>
+          ) : null}
         </div>
       );
     }

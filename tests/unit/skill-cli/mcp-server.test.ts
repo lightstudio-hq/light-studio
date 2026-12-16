@@ -179,6 +179,9 @@ describe('psb mcp 协议与传输层', () => {
       'psb_update_page_blocks',
       'psb_update_site_theme',
       'psb_build_or_publish',
+      'psb_deploy_check',
+      'psb_get_deployments',
+      'psb_record_deployment',
     ]);
 
     const resList = (await server.handleRequest({
@@ -594,5 +597,54 @@ describe('psb mcp 真实流与子进程 stdio 端到端', () => {
     expect(rawOut.startsWith('Content-Length: ')).toBe(true);
     const body = rawOut.split('\r\n\r\n')[1] ?? '';
     expect(JSON.parse(body)).toEqual({ jsonrpc: '2.0', id: 9, result: {} });
+  });
+
+  it('psb_get_deployments / psb_record_deployment / psb_deploy_check 支持建账记录、密钥拦截与本地产物检查', async () => {
+    const root = await createV2Site('mcp-deploy-tools');
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, deps });
+
+    const initial = await callTool(server, 30, 'psb_get_deployments', {});
+    expect(initial.isError).toBe(false);
+    expect(initial.data['exists']).toBe(false);
+
+    const rejected = await callTool(server, 31, 'psb_record_deployment', {
+      platform: 'github-pages',
+      url: 'https://user.github.io/demo/',
+      projectOrBucket: 'user/demo',
+      note: 'token=ghp_1234567890abcdef',
+    });
+    expect(rejected.isError).toBe(true);
+
+    const built = await callTool(server, 32, 'psb_build_or_publish', {
+      mode: 'build',
+      noCommit: true,
+    });
+    expect(built.isError).toBe(false);
+
+    const checkRes = await callTool(server, 33, 'psb_deploy_check', {
+      platform: 'github-pages',
+    });
+    expect(checkRes.isError).toBe(false);
+    expect(checkRes.data['status']).toBe('passed');
+
+    const recorded = await callTool(server, 34, 'psb_record_deployment', {
+      platform: 'github-pages',
+      url: 'https://user.github.io/demo/',
+      basePath: '/demo',
+      projectOrBucket: 'user/demo',
+      editionTag: 'v1.0',
+      verifyStatus: 'passed',
+      filesCount: 25,
+    });
+    expect(recorded.isError).toBe(false);
+    expect(recorded.data['historyCount']).toBe(1);
+
+    const after = await callTool(server, 35, 'psb_get_deployments', {});
+    expect(after.isError).toBe(false);
+    expect(after.data['exists']).toBe(true);
   });
 });

@@ -87,6 +87,7 @@ describe('§2 命令面封闭', () => {
     { argv: ['build'], command: 'build', label: 'build' },
     { argv: ['publish'], command: 'publish', label: 'publish' },
     { argv: ['verify'], command: 'verify', label: 'verify' },
+    { argv: ['deploy-check'], command: 'deploy-check', label: 'deploy-check' },
     { argv: ['mcp'], command: 'mcp', label: 'mcp' },
     { argv: ['session', 'begin'], command: 'session', label: 'session begin' },
     { argv: ['session', 'status'], command: 'session', label: 'session status' },

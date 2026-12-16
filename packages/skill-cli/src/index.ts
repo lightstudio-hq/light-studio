@@ -50,12 +50,15 @@ export {
   SESSION_ACTIONS,
   SESSION_OPTIONS,
   CHECK_LEVELS,
+  DEPLOY_CHECK_PLATFORMS,
   parseInvocation,
 } from './args.js';
 export type {
   BuildArgs,
   CheckArgs,
   CommandName,
+  DeployCheckArgs,
+  DeployCheckPlatform,
   ExportArgs,
   GlobalArgs,
   InitArgs,
@@ -174,6 +177,40 @@ export { runSession } from './commands/session.js';
 export { runContent } from './commands/content.js';
 export { runLinkSet } from './commands/link.js';
 export { runExport } from './commands/export.js';
+export {
+  CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES,
+  CLOUDFLARE_MAX_FILE_BYTES,
+  DEFAULT_LIVE_PROBE_TIMEOUT_MS,
+  runDeployCheck,
+} from './commands/deploy-check.js';
+export type {
+  DeployCheckItem,
+  DeployCheckOptions,
+  DeployCheckSeverity,
+  DeployCheckValue,
+  LiveDeployProbe,
+  LiveProbeResourceResult,
+  PreDeploySummary,
+} from './commands/deploy-check.js';
+export {
+  DEPLOY_LEDGER_RELATIVE_PATH,
+  DEPLOY_LEDGER_SCHEMA_VERSION,
+  DEPLOY_PLATFORMS,
+  DEPLOY_VERIFY_STATUSES,
+  MAX_DEPLOY_HISTORY,
+  createEmptyDeployLedger,
+  readDeployLedger,
+  recordDeployLedgerEntry,
+} from './deploy-ledger.js';
+export type {
+  DeployLedger,
+  DeployLedgerEntry,
+  DeployPlatform,
+  DeployVerifyStatus,
+  ReadDeployLedgerResult,
+  RecordDeployEntryInput,
+  RecordDeployLedgerResult,
+} from './deploy-ledger.js';
 /** 「检查导出网站」：与 runExport 共用正式产物判定，额外检查成品 HTML 引用（ADR-0090）。 */
 export { checkExportedSite } from './commands/export-check.js';
 export type {

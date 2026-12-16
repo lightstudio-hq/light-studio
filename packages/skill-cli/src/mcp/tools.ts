@@ -48,7 +48,8 @@ import {
   writeTextAtomic,
 } from '@psb/project-io';
 
-import type { GlobalArgs } from '../args.js';
+import type { DeployCheckPlatform, GlobalArgs } from '../args.js';
+import { DEPLOY_CHECK_PLATFORMS } from '../args.js';
 import { isBlockProject } from '../block-source.js';
 import { runBuild } from '../commands/build.js';
 import { runCheck } from '../commands/check.js';
@@ -58,8 +59,18 @@ import {
   ioFailureOf,
   pendingHistoryGate,
 } from '../commands/content-shared.js';
+import { DEFAULT_LIVE_PROBE_TIMEOUT_MS, runDeployCheck } from '../commands/deploy-check.js';
 import { runExport } from '../commands/export.js';
 import { runPublish } from '../commands/publish.js';
+import {
+  DEPLOY_PLATFORMS,
+  DEPLOY_VERIFY_STATUSES,
+  isDeployPlatform,
+  isDeployVerifyStatus,
+  readDeployLedger,
+  recordDeployLedgerEntry,
+  type RecordDeployEntryInput,
+} from '../deploy-ledger.js';
 import { type CliFailure, preconditionError } from '../errors.js';
 import { toLockSnapshot, withWriteLock } from '../lock.js';
 import { validateBlockPageDraft } from '../page-draft.js';
@@ -311,6 +322,85 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = [
           description: 'mode=export 时必填的输出 .zip 路径（不可覆盖已存在文件）。',
         },
         noCommit: { type: 'boolean', default: false },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'psb_deploy_check',
+    description:
+      '只读执行上线前本地产物检查（1,000 文件 Cloudflare 网页拖拽门限、25 MiB 单文件限制、_headers 规则与 basePath 对齐）或上线后公网网址无缓存巡检，不写盘不取锁。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string' },
+        platform: {
+          type: 'string',
+          enum: [...DEPLOY_CHECK_PLATFORMS],
+          default: 'generic',
+          description:
+            '目标托管平台（generic / cloudflare-pages / github-pages / alibaba-oss / tencent-cos）。',
+        },
+        url: {
+          type: 'string',
+          description:
+            '可选：已上线公网网址（http/https，不含账号密码）；填写后会拉取首页、语言入口与样图响应头。',
+        },
+        basePath: {
+          type: 'string',
+          description: '可选：预期子路径（如 /portfolio-demo），用来核对产物配置是否一致。',
+        },
+        timeoutMs: {
+          type: 'integer',
+          minimum: 1000,
+          maximum: 60000,
+          default: 10000,
+          description: '可选：单次公网请求超时毫秒数（1000–60000）。',
+        },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'psb_get_deployments',
+    description:
+      '只读读取站点本地无密钥「上线档案单」（.studio/deployments.json），返回最近一次发布记录（latest）与最多 10 条历史记录。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        root: { type: 'string' },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'psb_record_deployment',
+    description:
+      '向站点本地 .studio/deployments.json 写入一条无密钥发版记录（平台、公网网址、自定义域名、basePath、公开项目名/桶名、版本标签与体检结果）；严格拒绝任何疑似令牌或密码文本。',
+    inputSchema: {
+      type: 'object',
+      required: ['platform', 'url', 'projectOrBucket'],
+      properties: {
+        root: { type: 'string' },
+        platform: { type: 'string', enum: [...DEPLOY_PLATFORMS] },
+        url: { type: 'string', description: '公开访问网址（http/https，不含用户名密码）。' },
+        customDomain: {
+          type: 'string',
+          description: '可选：绑定的自定义域名（仅域名，如 photos.example.com）。',
+        },
+        basePath: {
+          type: 'string',
+          description: '可选：发布子路径（根站传 ""，子路径传 "/repo"）。',
+        },
+        projectOrBucket: { type: 'string', description: '公开项目名、owner/repo 或存储桶名称。' },
+        editionTag: { type: 'string', description: '可选：版本标记（例如 v1.0 / v1.1）。' },
+        verifyStatus: {
+          type: 'string',
+          enum: [...DEPLOY_VERIFY_STATUSES],
+          default: 'unverified',
+        },
+        filesCount: { type: 'integer', minimum: 0 },
+        note: { type: 'string', description: '可选：简要人话备注（如是否已完成增删同步）。' },
       },
       additionalProperties: false,
     },
@@ -1581,6 +1671,124 @@ async function handleBuildOrPublish(
   });
 }
 
+async function handleDeployCheck(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  const platformRaw = typeof args['platform'] === 'string' ? args['platform'] : 'generic';
+  if (!(DEPLOY_CHECK_PLATFORMS as readonly string[]).includes(platformRaw)) {
+    return errorResult(`platform 必须是 ${DEPLOY_CHECK_PLATFORMS.join(' | ')} 之一`);
+  }
+  const url = typeof args['url'] === 'string' ? args['url'].trim() : undefined;
+  const basePath = typeof args['basePath'] === 'string' ? args['basePath'] : undefined;
+  const timeoutRaw = args['timeoutMs'];
+  let timeoutMs = DEFAULT_LIVE_PROBE_TIMEOUT_MS;
+  if (timeoutRaw !== undefined) {
+    if (
+      typeof timeoutRaw !== 'number' ||
+      !Number.isInteger(timeoutRaw) ||
+      timeoutRaw < 1000 ||
+      timeoutRaw > 60_000
+    ) {
+      return errorResult('timeoutMs 必须是 1000–60000 之间的整数');
+    }
+    timeoutMs = timeoutRaw;
+  }
+
+  const outcome = await runDeployCheck(makeCommandContext(root, ctx.deps), {
+    global: makeGlobalArgs(root, true, false),
+    deployCheck: {
+      platform: platformRaw as DeployCheckPlatform,
+      ...(url === undefined || url === '' ? {} : { url }),
+      ...(basePath === undefined ? {} : { basePath }),
+      timeoutMs,
+    },
+  });
+  if (outcome.failure !== undefined) {
+    return errorResult('上线体检未完成', outcome.failure);
+  }
+  return okResult(outcome.value ?? {});
+}
+
+async function handleGetDeployments(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  if (!(await isProjectRoot(root))) {
+    return errorResult(
+      '目标目录不是有效的 Light Studio 站点项目',
+      preconditionError('not-a-project', root),
+    );
+  }
+  const res = await readDeployLedger(root);
+  if (!res.ok) {
+    return errorResult(res.error);
+  }
+  return okResult({
+    exists: res.exists,
+    path: res.path,
+    ledger: res.ledger,
+  });
+}
+
+async function handleRecordDeployment(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  if (!(await isProjectRoot(root))) {
+    return errorResult(
+      '目标目录不是有效的 Light Studio 站点项目',
+      preconditionError('not-a-project', root),
+    );
+  }
+  const platform = args['platform'];
+  const url = args['url'];
+  const projectOrBucket = args['projectOrBucket'];
+  if (!isDeployPlatform(platform)) {
+    return errorResult(`platform 必须是 ${DEPLOY_PLATFORMS.join(' | ')} 之一`);
+  }
+  if (typeof url !== 'string' || typeof projectOrBucket !== 'string') {
+    return errorResult('url 和 projectOrBucket 必须是字符串');
+  }
+  const verifyRaw = args['verifyStatus'];
+  if (verifyRaw !== undefined && !isDeployVerifyStatus(verifyRaw)) {
+    return errorResult(`verifyStatus 必须是 ${DEPLOY_VERIFY_STATUSES.join(' | ')} 之一`);
+  }
+  const filesCountRaw = args['filesCount'];
+  if (
+    filesCountRaw !== undefined &&
+    (typeof filesCountRaw !== 'number' || !Number.isInteger(filesCountRaw) || filesCountRaw < 0)
+  ) {
+    return errorResult('filesCount 必须是非负整数');
+  }
+
+  const input: RecordDeployEntryInput = {
+    platform,
+    url,
+    projectOrBucket,
+    ...(typeof args['customDomain'] === 'string' ? { customDomain: args['customDomain'] } : {}),
+    ...(typeof args['basePath'] === 'string' ? { basePath: args['basePath'] } : {}),
+    ...(typeof args['editionTag'] === 'string' ? { editionTag: args['editionTag'] } : {}),
+    ...(verifyRaw === undefined ? {} : { verifyStatus: verifyRaw }),
+    ...(typeof filesCountRaw === 'number' ? { filesCount: filesCountRaw } : {}),
+    ...(typeof args['note'] === 'string' ? { note: args['note'] } : {}),
+  };
+
+  const res = await recordDeployLedgerEntry(root, input, { now: ctx.deps.now });
+  if (!res.ok) {
+    return errorResult(res.error);
+  }
+  return okResult({
+    ok: true,
+    path: res.path,
+    entry: res.entry,
+    historyCount: res.ledger.history.length,
+  });
+}
+
 export async function callMcpTool(
   ctx: McpRuntimeContext,
   name: string,
@@ -1612,6 +1820,12 @@ export async function callMcpTool(
       return handleUpdateSiteTheme(ctx, args);
     case 'psb_build_or_publish':
       return handleBuildOrPublish(ctx, args);
+    case 'psb_deploy_check':
+      return handleDeployCheck(ctx, args);
+    case 'psb_get_deployments':
+      return handleGetDeployments(ctx, args);
+    case 'psb_record_deployment':
+      return handleRecordDeployment(ctx, args);
     default:
       return errorResult(`未知工具：${name}`);
   }

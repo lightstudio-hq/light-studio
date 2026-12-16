@@ -33,21 +33,24 @@ afterEach(() => {
 });
 
 describe('AiHub 四语词典与组件渲染', () => {
-  it('四语（zh-CN / zh-TW / en / ja）均产出完整 6 张动态绑定站点名的心愿卡片', () => {
+  it('四语（zh-CN / zh-TW / en / ja）均产出完整 9 张动态绑定站点名的心愿卡片', () => {
     for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja'] as const) {
       const copy = getAiHubCopy(locale);
       const wishes = copy.buildWishes(SITE_CTX);
-      expect(wishes).toHaveLength(6);
+      expect(wishes).toHaveLength(9);
       for (const wish of wishes) {
         expect(wish.title.length).toBeGreaterThan(0);
         expect(wish.prompt).toContain('临水映像');
       }
+      expect(wishes.map((item) => item.id)).toContain('deploy-first-launch');
+      expect(wishes.map((item) => item.id)).toContain('deploy-incremental-update');
+      expect(wishes.map((item) => item.id)).toContain('deploy-troubleshoot');
       expect(wishes[0]!.prompt).toContain('18');
       expect(wishes[0]!.prompt).toContain(SITE_CTX.projectRoot);
     }
   });
 
-  it('桌面模式渲染 5 个客户端标签、6 张心愿卡片与无 API Key 表单的简洁界面', () => {
+  it('桌面模式渲染 5 个客户端标签、9 张心愿卡片与无 API Key 表单的简洁界面', () => {
     setUiLanguage('zh-CN');
     const html = renderToStaticMarkup(
       createElement(AiHubPage, {
@@ -68,7 +71,7 @@ describe('AiHub 四语词典与组件渲染', () => {
     expect(html).not.toMatch(/api[\s_-]*key/iu);
 
     const wishButtons = html.match(/data-psb="ai-wish-copy-[^"]+"/g) ?? [];
-    expect(wishButtons).toHaveLength(6);
+    expect(wishButtons).toHaveLength(9);
   });
 
   it('自托管 server 模式渲染温和服务器提示，且不显示自动写盘按钮', () => {

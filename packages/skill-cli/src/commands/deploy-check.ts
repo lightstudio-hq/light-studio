@@ -1,0 +1,785 @@
+/**
+ * `psb deploy-check` —— 上线前本地产物与上线后公网网址只读体检命令。
+ *
+ * - 只读：绝不修改 `dist/` 或项目文件，不取 `.lock`，不产生 Git 提交；
+ * - 未提供 `--url` 时，对当前项目的正式产物按目标平台规则做上线前体检（1,000 文件硬上限、25 MiB 单文件上限、
+ *   `_headers` 重复星号检查、子路径 `basePath` 对齐等）；
+ * - 提供 `--url` 时，以无缓存请求探测已发布的公网地址（首页状态、下载附件误判、语言入口跳转、
+ *   图片类型与缓存策略），并在当前目录存在正式产物时顺手核对本地盘面。
+ */
+
+import { existsSync } from 'node:fs';
+import { readdir, readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import {
+  LATEST_SCHEMA_VERSION,
+  isProjectRoot,
+  readProjectDocument,
+  readSchemaVersion,
+} from '@psb/project-io';
+
+import type { DeployCheckArgs, DeployCheckPlatform, GlobalArgs } from '../args.js';
+import {
+  DIST_DIR,
+  envFailure,
+  firstManifestEntryMismatch,
+  formalLocaleDirectories,
+  verifyFormalFreshness,
+} from '../export-artifact.js';
+import { buildCloudflareHeaders, buildMultiLocaleGatewayHtml } from '../export-scaffold.js';
+import { preconditionError, usageError, versionError, type CliFailure } from '../errors.js';
+import { failed, succeeded, type CommandContext, type CommandOutcome } from '../types.js';
+
+export const CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES = 1000;
+export const CLOUDFLARE_MAX_FILE_BYTES = 25 * 1024 * 1024;
+export const DEFAULT_LIVE_PROBE_TIMEOUT_MS = 10_000;
+
+export type DeployCheckSeverity = 'error' | 'warning' | 'info';
+
+export interface DeployCheckItem {
+  readonly code: string;
+  readonly severity: DeployCheckSeverity;
+  readonly scope: 'pre-deploy' | 'live';
+  readonly message: string;
+  readonly target?: string;
+  readonly action?: string;
+}
+
+export interface PreDeploySummary {
+  readonly layout: 'single-flat' | 'multi-locale';
+  readonly locales: readonly string[];
+  readonly totalFiles: number;
+  readonly totalBytes: number;
+  readonly maxFileBytes: number;
+  readonly maxFilePath: string;
+  readonly basePath: string;
+  readonly hasNoJekyll: boolean;
+  readonly hasHeaders: boolean;
+  readonly hasRootGateway: boolean;
+}
+
+export interface LiveProbeResourceResult {
+  readonly url: string;
+  readonly finalUrl?: string;
+  readonly status: number | null;
+  readonly contentType: string | null;
+  readonly cacheControl: string | null;
+  readonly contentDisposition: string | null;
+  readonly error?: string;
+}
+
+export interface LiveDeployProbe {
+  readonly root: LiveProbeResourceResult;
+  readonly localeEntry: LiveProbeResourceResult | null;
+  readonly sampleAsset: LiveProbeResourceResult | null;
+}
+
+export interface DeployCheckValue {
+  readonly status: 'passed' | 'warnings' | 'failed';
+  readonly platform: DeployCheckPlatform;
+  readonly preDeploy: PreDeploySummary | null;
+  readonly liveDeploy: LiveDeployProbe | null;
+  readonly items: readonly DeployCheckItem[];
+  readonly counts: {
+    readonly errors: number;
+    readonly warnings: number;
+    readonly infos: number;
+  };
+  readonly summary: string;
+}
+
+export interface DeployCheckOptions {
+  readonly fetchImpl?: typeof fetch;
+}
+
+function normalizeCheckBasePath(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed === '/') return '';
+  const withLeading = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  return withLeading.replace(/\/+$/u, '');
+}
+
+async function walkPackagedFiles(
+  dir: string,
+  prefix: string,
+  out: { name: string; path: string; bytes: number }[],
+): Promise<void> {
+  const entries = await readdir(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const absolute = join(dir, entry.name);
+    const name = prefix === '' ? entry.name : `${prefix}/${entry.name}`;
+    if (entry.isDirectory()) {
+      await walkPackagedFiles(absolute, name, out);
+    } else if (entry.isFile()) {
+      const info = await stat(absolute);
+      out.push({ name, path: absolute, bytes: info.size });
+    }
+  }
+}
+
+function findDoubleWildcardRule(headersText: string): string | null {
+  for (const rawLine of headersText.split(/\r?\n/u)) {
+    const line = rawLine.trim();
+    if (
+      line === '' ||
+      line.startsWith('#') ||
+      rawLine.startsWith(' ') ||
+      rawLine.startsWith('\t')
+    ) {
+      continue;
+    }
+    const stars = line.match(/\*/gu)?.length ?? 0;
+    if (stars > 1) {
+      return line;
+    }
+  }
+  return null;
+}
+
+function manifestBasePath(manifest: Record<string, unknown>): string {
+  const site = manifest['site'];
+  if (typeof site !== 'object' || site === null) return '';
+  const basePath = (site as { basePath?: unknown }).basePath;
+  return typeof basePath === 'string' ? basePath : '';
+}
+
+function parseMaxAgeSeconds(cacheControl: string | null): number | null {
+  if (cacheControl === null) return null;
+  const match = /(?:^|[,\s])max-age=(\d+)/iu.exec(cacheControl);
+  if (match === null) return null;
+  return Number.parseInt(match[1] ?? '', 10);
+}
+
+function validateHttpUrl(raw: string): URL | null {
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    if (parsed.username !== '' || parsed.password !== '') return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function findLocaleEntryTarget(html: string): string | null {
+  const metaRefresh =
+    /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'\s>]+)/iu.exec(html);
+  if (metaRefresh?.[1] !== undefined && metaRefresh[1].trim() !== '') {
+    return metaRefresh[1].trim();
+  }
+  const gatewayLink = /<a[^>]+href=["'](\.?\/?[a-z]{2}(?:-[A-Za-z]{2,4})?\/index\.html)["']/iu.exec(
+    html,
+  );
+  if (gatewayLink?.[1] !== undefined) {
+    return gatewayLink[1].trim();
+  }
+  return null;
+}
+
+function findSampleImageTarget(html: string, baseUrl: string): string | null {
+  const origin = new URL(baseUrl).origin;
+  const candidates: string[] = [];
+
+  for (const match of html.matchAll(
+    /(?:src|href)=["']([^"'\s]+\.(?:avif|webp)(?:\?[^"'\s]*)?)["']/giu,
+  )) {
+    if (match[1] !== undefined) candidates.push(match[1]);
+  }
+  for (const match of html.matchAll(/srcset=["']([^"']+)["']/giu)) {
+    const list = match[1] ?? '';
+    for (const part of list.split(',')) {
+      const candidate = part.trim().split(/\s+/u)[0] ?? '';
+      if (/\.(?:avif|webp)(?:\?|$)/iu.test(candidate)) {
+        candidates.push(candidate);
+      }
+    }
+  }
+
+  for (const rawCandidate of candidates) {
+    if (rawCandidate.startsWith('data:')) continue;
+    try {
+      const resolved = new URL(rawCandidate, baseUrl);
+      if (resolved.origin === origin) {
+        return resolved.toString();
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+async function fetchResource(
+  targetUrl: string,
+  timeoutMs: number,
+  fetchImpl: typeof fetch,
+  readBody: boolean,
+): Promise<{ readonly result: LiveProbeResourceResult; readonly bodyText?: string }> {
+  try {
+    const res = await fetchImpl(targetUrl, {
+      method: 'GET',
+      cache: 'no-store',
+      redirect: 'follow',
+      headers: { 'cache-control': 'no-cache' },
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const contentType = res.headers.get('content-type');
+    const cacheControl = res.headers.get('cache-control');
+    const contentDisposition = res.headers.get('content-disposition');
+    let bodyText: string | undefined;
+    if (readBody) {
+      bodyText = await res.text();
+    } else {
+      await res.body?.cancel().catch(() => undefined);
+    }
+    return {
+      result: {
+        url: targetUrl,
+        finalUrl: res.url || targetUrl,
+        status: res.status,
+        contentType,
+        cacheControl,
+        contentDisposition,
+      },
+      ...(bodyText === undefined ? {} : { bodyText }),
+    };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return {
+      result: {
+        url: targetUrl,
+        status: null,
+        contentType: null,
+        cacheControl: null,
+        contentDisposition: null,
+        error: detail,
+      },
+    };
+  }
+}
+
+async function runPreDeployCheck(
+  ctx: CommandContext,
+  root: string,
+  args: DeployCheckArgs,
+  items: DeployCheckItem[],
+): Promise<
+  | { readonly ok: true; readonly summary: PreDeploySummary }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  if (!(await isProjectRoot(root))) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  const found = await readSchemaVersion(root);
+  if (found === null) {
+    return { ok: false, failure: preconditionError('invalid-state', 'project.json') };
+  }
+  if (found !== LATEST_SCHEMA_VERSION) {
+    return { ok: false, failure: versionError({ found, supported: LATEST_SCHEMA_VERSION }) };
+  }
+  const projectDoc = await readProjectDocument(root);
+  if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
+    return { ok: false, failure: preconditionError('invalid-state', 'project.json') };
+  }
+  const project = projectDoc.value.value;
+
+  const distRoot = join(root, DIST_DIR);
+  try {
+    const distStat = await stat(distRoot);
+    if (!distStat.isDirectory()) {
+      return { ok: false, failure: preconditionError('invalid-state', DIST_DIR) };
+    }
+  } catch {
+    return { ok: false, failure: preconditionError('dist-missing', DIST_DIR) };
+  }
+
+  const formal = await formalLocaleDirectories(distRoot);
+  if (!formal.ok) {
+    return { ok: false, failure: formal.failure };
+  }
+  if (formal.locales.length === 0) {
+    return { ok: false, failure: preconditionError('dist-missing', DIST_DIR) };
+  }
+
+  const freshnessFailure = await verifyFormalFreshness(root, ctx, formal.locales);
+  if (freshnessFailure !== null) {
+    items.push({
+      code: 'deploy.dist_stale',
+      severity: 'error',
+      scope: 'pre-deploy',
+      target: DIST_DIR,
+      message: '当前正式构建产物与项目最新改动不一致，请先重新构建正式站点后再导出或上线。',
+      action: '运行 psb build 或在发布面板重新正式发布后再检查。',
+    });
+  }
+
+  for (const formalLocale of formal.locales) {
+    const mismatch = await firstManifestEntryMismatch(
+      join(distRoot, formalLocale.locale),
+      formalLocale.manifest,
+    );
+    if (mismatch !== null) {
+      items.push({
+        code: 'deploy.dist_incomplete',
+        severity: 'error',
+        scope: 'pre-deploy',
+        target: `${DIST_DIR}/${formalLocale.locale}/${mismatch.path}`,
+        message: '正式产物里缺少或损坏了清单声明的文件，直接上线会出现 404 或裂图。',
+        action: '请先重新正式构建，确认文件完整后再打包上传。',
+      });
+      break;
+    }
+  }
+
+  const isSingleLocaleFlat = formal.locales.length === 1 && project.site.locales.length === 1;
+  const localeOrder = new Map(project.site.locales.map((loc, index) => [loc, index]));
+  const sortedFormal = [...formal.locales].sort((left, right) => {
+    const li = localeOrder.get(left.locale) ?? Number.MAX_SAFE_INTEGER;
+    const ri = localeOrder.get(right.locale) ?? Number.MAX_SAFE_INTEGER;
+    return li !== ri ? li - ri : left.locale.localeCompare(right.locale);
+  });
+
+  const files: { name: string; path: string; bytes: number }[] = [];
+  if (isSingleLocaleFlat) {
+    await walkPackagedFiles(join(distRoot, sortedFormal[0]!.locale), '', files);
+  } else {
+    for (const formalLocale of sortedFormal) {
+      await walkPackagedFiles(join(distRoot, formalLocale.locale), formalLocale.locale, files);
+    }
+  }
+
+  const existingNames = new Set(files.map((item) => item.name));
+  const virtualSizes: { name: string; bytes: number }[] = [];
+  const layout: 'single-flat' | 'multi-locale' = isSingleLocaleFlat
+    ? 'single-flat'
+    : 'multi-locale';
+  const generatedHeaders = buildCloudflareHeaders(layout);
+
+  if (!existingNames.has('.nojekyll')) {
+    virtualSizes.push({ name: '.nojekyll', bytes: 0 });
+  }
+  if (!existingNames.has('_headers')) {
+    virtualSizes.push({ name: '_headers', bytes: Buffer.byteLength(generatedHeaders, 'utf8') });
+  }
+  if (layout === 'multi-locale' && !existingNames.has('index.html')) {
+    const defaultLocale = sortedFormal.some((l) => l.locale === project.site.sourceLocale)
+      ? project.site.sourceLocale
+      : sortedFormal[0]!.locale;
+    const gatewayHtml = buildMultiLocaleGatewayHtml({
+      siteName: project.site.name,
+      defaultLocale,
+      locales: sortedFormal.map((l) => l.locale),
+      ...(project.site.theme?.palette === undefined ? {} : { palette: project.site.theme.palette }),
+    });
+    virtualSizes.push({ name: 'index.html', bytes: Buffer.byteLength(gatewayHtml, 'utf8') });
+  }
+
+  let totalBytes = 0;
+  let maxFileBytes = 0;
+  let maxFilePath = '';
+  for (const file of files) {
+    totalBytes += file.bytes;
+    if (file.bytes >= maxFileBytes) {
+      maxFileBytes = file.bytes;
+      maxFilePath = file.name;
+    }
+  }
+  for (const virtual of virtualSizes) {
+    totalBytes += virtual.bytes;
+    if (virtual.bytes > maxFileBytes) {
+      maxFileBytes = virtual.bytes;
+      maxFilePath = virtual.name;
+    }
+  }
+
+  const totalFiles = files.length + virtualSizes.length;
+  const detectedBasePath = normalizeCheckBasePath(manifestBasePath(sortedFormal[0]!.manifest));
+
+  // 检查导出内置与盘面可能自带的 _headers 规则，防止回归出 `/*/assets/*` 双星号失效写法。
+  const headersToCheck: { label: string; text: string }[] = [
+    { label: 'export:_headers', text: generatedHeaders },
+  ];
+  const distHeadersPath = join(distRoot, '_headers');
+  if (existsSync(distHeadersPath)) {
+    try {
+      headersToCheck.push({
+        label: `${DIST_DIR}/_headers`,
+        text: await readFile(distHeadersPath, 'utf8'),
+      });
+    } catch {
+      // 忽略不可读辅助文件
+    }
+  }
+  for (const entry of headersToCheck) {
+    const badRule = findDoubleWildcardRule(entry.text);
+    if (badRule !== null) {
+      items.push({
+        code: 'headers.double_wildcard',
+        severity: 'error',
+        scope: 'pre-deploy',
+        target: `${entry.label} (${badRule})`,
+        message:
+          '缓存规则中存在含多个星号的路径匹配（如 /*/assets/*），Cloudflare Pages 会拒绝或忽略该条缓存规则。',
+        action: '将多语言图片缓存路径改为单一占位匹配 /:locale/assets/*。',
+      });
+    }
+  }
+
+  if (
+    totalFiles > CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES &&
+    (args.platform === 'cloudflare-pages' || args.platform === 'generic')
+  ) {
+    items.push({
+      code: 'cloudflare.direct_upload_file_limit',
+      severity: 'warning',
+      scope: 'pre-deploy',
+      target: `${totalFiles} 个文件`,
+      message: `当前导出包共 ${totalFiles} 个文件，已超过 Cloudflare 网页直接拖拽上限（${CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES} 个），直接在网页拖拽会上传失败。`,
+      action:
+        '请改用 AI 助手或命令行工具 wrangler pages deploy（建纯静态项目时需加 --force）上传。',
+    });
+  }
+
+  if (maxFileBytes > CLOUDFLARE_MAX_FILE_BYTES) {
+    const sizeMiB = (maxFileBytes / (1024 * 1024)).toFixed(2);
+    items.push({
+      code: 'cloudflare.max_file_bytes',
+      severity: args.platform === 'cloudflare-pages' ? 'error' : 'warning',
+      scope: 'pre-deploy',
+      target: `${maxFilePath} (${sizeMiB} MiB)`,
+      message: `存在单个文件体积（${sizeMiB} MiB）超过 Cloudflare Pages 单文件上限（25 MiB）。`,
+      action: '请检查是否有误打包的大图或原始视频，减小体积后再导出。',
+    });
+  }
+
+  if (args.basePath !== undefined) {
+    const expectedBasePath = normalizeCheckBasePath(args.basePath);
+    if (expectedBasePath !== detectedBasePath) {
+      items.push({
+        code: 'deploy.base_path_mismatch',
+        severity: 'error',
+        scope: 'pre-deploy',
+        target: `期望 "${expectedBasePath || '/'}", 产物 "${detectedBasePath || '/'}"`,
+        message: '目标子路径（basePath）与当前构建产物不一致，传到子目录仓库后图片和跳转会 404。',
+        action: '请先对齐站点设置里的 basePath 并重新正式构建，再重新导出压缩包。',
+      });
+    }
+  }
+
+  if (args.platform === 'github-pages') {
+    if (detectedBasePath === '') {
+      items.push({
+        code: 'github.subpath_reminder',
+        severity: 'info',
+        scope: 'pre-deploy',
+        target: 'basePath=""',
+        message:
+          '若部署到「用户名.github.io/仓库名」子路径仓库而非个人根域名，请确认站点设置与构建 basePath 已设为 /仓库名；推送前确认仓库具备写入与 Pages 设置权。',
+      });
+    }
+  } else if (args.platform === 'alibaba-oss') {
+    items.push({
+      code: 'oss.static_hosting_checklist',
+      severity: 'info',
+      scope: 'pre-deploy',
+      message:
+        '阿里云 OSS 上线三要点：静态页面需开启子目录默认首页（SupportSubDir: true）、绑定自定义域名 CNAME 避免默认桶域触发下载附件，并用 set-props 拆开网页（no-cache）与图片缓存。',
+    });
+  } else if (args.platform === 'tencent-cos') {
+    items.push({
+      code: 'cos.static_hosting_checklist',
+      severity: 'info',
+      scope: 'pre-deploy',
+      message:
+        '腾讯云 COS 提醒：请开启存储桶静态网站与子目录索引，绑定自有域名访问以防默认域名强制弹出下载。',
+    });
+  }
+
+  return {
+    ok: true,
+    summary: {
+      layout,
+      locales: sortedFormal.map((entry) => entry.locale),
+      totalFiles,
+      totalBytes,
+      maxFileBytes,
+      maxFilePath,
+      basePath: detectedBasePath,
+      hasNoJekyll: true,
+      hasHeaders: true,
+      hasRootGateway: layout === 'multi-locale',
+    },
+  };
+}
+
+async function runLiveProbe(
+  url: string,
+  args: DeployCheckArgs,
+  items: DeployCheckItem[],
+  fetchImpl: typeof fetch,
+): Promise<LiveDeployProbe> {
+  const rootFetch = await fetchResource(url, args.timeoutMs, fetchImpl, true);
+  const rootResult = rootFetch.result;
+  let localeEntry: LiveProbeResourceResult | null = null;
+  let sampleAsset: LiveProbeResourceResult | null = null;
+
+  if (rootResult.status === null) {
+    items.push({
+      code: 'live.unreachable',
+      severity: 'error',
+      scope: 'live',
+      target: url,
+      message: `无法访问线上地址（${rootResult.error ?? '网络请求失败'}）。`,
+      action:
+        '请确认网址是否拼写正确、平台发布状态是否已完成（部分平台传完后需等待 15–60 秒生效），以及当前网络能否连上该域名。',
+    });
+    return { root: rootResult, localeEntry: null, sampleAsset: null };
+  }
+
+  if (rootResult.status < 200 || rootResult.status >= 400) {
+    items.push({
+      code: 'live.root_http_status',
+      severity: 'error',
+      scope: 'live',
+      target: `${rootResult.finalUrl ?? url} -> HTTP ${String(rootResult.status)}`,
+      message: `线上首页返回异常状态码 HTTP ${String(rootResult.status)}，访客无法正常打开网站。`,
+      action:
+        '请检查是否把含 index.html 和语言目录的那一层文件传到网站根目录，或是否遗漏开启默认首页。',
+    });
+  }
+
+  if (
+    rootResult.contentDisposition !== null &&
+    /\battachment\b/iu.test(rootResult.contentDisposition)
+  ) {
+    items.push({
+      code: 'live.attachment_download',
+      severity: 'error',
+      scope: 'live',
+      target: rootResult.finalUrl ?? url,
+      message:
+        '网站首页响应了「下载附件」头部（Content-Disposition: attachment），浏览器会直接弹出下载框而不是打开网页。',
+      action:
+        '若使用阿里云 OSS 或腾讯云 COS，请绑定并访问自定义域名，不要用平台默认存储桶域名分享作品。',
+    });
+  }
+
+  if (
+    rootResult.status === 200 &&
+    rootResult.contentType !== null &&
+    !/text\/html/iu.test(rootResult.contentType)
+  ) {
+    items.push({
+      code: 'live.root_content_type',
+      severity: 'warning',
+      scope: 'live',
+      target: rootResult.contentType,
+      message: `入口页面返回的资源类型不是网页（${rootResult.contentType}），可能影响浏览器正常解析。`,
+    });
+  }
+
+  const htmlMaxAge = parseMaxAgeSeconds(rootResult.cacheControl);
+  if (
+    rootResult.cacheControl !== null &&
+    (/immutable/iu.test(rootResult.cacheControl) || (htmlMaxAge !== null && htmlMaxAge > 3600))
+  ) {
+    items.push({
+      code: 'live.html_long_cache',
+      severity: 'warning',
+      scope: 'live',
+      target: rootResult.cacheControl,
+      message: `网页 HTML 设置了较长缓存（${rootResult.cacheControl}），以后更新照片后老访客可能会继续看到旧页面。`,
+      action: '建议把网页 HTML 设为 no-cache（或较短缓存时间），仅对图片资源开长期缓存。',
+    });
+  }
+
+  let inspectionHtml = rootFetch.bodyText ?? '';
+  let inspectionBaseUrl = rootResult.finalUrl ?? url;
+
+  if (inspectionHtml !== '') {
+    const localeTarget = findLocaleEntryTarget(inspectionHtml);
+    if (localeTarget !== null) {
+      let resolvedLocaleUrl: string | null = null;
+      try {
+        const target = new URL(localeTarget, inspectionBaseUrl);
+        if (target.toString() !== inspectionBaseUrl) {
+          resolvedLocaleUrl = target.toString();
+        }
+      } catch {
+        resolvedLocaleUrl = null;
+      }
+      if (resolvedLocaleUrl !== null) {
+        const localeFetch = await fetchResource(resolvedLocaleUrl, args.timeoutMs, fetchImpl, true);
+        localeEntry = localeFetch.result;
+        if (localeEntry.status !== 200) {
+          items.push({
+            code: 'live.locale_http_status',
+            severity: 'error',
+            scope: 'live',
+            target: `${resolvedLocaleUrl} -> HTTP ${String(localeEntry.status ?? 'ERR')}`,
+            message: '多语言首页入口无法正常打开，可能是子目录默认页未启用或上传漏掉了语言文件夹。',
+            action:
+              '在阿里云 OSS 上请确认开启了 SupportSubDir: true；其他平台请核对语言目录与根 index.html 是否在同一层。',
+          });
+        } else {
+          if (
+            localeEntry.contentDisposition !== null &&
+            /\battachment\b/iu.test(localeEntry.contentDisposition)
+          ) {
+            items.push({
+              code: 'live.attachment_download',
+              severity: 'error',
+              scope: 'live',
+              target: resolvedLocaleUrl,
+              message: '语言首页返回了下载附件头部，请改用自定义域名访问。',
+            });
+          }
+          if (localeFetch.bodyText !== undefined && localeFetch.bodyText.length > 0) {
+            inspectionHtml = localeFetch.bodyText;
+            inspectionBaseUrl = localeEntry.finalUrl ?? resolvedLocaleUrl;
+          }
+        }
+      }
+    }
+
+    const sampleAssetUrl = findSampleImageTarget(inspectionHtml, inspectionBaseUrl);
+    if (sampleAssetUrl !== null) {
+      const assetFetch = await fetchResource(sampleAssetUrl, args.timeoutMs, fetchImpl, false);
+      sampleAsset = assetFetch.result;
+      if (sampleAsset.status !== 200) {
+        items.push({
+          code: 'live.asset_http_status',
+          severity: 'error',
+          scope: 'live',
+          target: `${sampleAssetUrl} -> HTTP ${String(sampleAsset.status ?? 'ERR')}`,
+          message: '抽查的网站照片返回异常状态，公网网页上可能出现裂图。',
+          action: '请检查路径子目录（basePath）配置或是否遗漏上传 assets/ 文件夹里的图片。',
+        });
+      } else {
+        if (
+          sampleAsset.contentDisposition !== null &&
+          /\battachment\b/iu.test(sampleAsset.contentDisposition)
+        ) {
+          items.push({
+            code: 'live.attachment_download',
+            severity: 'error',
+            scope: 'live',
+            target: sampleAssetUrl,
+            message: '图片资源返回了下载附件头部，请改用自定义域名访问。',
+          });
+        }
+        const expectedMime = /\.avif(?:\?|$)/iu.test(sampleAssetUrl) ? 'image/avif' : 'image/webp';
+        if (
+          sampleAsset.contentType !== null &&
+          !sampleAsset.contentType.toLowerCase().includes(expectedMime)
+        ) {
+          items.push({
+            code: 'live.asset_mime',
+            severity: 'error',
+            scope: 'live',
+            target: `${sampleAssetUrl} (${sampleAsset.contentType})`,
+            message: `图片资源类型识别不正确（当前为 ${sampleAsset.contentType}，应包含 ${expectedMime}），部分浏览器可能无法显示照片。`,
+          });
+        }
+        if (args.platform === 'cloudflare-pages' || args.platform === 'alibaba-oss') {
+          const maxAge = parseMaxAgeSeconds(sampleAsset.cacheControl);
+          const hasImmutable =
+            sampleAsset.cacheControl !== null && /immutable/iu.test(sampleAsset.cacheControl);
+          if (!hasImmutable || maxAge === null || maxAge < 86_400) {
+            items.push({
+              code: 'live.asset_short_cache',
+              severity: 'warning',
+              scope: 'live',
+              target: `${sampleAssetUrl} (${sampleAsset.cacheControl ?? '未设置'})`,
+              message: `抽查到的图片缓存时间偏短或未开永久缓存（当前：${sampleAsset.cacheControl ?? '未设置'}），回访时可能重复下载图片。`,
+              action:
+                args.platform === 'cloudflare-pages'
+                  ? '检查站点根目录 _headers 是否包含 /:locale/assets/* 的长缓存规则，并确认没有 /*/assets/* 这类双星号失效写法。'
+                  : '在阿里云 OSS 上用 ossutil set-props 为 */assets/* 补设 public, max-age=31536000, immutable。',
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    root: rootResult,
+    localeEntry,
+    sampleAsset,
+  };
+}
+
+export async function runDeployCheck(
+  ctx: CommandContext,
+  input: { readonly global: GlobalArgs; readonly deployCheck: DeployCheckArgs },
+  options?: DeployCheckOptions,
+): Promise<CommandOutcome> {
+  const { global, deployCheck } = input;
+  const root = global.root;
+  const items: DeployCheckItem[] = [];
+  let preDeploy: PreDeploySummary | null = null;
+  let liveDeploy: LiveDeployProbe | null = null;
+
+  if (deployCheck.url !== undefined) {
+    const parsedUrl = validateHttpUrl(deployCheck.url);
+    if (parsedUrl === null) {
+      return failed(
+        usageError({
+          arg: '--url',
+          expected: '合法的 http 或 https 网址（不含账号密码）',
+          received: deployCheck.url,
+        }),
+      );
+    }
+
+    if (await isProjectRoot(root)) {
+      const pre = await runPreDeployCheck(ctx, root, deployCheck, items);
+      if (pre.ok) {
+        preDeploy = pre.summary;
+      }
+    }
+
+    const fetchImpl = options?.fetchImpl ?? fetch;
+    liveDeploy = await runLiveProbe(parsedUrl.toString(), deployCheck, items, fetchImpl);
+  } else {
+    try {
+      const pre = await runPreDeployCheck(ctx, root, deployCheck, items);
+      if (!pre.ok) {
+        return failed(pre.failure);
+      }
+      preDeploy = pre.summary;
+    } catch (error) {
+      return failed(envFailure(error));
+    }
+  }
+
+  const errors = items.filter((item) => item.severity === 'error').length;
+  const warnings = items.filter((item) => item.severity === 'warning').length;
+  const infos = items.filter((item) => item.severity === 'info').length;
+  const status: DeployCheckValue['status'] =
+    errors > 0 ? 'failed' : warnings > 0 ? 'warnings' : 'passed';
+
+  const scopeLabel = liveDeploy !== null ? '线上公网巡检' : '上线前本地检查';
+  const summary =
+    errors > 0
+      ? `${scopeLabel}未通过：发现 ${errors} 项必须处理的问题、${warnings} 项提醒，请按建议修正后重试。`
+      : warnings > 0
+        ? `${scopeLabel}已完成：无拦截错误，但有 ${warnings} 项重要提醒建议留意。`
+        : `${scopeLabel}全部通过，未发现异常。`;
+
+  if (!global.quiet) {
+    ctx.deps.stderr(`psb: deploy-check：${summary}\n`);
+  }
+
+  return succeeded({
+    status,
+    platform: deployCheck.platform,
+    preDeploy,
+    liveDeploy,
+    items,
+    counts: { errors, warnings, infos },
+    summary,
+  } satisfies DeployCheckValue);
+}

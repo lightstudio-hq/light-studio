@@ -338,6 +338,18 @@ describe('导出 zip（ADR-0050）', () => {
       fileName: 'site-b.zip',
       outPath: '/tmp/exports/site-b.zip',
     });
+    expect(
+      exportStateFromResult({
+        ok: true,
+        value: { out: '/tmp/exports/site-c.zip', files: 120, bytes: 1024 * 1024 },
+      }),
+    ).toEqual({
+      status: 'done',
+      fileName: 'site-c.zip',
+      outPath: '/tmp/exports/site-c.zip',
+      files: 120,
+      bytes: 1024 * 1024,
+    });
     expect(exportStateFromResult({ ok: false, errorKind: 'locked' })).toEqual({
       status: 'failed',
       errorKind: 'locked',
@@ -718,5 +730,43 @@ describe('U5 三段式发布轨道与 K=3 历史版本展示', () => {
     expect(runningOut).toContain(TEXT.phaseLabels.write);
     expect(runningOut).toContain('1/4');
     expect(runningOut).not.toContain('{phase}');
+  });
+
+  it('导出完成区在 1,000 文件以内提供拖拽上传入口，超过 1,000 文件改为提醒走 AI 或 CLI', () => {
+    const underLimit = html(
+      viewProps({
+        canReveal: true,
+        exportState: {
+          status: 'done',
+          fileName: 'small.zip',
+          outPath: 'C:/exports/small.zip',
+          files: 320,
+          bytes: 2 * 1024 * 1024,
+        },
+      }),
+    );
+    expect(underLimit).toContain('data-psb="export-deploy-guide"');
+    expect(underLimit).toContain('data-psb="export-drop-cloudflare"');
+    expect(underLimit).toContain('data-psb="export-drop-netlify"');
+    expect(underLimit).toContain('data-psb="export-open-ai-hub"');
+    expect(underLimit).not.toContain('data-psb="export-direct-upload-warning"');
+
+    const overLimit = html(
+      viewProps({
+        canReveal: true,
+        exportState: {
+          status: 'done',
+          fileName: 'flagship.zip',
+          outPath: 'C:/exports/flagship.zip',
+          files: 1359,
+          bytes: 60 * 1024 * 1024,
+        },
+      }),
+    );
+    expect(overLimit).toContain('data-psb="export-deploy-guide"');
+    expect(overLimit).toContain('data-psb="export-direct-upload-warning"');
+    expect(overLimit).toContain('data-psb="export-open-ai-hub"');
+    expect(overLimit).not.toContain('data-psb="export-drop-cloudflare"');
+    expect(overLimit).not.toContain('data-psb="export-drop-netlify"');
   });
 });

@@ -36,6 +36,7 @@ export type CommandName =
   | 'content'
   | 'link'
   | 'export'
+  | 'deploy-check'
   | 'mcp';
 
 /** `psb session` 的四个动作。 */
@@ -70,6 +71,22 @@ export type ContentActionPath =
 /** `psb link set` 的四种模式（ADR-0037 ⑦⑧⑨⑩）。 */
 export type LinkMode = 'work' | 'collection' | 'nav' | 'page';
 
+export const DEPLOY_CHECK_PLATFORMS = [
+  'generic',
+  'cloudflare-pages',
+  'github-pages',
+  'alibaba-oss',
+  'tencent-cos',
+] as const;
+
+export type DeployCheckPlatform = (typeof DEPLOY_CHECK_PLATFORMS)[number];
+
+export interface DeployCheckArgs {
+  readonly platform: DeployCheckPlatform;
+  readonly url?: string;
+  readonly basePath?: string;
+  readonly timeoutMs: number;
+}
 /** §3.1 的四级检查时机（与 `core-schema` 的 `DiagnosticCategory` 同值）。 */
 export const CHECK_LEVELS: readonly DiagnosticCategory[] = [
   'save',
@@ -211,6 +228,7 @@ export interface Invocation {
   readonly content?: ContentArgs;
   readonly link?: LinkSetArgs;
   readonly export?: ExportArgs;
+  readonly deployCheck?: DeployCheckArgs;
   /** 规范化后的命令名，用于信封的 `command` 字段（如 `session begin`）。 */
   readonly commandLabel: string;
 }
@@ -286,6 +304,12 @@ export const COMMAND_OPTIONS: Readonly<Record<CommandName, readonly OptionSpec[]
     { name: 'modules', kind: 'value' },
   ],
   export: [{ name: 'out', kind: 'value' }],
+  'deploy-check': [
+    { name: 'platform', kind: 'value' },
+    { name: 'url', kind: 'value' },
+    { name: 'base-path', kind: 'value' },
+    { name: 'timeout', kind: 'value' },
+  ],
   mcp: [],
 };
 
@@ -337,6 +361,7 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'content',
   'link',
   'export',
+  'deploy-check',
   'mcp',
 ];
 
@@ -475,7 +500,7 @@ function tokenize(argv: readonly string[]): RawTokens | CliFailure {
         return usageError({
           arg: 'command',
           expected:
-            'init | check | build | publish | verify | session | content | link | export | mcp',
+            'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp',
           received: token,
         });
       }
@@ -531,7 +556,8 @@ function tokenize(argv: readonly string[]): RawTokens | CliFailure {
   if (command === undefined) {
     return usageError({
       arg: 'command',
-      expected: 'init | check | build | publish | verify | session | content | link | export | mcp',
+      expected:
+        'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp',
       received: '',
     });
   }
@@ -1127,6 +1153,65 @@ function parseExport(tokens: RawTokens): ExportArgs | CliFailure {
   return { out };
 }
 
+function parseDeployCheck(tokens: RawTokens): DeployCheckArgs | CliFailure {
+  const platformRaw = single(tokens, 'platform') ?? 'generic';
+  if (!(DEPLOY_CHECK_PLATFORMS as readonly string[]).includes(platformRaw)) {
+    return usageError({
+      arg: '--platform',
+      expected: DEPLOY_CHECK_PLATFORMS.join(' | '),
+      received: platformRaw,
+    });
+  }
+  const platform = platformRaw as DeployCheckPlatform;
+  const urlRaw = single(tokens, 'url');
+  let url: string | undefined;
+  if (urlRaw !== undefined) {
+    const trimmed = urlRaw.trim();
+    if (trimmed === '') {
+      return usageError({ arg: '--url', expected: '合法的 http 或 https 网址', received: urlRaw });
+    }
+    url = trimmed;
+  }
+  const basePathRaw = single(tokens, 'base-path');
+  let basePath: string | undefined;
+  if (basePathRaw !== undefined) {
+    if (/\s|\?|#/u.test(basePathRaw)) {
+      return usageError({
+        arg: '--base-path',
+        expected: '合法子路径（例如 /portfolio-demo，不含空格、? 或 #）',
+        received: basePathRaw,
+      });
+    }
+    basePath = basePathRaw;
+  }
+  const timeoutRaw = single(tokens, 'timeout');
+  let timeoutMs = 10_000;
+  if (timeoutRaw !== undefined) {
+    if (!/^\d+$/u.test(timeoutRaw)) {
+      return usageError({
+        arg: '--timeout',
+        expected: '整数毫秒 1000–60000',
+        received: timeoutRaw,
+      });
+    }
+    const parsed = Number.parseInt(timeoutRaw, 10);
+    if (parsed < 1000 || parsed > 60_000) {
+      return usageError({
+        arg: '--timeout',
+        expected: '整数毫秒 1000–60000',
+        received: timeoutRaw,
+      });
+    }
+    timeoutMs = parsed;
+  }
+  return {
+    platform,
+    ...(url === undefined ? {} : { url }),
+    ...(basePath === undefined ? {} : { basePath }),
+    timeoutMs,
+  };
+}
+
 /**
  * `--no-commit` / `--wait` 只对写入类命令合法（§3.1；ADR-0037 §3 把 §7 的 Git 记录表
  * 扩到 10 条新写入命令，所以这些命令也接受 `--no-commit`）；多传是 `usage`，不是被忽略。
@@ -1325,6 +1410,17 @@ export function parseInvocation(
         help: false,
         version: false,
         invocation: { command, global, export: exp, commandLabel: 'export' },
+      };
+    }
+    case 'deploy-check': {
+      const deployCheck = parseDeployCheck(tokens);
+      if (isFailure(deployCheck)) {
+        return deployCheck;
+      }
+      return {
+        help: false,
+        version: false,
+        invocation: { command, global, deployCheck, commandLabel: 'deploy-check' },
       };
     }
     case 'mcp': {

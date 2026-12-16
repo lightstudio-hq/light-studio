@@ -171,6 +171,24 @@ const ZH_CN: AiHubCopy = {
       summary: '按正式发布标准全站体检，用大白话逐条解释问题，确认无误后再构建或打包。',
       prompt: `请对摄影站点「${site.siteName}」（目录：${site.projectRoot}）执行一次最严格的发布前自检。\n如果有卡住不能发布的问题或提醒项，请用我能听懂的大白话列出「哪一页/哪张图出了什么问题、该怎么改」；如果全部通过，请告诉我当前预览状态并问我是否立刻正式构建导出压缩包。`,
     },
+    {
+      id: 'deploy-first-launch',
+      title: '7. 把网站发到免费托管或云存储并记入档案单',
+      summary: '先跑上线前体检并看平台，待我登录确认后上传，等待公网生效再做无缓存巡检。',
+      prompt: `请帮我把摄影站点「${site.siteName}」（目录：${site.projectRoot}）正式发布上网：\n1）先调 psb_get_deployments 查看历史记录，并跑 psb_deploy_check 做上线前本地包体检（核对文件数是否超 1,000 个和子路径是否对齐）；\n2）根据我的目标平台（Cloudflare Pages / GitHub Pages / 阿里云 OSS）给出操作步骤，涉及浏览器登录授权、选项目名/域名或覆盖线上版前先停下来让我确认；\n3）上传后等平台公网生效，再跑一次带正式网址的 psb_deploy_check 无缓存巡检，全部正常后用 psb_record_deployment 记进本地无密钥上线档案单。`,
+    },
+    {
+      id: 'deploy-incremental-update',
+      title: '8. 改图后原地覆盖更新线上网站',
+      summary: '先读上线档案单认准上次网址与平台，清干净废弃旧图后再同步更新并复验。',
+      prompt: `请帮我把摄影站点「${site.siteName}」（目录：${site.projectRoot}）的最新改动覆盖更新到之前上线的地址：\n1）先用 psb_get_deployments 读出上次发在哪个平台、项目名/存储桶和正式网址；\n2）正式构建并用 psb_deploy_check 校验本地包；\n3）更新前让我确认本次新增/移除的文件范围，注意清理废弃旧图以免残留；传完待公网刷新后，再用原正式网址跑一次 psb_deploy_check 并更新档案单记录。`,
+    },
+    {
+      id: 'deploy-troubleshoot',
+      title: '9. 网站上线后打不开或图片异常排障',
+      summary: '贴入已上线网址做无缓存公网体检，用大白话指出是不是漏了子目录开关或域名绑定。',
+      prompt: `我的摄影站点「${site.siteName}」（目录：${site.projectRoot}）上线后遇到打不开、变下载或图片裂图问题。\n请先询问我已上线的完整网址，然后调用 psb_deploy_check（填入该网址和对应平台）做无缓存巡检，并用大白话告诉我哪一步配置出了问题（如是否上传错目录层级、未开子目录默认页、未绑自定义域名导致下载附件，或子路径不一致）以及具体怎么改。`,
+    },
   ],
 };
 
@@ -273,6 +291,24 @@ const ZH_TW: AiHubCopy = {
       title: '6. 發布前幫我做一次徹底自檢並準備匯出',
       summary: '依正式發布標準全站健檢，用白話逐條解釋問題，確認無誤後再建置或打包。',
       prompt: `請對攝影站點「${site.siteName}」（目錄：${site.projectRoot}）執行一次最嚴格的發布前自檢。\n如果有卡住不能發布的問題或提醒項，請用我能聽懂的白話列出「哪一頁/哪張圖出了什麼問題、該怎麼改」；如果全部通過，請告訴我目前預覽狀態並問我是否立刻正式建置匯出壓縮檔。`,
+    },
+    {
+      id: 'deploy-first-launch',
+      title: '7. 把網站發到免費託管或雲儲存並記入檔案單',
+      summary: '先跑上線前體檢並看平台，待我登入確認後上傳，等公網生效再做無快取巡檢。',
+      prompt: `請幫我把攝影站點「${site.siteName}」（目錄：${site.projectRoot}）正式發布上網：\n1）先呼叫 psb_get_deployments 查看歷史紀錄，並跑 psb_deploy_check 做上線前本地包體檢（核對檔案數是否超過 1,000 個與子路徑是否對齊）；\n2）依目標平台（Cloudflare Pages / GitHub Pages / 阿里雲 OSS）說明步驟，涉及瀏覽器登入授權、選專案名/網域或覆蓋線上版前先停下來讓我確認；\n3）上傳後待公網生效，再用正式網址跑一次 psb_deploy_check 無快取巡檢，全部正常後用 psb_record_deployment 記入無金鑰上線檔案單。`,
+    },
+    {
+      id: 'deploy-incremental-update',
+      title: '8. 改圖後原地覆蓋更新線上網站',
+      summary: '先讀上線檔案單認準上次網址與平台，清乾淨廢棄舊圖後再同步並複驗。',
+      prompt: `請幫我把攝影站點「${site.siteName}」（目錄：${site.projectRoot}）的最新改動覆蓋更新到先前上線的地址：\n1）先用 psb_get_deployments 讀出上次發在哪個平台、專案名/儲存桶與正式網址；\n2）正式建置並用 psb_deploy_check 校驗本地包；\n3）更新前讓我確認本次新增/移除的檔案範圍，注意清除廢棄舊圖避免殘留；傳完待公網刷新後，再用原正式網址跑一次 psb_deploy_check 並更新檔案單。`,
+    },
+    {
+      id: 'deploy-troubleshoot',
+      title: '9. 網站上線後打不開或圖片異常排障',
+      summary: '貼入已上線網址做無快取公網體檢，用白話指出是否漏了子目錄開關或網域綁定。',
+      prompt: `我的攝影站點「${site.siteName}」（目錄：${site.projectRoot}）上線後遇到打不開、變下載或圖片破圖問題。\n請先詢問我已上線的完整網址，然後呼叫 psb_deploy_check（填入該網址與對應平台）做無快取巡檢，並用白話告訴我哪一步設定出了問題（如是否傳錯目錄層級、未開子目錄預設頁、未綁自訂網域導致下載附件，或子路徑不一致）以及具體怎麼改。`,
     },
   ],
 };
@@ -387,6 +423,27 @@ const EN: AiHubCopy = {
         'Check everything with strict publish rules and explain any blockers in plain language.',
       prompt: `Run a strict pre-publish check on "${site.siteName}" (folder: ${site.projectRoot}).\nIf any blocking issues or warnings appear, explain in plain words which page or photo needs attention and how to fix it. If everything passes, summarize the status and ask before running publish or zip export.`,
     },
+    {
+      id: 'deploy-first-launch',
+      title: '7. Launch online to static hosting & log ledger',
+      summary:
+        'Inspect package limits first, pause for your login/domain approval, then verify the live URL.',
+      prompt: `Help me deploy my photography site "${site.siteName}" (folder: ${site.projectRoot}) online:\n1) Call psb_get_deployments first, then run psb_deploy_check to verify file count (especially the 1,000-file web drag-and-drop limit) and basePath;\n2) Guide me through deploying to my chosen platform (Cloudflare Pages / GitHub Pages / Alibaba Cloud OSS), stopping for my explicit confirmation before browser login, project/domain choices, or overwriting live production;\n3) Once live, verify the final production URL uncached via psb_deploy_check and save a secret-free record using psb_record_deployment.`,
+    },
+    {
+      id: 'deploy-incremental-update',
+      title: '8. Update an existing live site cleanly',
+      summary:
+        'Read the local ledger for your last target URL, sync changes cleanly, and re-verify online.',
+      prompt: `Update the already-deployed live site for "${site.siteName}" (folder: ${site.projectRoot}):\n1) Read psb_get_deployments to locate my previous platform, project/bucket, basePath, and live URL;\n2) Rebuild and run psb_deploy_check before uploading;\n3) Confirm the added/removed files with me so stale assets do not linger, wait for live propagation, then re-verify the same URL with psb_deploy_check and record the update via psb_record_deployment.`,
+    },
+    {
+      id: 'deploy-troubleshoot',
+      title: '9. Diagnose a broken live URL or image issue',
+      summary:
+        'Probe your live site uncached to spot wrong folder depth, download headers, or cache rules.',
+      prompt: `My deployed site for "${site.siteName}" (folder: ${site.projectRoot}) has an issue opening pages or loading images.\nPlease ask for my live URL, run psb_deploy_check against that URL and platform, and explain in plain language what failed (for example: wrong upload folder level, missing subdirectory default page, attachment download header on a default bucket domain, or mismatched basePath) and how to fix it.`,
+    },
   ],
 };
 
@@ -496,6 +553,26 @@ const JA: AiHubCopy = {
       title: '6. 公開前の厳密チェックと書き出し準備をする',
       summary: '公開基準で全サイトを検査し、問題点をわかりやすい言葉で説明します。',
       prompt: `「${site.siteName}」（フォルダ：${site.projectRoot}）に対して公開レベルのチェックを実行してください。\n問題が見つかった場合は「どのページ・写真の何が原因でどう直すか」をわかりやすく説明し、問題なければ公開または ZIP 書き出しを進めてよいか確認してください。`,
+    },
+    {
+      id: 'deploy-first-launch',
+      title: '7. 静的ホスティングへ公開して履歴を残す',
+      summary: '事前診断のあと承認を待って公開し、反映後にキャッシュなしで本番 URL を確認します。',
+      prompt: `「${site.siteName}」（フォルダ：${site.projectRoot}）をオンライン公開するのを手伝ってください：\n1）まず psb_get_deployments で過去の履歴を確認し、psb_deploy_check で公開前診断（1,000 ファイル上限や basePath の一致など）を実行してください；\n2）目標プラットフォーム（Cloudflare Pages / GitHub Pages / Alibaba Cloud OSS）に応じた手順を案内し、ログイン承認・ドメイン選択・本番上書きの前には必ず私の確認を待ってください；\n3）公開反映後、同じ本番 URL を psb_deploy_check で再検査し、問題なければ秘密情報なしで psb_record_deployment に記録してください。`,
+    },
+    {
+      id: 'deploy-incremental-update',
+      title: '8. 更新した写真で公開中サイトを上書き更新する',
+      summary:
+        '公開台帳から前回の URL と設定を読み取り、不要ファイルを残さず更新して再検証します。',
+      prompt: `「${site.siteName}」（フォルダ：${site.projectRoot}）の最新変更を公開済みサイトへ上書き更新してください：\n1）psb_get_deployments で前回のプラットフォーム・公開先名・本番 URL を確認してください；\n2）ビルドして psb_deploy_check で事前確認してください；\n3）古い不要ファイルが残らないよう増減ファイルを確認させてからアップロードし、反映後に元の本番 URL を psb_deploy_check で検証して履歴を更新してください。`,
+    },
+    {
+      id: 'deploy-troubleshoot',
+      title: '9. 公開サイトが開かない・画像が出ない原因を調べる',
+      summary:
+        '公開 URL をキャッシュなしで診断し、階層ミスや添付ダウンロード化をわかりやすく説明します。',
+      prompt: `「${site.siteName}」（フォルダ：${site.projectRoot}）の公開サイトでページが開けない、または画像が表示されない問題があります。\n私に本番 URL を尋ねたうえで、対象 URL とプラットフォームを指定して psb_deploy_check を実行し、原因（アップロード階層の間違い、サブフォルダ既定ページ未設定、独自ドメイン未設定によるダウンロード化、basePath 不一致など）と直し方をわかりやすく説明してください。`,
     },
   ],
 };

@@ -50,6 +50,7 @@ const COMMAND_SUMMARY: Readonly<Record<CommandName, string>> = {
   content: '内容目录与结构：list / show / work|collection create|delete / hide / restore',
   link: '结构关系：link set --work | --collection | --nav | --page',
   export: '打包既有 dist/ 为 zip（不联网、不产生「已上线」）',
+  'deploy-check': '上线前本地包与上线后公网网址只读体检（不写盘、不取锁）',
   mcp: '启动标准输入/输出 JSON-RPC 2.0 MCP 服务（供外部 AI 客户端连接）',
 };
 

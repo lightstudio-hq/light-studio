@@ -17,6 +17,7 @@ import { parseInvocation, type Invocation } from './args.js';
 import { runBuild } from './commands/build.js';
 import { runCheck } from './commands/check.js';
 import { runContent } from './commands/content.js';
+import { runDeployCheck } from './commands/deploy-check.js';
 import { runExport } from './commands/export.js';
 import { runInit } from './commands/init.js';
 import { runLinkSet } from './commands/link.js';
@@ -58,6 +59,7 @@ export const HELP_TEXT = [
   '  content hide|restore          撤下 / 取回（work|collection|page）',
   '  link set --work|--collection|--nav|--page   挪成员 / 父子 / 导航槽 / 页面模块',
   '  export --out <file.zip>       打包既有 dist/（不联网）',
+  '  deploy-check [--platform ...] [--url ...]   上线前本地包与上线后网址只读体检',
   '  mcp                           启动内置 stdio JSON-RPC 2.0 MCP 服务',
   '',
   '全局选项：',
@@ -158,6 +160,12 @@ async function dispatch(invocation: Invocation, ctx: CommandContext): Promise<Co
       }
       return runExport(ctx, { global, exportArgs: invocation.export });
     }
+    case 'deploy-check': {
+      if (invocation.deployCheck === undefined) {
+        return { kind: 'internal', failure: internalError('dispatch.deploy-check') };
+      }
+      return runDeployCheck(ctx, { global, deployCheck: invocation.deployCheck });
+    }
     case 'mcp': {
       // `mcp` 走专用 stdio JSON-RPC 通道，已由 main() 前置分流，不进入信封出口。
       return { kind: 'internal', failure: internalError('dispatch.mcp') };
@@ -200,7 +208,7 @@ export async function main(argv: string[], deps: KernelDeps): Promise<number> {
         usageError({
           arg: 'command',
           expected:
-            'init | check | build | publish | verify | session | content | link | export | mcp',
+            'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp',
           received: '',
         }),
       ),

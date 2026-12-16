@@ -10,11 +10,19 @@
  */
 import type { ExportSiteCheckPayload } from '../../data/types.js';
 
-/** POST /api/export 的信封 → 导出状态；成功帧带文件名（toast 用）与绝对路径（reveal 用）。 */
+export const CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES = 1000;
+
+/** POST /api/export 的信封 → 导出状态；成功帧带文件名（toast 用）与绝对路径（reveal 用）及可选体量摘要。 */
 export type ExportState =
   | Readonly<{ status: 'idle' }>
   | Readonly<{ status: 'running' }>
-  | Readonly<{ status: 'done'; fileName: string; outPath: string }>
+  | Readonly<{
+      status: 'done';
+      fileName: string;
+      outPath: string;
+      files?: number;
+      bytes?: number;
+    }>
   | Readonly<{ status: 'dist-missing' }>
   | Readonly<{ status: 'failed'; errorKind: string; reason?: string }>;
 
@@ -29,12 +37,20 @@ export function exportStateFromResult(result: {
   readonly ok: boolean;
   readonly errorKind?: string;
   readonly precondition?: Readonly<{ reason: string }>;
-  readonly value?: Readonly<{ out?: string }>;
+  readonly value?: Readonly<{ out?: string; files?: number; bytes?: number }>;
 }): ExportState {
   if (result.ok) {
     const out = result.value?.out ?? '';
     const fileName = out.replaceAll('\\', '/').split('/').pop() ?? '';
-    return { status: 'done', fileName, outPath: out };
+    const files = result.value?.files;
+    const bytes = result.value?.bytes;
+    return {
+      status: 'done',
+      fileName,
+      outPath: out,
+      ...(typeof files === 'number' ? { files } : {}),
+      ...(typeof bytes === 'number' ? { bytes } : {}),
+    };
   }
   if (result.errorKind === 'precondition' && result.precondition?.reason === 'dist-missing') {
     return { status: 'dist-missing' };
