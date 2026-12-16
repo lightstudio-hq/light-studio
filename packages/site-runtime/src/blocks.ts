@@ -160,6 +160,7 @@ function contentItems(value: unknown): Array<{
   workText?: string;
   href?: string;
   sceneNote?: string;
+  seriesFrameCount?: number;
 }> {
   const image = imageView(value);
   if (image !== undefined) return [{ image, title: image.alt }];
@@ -169,6 +170,12 @@ function contentItems(value: unknown): Array<{
   if (Array.isArray(entry['images'])) {
     const sceneNotes = record(entry['sceneNotes']);
     const workText = typeof entry['text'] === 'string' ? entry['text'] : undefined;
+    const isSeriesCoverCard =
+      entry['kind'] === 'series' &&
+      typeof entry['memberCount'] === 'number' &&
+      entry['memberCount'] > 1 &&
+      entry['images'].length === 1;
+    const seriesFrameCount = isSeriesCoverCard ? (entry['memberCount'] as number) : undefined;
     return entry['images'].flatMap(contentItems).map((item) => {
       const rawNote = sceneNotes?.[item.image.assetId];
       const sceneNote = typeof rawNote === 'string' ? rawNote : item.sceneNote;
@@ -179,6 +186,7 @@ function contentItems(value: unknown): Array<{
         ...(nextWorkText === undefined ? {} : { workText: nextWorkText }),
         ...(typeof entry['href'] === 'string' ? { href: entry['href'] } : {}),
         ...(sceneNote === undefined ? {} : { sceneNote }),
+        ...(seriesFrameCount === undefined ? {} : { seriesFrameCount }),
       };
     });
   }
@@ -480,6 +488,7 @@ export function projectBlockRenderItems(
           : { ambientColors: item.image.ambientColors }),
         fullImage,
         ...(fullAvifImage === undefined ? {} : { fullAvifImage }),
+        ...(item.seriesFrameCount === undefined ? {} : { seriesFrameCount: item.seriesFrameCount }),
       };
     });
 }

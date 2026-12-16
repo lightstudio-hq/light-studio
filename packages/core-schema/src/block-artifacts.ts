@@ -120,6 +120,8 @@ export interface ResolvedBlockWork {
   readonly images: readonly ComposedImage[];
   readonly cover: ComposedImage | null;
   readonly href: string | null;
+  /** 组照实际成员总数（仅多帧 series 附带，用于在画廊封面灯箱提示「进入 N 帧组照」）。 */
+  readonly memberCount?: number;
   /** 组照内按 assetId 索引的场景补充说明（仅对 series 且展开成员投影）。 */
   readonly sceneNotes?: Readonly<Record<string, string>>;
 }

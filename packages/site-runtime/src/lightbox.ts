@@ -308,6 +308,7 @@ const LABELS = {
     zoomIn: '放大 2×',
     zoomOut: '还原 1×',
     viewWork: '查看作品详情',
+    viewSeries: '进入 {n} 帧组照',
   },
   'zh-TW': {
     dialog: '暗房大圖檢視',
@@ -317,6 +318,7 @@ const LABELS = {
     zoomIn: '放大 2×',
     zoomOut: '還原 1×',
     viewWork: '查看作品詳情',
+    viewSeries: '進入 {n} 幀組照',
   },
   en: {
     dialog: 'Darkroom photo viewer',
@@ -326,6 +328,7 @@ const LABELS = {
     zoomIn: 'Zoom 2×',
     zoomOut: 'Reset 1×',
     viewWork: 'View Work',
+    viewSeries: 'View {n}-frame series',
   },
   ja: {
     dialog: '暗室ライトボックス表示',
@@ -335,6 +338,7 @@ const LABELS = {
     zoomIn: '2× 拡大',
     zoomOut: '1× 標準',
     viewWork: '作品詳細を見る',
+    viewSeries: '{n} 枚の組写真を見る',
   },
 };
 
@@ -429,6 +433,11 @@ export function extractSectionLightboxItems(section) {
       (img.getAttribute('data-psb-lb-href') || '').trim() ||
       (wrapAnchor ? (wrapAnchor.getAttribute('href') || '').trim() : '');
     const href = isSafeLightboxUrl(candidateHref, true) ? candidateHref : '';
+    const rawSeriesCount = Number.parseInt(
+      img.getAttribute('data-psb-lb-series-count') || '0',
+      10,
+    );
+    const seriesCount = Number.isInteger(rawSeriesCount) && rawSeriesCount > 1 ? rawSeriesCount : 0;
 
     items.push({
       img,
@@ -438,6 +447,7 @@ export function extractSectionLightboxItems(section) {
       caption,
       exif,
       href,
+      seriesCount,
     });
   }
   return items;
@@ -694,6 +704,15 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
       }
 
       if (item.href) {
+        workLinkLabel.textContent =
+          item.seriesCount > 1
+            ? copy.viewSeries.replace('{n}', String(item.seriesCount))
+            : copy.viewWork;
+        if (item.seriesCount > 1) {
+          workLink.dataset.psbLbSeriesCount = String(item.seriesCount);
+        } else {
+          workLink.dataset.psbLbSeriesCount = '';
+        }
         workLink.setAttribute('href', item.href);
         if (/^https?:\/\//i.test(item.href)) {
           workLink.setAttribute('target', '_blank');
@@ -704,6 +723,8 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
         }
         workLink.hidden = false;
       } else {
+        workLinkLabel.textContent = copy.viewWork;
+        workLink.dataset.psbLbSeriesCount = '';
         workLink.removeAttribute('href');
         workLink.hidden = true;
       }

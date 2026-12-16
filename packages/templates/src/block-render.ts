@@ -51,6 +51,7 @@ export interface BlockRenderItem {
   readonly ambientColors?: { readonly top: string; readonly bottom: string } | undefined;
   readonly fullImage?: string | undefined;
   readonly fullAvifImage?: string | undefined;
+  readonly seriesFrameCount?: number | undefined;
 }
 export interface BlockRenderLink {
   readonly label: string;
@@ -1188,6 +1189,16 @@ export function prepareBlockMarkup(
             ) {
               attrs.push({ name: 'data-psb-lb-href', value: rawLbHref });
             }
+          }
+          if (
+            typeof matchedItem.seriesFrameCount === 'number' &&
+            matchedItem.seriesFrameCount > 1 &&
+            !attrs.some((attribute) => attribute.name === 'data-psb-lb-series-count')
+          ) {
+            attrs.push({
+              name: 'data-psb-lb-series-count',
+              value: String(matchedItem.seriesFrameCount),
+            });
           }
         }
       }

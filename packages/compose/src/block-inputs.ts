@@ -364,6 +364,9 @@ function workView(
     images,
     cover,
     href: context.snapshot.project.addresses[locale]?.[workId] ? href(context, workId) : null,
+    ...(work.kind === 'series' && work.members.length > 1
+      ? { memberCount: work.members.length }
+      : {}),
     ...(sceneNotes === undefined ? {} : { sceneNotes }),
   };
   context.dependencies.add('content', `content/works/${work.id}/${expand}`, {

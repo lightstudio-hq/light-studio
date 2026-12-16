@@ -897,7 +897,7 @@ describe('Stage D2-B: <picture> AVIF+WebP 双格式、Hero Preload、双色氛�
               <img id="photo-1" src="assets/photo-1.svg" alt="First" data-psb-lb-src="assets/photo-1.svg" data-psb-lb-caption="京都朝霧" data-psb-lb-exif="Leica M11 · 35mm · f/2 · ISO 64" data-psb-lb-href="#work-1">
             </figure>
             <figure>
-              <img id="photo-2" src="assets/photo-2.svg" alt="Second" data-psb-lb-src="assets/photo-2.svg" data-psb-lb-caption="嵐山竹林">
+              <img id="photo-2" src="assets/photo-2.svg" alt="Second" data-psb-lb-src="assets/photo-2.svg" data-psb-lb-caption="嵐山竹林" data-psb-lb-href="#series-8" data-psb-lb-series-count="8">
             </figure>
           </section>
           <script type="module" src="assets/lightbox.mjs"></script>
@@ -977,6 +977,8 @@ describe('Stage D2-B: <picture> AVIF+WebP 双格式、Hero Preload、双色氛�
       await page.keyboard.press('ArrowRight');
       expect(await page.locator('.psb-lb-counter').textContent()).toBe('02 / 02');
       expect(await page.locator('.psb-lb-caption').textContent()).toBe('嵐山竹林');
+      expect(await page.locator('.psb-lb-work-link').textContent()).toContain('8 枚の組写真を見る');
+      expect(await page.locator('.psb-lb-work-link').getAttribute('href')).toBe('#series-8');
       expect(await zoomBtn.textContent()).toBe('1×');
 
       // Escape closes modal and restores focus to #photo-1
