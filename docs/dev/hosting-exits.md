@@ -2,7 +2,7 @@
 title: 托管出口指引（四类出口）
 summary: 面向站长的部署出口指南——zip 手动上传、对象存储、托管平台、自托管四条路各写「前置条件 → 步骤 → 常见坑」，全部从 build-output.md 的产物事实出发，不发明未实现的开关
 status: living
-updated: 2026-10-26
+updated: 2026-12-16
 sources:
   - docs/specs/build-output.md
   - docs/specs/skill-commands.md
@@ -68,7 +68,7 @@ sources:
 
 **步骤**：
 
-1. **Cloudflare Pages / Netlify / Vercel**：最省事是直接上传导出的部署包——Cloudflare Pages（Direct Upload）与 Netlify（Deploy manually）可直接拖拽 `psb export` / Studio 导出的 `.zip` 或解压后的根目录，包内已包含根 `index.html`、`.nojekyll` 与静态资源长效缓存规则 `_headers`。若连 Git 仓库部署，框架选「Other / 无」并把输出目录指到构建/解压后的静态根目录。
+1. **Cloudflare Pages / Netlify / Vercel**：导出包已自带根 `index.html`、`.nojekyll` 与单 `*` 规则的静态资源长效缓存 `_headers`（单语言用 `/assets/*`，多语言用 `/:locale/assets/*`）。Netlify（Deploy manually）或文件数不超过 **1,000** 的单语小站可直接向 Cloudflare Pages 网页后台（Direct Upload，单次最多 1,000 个文件、单文件不超过 25 MiB）拖拽目录或 `.zip`；多语言站或大型图集若超过 **1,000** 个文件，请改用官方命令行 `npx wrangler pages deploy <解压目录> --project-name <项目名> --branch main` 上传（上限 20,000 个文件；首次 `pages project create` 若提示 `Missing entry-point` 可加 `--force`），或连接 Git 仓库部署（框架选「Other / 无」，输出目录指到解压/构建根目录）。
 2. **GitHub Pages**：将导出 zip 解压后的内容（已自带 `.nojekyll` 与根 `index.html`）推到仓库或 `gh-pages` 分支，在仓库 Settings → Pages 选该来源；入口为 `https://用户名.github.io/仓库名/`（单语直接打开首页，多语自动进入默认语言或访问 `https://用户名.github.io/仓库名/<语言>/`）。
 3. （可选）绑自定义域名 + 平台自带 HTTPS。
 
@@ -76,6 +76,7 @@ sources:
 
 - **GitHub Pages 走子路径**（`/仓库名/`）：默认情况下 `site.basePath` 留空（`''`）会生成**相对链接**，部署到 `/仓库名/` 子路径下**本身即可正常跳转与加载图片，无需填写 `basePath`**，不会因此 404；只有当你明确希望产出以 `/仓库名/...` 开头的绝对路径前缀时，才在发布前把 `site.basePath` 设为 `/仓库名`（若设了非空 `basePath`，切勿把该构建包部署到根域名 `/`）。
 - **只上传了 `index.html` 一个文件**：页面、脚本、样式与图片（`assets/`）要整包一起上传，不能只传单个 `index.html`。
+- **Cloudflare Pages 网页拖拽超出 1,000 文件上限**：网页控制台 Direct Upload 最多收 1,000 个文件，多语言或大图集请改走 `wrangler pages deploy` 命令行上传（最多 20,000 个文件）。
 - 平台自动构建（框架预设）不要选：本项目没有平台侧构建步骤，产物在本地 `dist/`，直接当静态内容部署即可。
 
 ## ④ 自托管（NAS / 自己的服务器）

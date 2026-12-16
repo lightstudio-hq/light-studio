@@ -437,5 +437,5 @@ W16 的新字段必须先在本文件确定落位，再由实现同步 `site-man
 2. **多语言根入口布局**（多语言站点，或配置了多语言但仅构建了部分正式语言）：保留按 `project.site.locales` 排序的 `<locale>/` 子目录，并在 ZIP 根目录补齐：
    - `index.html`：轻量零脚本语言引导页（`<meta http-equiv="refresh" content="0; url=./<defaultLocale>/index.html">`，`defaultLocale` 在 `sourceLocale` 已正式构建时取 `sourceLocale`，否则取第一门已构建正式语言；采用精确计算 `<style>` SHA-256 的 `style-src-elem 'sha256-...'` 严格 CSP，零 `'unsafe-inline'`、零 `<script>`，并提供各语言画廊直达按钮）；
    - `.nojekyll`（空文件）；
-   - `_headers`（HTML `no-cache`，`/*/assets/*` `public, max-age=31536000, immutable`）。
+   - `_headers`（HTML `no-cache`，`/:locale/assets/*` `public, max-age=31536000, immutable`；遵循 Cloudflare Pages 每条规则最多一个 `*` 的语法约束）。
 3. **非覆写保护**：若正式产物根层已存在同名 `.nojekyll`、`_headers` 或多语根 `index.html`，导出脚手架保持原文件不变。

@@ -56,7 +56,7 @@ sources:
    - **多语言根入口布局**（多语言站或配置了多语言但当前只构建了部分正式语言）：按 `project.site.locales` 顺序打包 `<locale>/` 子目录，在 ZIP 根目录写入：
      - `index.html`（`buildMultiLocaleGatewayHtml`：`<meta http-equiv="refresh" content="0; url=./<defaultLocale>/index.html">` 自动跳向默认语言，其中 `defaultLocale` 优先取 `sourceLocale` 若在已构建正式语言中，否则取第一门已构建正式语言；页面采用零 `<script>`、精确计算 `<style>` SHA-256 的严格 `style-src-elem 'sha256-...'` CSP，无 `'unsafe-inline'`，并展示可点击的多语言画廊入口）；
      - `.nojekyll`；
-     - `_headers`（为 `/*/assets/*` 配置长效缓存）。
+     - `_headers`（为 `/:locale/assets/*` 配置长效缓存；2026-12-16 勘误：原 `/*/assets/*` 含两个 `*` 会被 Cloudflare Pages 忽略，实测改为单 `*` 占位写法后正常返回一年 `immutable`）。
    - 上述三个辅助文件均采用「若用户正式产物已存在同名文件则不覆写」策略。
 2. `packages/skill-cli/src/export-references.ts`：当 `basePath` 非空且链接以 `${basePath}/` 开头时，剥离前缀后同时允许匹配同语言目录或跨语言根相对目标，消除多语言开启 `basePath` 时的跨语种引用误报。
 

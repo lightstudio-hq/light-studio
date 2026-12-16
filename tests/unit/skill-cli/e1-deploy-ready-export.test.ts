@@ -60,12 +60,25 @@ describe('E1 Deploy-ready zero-config ZIP export & basePath cross-locale referen
   it('generates Cloudflare _headers for single-flat and multi-locale layouts', () => {
     const single = buildCloudflareHeaders('single-flat');
     expect(single).toContain('/assets/*\n  Cache-Control: public, max-age=31536000, immutable');
-    expect(single).not.toContain('/*/assets/*');
+    expect(single).not.toContain('/:locale/assets/*');
     expect(single).toContain('/*.html\n  Cache-Control: no-cache');
 
     const multi = buildCloudflareHeaders('multi-locale');
-    expect(multi).toContain('/*/assets/*\n  Cache-Control: public, max-age=31536000, immutable');
+    expect(multi).toContain(
+      '/:locale/assets/*\n  Cache-Control: public, max-age=31536000, immutable',
+    );
+    expect(multi).not.toContain('/*/assets/*');
     expect(multi).toContain('/*/\n  Cache-Control: no-cache');
+
+    for (const headersText of [single, multi]) {
+      const rulePaths = headersText
+        .split('\n')
+        .filter((line) => line.length > 0 && !line.startsWith('  '));
+      expect(rulePaths.length).toBeGreaterThan(0);
+      for (const rulePath of rulePaths) {
+        expect((rulePath.match(/\*/g) ?? []).length).toBeLessThanOrEqual(1);
+      }
+    }
   });
 
   it('builds strict-CSP multi-locale gateway HTML without unsafe-inline or scripts', () => {

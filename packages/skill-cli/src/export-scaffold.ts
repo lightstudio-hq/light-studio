@@ -17,9 +17,9 @@ function nativeLocaleLabel(locale: string): string {
   return locale;
 }
 
-/** 生成零配置静态托管平台（Cloudflare Pages / Netlify）通用的 `_headers` 缓存策略文件。 */
+/** 生成零配置静态托管平台（Cloudflare Pages / Netlify）通用的 `_headers` 缓存策略文件（每条规则最多一个 `*`）。 */
 export function buildCloudflareHeaders(layout: 'single-flat' | 'multi-locale'): string {
-  const assetsPattern = layout === 'single-flat' ? '/assets/*' : '/*/assets/*';
+  const assetsPattern = layout === 'single-flat' ? '/assets/*' : '/:locale/assets/*';
   return (
     '/\n  Cache-Control: no-cache\n\n' +
     '/*.html\n  Cache-Control: no-cache\n\n' +
