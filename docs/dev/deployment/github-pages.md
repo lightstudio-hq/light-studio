@@ -71,7 +71,7 @@ sources:
 - **刚启用时返回 `404`**。本次约 31 秒后首次返回 `200`。先核对 [发布来源](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) 和 Actions 状态。若部署成功仍找不到页面，确认访问的是含项目名的网址，入口没有多套一层目录，且 `.nojekyll` 已被 Git 跟踪。
 - **回退报 `untracked working tree files would be overwritten`**。整包叠加后可能留有旧资源。用 `git status --short` 找出冲突文件，核对备份后移到仓外，再重试回退。不要直接清空未跟踪文件。
 - **更新后仍见旧图**。`_headers` 不控制本站响应。对照最新部署的提交号，在 Network 禁用浏览器缓存后刷新固定网址，再核对资源名与返回头。
-- **组照只见三张或建筑竖幅横倒**。从街头首张灯箱点「查看作品详情」进入《夜雨街口八帧》。建筑页滑杆拖动正常，但《一格一格的光》和《影子引路》放大后人物横倒。请按画面内容核对方向，并在导出端复查。
+- **栏目灯箱只见三张，找不到八帧**。从街头首张灯箱点「查看作品详情」，进入《夜雨街口八帧》后用「下一帧 →」翻到 `08 / 08`。建筑页滑杆拖动不会误开灯箱，示例站修订后全部作品均正常正立显示。
 
 ## 隐私与安全脱敏核对（Sanitization Confirmation）
 
