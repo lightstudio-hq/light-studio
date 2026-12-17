@@ -98,7 +98,12 @@ import type {
   SaveAssetPatch,
   SavePayload,
   SaveRequest,
+  SiteTemplatesPayload,
   StatePayload,
+  StyleSwapPayload,
+  StyleSwapRequest,
+  StyleSwapRestorePayload,
+  StyleSwapSnapshotPayload,
   TimelinePayload,
   UpdatePageAddressRequest,
   UpdatePageStructureRequest,
@@ -385,6 +390,14 @@ export interface StudioClient {
   deployTaskStatus(taskId: string): Promise<ApiResult<DeployTaskStatusPayload>>;
   /** 第 2 期桌面端：一键清理本地 OSS 恢复快照缓存（POST /api/deploy/snapshots/clear）。 */
   clearDeploySnapshots(): Promise<ApiResult<DeployClearSnapshotsPayload>>;
+  /** 只读获取全部官方整站起手模板元数据（GET /api/site-templates）。 */
+  siteTemplates(): Promise<ApiResult<SiteTemplatesPayload>>;
+  /** 三层渐进式换肤 / 换风格 / 换整站起手模板（POST /api/site/style-swap）。 */
+  styleSwap(request: StyleSwapRequest): Promise<ApiResult<StyleSwapPayload>>;
+  /** 只读查询最近一次样式切换前快照（GET /api/site/style-swap/snapshot）。 */
+  styleSwapSnapshot(): Promise<ApiResult<StyleSwapSnapshotPayload>>;
+  /** 恢复至最近一次样式切换前状态（POST /api/site/style-swap/restore）。 */
+  styleSwapRestore(): Promise<ApiResult<StyleSwapRestorePayload>>;
 }
 
 export function createStudioClient(): StudioClient {
@@ -694,6 +707,11 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
       request<DeployTaskStatusPayload>(`/api/deploy/status/${encodeURIComponent(taskId)}`),
     clearDeploySnapshots: () =>
       post<DeployClearSnapshotsPayload>('/api/deploy/snapshots/clear', {}),
+    siteTemplates: () => request<SiteTemplatesPayload>('/api/site-templates'),
+    styleSwap: (input) => post<StyleSwapPayload>('/api/site/style-swap', input),
+    styleSwapSnapshot: () => request<StyleSwapSnapshotPayload>('/api/site/style-swap/snapshot'),
+    styleSwapRestore: () =>
+      post<StyleSwapRestorePayload>('/api/site/style-swap/restore', { confirm: true }),
     async probePreview(locale, address?): Promise<PreviewProbe> {
       const headers = new Headers();
       if (token !== undefined) {

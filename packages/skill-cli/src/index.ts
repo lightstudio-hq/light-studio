@@ -278,7 +278,11 @@ export type {
 /** 零依赖 zip 打包（`psb export` 用；导出为测试与后续消费方）。 */
 export { createZip, dosDateTimeOf } from './zip.js';
 export type { ZipArchive, ZipEntryInput } from './zip.js';
-export { SITE_TEMPLATE_RECIPES, assembleSiteTemplate } from './site-templates.js';
+export {
+  SITE_TEMPLATE_RECIPES,
+  assembleSiteTemplate,
+  assembleSiteTemplateSkeleton,
+} from './site-templates.js';
 export type { LocalizedRecipeText, SiteTemplateMetadata } from './site-templates.js';
 export {
   MCP_PROMPTS,

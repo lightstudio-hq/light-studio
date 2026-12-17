@@ -14,7 +14,9 @@ import type { BackupRestoreManager } from './backup-restore.js';
 import {
   BlockPreviewAssetStore,
   readBlockPreviewAsset,
+  renderCompositionPreview,
   renderSingleBlockPreview,
+  renderStarterPreview,
 } from './block-preview.js';
 import { readBlockThumb } from './block-thumb.js';
 import {
@@ -82,6 +84,12 @@ import { readLatestPublishRecord } from './publish.js';
 import type { AuthActionResponse, ServerAuthManager } from './server-auth.js';
 import { initServerProject, type ServerLifecycleMutex } from './server-init.js';
 import { serveUiRequest } from './static.js';
+import { listSiteTemplatesCatalog } from './site-templates-api.js';
+import {
+  executeStyleSwap,
+  readStyleSwapSnapshotSummary,
+  restoreStyleSwapSnapshot,
+} from './style-swap.js';
 import { duplicateTemplate, listTemplates, swapTemplate } from './template.js';
 import { blocksCatalog, compositionsCatalog } from './catalog.js';
 import type { EventHub } from './tasks.js';
@@ -319,6 +327,97 @@ export async function handleRequest(
         locale: url.searchParams.get('locale'),
         buttonKit: url.searchParams.get('buttonKit'),
         origin: url.searchParams.get('origin'),
+        source: url.searchParams.get('source'),
+        productionStyleFamilyRoots: deps.service.productionStyleFamilyRoots,
+        runtimeVendorRoots: deps.service.runtimeVendorRoots,
+        projectRoot: deps.service.root,
+        assetStore,
+        appVersion: deps.service.appVersion,
+      });
+      if (!result.ok) {
+        sendEnvelope(res, result.failure, result.status);
+        return;
+      }
+      const bytes = Buffer.from(result.html, 'utf8');
+      res.writeHead(200, {
+        'content-type': result.contentType,
+        'content-length': bytes.length,
+        'cache-control': 'no-store',
+      });
+      res.end(bytes);
+    });
+    return;
+  }
+
+  // GET /api/blocks/preview-composition/:familyId/:compositionId（ADR-0107 / D-308）：组合多块实时预览 HTML
+  const compositionPreviewMatch = /^\/api\/blocks\/preview-composition\/([^/]+)\/([^/]+)$/u.exec(
+    pathname,
+  );
+  if (compositionPreviewMatch !== null) {
+    await respondRead(res, method, pathname, async () => {
+      if (hasEncodedTraversal(rawPathname)) {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      let familyId: string;
+      let compositionId: string;
+      try {
+        familyId = decodeURIComponent(compositionPreviewMatch[1] ?? '');
+        compositionId = decodeURIComponent(compositionPreviewMatch[2] ?? '');
+      } catch {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      const assetStore = deps.blockPreviewAssets ?? fallbackBlockPreviewAssets;
+      const result = await renderCompositionPreview({
+        familyId,
+        compositionId,
+        tone: url.searchParams.get('tone'),
+        locale: url.searchParams.get('locale'),
+        buttonKit: url.searchParams.get('buttonKit'),
+        source: url.searchParams.get('source'),
+        productionStyleFamilyRoots: deps.service.productionStyleFamilyRoots,
+        runtimeVendorRoots: deps.service.runtimeVendorRoots,
+        projectRoot: deps.service.root,
+        assetStore,
+        appVersion: deps.service.appVersion,
+      });
+      if (!result.ok) {
+        sendEnvelope(res, result.failure, result.status);
+        return;
+      }
+      const bytes = Buffer.from(result.html, 'utf8');
+      res.writeHead(200, {
+        'content-type': result.contentType,
+        'content-length': bytes.length,
+        'cache-control': 'no-store',
+      });
+      res.end(bytes);
+    });
+    return;
+  }
+
+  // GET /api/blocks/preview-starter/:templateId（ADR-0107 / D-308）：整站起手模板首页实时预览 HTML
+  const starterPreviewMatch = /^\/api\/blocks\/preview-starter\/([^/]+)$/u.exec(pathname);
+  if (starterPreviewMatch !== null) {
+    await respondRead(res, method, pathname, async () => {
+      if (hasEncodedTraversal(rawPathname)) {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      let templateId: string;
+      try {
+        templateId = decodeURIComponent(starterPreviewMatch[1] ?? '');
+      } catch {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      const assetStore = deps.blockPreviewAssets ?? fallbackBlockPreviewAssets;
+      const result = await renderStarterPreview({
+        templateId,
+        tone: url.searchParams.get('tone'),
+        locale: url.searchParams.get('locale'),
+        source: url.searchParams.get('source'),
         productionStyleFamilyRoots: deps.service.productionStyleFamilyRoots,
         runtimeVendorRoots: deps.service.runtimeVendorRoots,
         projectRoot: deps.service.root,
@@ -1433,6 +1532,152 @@ export async function handleRequest(
               ? {}
               : { builtinTemplatesDir: deps.service.builtinTemplatesDir },
           ),
+        );
+      });
+      return;
+    case '/api/site-templates':
+      await respondRead(res, method, pathname, () => {
+        sendEnvelope(res, { ok: true, value: listSiteTemplatesCatalog() });
+      });
+      return;
+    case '/api/site/style-swap':
+      await respondWrite(res, req, method, pathname, async (body) => {
+        if (deps.service.root === null) {
+          sendEnvelope(res, notOpen());
+          return;
+        }
+        if (!isRecord(body)) {
+          sendEnvelope(res, usageFailure('body', 'object', describeType(body)));
+          return;
+        }
+        const mode = body['mode'];
+        if (mode === 'theme-only') {
+          const extra = Object.keys(body).filter((k) => k !== 'mode' && k !== 'theme');
+          if (extra.length > 0) {
+            sendEnvelope(res, usageFailure(extra[0]!, 'mode | theme', 'unexpected-field'));
+            return;
+          }
+          const theme = body['theme'];
+          if (!isRecord(theme)) {
+            sendEnvelope(res, usageFailure('theme', 'object', describeType(theme)));
+            return;
+          }
+          sendEnvelope(
+            res,
+            await executeStyleSwap(
+              deps.service.root,
+              { mode: 'theme-only', theme },
+              deps.service.styleSwapDeps,
+            ),
+          );
+          return;
+        }
+        if (mode === 'remap-blocks') {
+          const extra = Object.keys(body).filter(
+            (k) => k !== 'mode' && k !== 'targetFamilyId' && k !== 'theme',
+          );
+          if (extra.length > 0) {
+            sendEnvelope(
+              res,
+              usageFailure(extra[0]!, 'mode | targetFamilyId | theme', 'unexpected-field'),
+            );
+            return;
+          }
+          const targetFamilyId = body['targetFamilyId'];
+          if (typeof targetFamilyId !== 'string') {
+            sendEnvelope(
+              res,
+              usageFailure('targetFamilyId', 'string', describeType(targetFamilyId)),
+            );
+            return;
+          }
+          const theme = body['theme'];
+          if (theme !== undefined && !isRecord(theme)) {
+            sendEnvelope(res, usageFailure('theme', 'object | undefined', describeType(theme)));
+            return;
+          }
+          sendEnvelope(
+            res,
+            await executeStyleSwap(
+              deps.service.root,
+              {
+                mode: 'remap-blocks',
+                targetFamilyId,
+                ...(theme === undefined ? {} : { theme }),
+              },
+              deps.service.styleSwapDeps,
+            ),
+          );
+          return;
+        }
+        if (mode === 'rebuild-starter') {
+          const extra = Object.keys(body).filter((k) => k !== 'mode' && k !== 'starterTemplateId');
+          if (extra.length > 0) {
+            sendEnvelope(
+              res,
+              usageFailure(extra[0]!, 'mode | starterTemplateId', 'unexpected-field'),
+            );
+            return;
+          }
+          const starterTemplateId = body['starterTemplateId'];
+          if (typeof starterTemplateId !== 'string') {
+            sendEnvelope(
+              res,
+              usageFailure('starterTemplateId', 'string', describeType(starterTemplateId)),
+            );
+            return;
+          }
+          sendEnvelope(
+            res,
+            await executeStyleSwap(
+              deps.service.root,
+              { mode: 'rebuild-starter', starterTemplateId },
+              deps.service.styleSwapDeps,
+            ),
+          );
+          return;
+        }
+        sendEnvelope(
+          res,
+          usageFailure(
+            'mode',
+            '"theme-only" | "remap-blocks" | "rebuild-starter"',
+            describeType(mode),
+          ),
+        );
+      });
+      return;
+    case '/api/site/style-swap/snapshot':
+      await respondRead(res, method, pathname, async () => {
+        if (deps.service.root === null) {
+          sendEnvelope(res, notOpen());
+          return;
+        }
+        sendEnvelope(res, await readStyleSwapSnapshotSummary(deps.service.root));
+      });
+      return;
+    case '/api/site/style-swap/restore':
+      await respondWrite(res, req, method, pathname, async (body) => {
+        if (deps.service.root === null) {
+          sendEnvelope(res, notOpen());
+          return;
+        }
+        if (!isRecord(body)) {
+          sendEnvelope(res, usageFailure('confirm', 'true', describeType(body)));
+          return;
+        }
+        const extra = Object.keys(body).filter((k) => k !== 'confirm');
+        if (extra.length > 0) {
+          sendEnvelope(res, usageFailure(extra[0]!, 'only confirm is allowed', 'unexpected-field'));
+          return;
+        }
+        if (body['confirm'] !== true) {
+          sendEnvelope(res, usageFailure('confirm', 'true', describeType(body['confirm'])));
+          return;
+        }
+        sendEnvelope(
+          res,
+          await restoreStyleSwapSnapshot(deps.service.root, deps.service.styleSwapDeps),
         );
       });
       return;

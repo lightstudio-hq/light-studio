@@ -49,6 +49,18 @@ export type BlockContentRequirementView = NonNullable<
   BlockVariantView['contentRequirements']
 >[string];
 
+export interface BlockThumbDimensionsView {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BlockVariantThumbSizesView {
+  readonly dark?: BlockThumbDimensionsView;
+  readonly light?: BlockThumbDimensionsView;
+}
+
+export type BlockThumbSizesMapView = Readonly<Record<string, BlockVariantThumbSizesView>>;
+
 export interface BlockManifestView {
   readonly origin?: 'official' | 'project';
   readonly family?: StyleFamilyReference;
@@ -56,6 +68,7 @@ export interface BlockManifestView {
   readonly blockId: string;
   readonly version: string;
   readonly digest: string;
+  readonly thumbSizes?: BlockThumbSizesMapView;
   readonly manifest: Pick<
     ProductionBlockListing['manifest'],
     'id' | 'version' | 'styleFamilyId' | 'pageKinds' | 'name' | 'inputs'

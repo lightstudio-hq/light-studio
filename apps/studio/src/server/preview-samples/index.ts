@@ -20,6 +20,9 @@ export {
 
 export {
   assembleBlockPreviewSample,
+  buildPreviewAuxiliaryContext,
+  buildPreviewBindingsForTarget,
+  buildPreviewTheme,
   previewTargetFromManifest,
   type AssembleBlockPreviewOptions,
   type AssembledBlockPreview,
@@ -28,3 +31,9 @@ export {
   type PreviewManifestVariantLike,
   type PreviewTone,
 } from './assembler.js';
+
+export {
+  loadSitePreviewOverlay,
+  type PreviewOverlayMediaFile,
+  type SitePreviewOverlay,
+} from './site-source.js';

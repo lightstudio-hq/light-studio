@@ -6,7 +6,7 @@
  * - 优先读取清单 `preview.thumbnailDark` / `preview.thumbnailLight`，缺省依次回退 `preview.thumbnail`
  *   与同目录 `thumb-dark.webp` / `thumb-light.webp`。
  */
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { open, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join } from 'node:path';
 
 import { BlockSlugSchema, ExactVersionSchema } from '@psb/core-schema';
@@ -81,10 +81,95 @@ function parseOrigin(raw: string | null | undefined): BlockThumbOrigin | null {
   return null;
 }
 
-interface ThumbPreviewFields {
+export interface ThumbPreviewFields {
   readonly thumbnail?: string | undefined;
   readonly thumbnailDark?: string | undefined;
   readonly thumbnailLight?: string | undefined;
+}
+
+export interface WebpDimensions {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface ReadBlockThumbDimensionsOptions {
+  readonly boundaryRoot: string;
+  readonly versionDir: string;
+  readonly variantPreview?: ThumbPreviewFields | undefined;
+  readonly manifestPreview?: ThumbPreviewFields | undefined;
+  readonly variantId?: string | undefined;
+  readonly tone: BlockThumbTone;
+}
+
+const WEBP_HEADER_BYTES = 30;
+const MAX_DIMENSION_CACHE_ENTRIES = 4096;
+const thumbDimensionCache = new Map<
+  string,
+  { readonly mtimeMs: number; readonly size: number; readonly dims: WebpDimensions | null }
+>();
+
+/**
+ * 解析 WebP 二进制头前 30 字节中的画面宽高（支持 VP8 / VP8L / VP8X）。
+ */
+export function parseWebpDimensions(buf: Uint8Array): WebpDimensions | null {
+  if (buf.byteLength < 25) {
+    return null;
+  }
+  // 'RIFF' (0..3) + 'WEBP' (8..11)
+  if (
+    buf[0] !== 0x52 ||
+    buf[1] !== 0x49 ||
+    buf[2] !== 0x46 ||
+    buf[3] !== 0x46 ||
+    buf[8] !== 0x57 ||
+    buf[9] !== 0x45 ||
+    buf[10] !== 0x42 ||
+    buf[11] !== 0x50
+  ) {
+    return null;
+  }
+  const c0 = buf[12];
+  const c1 = buf[13];
+  const c2 = buf[14];
+  const c3 = buf[15];
+  // 'VP8 '
+  if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x20) {
+    if (buf.byteLength < 30) {
+      return null;
+    }
+    if (buf[23] !== 0x9d || buf[24] !== 0x01 || buf[25] !== 0x2a) {
+      return null;
+    }
+    const width = (buf[26]! | (buf[27]! << 8)) & 0x3fff;
+    const height = (buf[28]! | (buf[29]! << 8)) & 0x3fff;
+    if (width <= 0 || height <= 0) {
+      return null;
+    }
+    return { width, height };
+  }
+  // 'VP8L'
+  if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x4c) {
+    if (buf[20] !== 0x2f) {
+      return null;
+    }
+    const bits = (buf[21]! | (buf[22]! << 8) | (buf[23]! << 16) | (buf[24]! << 24)) >>> 0;
+    const width = (bits & 0x3fff) + 1;
+    const height = ((bits >> 14) & 0x3fff) + 1;
+    return { width, height };
+  }
+  // 'VP8X'
+  if (c0 === 0x56 && c1 === 0x50 && c2 === 0x38 && c3 === 0x58) {
+    if (buf.byteLength < 30) {
+      return null;
+    }
+    const width = 1 + (buf[24]! | (buf[25]! << 8) | (buf[26]! << 16));
+    const height = 1 + (buf[27]! | (buf[28]! << 8) | (buf[29]! << 16));
+    if (width <= 0 || height <= 0) {
+      return null;
+    }
+    return { width, height };
+  }
+  return null;
 }
 
 /** 缺省变体时从 block.json 解析首变体 id，避免多变体板块触发 variant-ambiguous。 */
@@ -114,6 +199,7 @@ function candidateThumbPaths(
   variantPreview: ThumbPreviewFields | undefined,
   manifestPreview: ThumbPreviewFields | undefined,
   tone: BlockThumbTone,
+  variantId?: string,
 ): readonly string[] {
   const ordered: string[] = [];
   const push = (value: string | undefined): void => {
@@ -121,15 +207,21 @@ function candidateThumbPaths(
       ordered.push(value);
     }
   };
+  const variantDefaultPath =
+    variantId !== undefined && variantId !== 'default'
+      ? `variants/${variantId}/thumb-${tone}.webp`
+      : undefined;
   if (tone === 'light') {
     push(variantPreview?.thumbnailLight);
     push(variantPreview?.thumbnail);
+    push(variantDefaultPath);
     push(manifestPreview?.thumbnailLight);
     push(manifestPreview?.thumbnail);
     push('thumb-light.webp');
   } else {
     push(variantPreview?.thumbnailDark);
     push(variantPreview?.thumbnail);
+    push(variantDefaultPath);
     push(manifestPreview?.thumbnailDark);
     push(manifestPreview?.thumbnail);
     push('thumb-dark.webp');
@@ -137,11 +229,11 @@ function candidateThumbPaths(
   return ordered;
 }
 
-async function readSafeWebp(
+async function resolveSafeWebpFile(
   boundaryRoot: string,
   versionDir: string,
   candidates: readonly string[],
-): Promise<Buffer | null> {
+): Promise<{ readonly path: string; readonly mtimeMs: number; readonly size: number } | null> {
   let resolvedBoundary: string;
   let resolvedVersionDir: string;
   try {
@@ -179,12 +271,78 @@ async function readSafeWebp(
       if (!info.isFile()) {
         continue;
       }
-      return Buffer.from(await readFile(resolvedFile));
+      return { path: resolvedFile, mtimeMs: info.mtimeMs, size: info.size };
     } catch {
       continue;
     }
   }
   return null;
+}
+
+async function readSafeWebp(
+  boundaryRoot: string,
+  versionDir: string,
+  candidates: readonly string[],
+): Promise<Buffer | null> {
+  const resolved = await resolveSafeWebpFile(boundaryRoot, versionDir, candidates);
+  if (resolved === null) {
+    return null;
+  }
+  try {
+    return Buffer.from(await readFile(resolved.path));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 仅读取安全边界内 WebP 缩略图前 30 字节并解析尺寸（按 `(mtimeMs, size)` 内存缓存）。
+ */
+export async function readBlockThumbDimensions(
+  options: ReadBlockThumbDimensionsOptions,
+): Promise<WebpDimensions | null> {
+  const candidates = candidateThumbPaths(
+    options.variantPreview,
+    options.manifestPreview,
+    options.tone,
+    options.variantId,
+  );
+  const resolved = await resolveSafeWebpFile(options.boundaryRoot, options.versionDir, candidates);
+  if (resolved === null) {
+    return null;
+  }
+  const cached = thumbDimensionCache.get(resolved.path);
+  if (
+    cached !== undefined &&
+    cached.mtimeMs === resolved.mtimeMs &&
+    cached.size === resolved.size
+  ) {
+    return cached.dims;
+  }
+  let dims: WebpDimensions | null;
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    handle = await open(resolved.path, 'r');
+    const buf = Buffer.alloc(WEBP_HEADER_BYTES);
+    const { bytesRead } = await handle.read(buf, 0, WEBP_HEADER_BYTES, 0);
+    dims = parseWebpDimensions(buf.subarray(0, bytesRead));
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+  if (thumbDimensionCache.size >= MAX_DIMENSION_CACHE_ENTRIES) {
+    const oldest = thumbDimensionCache.keys().next().value;
+    if (oldest !== undefined) {
+      thumbDimensionCache.delete(oldest);
+    }
+  }
+  thumbDimensionCache.set(resolved.path, {
+    mtimeMs: resolved.mtimeMs,
+    size: resolved.size,
+    dims,
+  });
+  return dims;
 }
 
 export async function readBlockThumb(options: ReadBlockThumbOptions): Promise<BlockThumbResult> {
@@ -247,7 +405,7 @@ export async function readBlockThumb(options: ReadBlockThumbOptions): Promise<Bl
     const bytes = await readSafeWebp(
       blocksBoundary,
       versionDir,
-      candidateThumbPaths(variantPreview, manifestPreview, tone),
+      candidateThumbPaths(variantPreview, manifestPreview, tone, resolvedVariant.variantId),
     );
     if (bytes === null) {
       return notFoundThumb(`blocks/${options.blockId}/${options.version}`);
@@ -299,7 +457,7 @@ export async function readBlockThumb(options: ReadBlockThumbOptions): Promise<Bl
     const bytes = await readSafeWebp(
       familyRoot,
       versionDir,
-      candidateThumbPaths(variantPreview, manifestPreview, tone),
+      candidateThumbPaths(variantPreview, manifestPreview, tone, resolvedVariant.variantId),
     );
     if (bytes === null) {
       return notFoundThumb(`${options.familyId}/${options.blockId}/${options.version}`);

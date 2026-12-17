@@ -1,9 +1,11 @@
 import type {
+  Asset,
   Binding,
   BlockContentRequirement,
   BlockInputContract,
   BlockResourceView,
   BlockSourceSnapshot,
+  Collection,
   DesignBlockInstance,
   LinkRole,
   PageKind,
@@ -26,10 +28,10 @@ import {
   resolvePreviewLocale,
   sampleTextForInput,
   type PreviewLocale,
-  type PreviewMediaFile,
   type PreviewSampleAspect,
   type PreviewSamplePack,
 } from './catalog.js';
+import type { PreviewOverlayMediaFile, SitePreviewOverlay } from './site-source.js';
 
 export type PreviewTone = 'dark' | 'light';
 
@@ -73,6 +75,7 @@ export interface AssembleBlockPreviewOptions {
   readonly resource?: BlockResourceView | undefined;
   readonly toolVersion?: string | undefined;
   readonly renderContractVersion?: number | undefined;
+  readonly overlay?: SitePreviewOverlay | undefined;
 }
 
 export interface AssembledBlockPreview {
@@ -82,7 +85,7 @@ export interface AssembledBlockPreview {
   readonly locale: PreviewLocale;
   readonly tone: PreviewTone;
   readonly currentWorkId?: string | undefined;
-  readonly mediaFiles: ReadonlyMap<string, PreviewMediaFile>;
+  readonly mediaFiles: ReadonlyMap<string, PreviewOverlayMediaFile>;
 }
 
 const ZERO_DIGEST = '0'.repeat(64);
@@ -359,7 +362,7 @@ function choosePageKind(target: PreviewBlockTarget): PageKind {
   return target.pageKinds[0] ?? 'home';
 }
 
-function buildTheme(
+export function buildPreviewTheme(
   styleFamilyId: string,
   tone: PreviewTone,
   overrides?: Partial<SiteTheme>,
@@ -380,40 +383,23 @@ function buildTheme(
   };
 }
 
-/**
- * 为任意官方或项目自定义板块构造一份内存态完整预览快照（零写盘、零外网）。
- * 同时供给 Slice B1-3（`scripts/capture-block-thumbs.mjs`）与 Slice B1-4（Studio 实时预览路由）。
- */
-export function assembleBlockPreviewSample(
-  target: PreviewBlockTarget,
-  options: AssembleBlockPreviewOptions = {},
-): AssembledBlockPreview {
-  const pack = loadPreviewSamplePack();
-  const locale = resolvePreviewLocale(options.locale);
-  const tone: PreviewTone = options.tone ?? 'dark';
-  const siteCopy = localizedSiteCopy(locale);
-  const pageKind = choosePageKind(target);
-  const hasContextInput = target.inputs.some((input) => input.type === 'context');
-
-  const resolvedResource = options.resource ?? (isBlockResourceView(target) ? target : undefined);
-  const effectiveFamilyDigest =
-    resolvedResource?.familyDigest ?? target.familyDigest ?? ZERO_DIGEST;
-
-  const familyReference: StyleFamilyReference = {
-    id: target.styleFamilyId,
-    version: target.familyVersion,
-    digest: effectiveFamilyDigest,
-  };
-
-  let detailWork: Work = pack.detailSeriesWork;
+export function buildPreviewBindingsForTarget(
+  target: Pick<PreviewBlockTarget, 'inputs' | 'contentRequirements'>,
+  pack: PreviewSamplePack,
+  overlay?: SitePreviewOverlay,
+): { readonly bindings: Record<string, Binding>; readonly detailWork: Work } {
+  let detailWork: Work = overlay?.detailWork ?? pack.detailSeriesWork;
   const bindings: Record<string, Binding> = {};
 
   for (const contract of target.inputs) {
     const req = target.contentRequirements[contract.name];
     switch (contract.type) {
       case 'works': {
-        const count = resolveDesiredCount(req, 6, pack.singleWorks.length);
-        const workIds = selectWorksForInput(pack, req, count);
+        const pool = overlay?.preferredWorkIds ?? pack.singleWorks.map((w) => w.id);
+        const count = resolveDesiredCount(req, 6, pool.length);
+        const workIds = overlay
+          ? overlay.preferredWorkIds.slice(0, count)
+          : selectWorksForInput(pack, req, count);
         bindings[contract.name] = {
           type: 'works',
           workIds,
@@ -422,8 +408,11 @@ export function assembleBlockPreviewSample(
         break;
       }
       case 'collection': {
-        const count = resolveDesiredCount(req, 6, pack.singleWorks.length);
-        const collectionId = selectCollectionForInput(pack, req, count);
+        const poolSize = overlay?.preferredWorkIds.length ?? pack.singleWorks.length;
+        const count = resolveDesiredCount(req, 6, poolSize);
+        const collectionId = overlay
+          ? overlay.preferredCollectionId
+          : selectCollectionForInput(pack, req, count);
         bindings[contract.name] = {
           type: 'collection',
           collectionId,
@@ -436,8 +425,11 @@ export function assembleBlockPreviewSample(
         break;
       }
       case 'assets': {
-        const count = resolveDesiredCount(req, 1, pack.assets.length);
-        const assetIds = selectAssetsForInput(pack, contract.name, req, count);
+        const pool = overlay?.preferredAssetIds ?? pack.assets.map((a) => a.id);
+        const count = resolveDesiredCount(req, 1, pool.length);
+        const assetIds = overlay
+          ? overlay.preferredAssetIds.slice(0, count)
+          : selectAssetsForInput(pack, contract.name, req, count);
         bindings[contract.name] = {
           type: 'assets',
           assetIds,
@@ -484,58 +476,34 @@ export function assembleBlockPreviewSample(
     }
   }
 
-  const instance: DesignBlockInstance | ProjectBlockInstance =
-    target.origin === 'project'
-      ? {
-          source: 'project',
-          instanceId: PREVIEW_BLOCK_INSTANCE_ID,
-          blockId: target.blockId,
-          blockVersion: target.blockVersion,
-          variantId: target.variantId,
-          params: options.params ?? {},
-          bindings,
-        }
-      : {
-          source: 'design',
-          instanceId: PREVIEW_BLOCK_INSTANCE_ID,
-          family: familyReference,
-          blockId: target.blockId,
-          blockVersion: target.blockVersion,
-          variantId: target.variantId,
-          params: options.params ?? {},
-          bindings,
-        };
+  return { bindings, detailWork };
+}
 
-  const pageTitle =
-    pageKind === 'detail-preset'
-      ? siteCopy.pageTitles.detail
-      : pageKind === 'about'
-        ? siteCopy.pageTitles.about
-        : pageKind === 'gallery'
-          ? siteCopy.pageTitles.gallery
-          : siteCopy.pageTitles.home;
-
-  const targetPage: PageV2 = {
-    id: PREVIEW_PAGE_IDS.target,
-    kind: pageKind,
-    parentId: null,
-    title: pageTitle,
-    intro: {
-      'zh-CN': localizedSiteCopy('zh-CN').pageTitles.home,
-      'zh-TW': localizedSiteCopy('zh-TW').pageTitles.home,
-      en: localizedSiteCopy('en').pageTitles.home,
-      ja: localizedSiteCopy('ja').pageTitles.home,
-    },
-    inNavigation: pageKind !== 'detail-preset',
-    order: 0,
-    withdrawn: false,
-    layout: {
-      mode: 'blocks',
-      blocks: [instance],
-      chrome: { navigation: 'auto', footer: 'auto' },
-      pageHeading: 'hide',
-    },
-  };
+export function buildPreviewAuxiliaryContext(
+  locale: PreviewLocale,
+  styleFamilyId: string,
+  tone: PreviewTone,
+  options: {
+    readonly basePath?: string;
+    readonly buttonKit?: SiteButtonKitId;
+    readonly theme?: Partial<SiteTheme>;
+    readonly styleFamily: StyleFamilyReference | null;
+    readonly targetPageId: string;
+    readonly overlay?: SitePreviewOverlay;
+    readonly extraWorks?: readonly Work[];
+  },
+): {
+  readonly project: ProjectV2;
+  readonly auxiliaryPages: readonly PageV2[];
+  readonly works: readonly Work[];
+  readonly collections: readonly Collection[];
+  readonly assets: readonly Asset[];
+  readonly assetFiles: PreviewSamplePack['assetFiles'];
+  readonly mediaFiles: ReadonlyMap<string, PreviewOverlayMediaFile>;
+} {
+  const pack = loadPreviewSamplePack();
+  const siteCopy = localizedSiteCopy(locale);
+  const overlay = options.overlay;
 
   const auxiliaryPages: PageV2[] = [
     {
@@ -600,13 +568,20 @@ export function assembleBlockPreviewSample(
     },
   ];
 
-  const works: readonly Work[] =
-    detailWork === pack.detailSeriesWork ? pack.works : [...pack.singleWorks, detailWork];
+  const baseWorks = overlay?.works ?? pack.works;
+  const worksById = new Map<string, Work>();
+  for (const w of baseWorks) {
+    worksById.set(w.id, w);
+  }
+  for (const w of options.extraWorks ?? []) {
+    worksById.set(w.id, w);
+  }
+  const works = [...worksById.values()];
 
   const addresses: Record<string, Record<string, string>> = {};
   for (const loc of PREVIEW_LOCALES) {
     const localeAddresses: Record<string, string> = {
-      [PREVIEW_PAGE_IDS.target]: 'index',
+      [options.targetPageId]: 'index',
       [PREVIEW_PAGE_IDS.gallery]: 'gallery',
       [PREVIEW_PAGE_IDS.about]: 'about',
       [PREVIEW_PAGE_IDS.archive]: 'archive',
@@ -622,20 +597,20 @@ export function assembleBlockPreviewSample(
   const project: ProjectV2 = {
     schemaVersion: 2,
     site: {
-      name: siteCopy.siteName,
-      author: siteCopy.author,
+      name: overlay?.siteInfo.name ?? siteCopy.siteName,
+      author: overlay?.siteInfo.author ?? siteCopy.author,
       sourceLocale: locale,
       locales: [...PREVIEW_LOCALES],
-      styleFamily: target.origin === 'project' ? null : familyReference,
+      styleFamily: options.styleFamily,
       favicon: null,
-      footer: {
+      footer: overlay?.siteInfo.footer ?? {
         'zh-CN': localizedSiteCopy('zh-CN').footer,
         'zh-TW': localizedSiteCopy('zh-TW').footer,
         en: localizedSiteCopy('en').footer,
         ja: localizedSiteCopy('ja').footer,
       },
       basePath: options.basePath ?? '',
-      theme: buildTheme(target.styleFamilyId, tone, options.theme, options.buttonKit),
+      theme: buildPreviewTheme(styleFamilyId, tone, options.theme, options.buttonKit),
     },
     settings: {
       params: { enabled: true },
@@ -675,14 +650,115 @@ export function assembleBlockPreviewSample(
     addresses,
   };
 
-  const snapshot: BlockSourceSnapshot = {
+  return {
     project,
-    pages: [targetPage, ...auxiliaryPages],
+    auxiliaryPages,
     works,
-    collections: pack.collections,
-    assets: pack.assets,
+    collections: overlay?.collections ?? pack.collections,
+    assets: overlay?.assets ?? pack.assets,
+    assetFiles: overlay?.assetFiles ?? pack.assetFiles,
+    mediaFiles: overlay?.mediaByPath ?? pack.mediaByPath,
+  };
+}
+
+/**
+ * 为任意官方或项目自定义板块构造一份内存态完整预览快照（零写盘、零外网）。
+ * 同时供给 Slice B1-3（`scripts/capture-block-thumbs.mjs`）与 Studio 实时预览路由。
+ */
+export function assembleBlockPreviewSample(
+  target: PreviewBlockTarget,
+  options: AssembleBlockPreviewOptions = {},
+): AssembledBlockPreview {
+  const pack = loadPreviewSamplePack();
+  const locale = resolvePreviewLocale(options.locale);
+  const tone: PreviewTone = options.tone ?? 'dark';
+  const siteCopy = localizedSiteCopy(locale);
+  const pageKind = choosePageKind(target);
+  const hasContextInput = target.inputs.some((input) => input.type === 'context');
+
+  const resolvedResource = options.resource ?? (isBlockResourceView(target) ? target : undefined);
+  const effectiveFamilyDigest =
+    resolvedResource?.familyDigest ?? target.familyDigest ?? ZERO_DIGEST;
+
+  const familyReference: StyleFamilyReference = {
+    id: target.styleFamilyId,
+    version: target.familyVersion,
+    digest: effectiveFamilyDigest,
+  };
+
+  const { bindings, detailWork } = buildPreviewBindingsForTarget(target, pack, options.overlay);
+
+  const instance: DesignBlockInstance | ProjectBlockInstance =
+    target.origin === 'project'
+      ? {
+          source: 'project',
+          instanceId: PREVIEW_BLOCK_INSTANCE_ID,
+          blockId: target.blockId,
+          blockVersion: target.blockVersion,
+          variantId: target.variantId,
+          params: options.params ?? {},
+          bindings,
+        }
+      : {
+          source: 'design',
+          instanceId: PREVIEW_BLOCK_INSTANCE_ID,
+          family: familyReference,
+          blockId: target.blockId,
+          blockVersion: target.blockVersion,
+          variantId: target.variantId,
+          params: options.params ?? {},
+          bindings,
+        };
+
+  const pageTitle =
+    pageKind === 'detail-preset'
+      ? siteCopy.pageTitles.detail
+      : pageKind === 'about'
+        ? siteCopy.pageTitles.about
+        : pageKind === 'gallery'
+          ? siteCopy.pageTitles.gallery
+          : siteCopy.pageTitles.home;
+
+  const targetPage: PageV2 = {
+    id: PREVIEW_PAGE_IDS.target,
+    kind: pageKind,
+    parentId: null,
+    title: pageTitle,
+    intro: {
+      'zh-CN': localizedSiteCopy('zh-CN').pageTitles.home,
+      'zh-TW': localizedSiteCopy('zh-TW').pageTitles.home,
+      en: localizedSiteCopy('en').pageTitles.home,
+      ja: localizedSiteCopy('ja').pageTitles.home,
+    },
+    inNavigation: pageKind !== 'detail-preset',
+    order: 0,
+    withdrawn: false,
+    layout: {
+      mode: 'blocks',
+      blocks: [instance],
+      chrome: { navigation: 'auto', footer: 'auto' },
+      pageHeading: 'hide',
+    },
+  };
+
+  const aux = buildPreviewAuxiliaryContext(locale, target.styleFamilyId, tone, {
+    ...(options.basePath === undefined ? {} : { basePath: options.basePath }),
+    ...(options.buttonKit === undefined ? {} : { buttonKit: options.buttonKit }),
+    ...(options.theme === undefined ? {} : { theme: options.theme }),
+    styleFamily: target.origin === 'project' ? null : familyReference,
+    targetPageId: PREVIEW_PAGE_IDS.target,
+    ...(options.overlay === undefined ? {} : { overlay: options.overlay }),
+    extraWorks: [detailWork],
+  });
+
+  const snapshot: BlockSourceSnapshot = {
+    project: aux.project,
+    pages: [targetPage, ...aux.auxiliaryPages],
+    works: aux.works,
+    collections: aux.collections,
+    assets: aux.assets,
     resources: resolvedResource === undefined ? [] : [resolvedResource],
-    assetFiles: pack.assetFiles,
+    assetFiles: aux.assetFiles,
     toolVersion: options.toolVersion ?? '0.0.0-preview',
     renderContractVersion: options.renderContractVersion ?? 4,
   };
@@ -696,6 +772,6 @@ export function assembleBlockPreviewSample(
     locale,
     tone,
     ...(currentWorkId === undefined ? {} : { currentWorkId }),
-    mediaFiles: pack.mediaByPath,
+    mediaFiles: aux.mediaFiles,
   };
 }

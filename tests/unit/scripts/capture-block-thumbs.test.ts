@@ -86,6 +86,30 @@ async function loadModules(): Promise<{ capture: CaptureModule; refresh: Refresh
   return { capture, refresh };
 }
 
+function readWebpSize(buf: Buffer): { width: number; height: number } {
+  const chunk = buf.subarray(12, 16).toString('ascii');
+  if (chunk === 'VP8 ') {
+    return {
+      width: buf.readUInt16LE(26) & 0x3fff,
+      height: buf.readUInt16LE(28) & 0x3fff,
+    };
+  }
+  if (chunk === 'VP8L') {
+    const bits = buf.readUInt32LE(21);
+    return {
+      width: (bits & 0x3fff) + 1,
+      height: ((bits >> 14) & 0x3fff) + 1,
+    };
+  }
+  if (chunk === 'VP8X') {
+    return {
+      width: 1 + (buf[24]! | (buf[25]! << 8) | (buf[26]! << 16)),
+      height: 1 + (buf[27]! | (buf[28]! << 8) | (buf[29]! << 16)),
+    };
+  }
+  throw new Error(`Unsupported WebP chunk: ${chunk}`);
+}
+
 describe('scripts/capture-block-thumbs.mjs', () => {
   it('parses CLI arguments and rejects invalid flags', async () => {
     const { capture } = await loadModules();
@@ -225,13 +249,14 @@ describe('scripts/capture-block-thumbs.mjs', () => {
     expect(updatedBoth['digest']).toBe(refresh.computeManifestDigest(updatedBoth));
   });
 
-  it('captures dark/light 480px WebP thumbnails for hero-scroll-aperture & sm-open-stage, updates block.json, passes digest check, and honors --skip-existing', async () => {
+  it('captures dark/light 640px natural-height WebP thumbnails for hero-scroll-aperture, sm-open-stage, & sm-about-contact, updates block.json only when needed, passes digest check, and honors --skip-existing', async () => {
     const { capture, refresh } = await loadModules();
     const tmpRepo = mkdtempSync(join(tmpdir(), 'psb-capture-thumbs-test-'));
     try {
       const pairs = [
         ['swiss-editorial', 'hero-scroll-aperture'],
         ['soft-minimal', 'sm-open-stage'],
+        ['soft-minimal', 'sm-about-contact'],
       ] as const;
 
       for (const [fam, blockId] of pairs) {
@@ -246,9 +271,20 @@ describe('scripts/capture-block-thumbs.mjs', () => {
           blocks: Array<{ id: string }>;
           compositions: unknown[];
         };
-        famJson.blocks = famJson.blocks.filter((b) => b.id === blockId);
+        const existingFamJsonPath = join(dstFam, 'family.json');
+        const existingIds = existsSync(existingFamJsonPath)
+          ? new Set(
+              (
+                JSON.parse(readFileSync(existingFamJsonPath, 'utf8')) as {
+                  blocks: Array<{ id: string }>;
+                }
+              ).blocks.map((b) => b.id),
+            )
+          : new Set<string>();
+        existingIds.add(blockId);
+        famJson.blocks = famJson.blocks.filter((b) => existingIds.has(b.id));
         famJson.compositions = [];
-        writeFileSync(join(dstFam, 'family.json'), JSON.stringify(famJson, null, 2) + '\n', 'utf8');
+        writeFileSync(existingFamJsonPath, JSON.stringify(famJson, null, 2) + '\n', 'utf8');
       }
 
       mkdirSync(join(tmpRepo, 'packages', 'skill-cli', 'src'), { recursive: true });
@@ -257,7 +293,7 @@ describe('scripts/capture-block-thumbs.mjs', () => {
         join(tmpRepo, 'packages', 'skill-cli', 'src', 'site-templates.ts'),
       );
 
-      // Seed valid digests for the trimmed 2-block temp family
+      // Seed valid digests for the trimmed 3-block temp family
       const prep = await refresh.refreshBlockDigests({
         repoRoot: tmpRepo,
         family: 'all',
@@ -269,16 +305,17 @@ describe('scripts/capture-block-thumbs.mjs', () => {
       const run1 = await capture.captureBlockThumbs({
         targetRoot: tmpRepo,
         family: 'all',
-        blocks: ['hero-scroll-aperture', 'sm-open-stage'],
+        blocks: ['hero-scroll-aperture', 'sm-open-stage', 'sm-about-contact'],
         variants: ['default'],
-        concurrency: 2,
+        concurrency: 3,
         skipExisting: false,
         refreshDigests: true,
       });
       expect(run1.failed).toEqual([]);
-      expect(run1.captured).toBe(2);
+      expect(run1.captured).toBe(3);
       expect(run1.skipped).toBe(0);
 
+      const heights: Record<string, number> = {};
       for (const [fam, blockId] of pairs) {
         const blockDir = join(
           tmpRepo,
@@ -294,9 +331,14 @@ describe('scripts/capture-block-thumbs.mjs', () => {
           const thumbPath = join(blockDir, thumbName);
           expect(existsSync(thumbPath)).toBe(true);
           const buf = readFileSync(thumbPath);
-          expect(buf.byteLength).toBeGreaterThan(2048);
+          expect(buf.byteLength).toBeGreaterThan(1024);
           expect(buf.subarray(0, 4).toString('ascii')).toBe('RIFF');
           expect(buf.subarray(8, 12).toString('ascii')).toBe('WEBP');
+          const size = readWebpSize(buf);
+          expect(size.width).toBe(640);
+          expect(size.height).toBeGreaterThanOrEqual(60);
+          expect(size.height).toBeLessThanOrEqual(1100);
+          heights[blockId] = size.height;
         }
         const manifest = JSON.parse(readFileSync(join(blockDir, 'block.json'), 'utf8')) as {
           preview?: {
@@ -313,6 +355,8 @@ describe('scripts/capture-block-thumbs.mjs', () => {
           sourceViewport: 'desktop-1280',
         });
       }
+      // Natural height differs from fixed 400px (640x400) for compact contact block vs tall hero
+      expect(heights['sm-about-contact']).not.toBe(heights['hero-scroll-aperture']);
 
       // Digests must match 100% after capture
       const verified = await refresh.refreshBlockDigests({
@@ -323,11 +367,37 @@ describe('scripts/capture-block-thumbs.mjs', () => {
       expect(verified.ok).toBe(true);
       expect(verified.mismatches).toEqual([]);
 
-      // Second run with --skip-existing skips both cleanly
+      // Re-running without --skip-existing must not alter block.json bytes when preview is unchanged
+      const contactManifestPath = join(
+        tmpRepo,
+        'apps',
+        'site-runtime',
+        'style-families',
+        'soft-minimal',
+        'blocks',
+        'sm-about-contact',
+        '1.0.0',
+        'block.json',
+      );
+      const beforeRecapture = readFileSync(contactManifestPath, 'utf8');
+      const runRecapture = await capture.captureBlockThumbs({
+        targetRoot: tmpRepo,
+        family: 'soft-minimal',
+        blocks: ['sm-about-contact'],
+        variants: ['default'],
+        concurrency: 1,
+        skipExisting: false,
+        refreshDigests: true,
+      });
+      expect(runRecapture.failed).toEqual([]);
+      expect(runRecapture.captured).toBe(1);
+      expect(readFileSync(contactManifestPath, 'utf8')).toBe(beforeRecapture);
+
+      // Third run with --skip-existing skips all cleanly
       const run2 = await capture.captureBlockThumbs({
         targetRoot: tmpRepo,
         family: 'all',
-        blocks: ['hero-scroll-aperture', 'sm-open-stage'],
+        blocks: ['hero-scroll-aperture', 'sm-open-stage', 'sm-about-contact'],
         variants: ['default'],
         concurrency: 2,
         skipExisting: true,
@@ -335,7 +405,7 @@ describe('scripts/capture-block-thumbs.mjs', () => {
       });
       expect(run2.failed).toEqual([]);
       expect(run2.captured).toBe(0);
-      expect(run2.skipped).toBe(2);
+      expect(run2.skipped).toBe(3);
     } finally {
       rmSync(tmpRepo, { recursive: true, force: true });
     }

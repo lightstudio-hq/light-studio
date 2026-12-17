@@ -149,6 +149,7 @@ status: living
 - [ADR-0104 无损 90° 旋转、构图焦点、双色氛围渐变、双格式自适应与公开站灯箱架构](adr/0104-nondestructive-media-adjustments-dual-format-and-lightbox.md) —— 登记 D-305：落实 11111 五项架构决策——默认 AVIF+WebP 双格式响应图、图像旋正后上下双色柔和渐变氛围底、板块 clickAction='lightbox' 叠加站点 settings.defaultLightbox 默认便捷开关、跟随照片全局生效的原片只读无损 90° 顺时针旋转与归一化构图焦点 focalPoint，打通媒体派生与 Studio 服务端读写接口
 - [ADR-0105 可配置四态语言切换器与开箱即部署静态导出包](adr/0105-configurable-locale-switcher-and-deploy-ready-export.md) —— 冻结站点级四态语言切换器（header-dropdown / header-inline / footer / hidden）、零内联脚本外置渐进增强与单/多语言开箱即部署 ZIP 导出根布局，并校准 hosting-exits 托管路径指南。
 - [ADR-0106 桌面端多平台一键同步上线与系统安全凭证保险箱](adr/0106-desktop-multi-platform-sync-and-vault.md) —— 新增 @psb/skill-cli/deploy-sync 三平台（Cloudflare Pages / GitHub Pages / 阿里云 OSS）增量同步与受管防误删核心、Electron safeStorage 主进程隔离凭证保险箱与安全中继、Studio 桌面专属 /api/deploy/* 接口及发布面板「一键同步上线」四语图形界面。
+- [ADR-0107 模板库自然比例缩略图、统一实时预览通道与三层渐进式换风格后端底座](adr/0107-template-library-natural-thumbs-and-progressive-style-swap.md) —— 升级官方板块缩略图为 640px 自然比例 WebP 并于 /api/blocks 透出 thumbSizes（零修改 block.json 与三级摘要），新增实时样片/站点切换预览及组合/整站模板预览路由，并提供三层渐进式样式切换与一键原子回切快照接口。
 
 ## 开发与发布（dev/）
 
@@ -485,4 +486,5 @@ status: living
 - [2026-12-13 · D2-B 导出站 597 块 AVIF+WebP 双格式、柔和双色氛围底、焦点对齐与暗房高清灯箱（工作树手记）](records/2026-12-13-d2b-工作树手记.md) —— D2-B 四项核心交付（597 块 <picture> AVIF+WebP 双格式升级与首屏 preload、构图焦点 object-position 与双色渐变氛围底及严格 CSP styleHashes、按需外置四语暗房全屏高清灯箱运行时、导出成品引用扫描兼容与双端 Playwright 实测）及主控合流指引
 - [2026-12-13 治理变更记录（三层语言治理与英文提交规范）](records/2026-12-13-治理变更.md) —— 依据 GOVERNANCE.md §8 记录 Owner 批准采纳的三层语言治理方案：AGENTS.md 与薄适配器转英文、新提交与 PR 标题转英文 Conventional Commits，保留历史中文提交与深层内部档案
 - [2026-12-14 E1 工作树手记（可配置四态语言切换器与开箱即部署静态导出包）](records/2026-12-14-e1-工作树手记.md) —— 记录 E1 在独立工作树 feat/e1-locale-switcher-export-ready 实现四态语言切换器、Studio 设置集成、开箱即部署 ZIP 打包及 hosting-exits 校准的全链路改动与验收状态。
+- [Stage F1 工作树手记（feat/f1-template-foundation）](records/2026-12-16-f1-工作树手记.md) —— 640px 自然高全量缩略图重采、WebP 头宽高读取、统一预览通道与三档渐进式换装接口交付记录。
 - [记录层约定](records/README.md) —— docs/records/ 放什么、怎么命名、为什么只增不改；发布与治理变更记录的固定四项

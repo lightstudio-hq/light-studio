@@ -179,6 +179,18 @@ export type HeadingPresetIdView =
 
 export type BlockPreviewTone = 'dark' | 'light';
 
+export interface BlockThumbDimensionsView {
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface BlockVariantThumbSizesView {
+  readonly dark?: BlockThumbDimensionsView;
+  readonly light?: BlockThumbDimensionsView;
+}
+
+export type BlockThumbSizesMapView = Readonly<Record<string, BlockVariantThumbSizesView>>;
+
 export interface BlockThumbRequest {
   readonly familyId: string;
   readonly blockId: string;
@@ -1359,4 +1371,92 @@ export type DeployTaskStatusPayload =
 export interface DeployClearSnapshotsPayload {
   readonly clearedCount: number;
   readonly freedBytes: number;
+}
+
+/** `GET /api/site-templates` 单页摘要。 */
+export interface SiteTemplatePageSummaryView {
+  readonly kind: 'home' | 'about' | 'gallery' | 'detail-preset' | 'custom';
+  readonly title: string;
+  readonly blockIds: readonly string[];
+}
+
+/** `GET /api/site-templates` 单个整站起手模板摘要。 */
+export interface SiteTemplateSummaryView {
+  readonly id: string;
+  readonly category: string;
+  readonly name: Localized<string>;
+  readonly description: Localized<string>;
+  readonly styleFamilyId: string;
+  readonly defaultTheme: SiteThemeView;
+  readonly pageCount: number;
+  readonly pages: readonly SiteTemplatePageSummaryView[];
+}
+
+/** `GET /api/site-templates` 载荷。 */
+export interface SiteTemplatesPayload {
+  readonly templates: readonly SiteTemplateSummaryView[];
+}
+
+export type StyleSwapModeView = 'theme-only' | 'remap-blocks' | 'rebuild-starter';
+
+export type StyleSwapRequest =
+  | { readonly mode: 'theme-only'; readonly theme: SiteThemeView }
+  | {
+      readonly mode: 'remap-blocks';
+      readonly targetFamilyId: string;
+      readonly theme?: SiteThemeView;
+    }
+  | { readonly mode: 'rebuild-starter'; readonly starterTemplateId: string };
+
+export interface StyleSwapKeptBlockView {
+  readonly pageId: string;
+  readonly pageTitle: string;
+  readonly blockId: string;
+  readonly reason: string;
+}
+
+export type StyleSwapPayload =
+  | {
+      readonly snapshotId: string;
+      readonly mode: 'theme-only';
+      readonly fromFamilyId: string | null;
+      readonly toFamilyId: string | null;
+      readonly theme: SiteThemeView;
+    }
+  | {
+      readonly snapshotId: string;
+      readonly mode: 'remap-blocks';
+      readonly fromFamilyId: string | null;
+      readonly toFamilyId: string;
+      readonly updatedPageIds: readonly string[];
+      readonly remappedCount: number;
+      readonly keptCount: number;
+      readonly keptBlocks: readonly StyleSwapKeptBlockView[];
+    }
+  | {
+      readonly snapshotId: string;
+      readonly mode: 'rebuild-starter';
+      readonly fromFamilyId: string | null;
+      readonly toFamilyId: string | null;
+      readonly starterTemplateId: string;
+      readonly createdPageIds: readonly string[];
+      readonly archivedPageIds: readonly string[];
+    };
+
+export type StyleSwapSnapshotPayload =
+  | { readonly available: false }
+  | {
+      readonly available: true;
+      readonly snapshotId: string;
+      readonly createdAt: string;
+      readonly mode: StyleSwapModeView;
+      readonly fromFamilyId: string | null;
+      readonly toFamilyId: string | null;
+      readonly starterTemplateId: string | null;
+    };
+
+export interface StyleSwapRestorePayload {
+  readonly restoredSnapshotId: string;
+  readonly mode: StyleSwapModeView;
+  readonly restoredPageCount: number;
 }

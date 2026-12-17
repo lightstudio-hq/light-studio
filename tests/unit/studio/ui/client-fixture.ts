@@ -42,8 +42,12 @@ import type {
   RemoveFromCollectionPayload,
   RescanExifPayload,
   ServerSiteInitPayload,
+  SiteTemplatesPayload,
   SiteView,
   StatePayload,
+  StyleSwapPayload,
+  StyleSwapRestorePayload,
+  StyleSwapSnapshotPayload,
   TemplateDuplicatePayload,
   TemplateSummaryView,
   TimelinePayload,
@@ -2008,6 +2012,63 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
         value: { clearedCount: 0, freedBytes: 0 } satisfies DeployClearSnapshotsPayload,
       });
     },
+    siteTemplates: () =>
+      Promise.resolve({
+        ok: true as const,
+        value: { templates: [] } satisfies SiteTemplatesPayload,
+      }),
+    styleSwap: (input) => {
+      if (input.mode === 'theme-only') {
+        return Promise.resolve({
+          ok: true as const,
+          value: {
+            snapshotId: fixtureId('SW'),
+            mode: 'theme-only',
+            fromFamilyId: project.site.styleFamily?.id ?? null,
+            toFamilyId: project.site.styleFamily?.id ?? null,
+            theme: { ...project.site.theme, ...input.theme },
+          } satisfies StyleSwapPayload,
+        });
+      }
+      if (input.mode === 'remap-blocks') {
+        return Promise.resolve({
+          ok: true as const,
+          value: {
+            snapshotId: fixtureId('SW'),
+            mode: 'remap-blocks',
+            fromFamilyId: project.site.styleFamily?.id ?? null,
+            toFamilyId: input.targetFamilyId,
+            updatedPageIds: [],
+            remappedCount: 0,
+            keptCount: 0,
+            keptBlocks: [],
+          } satisfies StyleSwapPayload,
+        });
+      }
+      return Promise.resolve({
+        ok: true as const,
+        value: {
+          snapshotId: fixtureId('SW'),
+          mode: 'rebuild-starter',
+          fromFamilyId: project.site.styleFamily?.id ?? null,
+          toFamilyId: null,
+          starterTemplateId: input.starterTemplateId,
+          createdPageIds: [],
+          archivedPageIds: [],
+        } satisfies StyleSwapPayload,
+      });
+    },
+    styleSwapSnapshot: () =>
+      Promise.resolve({
+        ok: true as const,
+        value: { available: false } satisfies StyleSwapSnapshotPayload,
+      }),
+    styleSwapRestore: () =>
+      Promise.resolve({
+        ok: false as const,
+        errorKind: 'precondition' as const,
+        precondition: { reason: 'not-found', path: '.studio/last-style-swap.json' },
+      } satisfies ApiResult<StyleSwapRestorePayload>),
   };
 }
 

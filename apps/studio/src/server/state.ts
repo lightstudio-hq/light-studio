@@ -375,6 +375,19 @@ export class StudioService {
     };
   }
 
+  /** 三层渐进式换肤/换风格/换整站模板（style-swap.ts）复用的注入点。 */
+  get styleSwapDeps() {
+    return {
+      appVersion: this.options.appVersion,
+      now: this.options.now,
+      newId: this.options.newId,
+      onFilesWritten: this.options.onFilesWritten,
+      bumpRevision: () => this.bumpRevision(),
+      productionStyleFamilyRoots: this.productionStyleFamilyRoots,
+      runtimeVendorRoots: this.runtimeVendorRoots,
+    };
+  }
+
   /** 路由层据此决定导入成功后是否 fire-and-forget 后台补全（默认开）。 */
   get backgroundDerivation(): boolean {
     return this.options.backgroundDerivation !== false;

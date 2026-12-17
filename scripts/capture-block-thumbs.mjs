@@ -8,8 +8,8 @@
  * 特点：
  * - 复用 `apps/studio/src/server/preview-samples` 本地样片与 `renderBlockPage`（零外网请求）；
  * - 复用 `packages/skill-cli` 导出的 `loadRuntimeVendors` 按需加载离线运行时（如 three.js）；
- * - 单实例 Playwright Chromium + 并发页面池在 `1280×800` 下截取深浅双图，经 `sharp` 压为宽 `480px` 的 WebP；
- * - 更新 `block.json` 的 `preview.{thumbnail,thumbnailDark,thumbnailLight,sourceViewport}` 并在结束时自动刷新三级校验码。
+ * - 单实例 Playwright Chromium + 并发页面池在 `1280×800` 视口下按板块自然高度截取深浅双图（钳位 `120–2200px`），经 `sharp` 等比压为宽 `640px` 的 WebP；
+ * - 仅当 `block.json` 的 `preview.{thumbnail,thumbnailDark,thumbnailLight,sourceViewport}` 发生变化时才回写清单并刷新校验码。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer as createHttpServer } from 'node:http';
@@ -23,7 +23,9 @@ import { computeManifestDigest, refreshBlockDigests } from './refresh-block-dige
 
 const SUPPORTED_FAMILIES = /** @type {const} */ (['swiss-editorial', 'soft-minimal']);
 const VIEWPORT = { width: 1280, height: 800 };
-const THUMB_WIDTH = 480;
+const THUMB_WIDTH = 640;
+const MIN_CAPTURE_HEIGHT = 120;
+const MAX_CAPTURE_HEIGHT = 2200;
 
 const CONTENT_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -293,7 +295,7 @@ function buildTonePreviewFiles({ kernel, bundle, resource, runtimeFiles, runtime
 }
 
 /**
- * 截取单页 `1280×800` 画面并经 `sharp` 缩放压缩为宽 `480px` WebP。
+ * 在 `1280×800` 视口下按板块自然高度（钳位 120..2200px）截取整块画面，经 `sharp` 等比压为宽 `640px` WebP。
  */
 async function captureToneWebp({ page, sharp, server, jobId, files }) {
   server.registerJob(jobId, files);
@@ -303,53 +305,56 @@ async function captureToneWebp({ page, sharp, server, jobId, files }) {
       timeout: 20_000,
     });
 
-    await page.evaluate(async () => {
-      // 移除通用外框页眉/页脚，确保缩略图只展示板块自身视觉结构
-      for (const selector of ['.psb-neutral-header', '.psb-neutral-footer', '.psb-skip']) {
-        document.querySelector(selector)?.remove();
-      }
-      if (document.fonts && typeof document.fonts.ready?.then === 'function') {
-        await Promise.race([
-          document.fonts.ready,
-          new Promise((resolveTimer) => setTimeout(resolveTimer, 1500)),
-        ]);
-      }
-      const images = [...document.querySelectorAll('img')];
-      await Promise.race([
-        Promise.all(
-          images.map((img) => {
-            if (img.complete) {
-              return typeof img.decode === 'function' ? img.decode().catch(() => {}) : undefined;
-            }
-            return new Promise((resolveImg) => {
-              img.addEventListener('load', () => resolveImg(undefined), { once: true });
-              img.addEventListener('error', () => resolveImg(undefined), { once: true });
-            });
-          }),
-        ),
-        new Promise((resolveTimer) => setTimeout(resolveTimer, 3000)),
-      ]);
-
-      // 若板块高度远小于视口高度，则垂直轻度居中以避免缩略图下半大面积空洞
-      const main = document.getElementById('psb-main');
-      const section = main?.querySelector('section[data-block-instance]');
-      if (main && section) {
-        const rect = section.getBoundingClientRect();
-        if (rect.height > 0 && rect.height < 420) {
-          const padTop = Math.round((800 - rect.height) / 2);
-          main.style.paddingTop = `${String(Math.max(0, padTop))}px`;
+    const captureHeight = await page.evaluate(
+      async ({ minHeight, maxHeight }) => {
+        // 移除通用外框页眉/页脚，确保缩略图只展示板块自身视觉结构
+        for (const selector of ['.psb-neutral-header', '.psb-neutral-footer', '.psb-skip']) {
+          document.querySelector(selector)?.remove();
         }
-      }
+        if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+          await Promise.race([
+            document.fonts.ready,
+            new Promise((resolveTimer) => setTimeout(resolveTimer, 1500)),
+          ]);
+        }
+        const images = [...document.querySelectorAll('img')];
+        await Promise.race([
+          Promise.all(
+            images.map((img) => {
+              if (img.complete) {
+                return typeof img.decode === 'function' ? img.decode().catch(() => {}) : undefined;
+              }
+              return new Promise((resolveImg) => {
+                img.addEventListener('load', () => resolveImg(undefined), { once: true });
+                img.addEventListener('error', () => resolveImg(undefined), { once: true });
+              });
+            }),
+          ),
+          new Promise((resolveTimer) => setTimeout(resolveTimer, 3000)),
+        ]);
 
-      await new Promise((resolveFrame) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame(undefined))),
-      );
-      await new Promise((resolveDelay) => setTimeout(resolveDelay, 120));
-    });
+        await new Promise((resolveFrame) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame(undefined))),
+        );
+        await new Promise((resolveDelay) => setTimeout(resolveDelay, 120));
+
+        const section = document.querySelector('section[data-block-instance]');
+        const main = document.getElementById('psb-main');
+        const rawHeight = section
+          ? Math.ceil(Math.max(section.getBoundingClientRect().height, section.scrollHeight))
+          : main
+            ? Math.ceil(Math.max(main.getBoundingClientRect().height, main.scrollHeight))
+            : Math.ceil(document.documentElement.scrollHeight);
+        const effectiveHeight = rawHeight > 0 ? rawHeight : 800;
+        return Math.min(maxHeight, Math.max(minHeight, effectiveHeight));
+      },
+      { minHeight: MIN_CAPTURE_HEIGHT, maxHeight: MAX_CAPTURE_HEIGHT },
+    );
 
     const pngBuffer = await page.screenshot({
       type: 'png',
-      clip: { x: 0, y: 0, width: VIEWPORT.width, height: VIEWPORT.height },
+      fullPage: true,
+      clip: { x: 0, y: 0, width: VIEWPORT.width, height: captureHeight },
     });
 
     const webpBuffer = await sharp(pngBuffer)
@@ -779,12 +784,29 @@ export async function captureBlockThumbs(options = {}) {
               try {
                 const capturedSet = new Set(completion.capturedVariants);
                 let manifestObj = JSON.parse(readFileSync(blockJsonPath, 'utf8'));
+                let manifestChanged = false;
                 for (const vid of completion.variantOrder) {
                   if (capturedSet.has(vid)) {
-                    manifestObj = applyVariantPreviewToManifest(manifestObj, vid, 'desktop-1280');
+                    const spec = resolveVariantThumbSpec('', vid);
+                    const currentPreview = spec.isDefault
+                      ? manifestObj.preview
+                      : Array.isArray(manifestObj.variants)
+                        ? manifestObj.variants.find((item) => item?.id === vid)?.preview
+                        : undefined;
+                    const alreadyMatches =
+                      currentPreview?.thumbnail === spec.darkRel &&
+                      currentPreview?.thumbnailDark === spec.darkRel &&
+                      currentPreview?.thumbnailLight === spec.lightRel &&
+                      currentPreview?.sourceViewport === 'desktop-1280';
+                    if (!alreadyMatches) {
+                      manifestObj = applyVariantPreviewToManifest(manifestObj, vid, 'desktop-1280');
+                      manifestChanged = true;
+                    }
                   }
                 }
-                writeFileSync(blockJsonPath, await formatJson(manifestObj), 'utf8');
+                if (manifestChanged) {
+                  writeFileSync(blockJsonPath, await formatJson(manifestObj), 'utf8');
+                }
               } catch (flushError) {
                 failed.push({
                   familyId: task.familyId,

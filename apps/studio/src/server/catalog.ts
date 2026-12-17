@@ -1,3 +1,5 @@
+import { join } from 'node:path';
+
 import type { Diagnostic } from '@psb/core-schema';
 import { createProjectBlocksReader } from '@psb/project-io';
 import {
@@ -9,22 +11,73 @@ import {
   type ProjectBlockCatalogEntry,
 } from '@psb/skill-cli';
 
+import { readBlockThumbDimensions, type WebpDimensions } from './block-thumb.js';
 import type { StudioFailure } from './types.js';
 
 type CatalogResult<T> = { readonly ok: true; readonly value: T } | StudioFailure;
+
+export interface BlockVariantThumbSizes {
+  readonly dark?: WebpDimensions;
+  readonly light?: WebpDimensions;
+}
+
+export type BlockThumbSizesMap = Readonly<Record<string, BlockVariantThumbSizes>>;
+
+export type StudioCatalogBlock = ProductionFamilyCatalog['blocks'][number] & {
+  readonly thumbSizes?: BlockThumbSizesMap;
+};
+
+export type StudioCatalogProjectBlock = ProjectBlockCatalogEntry & {
+  readonly thumbSizes?: BlockThumbSizesMap;
+};
 
 export interface StudioCatalogFamily {
   readonly id: string;
   readonly version: string;
   readonly digest: string;
-  readonly blocks: ProductionFamilyCatalog['blocks'];
+  readonly blocks: readonly StudioCatalogBlock[];
   readonly compositions: ProductionFamilyCatalog['compositions'];
 }
 
 export interface StudioCatalogValue {
   readonly families: readonly StudioCatalogFamily[];
-  readonly projectBlocks?: readonly ProjectBlockCatalogEntry[];
+  readonly projectBlocks?: readonly StudioCatalogProjectBlock[];
   readonly projectBlockDiagnostics?: readonly Diagnostic[];
+}
+
+async function collectBlockThumbSizes(
+  boundaryRoot: string,
+  versionDir: string,
+  manifest: ProductionFamilyCatalog['blocks'][number]['manifest'],
+): Promise<BlockThumbSizesMap | undefined> {
+  const result: Record<string, BlockVariantThumbSizes> = {};
+  for (const variant of manifest.variants) {
+    const [dark, light] = await Promise.all([
+      readBlockThumbDimensions({
+        boundaryRoot,
+        versionDir,
+        variantPreview: variant.preview,
+        manifestPreview: manifest.preview,
+        variantId: variant.id,
+        tone: 'dark',
+      }),
+      readBlockThumbDimensions({
+        boundaryRoot,
+        versionDir,
+        variantPreview: variant.preview,
+        manifestPreview: manifest.preview,
+        variantId: variant.id,
+        tone: 'light',
+      }),
+    ]);
+    if (dark !== null || light !== null) {
+      result[variant.id] = {
+        ...(dark === null ? {} : { dark }),
+        ...(light === null ? {} : { light }),
+      };
+    }
+  }
+  return Object.keys(result).length > 0 ? result : undefined;
 }
 
 export async function readProductionCatalog(
@@ -39,7 +92,17 @@ export async function readProductionCatalog(
     if (result.value === null) {
       continue;
     }
-    families.push(result.value);
+    const enrichedBlocks = await Promise.all(
+      result.value.blocks.map(async (block): Promise<StudioCatalogBlock> => {
+        const versionDir = join(root, 'blocks', block.blockId, block.version);
+        const thumbSizes = await collectBlockThumbSizes(root, versionDir, block.manifest);
+        return thumbSizes === undefined ? block : { ...block, thumbSizes };
+      }),
+    );
+    families.push({
+      ...result.value,
+      blocks: enrichedBlocks,
+    });
   }
   families.sort((left, right) =>
     left.id !== right.id ? (left.id < right.id ? -1 : 1) : left.version < right.version ? -1 : 1,
@@ -105,9 +168,17 @@ export async function withProjectBlocks(
   const projectCatalog = await loadProjectBlocksCatalog(createProjectBlocksReader(root), {
     officialBlockIds,
   });
+  const blocksBoundary = join(root, 'blocks');
+  const enrichedProjectBlocks = await Promise.all(
+    projectCatalog.blocks.map(async (block): Promise<StudioCatalogProjectBlock> => {
+      const versionDir = join(blocksBoundary, block.blockId, block.version);
+      const thumbSizes = await collectBlockThumbSizes(blocksBoundary, versionDir, block.manifest);
+      return thumbSizes === undefined ? block : { ...block, thumbSizes };
+    }),
+  );
   return {
     ...catalog,
-    ...(projectCatalog.blocks.length > 0 ? { projectBlocks: projectCatalog.blocks } : {}),
+    ...(enrichedProjectBlocks.length > 0 ? { projectBlocks: enrichedProjectBlocks } : {}),
     ...(projectCatalog.diagnostics.length > 0
       ? { projectBlockDiagnostics: projectCatalog.diagnostics }
       : {}),
@@ -124,17 +195,28 @@ export function blocksCatalog(value: StudioCatalogValue): {
       id,
       version,
       digest,
-      blocks,
+      blocks: blocks.map(
+        ({ blockId, version: blockVersion, digest: blockDigest, manifest, thumbSizes }) => ({
+          blockId,
+          version: blockVersion,
+          digest: blockDigest,
+          manifest,
+          ...(thumbSizes === undefined ? {} : { thumbSizes }),
+        }),
+      ),
     })),
     ...(value.projectBlocks !== undefined && value.projectBlocks.length > 0
       ? {
-          projectBlocks: value.projectBlocks.map(({ blockId, version, digest, manifest }) => ({
-            origin: 'project' as const,
-            blockId,
-            version,
-            digest,
-            manifest,
-          })),
+          projectBlocks: value.projectBlocks.map(
+            ({ blockId, version, digest, manifest, thumbSizes }) => ({
+              origin: 'project' as const,
+              blockId,
+              version,
+              digest,
+              manifest,
+              ...(thumbSizes === undefined ? {} : { thumbSizes }),
+            }),
+          ),
         }
       : {}),
     ...(value.projectBlockDiagnostics !== undefined && value.projectBlockDiagnostics.length > 0
