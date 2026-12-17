@@ -117,6 +117,7 @@ export interface DevicePreviewCanvasProps {
   readonly onSelectBlock?: (instanceId: string) => void;
   readonly onPickText?: (target: PreviewEditTarget) => void;
   readonly fallbackPreview?: ReactNode;
+  readonly stageFooter?: ReactNode;
 }
 
 function buildPreviewUrl(
@@ -808,6 +809,7 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
           </div>
         </div>
       </div>
+      {props.stageFooter ?? null}
     </section>
   );
 }

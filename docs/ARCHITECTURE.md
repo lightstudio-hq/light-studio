@@ -1794,6 +1794,12 @@ D-276 统一了默认命令与显式空白站的初始化行为。详情见 [ADR
 - **瀑布流与多维筛选**：`apps/studio/src/ui/features/template-library/` 新增纯计算与筛选层（`masonry-layout.ts` / `template-filters.ts` / `template-prefs.ts`），实现 `1/2/3` 列最短列优先瀑布流、`1:1.3` 长图柔和淡出截断、`0px` 无缝整页叠加卡片、照片特点矩阵及分批渐进加载。
 - **可复用独立弹层**：抽离 `DevicePreviewModal`（`1280×800` / `768×1024` / `390×844` 等比外框、`示例图`/`我的照片`、`dark`/`light`）、`TargetPagePickerModal`、`CreatePageFromTemplateModal`（显式选择「显示在顶部菜单」或「仅作独立页面」）与 `StyleSwapDialog`（三档切换 + 顶部快照恢复横幅），为后续 F3 页面编辑器复用做好隔离准备（本轮保持 `BlockEditorView.tsx` 不变）。
 
+### Round F3（2026-12-17，页面编辑器统一预览、换风格与左栏板块流升级）
+
+- **统一多设备预览与三档换风格**：在 `BlockEditorView.tsx` 与 `BlockLibrary.tsx` 中移除旧版 `<dialog data-psb="tpl-preview-modal">`、`SideDialog` 静态预览及 `TemplateSwapCard` 弹层挂载，统一接入 F2 沉淀的 `DevicePreviewModal`（支持 `block` / `composition` / `starter` 三类目标与收藏联动 `template-prefs.ts`）与三档 `StyleSwapDialog`（懒加载 `client.siteTemplates()`）；`CompositionPicker.tsx` 新增可选 `onPreview` 图标按钮，保持原有添加/替换组合按钮与确认弹窗不变。
+- **左栏「板块」统一、自然比例缩略图与舞台快捷入口**：`router.ts` 保持无参 `templateLibraryHash()` 返回 `#/templates` 且显式 `templateLibraryHash('blocks')` 返回 `#/templates?tab=blocks`；左栏新增「全部模板 ↗」跳转桥接、「已收藏」筛选切换与卡片心形收藏，缩略图框按 `getBlockThumbDimensions` 夹持高宽比 `[0.34, 1.15]` 顶对齐展示，消除强制 `16/10` 裁切；`DevicePreviewCanvas.tsx` 支持 `stageFooter` 在编辑画布正下方提供 `+ 插入板块` 快捷聚焦入口。
+- **顶栏图标与四语大白话对齐**：为 `editor-theme-shortcut` 增配调色盘矢量图标并保留 `全站外观` 文案；同步更新 `EDITOR_COPY` 与 `BLOCK_EDITOR_TABLES` 四语（对齐 `切换风格`、`作品展示页`/`关于与联系`/`自定义页面`），清零页面编辑器旧行话残留并增补 `page-editor-f3-unification.test.tsx`。
+
 ## 14. 建仓前准备清单（G-01～G-12）
 **读法**：这 12 项是「写代码之前必须有、且写完即冻结」的设计物。冻结的意思是——后续要改，必须新增一条 ADR 说明为什么改，而不是就地改。
 

@@ -11,6 +11,7 @@ export function CompositionPicker(props: {
   readonly disabled?: boolean;
   readonly currentBlocks?: readonly string[];
   readonly onInstall: (composition: CompositionView, replace: boolean) => void;
+  readonly onPreview?: (composition: CompositionView) => void;
 }): ReactElement {
   const lang = useUiLanguage();
   const [pending, setPending] = useState<CompositionView | null>(null);
@@ -44,6 +45,31 @@ export function CompositionPicker(props: {
                 </span>
               </div>
               <div className="psb-composition-actions">
+                {props.onPreview === undefined ? null : (
+                  <button
+                    aria-label={`${text.previewComposition}: ${localizedName(composition.recipe.name, lang)}`}
+                    className="psb-button psb-button--subtle psb-button--sm psb-composition-preview-btn"
+                    data-psb={`composition-preview-${composition.compositionId}`}
+                    onClick={() => props.onPreview?.(composition)}
+                    title={text.previewComposition}
+                    type="button"
+                  >
+                    <svg
+                      aria-hidden="true"
+                      fill="none"
+                      height="14"
+                      stroke="currentColor"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth="1.6"
+                      viewBox="0 0 16 16"
+                      width="14"
+                    >
+                      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z" />
+                      <circle cx="8" cy="8" r="2" />
+                    </svg>
+                  </button>
+                )}
                 <button
                   className="psb-button psb-button--secondary psb-button--sm"
                   disabled={disabled}

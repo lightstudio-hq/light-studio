@@ -84,9 +84,9 @@ export function pagesBoardHash(): string {
   return `${HASH_PREFIX}pages?view=board`;
 }
 
-/** 模板库入口地址；默认 `blocks` 返回 `#/templates`。 */
-export function templateLibraryHash(tab: TemplateLibraryTab = 'blocks'): string {
-  return tab === 'blocks' ? `${HASH_PREFIX}templates` : `${HASH_PREFIX}templates?tab=${tab}`;
+/** 模板库入口地址；无参返回 `#/templates`，传参时附带 `?tab=<tab>`。 */
+export function templateLibraryHash(tab?: TemplateLibraryTab): string {
+  return tab === undefined ? `${HASH_PREFIX}templates` : `${HASH_PREFIX}templates?tab=${tab}`;
 }
 
 /** 作品编辑页的链接地址（WorksPage 行内链接与编辑页返回链接共用）。 */

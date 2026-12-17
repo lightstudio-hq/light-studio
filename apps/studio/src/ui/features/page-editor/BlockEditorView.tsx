@@ -2,9 +2,9 @@
  * Figma 式页面编辑器（1:1 对齐原型 `#view-editor`）：
  * - 顶栏 3 槽投影（`TopbarPortal`: left / center / rightSave），彻底拆除旧 subbar 与页内标题栏；
  * - 左栏 `.editor-left`（`页面` / `大纲` / `板块` / `合集` 4 页签 + 收起按钮）；
- * - 中央舞台 `.editor-stage`（委托 `DevicePreviewCanvas`，支持桌面/平板/手机切换与纯净预览）；
+ * - 中央舞台 `.editor-stage`（委托 `DevicePreviewCanvas`，支持桌面/平板/手机切换与预览模式）；
  * - 右栏 `.editor-right`（`板块` / `页面` / `外观` 3 页签 + 收起按钮，承载阶段 4 完整能力）；
- * - 原型 `.tpl-preview-modal` 与 `#new-page-modal` 弹窗；
+ * - 统一复用的 `DevicePreviewModal`、`StyleSwapDialog` 与 `#new-page-modal` 弹窗；
  * - 窄屏 `<1200px` 下左右栏降为滑出抽屉 + 遮罩，全工作区高度吃满 `.psb-workspace` 且零横向溢出；
  * - SSR 安全、`exactOptionalPropertyTypes: true`、`.lock` 只读保护。
  */
@@ -12,23 +12,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { PageLayout } from '@psb/core-schema';
 import { pickLocalizedText } from '@psb/i18n';
-import {
-  AddressInput,
-  ConfirmDialog,
-  InlineAlert,
-  ReadOnlyBanner,
-  SideDialog,
-  Switch,
-} from '@psb/ui-kit';
+import { AddressInput, ConfirmDialog, InlineAlert, ReadOnlyBanner, Switch } from '@psb/ui-kit';
 import type {
   AppDiagnostic,
-  BlockPreviewTone,
   CollectionSummaryView,
   ErrorKind,
   Localized,
   PageHeadingModeView,
   PageSummaryView,
   ProjectView,
+  SiteTemplateSummaryView,
   SiteThemeView,
   SiteView,
 } from '../../data/types.js';
@@ -38,6 +31,7 @@ import {
   pageEditorHash,
   pagesBoardHash,
   routeToHash,
+  templateLibraryHash,
 } from '../../app/router.js';
 import {
   errorKindLabels,
@@ -49,7 +43,25 @@ import {
 } from '../../app/messages.js';
 import { diagnosticMessage } from '../../data/mapping.js';
 import { SiteThemePanel } from '../../components/SiteThemePanel.js';
-import { TemplateSwapCard } from '../templates/TemplateSwapCard.js';
+import {
+  DevicePreviewModal,
+  type DevicePreviewAction,
+  type DevicePreviewTarget,
+} from '../template-library/DevicePreviewModal.js';
+import { StyleSwapDialog } from '../template-library/StyleSwapDialog.js';
+import {
+  getBlockThumbDimensions,
+  resolveBlockItemKey,
+  resolveCompositionItemKey,
+} from '../template-library/template-filters.js';
+import { getTemplateLibraryCopy } from '../template-library/template-library-messages.js';
+import {
+  loadTemplatePrefs,
+  recordRecentId,
+  saveTemplatePrefs,
+  toggleFavoriteId,
+  type TemplateLibraryPrefs,
+} from '../template-library/template-prefs.js';
 import {
   addressIssue,
   hasAddressPrefixIssue,
@@ -86,7 +98,6 @@ import { boardText, formatBoardMsg } from './board-messages.js';
 import {
   MAJOR_BLOCK_CATEGORIES,
   blockMatchesSearchQuery,
-  buildBlockPreviewUrl,
   buildFineCategoryOptions,
   classifyBlockMajorCategory,
   countMajorBlockCategories,
@@ -263,15 +274,18 @@ interface EditorCopy {
   readonly newPageInNavLabel: string;
   readonly newPageSubmit: string;
   readonly newPageCreating: string;
-  readonly tplPreviewTitle: string;
-  readonly tplPreviewVariants: string;
-  readonly tplPreviewSlots: string;
   readonly tplPreviewInsert: string;
   readonly tplPreviewReplace: string;
   readonly variantCountBadge: string;
+  readonly openTemplateLibrary: string;
+  readonly favoritesOnly: string;
+  readonly stageInsertBlock: string;
+  readonly previewComposition: string;
+  readonly favoriteAdd: string;
+  readonly favoriteRemove: string;
 }
 
-const EDITOR_COPY: Readonly<Record<Locale, EditorCopy>> = {
+export const EDITOR_COPY: Readonly<Record<Locale, EditorCopy>> = {
   'zh-CN': {
     exitEdit: '退出编辑',
     exitEditLabel: '退出编辑并返回项目概览',
@@ -350,26 +364,29 @@ const EDITOR_COPY: Readonly<Record<Locale, EditorCopy>> = {
     deletePageProtected: '首页与详情预设页受系统保护，不可删除。',
     themeUnavailable: '当前上下文未提供全站外观写入入口。',
     themeFamilyLabel: '当前风格体系',
-    themeSwapBtn: '切换全站模板与风格体系…',
+    themeSwapBtn: '切换风格',
     newPageTitle: '新建页面',
     newPageNameLabel: '页面标题',
     newPageNamePlaceholder: '例如：毕业季专题',
     newPageKindLabel: '页面用途',
-    newPageKindAbout: '关于页（简介与说明）',
-    newPageKindGallery: '展列页（展示合集或作品）',
-    newPageKindCustom: '自由专题页（任意组合板块）',
+    newPageKindAbout: '关于与联系',
+    newPageKindGallery: '作品展示页',
+    newPageKindCustom: '自定义页面',
     newPageAddressLabel: '页面地址（英文/数字/连字符）',
     newPageParentLabel: '归属上级页面（可选）',
     newPageParentRoot: '无上级（顶层独立页面）',
     newPageInNavLabel: '显示在全站顶部导航栏',
     newPageSubmit: '创建页面',
     newPageCreating: '正在创建…',
-    tplPreviewTitle: '板块模板预览',
-    tplPreviewVariants: '可选变体',
-    tplPreviewSlots: '可绑定的内容槽位',
     tplPreviewInsert: '+ 加到本页',
     tplPreviewReplace: '替换当前板块',
     variantCountBadge: '{count} 个变体',
+    openTemplateLibrary: '全部模板',
+    favoritesOnly: '已收藏',
+    stageInsertBlock: '+ 插入板块',
+    previewComposition: '预览整页版式',
+    favoriteAdd: '收藏此板块',
+    favoriteRemove: '取消收藏',
   },
   'zh-TW': {
     exitEdit: '結束編輯',
@@ -449,26 +466,29 @@ const EDITOR_COPY: Readonly<Record<Locale, EditorCopy>> = {
     deletePageProtected: '首頁與詳情預設頁受系統保護，不可刪除。',
     themeUnavailable: '目前上下文未提供全站外觀寫入入口。',
     themeFamilyLabel: '目前風格體系',
-    themeSwapBtn: '切換全站模板與風格體系…',
+    themeSwapBtn: '切換風格',
     newPageTitle: '新增頁面',
     newPageNameLabel: '頁面標題',
     newPageNamePlaceholder: '例如：畢業季專題',
     newPageKindLabel: '頁面用途',
-    newPageKindAbout: '關於頁（簡介與說明）',
-    newPageKindGallery: '展列頁（展示合集或作品）',
-    newPageKindCustom: '自由專題頁（任意組合板塊）',
+    newPageKindAbout: '關於與聯絡',
+    newPageKindGallery: '作品展示頁',
+    newPageKindCustom: '自訂頁面',
     newPageAddressLabel: '頁面網址（英文/數字/連字號）',
     newPageParentLabel: '歸屬上級頁面（可選）',
     newPageParentRoot: '無上級（頂層獨立頁面）',
     newPageInNavLabel: '顯示在全站頂部導覽欄',
     newPageSubmit: '建立頁面',
     newPageCreating: '正在建立…',
-    tplPreviewTitle: '板塊模板預覽',
-    tplPreviewVariants: '可選變體',
-    tplPreviewSlots: '可綁定的內容槽位',
     tplPreviewInsert: '+ 加入本頁',
     tplPreviewReplace: '替換目前板塊',
     variantCountBadge: '{count} 個變體',
+    openTemplateLibrary: '全部範本',
+    favoritesOnly: '已收藏',
+    stageInsertBlock: '+ 插入板塊',
+    previewComposition: '預覽整頁版式',
+    favoriteAdd: '收藏此板塊',
+    favoriteRemove: '取消收藏',
   },
   en: {
     exitEdit: 'Exit',
@@ -548,26 +568,29 @@ const EDITOR_COPY: Readonly<Record<Locale, EditorCopy>> = {
     deletePageProtected: 'Home and Work Detail preset pages cannot be deleted.',
     themeUnavailable: 'Site theme editing is unavailable here.',
     themeFamilyLabel: 'Current style family',
-    themeSwapBtn: 'Site template & style family…',
+    themeSwapBtn: 'Switch style',
     newPageTitle: 'New Page',
     newPageNameLabel: 'Page Title',
     newPageNamePlaceholder: 'e.g. Autumn Series',
     newPageKindLabel: 'Page Type',
-    newPageKindAbout: 'About / Intro',
-    newPageKindGallery: 'Gallery',
-    newPageKindCustom: 'Custom Topic',
+    newPageKindAbout: 'About & Contact',
+    newPageKindGallery: 'Gallery Page',
+    newPageKindCustom: 'Custom Page',
     newPageAddressLabel: 'URL Slug',
     newPageParentLabel: 'Parent Page (optional)',
     newPageParentRoot: 'None (Top-level)',
     newPageInNavLabel: 'Show in top navigation bar',
     newPageSubmit: 'Create Page',
     newPageCreating: 'Creating…',
-    tplPreviewTitle: 'Block Template Preview',
-    tplPreviewVariants: 'Variant',
-    tplPreviewSlots: 'Available slots',
     tplPreviewInsert: '+ Add to Page',
     tplPreviewReplace: 'Replace Selected Block',
     variantCountBadge: '{count} variants',
+    openTemplateLibrary: 'All templates',
+    favoritesOnly: 'Favorites',
+    stageInsertBlock: '+ Insert block',
+    previewComposition: 'Preview page layout',
+    favoriteAdd: 'Save to favorites',
+    favoriteRemove: 'Remove from favorites',
   },
   ja: {
     exitEdit: '編集を終了',
@@ -648,26 +671,29 @@ const EDITOR_COPY: Readonly<Record<Locale, EditorCopy>> = {
     deletePageProtected: 'ホームと作品詳細プリセットページは保護されており削除できません。',
     themeUnavailable: '現在の画面ではサイト外観の設定を行えません。',
     themeFamilyLabel: '現在のスタイル系統',
-    themeSwapBtn: 'サイトテンプレートとスタイル系統を切り替え…',
+    themeSwapBtn: 'スタイル変更',
     newPageTitle: '新規ページ',
     newPageNameLabel: 'ページタイトル',
     newPageNamePlaceholder: '例：秋の写真特集',
     newPageKindLabel: 'ページ種別',
-    newPageKindAbout: 'プロフィール / 紹介ページ',
+    newPageKindAbout: 'プロフィール・連絡先',
     newPageKindGallery: 'ギャラリーページ',
-    newPageKindCustom: 'カスタム特集ページ',
+    newPageKindCustom: 'カスタムページ',
     newPageAddressLabel: 'URL スラッグ（英数字・ハイフン）',
     newPageParentLabel: '親ページ（任意）',
     newPageParentRoot: 'なし（最上位ページ）',
     newPageInNavLabel: 'サイトトップナビゲーションに表示',
     newPageSubmit: 'ページを作成',
     newPageCreating: '作成中…',
-    tplPreviewTitle: 'ブロックテンプレートプレビュー',
-    tplPreviewVariants: 'バリエーション',
-    tplPreviewSlots: '紐付け可能なスロット',
     tplPreviewInsert: '+ ページに追加',
     tplPreviewReplace: '選択中のブロックを置換',
     variantCountBadge: '{count} 種類',
+    openTemplateLibrary: 'すべてのテンプレート',
+    favoritesOnly: 'お気に入り',
+    stageInsertBlock: '+ ブロックを挿入',
+    previewComposition: 'ページ構成をプレビュー',
+    favoriteAdd: 'お気に入りに追加',
+    favoriteRemove: 'お気に入り解除',
   },
 };
 
@@ -890,11 +916,69 @@ function IconRedo(): ReactElement {
   );
 }
 
+function IconPalette(): ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      fill="none"
+      height="14"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.4"
+      viewBox="0 0 16 16"
+      width="14"
+    >
+      <path d="M8 2a6 6 0 1 0 0 12c.8 0 1.3-.5 1.3-1.2 0-.4-.2-.8-.4-1-.3-.3-.4-.7-.2-1.1.2-.4.6-.7 1.1-.7H11a3 3 0 0 0 3-3c0-2.8-2.7-5-6-5Z" />
+      <circle cx="5.2" cy="7.2" fill="currentColor" r="0.7" stroke="none" />
+      <circle cx="7.4" cy="5.1" fill="currentColor" r="0.7" stroke="none" />
+      <circle cx="10.2" cy="5.8" fill="currentColor" r="0.7" stroke="none" />
+    </svg>
+  );
+}
+
+function IconHeart(props: { readonly filled: boolean }): ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      fill={props.filled ? 'currentColor' : 'none'}
+      height="13"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.6"
+      viewBox="0 0 24 24"
+      width="13"
+    >
+      <path d="M12 20.4s-7.5-4.7-9.2-9.2C1.6 8 3.6 4.5 7 4.5c2 0 3.7 1.1 5 2.8 1.3-1.7 3-2.8 5-2.8 3.4 0 5.4 3.5 4.2 6.7-1.7 4.5-9.2 9.2-9.2 9.2Z" />
+    </svg>
+  );
+}
+
+function IconArrowUpRight(): ReactElement {
+  return (
+    <svg
+      aria-hidden="true"
+      fill="none"
+      height="13"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      strokeWidth="1.6"
+      viewBox="0 0 16 16"
+      width="13"
+    >
+      <path d="M5 11 11 5M6 5h5v5" />
+    </svg>
+  );
+}
+
 export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const lang = useUiLanguage();
   const text = blockText(lang);
   const bt = boardText(lang);
   const ui = pickText(EDITOR_COPY, lang);
+  const tlCopy = getTemplateLibraryCopy(lang);
   const pageMsg = messages.pages;
   const pcMsg = messages.pageCreate;
   const { draft } = props.state;
@@ -930,21 +1014,44 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const [structureOpen, setStructureOpen] = useState<boolean>(false);
   const [inspectorOpen, setInspectorOpen] = useState<boolean>(false);
 
-  // 左栏「板块」筛选状态（5 大类 + 细分品类下拉 + 全语种搜索）
+  // 左栏「板块」筛选状态（5 大类 + 细分品类下拉 + 收藏 + 全语种搜索）
   const [familyFilter, setFamilyFilter] = useState<FamilyFilter>('all');
   const [majorCategory, setMajorCategory] = useState<MajorBlockCategory>('all');
   const [fineCategory, setFineCategory] = useState<string>('all');
+  const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
   const [rawBlockQuery, setRawBlockQuery] = useState<string>('');
   const [debouncedBlockQuery, setDebouncedBlockQuery] = useState<string>('');
   const [blockLimit, setBlockLimit] = useState<number>(LIBRARY_BATCH_SIZE);
+  const blockSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [blockSearchFocusNonce, setBlockSearchFocusNonce] = useState<number>(0);
 
-  // 模板实时交互预览弹窗 (.tpl-preview-modal)
+  // 收藏与最近使用（与 #/templates 共用 localStorage）
+  const [prefs, setPrefs] = useState<TemplateLibraryPrefs>(() => loadTemplatePrefs());
+  const favoriteSet = useMemo(() => new Set(prefs.favoriteIds), [prefs.favoriteIds]);
+
+  const handleToggleFavorite = useCallback((itemKey: string): void => {
+    setPrefs((prev) => {
+      const next = toggleFavoriteId(prev, itemKey);
+      saveTemplatePrefs(next);
+      return next;
+    });
+  }, []);
+
+  const handleRecordRecent = useCallback((itemKey: string): void => {
+    setPrefs((prev) => {
+      const next = recordRecentId(prev, itemKey);
+      saveTemplatePrefs(next);
+      return next;
+    });
+  }, []);
+
+  // 统一多设备实时预览弹窗 (DevicePreviewModal)
   const sitePreviewTone = resolveSitePreviewTone(props.siteTheme?.palette);
-  const [previewTpl, setPreviewTpl] = useState<BlockManifestView | null>(null);
-  const [previewTplDevice, setPreviewTplDevice] = useState<'desktop' | 'mobile'>('desktop');
-  const [previewTplTone, setPreviewTplTone] = useState<BlockPreviewTone>(sitePreviewTone);
-  const [previewTplVariantId, setPreviewTplVariantId] = useState<string>('');
-  const tplModalRef = useRef<HTMLDialogElement | null>(null);
+  const [previewTarget, setPreviewTarget] = useState<DevicePreviewTarget | null>(null);
+
+  // 三档换风格弹窗懒加载整站模板列表
+  const [starters, setStarters] = useState<readonly SiteTemplateSummaryView[]>([]);
+  const [startersLoaded, setStartersLoaded] = useState<boolean>(false);
 
   // 新建页面弹窗 (#new-page-modal)
   const [createPageOpen, setCreatePageOpen] = useState<boolean>(false);
@@ -1008,6 +1115,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     };
   }, [rawBlockQuery]);
 
+  // 舞台「+ 插入板块」点击后确保左栏「板块」已展开并聚焦搜索框
+  useEffect(() => {
+    if (blockSearchFocusNonce === 0) return;
+    blockSearchInputRef.current?.focus();
+  }, [blockSearchFocusNonce]);
+
   // 窄屏响应监听
   const viewportNarrowProp = props.viewportNarrow;
   useEffect(() => {
@@ -1059,17 +1172,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [narrowViewport, structureOpen, inspectorOpen]);
 
-  // 原生模态对话框同步 (.tpl-preview-modal & #new-page-modal)
-  useEffect(() => {
-    const dlg = tplModalRef.current;
-    if (dlg === null) return;
-    if (previewTpl !== null) {
-      if (!dlg.open && typeof dlg.showModal === 'function') dlg.showModal();
-    } else if (dlg.open && typeof dlg.close === 'function') {
-      dlg.close();
-    }
-  }, [previewTpl]);
-
+  // 原生模态对话框同步 (#new-page-modal)
   useEffect(() => {
     const dlg = newPageModalRef.current;
     if (dlg === null) return;
@@ -1079,6 +1182,25 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       dlg.close();
     }
   }, [createPageOpen]);
+
+  // 换风格弹窗打开时懒加载整站起步模板
+  useEffect(() => {
+    if (!swapDialogOpen || startersLoaded || props.client === undefined) return;
+    let alive = true;
+    void props.client
+      .siteTemplates()
+      .then((res) => {
+        if (!alive) return;
+        if (res.ok) {
+          setStarters(res.value.templates);
+          setStartersLoaded(true);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [swapDialogOpen, startersLoaded, props.client]);
 
   // 未保存离开守卫
   useEffect(() => {
@@ -1285,14 +1407,63 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     props.options.pages.find((page) => page.id === props.options.pageId)?.kind ?? 'custom';
 
   const openBlockPreview = useCallback(
-    (block: BlockManifestView) => {
-      setPreviewTpl(block);
-      setPreviewTplVariantId(block.manifest.variants[0]?.id ?? 'default');
-      setPreviewTplDevice('desktop');
-      setPreviewTplTone(sitePreviewTone);
+    (block: BlockManifestView): void => {
+      const famId =
+        block.origin === 'project' ? 'custom' : (block.family?.id ?? block.manifest.styleFamilyId);
+      const famName =
+        block.origin === 'project' ? ui.familyCustom : (tlCopy.families[famId]?.name ?? famId);
+      const fineSlug = normalizeBlockFineCategory(block);
+      const fineLabel = fineCategoryDisplayLabel(fineSlug, pickerMsg.fineCategories);
+      setPreviewTarget({
+        kind: 'block',
+        block,
+        initialVariantId: block.manifest.variants[0]?.id ?? 'default',
+        itemKey: resolveBlockItemKey(block),
+        title: localizedName(block.manifest.name, lang),
+        subtitle: `${famName} · ${fineLabel}`,
+      });
     },
-    [sitePreviewTone],
+    [lang, pickerMsg.fineCategories, tlCopy.families, ui.familyCustom],
   );
+
+  const openCompositionPreview = useCallback(
+    (composition: CompositionView): void => {
+      const famId = composition.family?.id ?? 'swiss-editorial';
+      const famName = tlCopy.families[famId]?.name ?? famId;
+      setPreviewTarget({
+        kind: 'composition',
+        composition,
+        itemKey: resolveCompositionItemKey(composition),
+        title: localizedName(composition.recipe.name, lang),
+        subtitle: `${famName} · ${tlCopy.pagesTab.blocksCount.replace('{count}', String(composition.recipe.entries.length))}`,
+      });
+    },
+    [lang, tlCopy.families, tlCopy.pagesTab.blocksCount],
+  );
+
+  const availableFamilies = useMemo(() => {
+    const seen = new Set<string>();
+    const ordered: string[] = [];
+    for (const preferred of ['swiss-editorial', 'soft-minimal']) {
+      if (
+        props.blocks.some(
+          (b) => b.origin !== 'project' && (b.family?.id ?? b.manifest.styleFamilyId) === preferred,
+        )
+      ) {
+        seen.add(preferred);
+        ordered.push(preferred);
+      }
+    }
+    for (const b of props.blocks) {
+      if (b.origin === 'project') continue;
+      const famId = b.family?.id ?? b.manifest.styleFamilyId;
+      if (famId && (famId === 'swiss-editorial' || famId === 'soft-minimal') && !seen.has(famId)) {
+        seen.add(famId);
+        ordered.push(famId);
+      }
+    }
+    return ordered.length > 0 ? ordered : ['swiss-editorial', 'soft-minimal'];
+  }, [props.blocks]);
 
   const majorCounts = useMemo(
     () => countMajorBlockCategories(familyMatchedBlocks),
@@ -1325,6 +1496,9 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   const filteredBlocks = useMemo(() => {
     return majorMatchedBlocks.filter((b) => {
+      if (onlyFavorites && !favoriteSet.has(resolveBlockItemKey(b))) {
+        return false;
+      }
       if (
         effectiveFineCategory !== 'all' &&
         normalizeBlockFineCategory(b) !== effectiveFineCategory
@@ -1340,6 +1514,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     });
   }, [
     majorMatchedBlocks,
+    onlyFavorites,
+    favoriteSet,
     effectiveFineCategory,
     debouncedBlockQuery,
     pickerMsg.fineCategories,
@@ -1352,22 +1528,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   );
 
   const siteButtonKit = props.siteTheme?.buttonKit;
-  const previewIframeUrl = useMemo(() => {
-    if (previewTpl === null) return '';
-    return buildBlockPreviewUrl(previewTpl, {
-      variantId: previewTplVariantId,
-      tone: previewTplTone,
-      locale: props.previewLocale ?? props.options.locale,
-      ...(siteButtonKit === undefined ? {} : { buttonKit: siteButtonKit }),
-    });
-  }, [
-    previewTpl,
-    previewTplVariantId,
-    previewTplTone,
-    props.previewLocale,
-    props.options.locale,
-    siteButtonKit,
-  ]);
 
   // 新建页面校验状态
   const sourceLocale = props.options.locale;
@@ -1431,6 +1591,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     const next = appendBlock(layout, block, chosenVariant, newBlockId);
     update(next);
     selectBlock(next.blocks.at(-1)?.instanceId ?? null);
+    handleRecordRecent(resolveBlockItemKey(block));
   };
 
   const replaceCurrentBlock = (block: BlockManifestView, variantId?: string): void => {
@@ -1445,7 +1606,97 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       ),
     });
     selectBlock(replaced.instanceId);
+    handleRecordRecent(resolveBlockItemKey(block));
   };
+
+  const installCompositionToPage = (composition: CompositionView, replace: boolean): void => {
+    if (readOnly) return;
+    const next = installComposition(
+      replace ? { ...layout, blocks: [] } : layout,
+      composition,
+      props.blocks,
+      newBlockId,
+    );
+    update(next);
+    setRemoved(null);
+    selectBlock(next.blocks[0]?.instanceId ?? null);
+    handleRecordRecent(resolveCompositionItemKey(composition));
+  };
+
+  const handleStageInsertClick = (): void => {
+    setLeftTab('blocks');
+    setLeftCollapsed(false);
+    if (narrowViewport) {
+      setStructureOpen(true);
+    }
+    setBlockSearchFocusNonce((n) => n + 1);
+  };
+
+  const previewPrimaryActions: readonly DevicePreviewAction[] = (() => {
+    if (previewTarget === null) return [];
+    if (previewTarget.kind === 'block') {
+      const actions: DevicePreviewAction[] = [];
+      if (selected !== undefined && selected.source !== 'system') {
+        actions.push({
+          id: 'replace',
+          label: ui.tplPreviewReplace,
+          dataPsb: 'preview-action-replace-block',
+          disabled: readOnly,
+          onClick: (ctx) => {
+            replaceCurrentBlock(
+              previewTarget.block,
+              ctx.variantId ?? previewTarget.block.manifest.variants[0]?.id,
+            );
+            setPreviewTarget(null);
+          },
+        });
+      }
+      actions.push({
+        id: 'insert',
+        label: ui.tplPreviewInsert,
+        primary: true,
+        dataPsb: 'preview-action-insert-block',
+        disabled: readOnly,
+        onClick: (ctx) => {
+          insertBlockIntoPage(
+            previewTarget.block,
+            ctx.variantId ?? previewTarget.block.manifest.variants[0]?.id,
+          );
+          setPreviewTarget(null);
+        },
+      });
+      return actions;
+    }
+    if (previewTarget.kind === 'composition') {
+      const actions: DevicePreviewAction[] = [
+        {
+          id: 'install',
+          label: text.install,
+          primary: true,
+          dataPsb: 'preview-action-install-composition',
+          disabled: readOnly,
+          onClick: () => {
+            installCompositionToPage(previewTarget.composition, false);
+            setPreviewTarget(null);
+          },
+        },
+      ];
+      if (layout.blocks.length > 0) {
+        actions.push({
+          id: 'replace',
+          label: tlCopy.pagesTab.replacePageButton,
+          dataPsb: 'preview-action-replace-composition',
+          disabled: readOnly,
+          onClick: () => {
+            installCompositionToPage(previewTarget.composition, true);
+            setPreviewTarget(null);
+          },
+        });
+      }
+      return actions;
+    }
+    return [];
+  })();
 
   const handleBindCollection = (col: CollectionSummaryView): void => {
     if (
@@ -1813,6 +2064,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         title={bt.topbarThemeShortcut}
         type="button"
       >
+        <IconPalette />
         <span>{bt.topbarThemeShortcut}</span>
       </button>
     </div>
@@ -2303,6 +2555,18 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   const leftBlocksTabContent = (
     <div className="psb-ed-blocks-pane" data-psb="editor-left-blocks">
+      <div className="psb-ed-blocks-bridge">
+        <button
+          className="btn btn-sm psb-ed-bridge-btn"
+          data-psb="editor-open-template-library"
+          onClick={() => navigateHash(templateLibraryHash('blocks'))}
+          type="button"
+        >
+          <span>{ui.openTemplateLibrary}</span>
+          <IconArrowUpRight />
+        </button>
+      </div>
+
       {props.catalogStatus === 'ready' ? null : (
         <p
           className="psb-builder-catalog-status"
@@ -2361,6 +2625,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 setBlockLimit(LIBRARY_BATCH_SIZE);
               }}
               placeholder={pickerMsg.searchPlaceholder}
+              ref={blockSearchInputRef}
               type="search"
               value={rawBlockQuery}
             />
@@ -2389,8 +2654,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 ),
               )}
             </div>
-            {fineCategoryOptions.length > 0 ? (
-              <div className="tpl-subcat-row">
+            <div className="tpl-subcat-row">
+              {fineCategoryOptions.length > 0 ? (
                 <select
                   aria-label={pickerMsg.fineCategoryLabel}
                   className="field-select tpl-subcat-select"
@@ -2434,8 +2699,21 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     ))
                   )}
                 </select>
-              </div>
-            ) : null}
+              ) : null}
+              <button
+                aria-pressed={onlyFavorites}
+                className={`tpl-cat-btn psb-ed-fav-filter-btn${onlyFavorites ? ' is-active' : ''}`}
+                data-psb="editor-blocks-favorites-toggle"
+                onClick={() => {
+                  setOnlyFavorites((prev) => !prev);
+                  setBlockLimit(LIBRARY_BATCH_SIZE);
+                }}
+                type="button"
+              >
+                <IconHeart filled={onlyFavorites} />
+                <span>{ui.favoritesOnly}</span>
+              </button>
+            </div>
           </div>
 
           <div className="tpl-grid">
@@ -2449,6 +2727,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 selected !== undefined &&
                 selected.source !== 'system' &&
                 selected.blockId === block.blockId;
+              const itemKey = resolveBlockItemKey(block);
+              const isFav = favoriteSet.has(itemKey);
+              const firstVariantId = block.manifest.variants[0]?.id ?? 'default';
+              const dims = getBlockThumbDimensions(block, firstVariantId, sitePreviewTone);
+              const rawRatio = dims.width > 0 ? dims.height / dims.width : 420 / 640;
+              const clampedRatio = Math.min(1.15, Math.max(0.34, rawRatio));
+              const thumbAspectRatio = `${dims.width} / ${Math.round(dims.width * clampedRatio)}`;
               return (
                 <div
                   className={`tpl-card${activeForSelected ? ' active' : ''}`}
@@ -2462,6 +2747,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     aria-label={`${ui.previewBlock} ${name}`}
                     className="tpl-thumb-frame psb-tpl-thumb-btn"
                     onClick={() => openBlockPreview(block)}
+                    style={{ aspectRatio: thumbAspectRatio }}
                     title={bt.previewBlock}
                     type="button"
                   >
@@ -2488,6 +2774,17 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                       </div>
                     </div>
                     <div className="tpl-card-actions">
+                      <button
+                        aria-label={isFav ? ui.favoriteRemove : ui.favoriteAdd}
+                        aria-pressed={isFav}
+                        className={`tpl-act-btn tpl-act-icon${isFav ? ' is-favorited' : ''}`}
+                        data-psb={`editor-block-fav-${block.blockId}`}
+                        onClick={() => handleToggleFavorite(itemKey)}
+                        title={isFav ? ui.favoriteRemove : ui.favoriteAdd}
+                        type="button"
+                      >
+                        <IconHeart filled={isFav} />
+                      </button>
                       <button
                         aria-label={`${ui.previewBlock} ${name}`}
                         className="tpl-act-btn tpl-act-icon"
@@ -2548,18 +2845,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           currentBlocks={layout.blocks.map((block) => block.blockId + ' / ' + block.variantId)}
           disabled={readOnly}
           locale={props.options.locale}
-          onInstall={(composition, replace) => {
-            if (readOnly) return;
-            const next = installComposition(
-              replace ? { ...layout, blocks: [] } : layout,
-              composition,
-              props.blocks,
-              newBlockId,
-            );
-            update(next);
-            setRemoved(null);
-            selectBlock(next.blocks[0]?.instanceId ?? null);
-          }}
+          onInstall={installCompositionToPage}
+          onPreview={openCompositionPreview}
         />
       </div>
     </div>
@@ -3466,6 +3753,22 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           {...(props.site?.name !== undefined ? { siteName: props.site.name } : {})}
           selectedInstanceId={selectedId}
           sourceLocale={props.options.locale}
+          {...(!previewMode && !isDetailPreset && !readOnly
+            ? {
+                stageFooter: (
+                  <div className="psb-stage-insert-bar">
+                    <button
+                      className="btn btn-sm psb-stage-insert-btn"
+                      data-psb="editor-stage-insert-block"
+                      onClick={handleStageInsertClick}
+                      type="button"
+                    >
+                      {ui.stageInsertBlock}
+                    </button>
+                  </div>
+                ),
+              }
+            : {})}
           works={props.options.works}
         />
 
@@ -3482,216 +3785,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           }}
         />
       ) : null}
-
-      {/* 模板实时交互预览弹窗 (.tpl-preview-modal) */}
-      {previewTpl === null
-        ? null
-        : (() => {
-            const previewVariant =
-              previewTpl.manifest.variants.find((v) => v.id === previewTplVariantId) ??
-              previewTpl.manifest.variants[0];
-            const previewVariantDesc =
-              previewVariant?.description === undefined
-                ? ''
-                : pickLocalizedText(previewVariant.description, lang, {
-                    sourceLocale: 'zh-CN',
-                  });
-            return (
-              <dialog
-                aria-label={ui.tplPreviewTitle}
-                className="modal-dialog tpl-preview-dialog"
-                data-psb="tpl-preview-modal"
-                id="tpl-preview-modal"
-                onCancel={(event) => {
-                  event.preventDefault();
-                  setPreviewTpl(null);
-                }}
-                onClick={(event) => {
-                  if (event.target === tplModalRef.current) setPreviewTpl(null);
-                }}
-                ref={tplModalRef}
-              >
-                <div className="tpl-prev-head">
-                  <div className="tpl-prev-title-wrap">
-                    <strong>{localizedName(previewTpl.manifest.name, lang)}</strong>
-                    <span className="tpl-prev-cat">
-                      {fineCategoryDisplayLabel(
-                        normalizeBlockFineCategory(previewTpl),
-                        pickerMsg.fineCategories,
-                      )}
-                    </span>
-                  </div>
-                  <div className="psb-ed-modal-head-right">
-                    {previewTpl.manifest.variants.length > 1 ? (
-                      <select
-                        aria-label={pickerMsg.previewVariantLabel}
-                        className="field-select tpl-prev-variant-select"
-                        data-psb="tpl-preview-variant"
-                        onChange={(event) => setPreviewTplVariantId(event.target.value)}
-                        value={previewTplVariantId}
-                      >
-                        {previewTpl.manifest.variants.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {localizedName(v.name, lang)}
-                          </option>
-                        ))}
-                      </select>
-                    ) : null}
-                    <div
-                      aria-label={pickerMsg.previewToneGroup}
-                      className="tpl-prev-toggle-group"
-                      role="group"
-                    >
-                      <button
-                        aria-pressed={previewTplTone === 'dark'}
-                        className="tpl-prev-toggle-btn"
-                        data-psb="tpl-preview-tone-dark"
-                        onClick={() => setPreviewTplTone('dark')}
-                        type="button"
-                      >
-                        <svg
-                          aria-hidden="true"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          viewBox="0 0 16 16"
-                        >
-                          <path d="M12.5 9.8A5.2 5.2 0 0 1 6.2 3.5a5.2 5.2 0 1 0 6.3 6.3Z" />
-                        </svg>
-                        <span>{pickerMsg.previewToneDark}</span>
-                      </button>
-                      <button
-                        aria-pressed={previewTplTone === 'light'}
-                        className="tpl-prev-toggle-btn"
-                        data-psb="tpl-preview-tone-light"
-                        onClick={() => setPreviewTplTone('light')}
-                        type="button"
-                      >
-                        <svg
-                          aria-hidden="true"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          viewBox="0 0 16 16"
-                        >
-                          <circle cx="8" cy="8" r="2.8" />
-                          <path d="M8 2v1.6M8 12.4V14M2 8h1.6M12.4 8H14M3.8 3.8l1.1 1.1M11.1 11.1l1.1 1.1M12.2 3.8l-1.1 1.1M4.9 11.1l-1.1 1.1" />
-                        </svg>
-                        <span>{pickerMsg.previewToneLight}</span>
-                      </button>
-                    </div>
-                    <div
-                      aria-label={ui.previewViewportLabel}
-                      className="tpl-prev-toggle-group"
-                      role="group"
-                    >
-                      <button
-                        aria-pressed={previewTplDevice === 'desktop'}
-                        className="tpl-prev-toggle-btn"
-                        data-psb="tpl-preview-device-desktop"
-                        onClick={() => setPreviewTplDevice('desktop')}
-                        type="button"
-                      >
-                        <svg
-                          aria-hidden="true"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          viewBox="0 0 16 16"
-                        >
-                          <rect height="9" rx="1" width="13" x="1.5" y="2.5" />
-                          <path d="M5.5 13.5h5M8 11.5v2" />
-                        </svg>
-                        <span>{ui.deviceDesktop}</span>
-                      </button>
-                      <button
-                        aria-pressed={previewTplDevice === 'mobile'}
-                        className="tpl-prev-toggle-btn"
-                        data-psb="tpl-preview-device-mobile"
-                        onClick={() => setPreviewTplDevice('mobile')}
-                        type="button"
-                      >
-                        <svg
-                          aria-hidden="true"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.4"
-                          viewBox="0 0 16 16"
-                        >
-                          <rect height="12" rx="1.2" width="7" x="4.5" y="2" />
-                          <path d="M7 12h2" />
-                        </svg>
-                        <span>{ui.deviceMobile}</span>
-                      </button>
-                    </div>
-                    <button
-                      aria-label={text.cancel}
-                      className="icon-btn icon-btn-sm"
-                      onClick={() => setPreviewTpl(null)}
-                      type="button"
-                    >
-                      ✕
-                    </button>
-                  </div>
-                </div>
-
-                {previewVariantDesc !== '' ? (
-                  <p className="tpl-prev-variant-desc" data-psb="tpl-preview-variant-desc">
-                    {previewVariantDesc}
-                  </p>
-                ) : null}
-
-                <div className="tpl-prev-stage">
-                  <div
-                    className="tpl-prev-shell"
-                    data-device={previewTplDevice}
-                    data-tone={previewTplTone}
-                  >
-                    <iframe
-                      className="tpl-prev-frame"
-                      data-psb="tpl-preview-iframe"
-                      key={previewIframeUrl}
-                      src={previewIframeUrl}
-                      title={localizedName(previewTpl.manifest.name, lang)}
-                    />
-                  </div>
-                </div>
-
-                <div className="picker-foot psb-ed-modal-foot">
-                  <span className="psb-builder-hint">
-                    {previewTpl.origin === 'project' ? text.originProject : text.originOfficial} ·{' '}
-                    {previewTpl.blockId}
-                  </span>
-                  <div className="psb-inline-row">
-                    {selected !== undefined && selected.source !== 'system' ? (
-                      <button
-                        className="btn btn-sm"
-                        disabled={readOnly}
-                        onClick={() => {
-                          replaceCurrentBlock(previewTpl, previewTplVariantId);
-                          setPreviewTpl(null);
-                        }}
-                        type="button"
-                      >
-                        {ui.tplPreviewReplace}
-                      </button>
-                    ) : null}
-                    <button
-                      className="btn btn-primary btn-sm"
-                      disabled={readOnly}
-                      onClick={() => {
-                        insertBlockIntoPage(previewTpl, previewTplVariantId);
-                        setPreviewTpl(null);
-                      }}
-                      type="button"
-                    >
-                      {ui.tplPreviewInsert}
-                    </button>
-                  </div>
-                </div>
-              </dialog>
-            );
-          })()}
 
       {/* 新建页面弹窗 (#new-page-modal) */}
       {!createPageOpen ? null : (
@@ -3835,26 +3928,52 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         </dialog>
       )}
 
-      {/* 模板换版弹窗 */}
-      {props.client !== undefined && swapDialogOpen ? (
-        <SideDialog
-          closeLabel={text.cancel}
-          dataPsb="builder-template-swap-dialog"
-          onClose={() => setSwapDialogOpen(false)}
+      {/* 三档全站风格切换弹窗 */}
+      {props.client !== undefined ? (
+        <StyleSwapDialog
           open={swapDialogOpen}
-          title={ui.themeSwapBtn}
-        >
-          <TemplateSwapCard
-            client={props.client}
-            lang={props.options.locale}
-            onRebuildPreview={() => {
-              props.onPagesUpdated?.();
+          currentFamilyId={props.styleFamily?.id ?? 'swiss-editorial'}
+          currentTheme={props.siteTheme}
+          availableFamilies={availableFamilies}
+          starters={starters}
+          uiLang={lang}
+          client={props.client}
+          copy={tlCopy}
+          readOnly={readOnly}
+          onClose={() => setSwapDialogOpen(false)}
+          onPreviewStarter={(starter) =>
+            setPreviewTarget({
+              kind: 'starter',
+              starter,
+              title: pickLocalizedText(starter.name, lang, { sourceLocale: 'zh-CN' }) || starter.id,
+              subtitle: tlCopy.families[starter.styleFamilyId]?.name ?? starter.styleFamilyId,
+            })
+          }
+          onSwapped={() => {
+            void Promise.resolve(props.onPagesUpdated?.()).finally(() => {
               props.onBuild();
-            }}
-            pages={props.options.pages}
-          />
-        </SideDialog>
+            });
+          }}
+        />
       ) : null}
+
+      {/* 统一多设备实时预览弹窗 */}
+      <DevicePreviewModal
+        open={previewTarget !== null}
+        target={previewTarget}
+        tone={sitePreviewTone}
+        locale={props.previewLocale ?? props.options.locale}
+        {...(siteButtonKit !== undefined ? { buttonKit: siteButtonKit } : {})}
+        isFavorite={
+          previewTarget !== null && previewTarget.kind !== 'starter'
+            ? favoriteSet.has(previewTarget.itemKey)
+            : false
+        }
+        onToggleFavorite={handleToggleFavorite}
+        copy={tlCopy}
+        onClose={() => setPreviewTarget(null)}
+        primaryActions={previewPrimaryActions}
+      />
 
       {/* 删除板块确认 */}
       <ConfirmDialog

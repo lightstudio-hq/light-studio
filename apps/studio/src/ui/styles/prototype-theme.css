@@ -10484,3 +10484,107 @@ select[data-csel-enhanced='true'] {
     font-size: 11.5px;
   }
 }
+
+/* Stage F3: Page editor unified blocks panel, natural thumbs, bridge, favorites & stage insert */
+.psb-ed-blocks-bridge {
+  display: flex;
+  align-items: center;
+}
+
+.psb-ed-bridge-btn {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.tpl-subcat-row {
+  gap: 6px;
+}
+
+.tpl-subcat-row .tpl-subcat-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+}
+
+.psb-ed-fav-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.tpl-card .tpl-thumb-frame,
+.tpl-card .tpl-thumb-frame.psb-tpl-thumb-btn {
+  aspect-ratio: auto;
+  min-height: 68px;
+  height: auto;
+  background: #0d0e10;
+}
+
+:root[data-theme='light'] .tpl-card .tpl-thumb-frame,
+:root[data-theme='light'] .tpl-card .tpl-thumb-frame.psb-tpl-thumb-btn {
+  background: #efede7;
+}
+
+.tpl-card .tpl-thumb-frame .psb-tpl-thumb-media {
+  width: 100%;
+  height: 100%;
+}
+
+.tpl-card .tpl-thumb-frame .psb-tpl-thumb-media img,
+.tpl-card .tpl-thumb-frame .psb-tpl-thumb-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.tpl-act-btn.is-favorited {
+  color: #f43f5e;
+  border-color: rgba(244, 63, 94, 0.45);
+  background: rgba(244, 63, 94, 0.12);
+}
+
+:root[data-theme='light'] .tpl-act-btn.is-favorited {
+  color: #e11d48;
+  border-color: rgba(225, 29, 72, 0.4);
+  background: rgba(225, 29, 72, 0.08);
+}
+
+.psb-composition-preview-btn {
+  width: 28px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.psb-stage-insert-bar {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  max-width: 1000px;
+  padding: 4px 0 8px;
+  flex-shrink: 0;
+}
+
+.psb-stage-insert-btn {
+  border-style: dashed;
+  border-color: var(--line-strong);
+  background: var(--surface);
+  color: var(--text);
+  padding: 0 14px;
+}
+
+.psb-stage-insert-btn:hover {
+  border-color: var(--gold);
+  color: var(--gold);
+}
