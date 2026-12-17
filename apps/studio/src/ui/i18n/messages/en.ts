@@ -33,6 +33,7 @@ export const enMessages = {
   nav: {
     project: 'Overview',
     pages: 'Pages',
+    templates: 'Templates',
     media: 'Photos & Works',
     collections: 'Collections',
     import: 'Import Photos',

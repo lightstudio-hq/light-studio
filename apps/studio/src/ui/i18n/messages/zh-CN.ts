@@ -33,6 +33,7 @@ export const zhCNMessages = {
   nav: {
     project: '概览',
     pages: '页面',
+    templates: '模板库',
     media: '照片与作品',
     collections: '合集管理',
     import: '导入照片',

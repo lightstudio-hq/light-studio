@@ -26,6 +26,7 @@ import { ONBOARDING_EXTRA_TABLES } from '../../../../apps/studio/src/ui/app/onbo
 import { U3_COPY_TABLES } from '../../../../apps/studio/src/ui/features/library/u3-copy.js';
 import { BLOCK_EDITOR_TABLES } from '../../../../apps/studio/src/ui/features/page-editor/block-editor-messages.js';
 import { BOARD_MESSAGE_TABLES } from '../../../../apps/studio/src/ui/features/page-editor/board-messages.js';
+import { TEMPLATE_LIBRARY_TABLES } from '../../../../apps/studio/src/ui/features/template-library/template-library-messages.js';
 import { createClientFixture } from './client-fixture.js';
 
 /** 把嵌套对象拍平成「a.b.c」键路径，用于比较各语种结构。 */
@@ -59,12 +60,13 @@ describe('文案表结构（四语全覆盖）', () => {
     }
   });
 
-  it('各模块辅助文案表（onboarding / u3-copy / block-editor / board）四语键路径完全一致', () => {
+  it('各模块辅助文案表（onboarding / u3-copy / block-editor / board / template-library）四语键路径完全一致', () => {
     const tables = [
       ONBOARDING_EXTRA_TABLES,
       U3_COPY_TABLES,
       BLOCK_EDITOR_TABLES,
       BOARD_MESSAGE_TABLES,
+      TEMPLATE_LIBRARY_TABLES,
     ] as const;
     for (const table of tables) {
       const baseKeys = flatten(table['zh-CN']).sort();
@@ -87,6 +89,7 @@ describe('文案表结构（四语全覆盖）', () => {
       U3_COPY_TABLES.en,
       BLOCK_EDITOR_TABLES.en,
       BOARD_MESSAGE_TABLES.en,
+      TEMPLATE_LIBRARY_TABLES.en,
     ] as const;
     for (const table of extraEnTables) {
       for (const path of flatten(table)) {

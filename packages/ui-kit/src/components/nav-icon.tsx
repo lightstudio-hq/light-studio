@@ -14,6 +14,7 @@ export type NavIconName =
   | 'import'
   | 'library'
   | 'pages'
+  | 'templates'
   | 'navigation'
   | 'settings'
   | 'preview'
@@ -67,6 +68,14 @@ const PATHS: Readonly<Record<NavIconName, ReactNode>> = {
       <path d="M6 3.5h8l4 4v13H6z" />
       <path d="M14 3.5v4h4" />
       <path d="M9 12h6M9 15.5h6" />
+    </>
+  ),
+  templates: (
+    <>
+      <rect x="3.5" y="4" width="7.5" height="9" rx="1" />
+      <rect x="13" y="4" width="7.5" height="5.5" rx="1" />
+      <rect x="13" y="11.5" width="7.5" height="8.5" rx="1" />
+      <rect x="3.5" y="15" width="7.5" height="5" rx="1" />
     </>
   ),
   navigation: (

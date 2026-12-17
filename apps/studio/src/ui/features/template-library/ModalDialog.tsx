@@ -1,0 +1,70 @@
+import { useEffect, type ReactElement, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+
+export interface ModalDialogProps {
+  readonly open: boolean;
+  readonly onClose: () => void;
+  readonly titleId?: string;
+  readonly ariaLabel?: string;
+  readonly className?: string;
+  readonly dataPsb?: string;
+  readonly children: ReactNode;
+}
+
+export function ModalDialog(props: ModalDialogProps): ReactElement | null {
+  const { open, onClose } = props;
+
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const docTheme =
+    typeof document !== 'undefined'
+      ? (document.documentElement.getAttribute('data-theme') ?? 'dark')
+      : 'dark';
+
+  const content = (
+    <div
+      className="psb-dialog-portal tl-dialog-portal"
+      data-theme={docTheme === 'light' ? 'light' : 'dark'}
+    >
+      <div
+        className="tl-modal-backdrop"
+        onClick={(event) => {
+          if (event.target === event.currentTarget) {
+            onClose();
+          }
+        }}
+      >
+        <div
+          role="dialog"
+          aria-modal="true"
+          {...(props.titleId !== undefined ? { 'aria-labelledby': props.titleId } : {})}
+          {...(props.ariaLabel !== undefined ? { 'aria-label': props.ariaLabel } : {})}
+          {...(props.dataPsb !== undefined ? { 'data-psb': props.dataPsb } : {})}
+          className={props.className ? `tl-modal-surface ${props.className}` : 'tl-modal-surface'}
+          onClick={(event) => event.stopPropagation()}
+        >
+          {props.children}
+        </div>
+      </div>
+    </div>
+  );
+
+  if (typeof document !== 'undefined' && document.body !== null) {
+    return createPortal(content, document.body);
+  }
+  return content;
+}

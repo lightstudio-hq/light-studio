@@ -11,6 +11,7 @@ import {
   parseHash,
   parseHashRoute,
   routeToHash,
+  templateLibraryHash,
   workEditorHash,
 } from '../../../../apps/studio/src/ui/app/router.js';
 
@@ -20,10 +21,11 @@ describe('parseHash', () => {
     expect(parseHash('#/')).toBe('project');
   });
 
-  it('八个主入口都能解析，且顺序符合工作台导航定义', () => {
+  it('九个主入口都能解析，且顺序符合工作台导航定义', () => {
     expect(ROUTE_ORDER).toEqual([
       'project',
       'pages',
+      'templates',
       'ai',
       'media',
       'collections',
@@ -31,6 +33,37 @@ describe('parseHash', () => {
       'preview',
       'settings',
     ]);
+    expect(parseHash('#/templates')).toBe('templates');
+    expect(parseHashRoute('#/templates')).toEqual({
+      page: 'templates',
+      workId: null,
+      pageId: null,
+      templateTab: 'blocks',
+    });
+    expect(parseHashRoute('#/templates?tab=sites')).toEqual({
+      page: 'templates',
+      workId: null,
+      pageId: null,
+      templateTab: 'sites',
+    });
+    expect(parseHashRoute('#/templates?tab=pages')).toEqual({
+      page: 'templates',
+      workId: null,
+      pageId: null,
+      templateTab: 'pages',
+    });
+    expect(parseHashRoute('#/templates?tab=custom')).toEqual({
+      page: 'templates',
+      workId: null,
+      pageId: null,
+      templateTab: 'custom',
+    });
+    expect(parseHashRoute('#/templates?tab=unknown')).toEqual({
+      page: 'templates',
+      workId: null,
+      pageId: null,
+      templateTab: 'blocks',
+    });
     expect(parseHash('#/ai')).toBe('ai');
     expect(parseHashRoute('#/ai')).toEqual({ page: 'ai', workId: null, pageId: null });
     for (const route of ROUTE_ORDER) {
@@ -178,6 +211,9 @@ describe('hash 构造助手', () => {
     expect(parseHashRoute(mediaRouteHash('library')).mediaTab).toBe('library');
     expect(pagesBoardHash()).toBe('#/pages?view=board');
     expect(parseHashRoute(pagesBoardHash()).pageView).toBe('board');
+    expect(templateLibraryHash()).toBe('#/templates');
+    expect(templateLibraryHash('sites')).toBe('#/templates?tab=sites');
+    expect(parseHashRoute(templateLibraryHash('pages')).templateTab).toBe('pages');
   });
 });
 

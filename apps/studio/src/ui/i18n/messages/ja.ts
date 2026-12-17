@@ -33,6 +33,7 @@ export const jaMessages = {
   nav: {
     project: '概要',
     pages: 'ページ',
+    templates: 'テンプレート',
     media: '写真と作品',
     collections: 'コレクション管理',
     import: '写真のインポート',

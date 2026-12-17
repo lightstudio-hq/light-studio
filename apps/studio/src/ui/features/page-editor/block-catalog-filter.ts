@@ -70,6 +70,7 @@ export interface BlockPreviewUrlOptions {
   readonly tone: BlockPreviewTone;
   readonly locale: string;
   readonly buttonKit?: string;
+  readonly source?: 'sample' | 'site';
 }
 
 /**
@@ -190,6 +191,9 @@ export function buildBlockPreviewUrl(
   query.set('locale', normalizeBlockPreviewLocale(options.locale));
   if (options.buttonKit !== undefined && options.buttonKit !== '') {
     query.set('buttonKit', options.buttonKit);
+  }
+  if (options.source !== undefined) {
+    query.set('source', options.source);
   }
   query.set('origin', origin);
   return `/api/blocks/preview/${encodeURIComponent(familyId)}/${encodeURIComponent(block.blockId)}/${encodeURIComponent(block.version)}?${query.toString()}`;

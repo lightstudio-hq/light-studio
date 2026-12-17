@@ -14,6 +14,7 @@ import './page-builder.css';
 import './navigation.css';
 import './settings-preview.css';
 import './ai-hub.css';
+import './template-library.css';
 import './responsive.css';
 import './prototype-theme.css';
 import './media-adjustments.css';

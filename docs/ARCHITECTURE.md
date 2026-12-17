@@ -1788,6 +1788,12 @@ D-276 统一了默认命令与显式空白站的初始化行为。详情见 [ADR
 - **统一实时预览与整站起手目录**：在 `/api/blocks/preview*` 下新增 `?source=sample|site` 真实站点叠加层、组合多块预览 `/api/blocks/preview-composition/:familyId/:compositionId`、起手首页预览 `/api/blocks/preview-starter/:templateId` 与无项目只读 `/api/site-templates`。
 - **三层渐进式换风格与回退快照**：保留 `POST /api/save` 对 `site.styleFamily` 只读保护，新增 `POST /api/site/style-swap`（`theme-only` / `remap-blocks` / `rebuild-starter`）、`GET /api/site/style-swap/snapshot` 与 `POST /api/site/style-swap/restore`。详情见 [ADR-0107](adr/0107-template-library-natural-thumbs-and-progressive-style-swap.md)。
 
+### Round F2（2026-12-17，一级「模板库」界面、多维筛选瀑布流与三设备独立弹窗）
+
+- **一级入口与四语平权**：`@psb/ui-kit` 新增 `templates` 图标，路由与左侧主导航在 `pages` 后新增第九主入口 `#/templates`（支持 `?tab=sites|pages|blocks|custom`）；同步补齐 `zh-CN` / `zh-TW` / `en` / `ja` 四语文案与 `TEMPLATE_LIBRARY_TABLES`（保持 `en` 零中日文字符）。
+- **瀑布流与多维筛选**：`apps/studio/src/ui/features/template-library/` 新增纯计算与筛选层（`masonry-layout.ts` / `template-filters.ts` / `template-prefs.ts`），实现 `1/2/3` 列最短列优先瀑布流、`1:1.3` 长图柔和淡出截断、`0px` 无缝整页叠加卡片、照片特点矩阵及分批渐进加载。
+- **可复用独立弹层**：抽离 `DevicePreviewModal`（`1280×800` / `768×1024` / `390×844` 等比外框、`示例图`/`我的照片`、`dark`/`light`）、`TargetPagePickerModal`、`CreatePageFromTemplateModal`（显式选择「显示在顶部菜单」或「仅作独立页面」）与 `StyleSwapDialog`（三档切换 + 顶部快照恢复横幅），为后续 F3 页面编辑器复用做好隔离准备（本轮保持 `BlockEditorView.tsx` 不变）。
+
 ## 14. 建仓前准备清单（G-01～G-12）
 **读法**：这 12 项是「写代码之前必须有、且写完即冻结」的设计物。冻结的意思是——后续要改，必须新增一条 ADR 说明为什么改，而不是就地改。
 

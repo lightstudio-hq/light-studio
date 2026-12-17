@@ -32,6 +32,7 @@ export const zhTWMessages = {
   nav: {
     project: '概覽',
     pages: '頁面',
+    templates: '範本庫',
     media: '照片與作品',
     collections: '合集管理',
     import: '匯入照片',

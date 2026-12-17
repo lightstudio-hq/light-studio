@@ -19,7 +19,15 @@
  * - `#/navigation` → `pages`（`pageView: 'board'`）
  */
 export type RouteId =
-  'project' | 'pages' | 'ai' | 'media' | 'collections' | 'import' | 'preview' | 'settings';
+  | 'project'
+  | 'pages'
+  | 'templates'
+  | 'ai'
+  | 'media'
+  | 'collections'
+  | 'import'
+  | 'preview'
+  | 'settings';
 
 /** 旧入口保留只读别名，供未重构业务页与测试使用，解析时自动收拢到 7 个主入口。 */
 export type LegacyRouteAlias = 'works' | 'library' | 'navigation';
@@ -32,6 +40,7 @@ export type PageView = 'edit' | 'board';
 export const ROUTE_ORDER: readonly RouteId[] = [
   'project',
   'pages',
+  'templates',
   'ai',
   'media',
   'collections',
@@ -39,6 +48,8 @@ export const ROUTE_ORDER: readonly RouteId[] = [
   'preview',
   'settings',
 ];
+
+export type TemplateLibraryTab = 'sites' | 'pages' | 'blocks' | 'custom';
 
 /** 应用路由：七个主入口之一；media / pages 可带实体 id 与子视图状态。 */
 export interface AppRoute {
@@ -51,6 +62,8 @@ export interface AppRoute {
   readonly mediaTab?: MediaTab;
   /** 仅 `#/pages` / `#/navigation` 时指示编辑视图或动线白板。 */
   readonly pageView?: PageView;
+  /** 仅 `#/templates` 时指示当前页签。 */
+  readonly templateTab?: TemplateLibraryTab;
 }
 
 export const BEFORE_ROUTE_CHANGE = 'psb:before-route-change';
@@ -69,6 +82,11 @@ export function mediaRouteHash(tab: MediaTab = 'all'): string {
 /** 页面模块「动线白板」视图地址。 */
 export function pagesBoardHash(): string {
   return `${HASH_PREFIX}pages?view=board`;
+}
+
+/** 模板库入口地址；默认 `blocks` 返回 `#/templates`。 */
+export function templateLibraryHash(tab: TemplateLibraryTab = 'blocks'): string {
+  return tab === 'blocks' ? `${HASH_PREFIX}templates` : `${HASH_PREFIX}templates?tab=${tab}`;
 }
 
 /** 作品编辑页的链接地址（WorksPage 行内链接与编辑页返回链接共用）。 */
@@ -151,6 +169,19 @@ export function parseHashRoute(hash: string): AppRoute {
       workId: null,
       pageId: null,
       pageView: query.get('view') === 'board' ? 'board' : 'edit',
+    };
+  }
+  if (single === 'templates') {
+    const rawTab = query.get('tab');
+    const templateTab: TemplateLibraryTab =
+      rawTab === 'sites' || rawTab === 'pages' || rawTab === 'blocks' || rawTab === 'custom'
+        ? rawTab
+        : 'blocks';
+    return {
+      page: 'templates',
+      workId: null,
+      pageId: null,
+      templateTab,
     };
   }
 

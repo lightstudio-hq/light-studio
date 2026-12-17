@@ -36,10 +36,13 @@ import {
 import {
   BEFORE_ROUTE_CHANGE,
   mediaRouteHash,
+  pageEditorHash,
   readCurrentRoute,
   routeToHash,
+  templateLibraryHash,
   workEditorHash,
 } from './router.js';
+import { markPreviewStale } from './preview-staleness.js';
 import type { AppRoute, MediaTab, RouteId } from './router.js';
 import {
   canStartBuild,
@@ -69,6 +72,7 @@ import { AiHubPage } from '../features/ai-hub/AiHubPage.js';
 import { getAiHubCopy } from '../features/ai-hub/ai-hub-copy.js';
 import { ImportPage } from '../features/import/ImportPage.js';
 import { PageEditorPage } from '../features/page-editor/PageEditorPage.js';
+import { TemplateLibraryPage } from '../features/template-library/TemplateLibraryPage.js';
 import { TopbarPortal } from '../features/page-editor/TopbarPortal.js';
 import { SeriesEditorPage } from '../features/series-editor/SeriesEditorPage.js';
 import { WorkEditorPage } from '../features/work-editor/WorkEditorPage.js';
@@ -1357,6 +1361,29 @@ function MainArea(props: {
             works={data.works ?? []}
             assets={data.assets ?? []}
             onSaved={props.onWorkSaved}
+          />
+        </>
+      );
+    case 'templates':
+      return (
+        <>
+          {banner}
+          {problemsBanner}
+          <TemplateLibraryPage
+            client={props.client}
+            project={data.project}
+            works={data.works ?? []}
+            pages={data.pages ?? []}
+            assets={data.assets ?? []}
+            collections={data.collections ?? []}
+            readOnly={data.lock !== null}
+            activeTab={props.route.templateTab ?? 'blocks'}
+            onTabChange={(tab) => navigateHash(templateLibraryHash(tab))}
+            onRefreshState={() => {
+              props.onWorkSaved();
+              markPreviewStale();
+            }}
+            onOpenPage={(pageId) => navigateHash(pageEditorHash(pageId))}
           />
         </>
       );

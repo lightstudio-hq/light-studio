@@ -487,4 +487,5 @@ status: living
 - [2026-12-13 治理变更记录（三层语言治理与英文提交规范）](records/2026-12-13-治理变更.md) —— 依据 GOVERNANCE.md §8 记录 Owner 批准采纳的三层语言治理方案：AGENTS.md 与薄适配器转英文、新提交与 PR 标题转英文 Conventional Commits，保留历史中文提交与深层内部档案
 - [2026-12-14 E1 工作树手记（可配置四态语言切换器与开箱即部署静态导出包）](records/2026-12-14-e1-工作树手记.md) —— 记录 E1 在独立工作树 feat/e1-locale-switcher-export-ready 实现四态语言切换器、Studio 设置集成、开箱即部署 ZIP 打包及 hosting-exits 校准的全链路改动与验收状态。
 - [Stage F1 工作树手记（feat/f1-template-foundation）](records/2026-12-16-f1-工作树手记.md) —— 640px 自然高全量缩略图重采、WebP 头宽高读取、统一预览通道与三档渐进式换装接口交付记录。
+- [Stage F2 工作树手记（feat/f2-template-library）](records/2026-12-17-f2-工作树手记.md) —— 一级「模板库」入口、四语平权与大白话文案、多维筛选瀑布流及三设备/选页/新建页/三档换风格独立弹窗交付记录。
 - [记录层约定](records/README.md) —— docs/records/ 放什么、怎么命名、为什么只增不改；发布与治理变更记录的固定四项
