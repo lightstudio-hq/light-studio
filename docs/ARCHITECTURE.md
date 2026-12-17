@@ -1800,6 +1800,11 @@ D-276 统一了默认命令与显式空白站的初始化行为。详情见 [ADR
 - **左栏「板块」统一、自然比例缩略图与舞台快捷入口**：`router.ts` 保持无参 `templateLibraryHash()` 返回 `#/templates` 且显式 `templateLibraryHash('blocks')` 返回 `#/templates?tab=blocks`；左栏新增「全部模板 ↗」跳转桥接、「已收藏」筛选切换与卡片心形收藏，缩略图框按 `getBlockThumbDimensions` 夹持高宽比 `[0.34, 1.15]` 顶对齐展示，消除强制 `16/10` 裁切；`DevicePreviewCanvas.tsx` 支持 `stageFooter` 在编辑画布正下方提供 `+ 插入板块` 快捷聚焦入口。
 - **顶栏图标与四语大白话对齐**：为 `editor-theme-shortcut` 增配调色盘矢量图标并保留 `全站外观` 文案；同步更新 `EDITOR_COPY` 与 `BLOCK_EDITOR_TABLES` 四语（对齐 `切换风格`、`作品展示页`/`关于与联系`/`自定义页面`），清零页面编辑器旧行话残留并增补 `page-editor-f3-unification.test.tsx`。
 
+### Round F4（2026-12-17，模板库与页面编辑器全链路 E2E、Windows 打包实机验收与阶段收口）
+
+- **E2E 导航基线同步与 F1–F3 全链路闭环测试**：同步更新 `studio-smoke.spec.ts`、`ai-hub.spec.ts` 与 `desktop-shell.spec.ts` 左侧主导航 9 入口断言；新增严格自隔离的 `tests/e2e/template-library-and-editor.spec.ts`（`os.tmpdir()/psb-f4-e2e-*`、临时 Vite 构建产物与 `createStudioServer({ port: 0 })`），完整覆盖 9 入口 → 4 页签切换 → 展开筛选矩阵与自然高度瀑布流 → 滚屏回到顶部 → `DevicePreviewModal` 三端/双底色/双源预览 → `TargetPagePickerModal` 加块 → `CreatePageFromTemplateModal` 建页进编辑器 → `全部模板 ↗` 桥接、夹持高宽比、收藏联动、`+ 插入板块`、预览插块与三档 `StyleSwapDialog` 切换及 `tpl-restore-btn` 一键还原。
+- **Windows 桌面打包态真机验证与收口文档**：完成 `package:dir`、`smoke:packaged`、`pnpm test:desktop`（14 通过 + 2 安装候选条件跳过）与仓库外临时副本 `LightStudio.exe` 真机启动实测（含 `installPreviewToken` 预览鉴权、`640px` 自然缩略图、桌面/手机实时预览 iframe、页面编辑器与三档 `StyleSwapDialog` 四张截图及零控制台/页面/HTTP>=400 报错）；同步更新 `docs/ROADMAP.md`、本文件与 `docs/records/2026-12-17-f4-工作树手记.md` 并执行全仓门禁。
+
 ## 14. 建仓前准备清单（G-01～G-12）
 **读法**：这 12 项是「写代码之前必须有、且写完即冻结」的设计物。冻结的意思是——后续要改，必须新增一条 ADR 说明为什么改，而不是就地改。
 

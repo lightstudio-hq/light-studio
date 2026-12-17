@@ -157,8 +157,8 @@ test.afterEach(async () => {
 test('起窗：标题正确、preload 桥存在，--project 自动打开夹具项目', async () => {
   const { app, page } = await launchApp('open');
   const nav = page.getByRole('list', { name: '工作台导航' });
-  // 阶段 4 U1：3 组 7 项（概览/页面 | 照片与作品/合集管理 | 导入照片/发布/设置）。
-  await expect(nav.getByRole('link')).toHaveCount(7);
+  // 阶段 F2 含模板库与 AI 建站助手：左侧主导航共 9 项（router.ts ROUTE_ORDER）。
+  await expect(nav.getByRole('link')).toHaveCount(9);
   // 无原生菜单条、42px L 形一体化顶栏与初始「待检查」真实检查入口，运行检查后更新状态。
   expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null)).toBe(false);
   await expect(page.locator('[data-psb="topbar"]')).toBeVisible();

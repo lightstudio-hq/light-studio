@@ -489,4 +489,5 @@ status: living
 - [Stage F1 工作树手记（feat/f1-template-foundation）](records/2026-12-16-f1-工作树手记.md) —— 640px 自然高全量缩略图重采、WebP 头宽高读取、统一预览通道与三档渐进式换装接口交付记录。
 - [Stage F2 工作树手记（feat/f2-template-library）](records/2026-12-17-f2-工作树手记.md) —— 一级「模板库」入口、四语平权与大白话文案、多维筛选瀑布流及三设备/选页/新建页/三档换风格独立弹窗交付记录。
 - [Stage F3 工作树手记（feat/f3-page-editor-unification）](records/2026-12-17-f3-工作树手记.md) —— 页面编辑器统一接入 F2 三设备实时预览与三档换风格弹窗、自然比例缩略图、收藏同步与「全部模板 ↗」直达入口交付记录。
+- [Stage F4 工作树手记（feat/f4-e2e-desktop-closeout）](records/2026-12-17-f4-工作树手记.md) —— 模板库与页面编辑器全链路 E2E 闭环测试、Windows 桌面打包态真机验收、四张实机截图核验与 F1–F4 仓库收口手记。
 - [记录层约定](records/README.md) —— docs/records/ 放什么、怎么命名、为什么只增不改；发布与治理变更记录的固定四项

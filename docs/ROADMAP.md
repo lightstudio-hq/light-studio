@@ -2,7 +2,7 @@
 title: 路线图（唯一状态入口）
 summary: 这个项目现在在哪、还缺什么、下一步做什么；供任何 AI 会话在五分钟内接手
 status: living
-updated: 2026-12-14
+updated: 2026-12-17
 sources:
   - docs/ARCHITECTURE.md
   - docs/specs/README.md
@@ -26,6 +26,8 @@ sources:
 **判断文件是否可信**：`docs/specs/*.md` 的 frontmatter 里 `status: frozen` 表示已冻结（改它必须开 ADR）；`status: draft` 表示还在写。
 
 ## 2. 现在在哪
+
+**2026-12-17 「F1–F4 模板库、640px 自然比例缩略图、三档渐进式换风格与页面编辑器统一收口（ADR-0107 / D-308）」已在分支 `feat/f4-e2e-desktop-closeout` 完成全链路端到端验证、Windows 打包态真机测试与仓库收口**：① **F1 底座（`a6235d4f`）**：`scripts/capture-block-thumbs.mjs` 升级 `640px` 宽 `[120, 2200]` 自然高度全量重截 616 变体（1,232 张 WebP，零清单/摘要漂移）、`GET /api/blocks` 附加 `thumbSizes`、扩展 `/api/blocks/preview*` 双源（`sample | site`）与组合/起手预览及 `/api/site-templates`、落地三层换风格 `/api/site/style-swap*` 与快照一键还原；② **F2 模板库（`64e4d6b3` + `5611afb4`）**：新增第九主入口 `#/templates`（4 页签、1/2/3 列最短列瀑布流、多维筛选矩阵、浮动回到顶部）及 `DevicePreviewModal` / `TargetPagePickerModal` / `CreatePageFromTemplateModal` / `StyleSwapDialog` 独立弹层，并修复 0 作品站点二档换风格时 `pageOverride` 详情预设资源加载缺口；③ **F3 页面编辑器统一（`fdb99845`）**：移除旧预览与换版弹窗、接入统一 `DevicePreviewModal` 与 `StyleSwapDialog`、补齐「全部模板 ↗」桥接、收藏联动、自然夹持 `.tpl-thumb-frame`、舞台 `+ 插入板块` 及四语大白话对齐；④ **F4 端到端与打包验收收口**：同步 3 处 9 导航项断言、新增全隔离 `tests/e2e/template-library-and-editor.spec.ts`、全量跑通 `fixtures:verify` / `test:e2e`（36/36）/ `playwright.block-editor.config.ts`（3/3）/ Windows `package:dir` & `smoke:packaged` / `test:desktop`（14 通过 + 2 安装候选条件跳过）及仓库外打包态 `LightStudio.exe` 真机 4 截图零报错复核（详见 [`docs/records/2026-12-17-f4-工作树手记.md`](records/2026-12-17-f4-工作树手记.md)）。
 
 **2026-12-14 「E1 可配置四态语言切换器与开箱即部署静态导出包（ADR-0105 / D-306）」在工作树分支 `feat/e1-locale-switcher-export-ready` 完成全量交付与全仓库门禁验证**：打通 Schema (`settings.localeSwitcher`) → Compose (`BlockPageView` 与构建依赖指纹) → `@psb/i18n`（四语 `ui.block.languageSwitcher`）→ `@psb/site-runtime`（`header-dropdown` / `header-inline` / `footer` / `hidden` 四态渲染、单语自动隐去、仅下拉模式按需输出外置 `.mjs`、明暗变量与 390px 移动端防溢出，597 官方块摘要零漂移）→ Studio 前后端设置页四选一持久化 → `@psb/skill-cli` 开箱即部署 ZIP 打包（`dist/<locale>/` 磁盘不变量不变；单语包根目录扁平化、多语包生成零脚本严格 CSP 根引导页并附 `.nojekyll` 与 Cloudflare Pages `_headers`，同步修复非空 `basePath` 跨语言引用误报）与 `hosting-exits.md` 子路径及托管指引校准（详见 [`docs/records/2026-12-14-e1-工作树手记.md`](records/2026-12-14-e1-工作树手记.md)）。
 
@@ -275,7 +277,7 @@ S4-B1 已获用户授权并登记 ADR-0071 / D-219：独立 review-only 叠加�
 
 ## 4. 待做什么（按依赖顺序，不按重要性）
 
-> **2026-12-11 当前主线待拍板**：B-OSS-1（`5c21743d`）已落地 `main`，Track A 老风格退役与 `black-gold` 4390 原型展厅重建已合流 `main`（`0bd2d42`），B-OSS-2 开源双语门面与双语规范已完成；**待 Owner 审定 `4390` 黑金原型展厅后，再拍板立项黑金 `A3` 正式入库（与是否补修 `folio` 类已因退役关闭）**。
+> **2026-12-17 当前主线状态与待拍板**：**F1–F4 模板库与页面编辑器统一升级**已在 `feat/f4-e2e-desktop-closeout` 完成全链路实现、Chromium E2E（36/36 + 3/3）及 Windows 打包态真机验收（`14 passed | 2 skipped` + 仓外真机 4 截图零报错），待主会话合并进 `main`；此前 B-OSS-1（`5c21743d`）与 Track A 老风格退役及 `black-gold` 4390 原型展厅重建（`0bd2d42`）已落地 `main`，B-OSS-2 与 E1 已就绪；**后续待 Owner 审定 `4390` 黑金原型展厅后，再拍板立项黑金 `A3` 正式入库（与是否补修 `folio` 类已因退役关闭）**。
 
 ### 4.1 准备物（阶段 0 之前）
 
