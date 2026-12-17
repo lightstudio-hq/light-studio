@@ -486,4 +486,110 @@ describe('Studio F1 3-tier progressive style swap & restore API', () => {
       await stopServer(server, projectDir);
     }
   });
+
+  it('supports Tier 2 remap-blocks on a freshly initialized v2 starter site with 0 works', async () => {
+    const projectDir = await freshDir('style-swap-zero-works');
+    const deps = systemDeps({
+      appVersion: '0.0.0-test',
+      now: () => FIXED_NOW,
+      productionStyleFamilyRoots: [SWISS_FAMILY_ROOT, SOFT_FAMILY_ROOT],
+      runtimeVendorRoots: [RUNTIME_VENDORS_ROOT],
+      stdout: () => {},
+      stderr: () => {},
+    });
+    const initRes = await runInit(
+      { cwd: projectDir, deps, json: true },
+      {
+        global: { root: projectDir, waitSeconds: 0, noCommit: true, quiet: true },
+        init: {
+          name: 'Empty Works Starter Site',
+          author: 'Lin',
+          sourceLocale: 'zh-CN',
+          locales: ['zh-CN', 'en'],
+          preset: 'editorial',
+          siteTemplate: 'swiss-editorial-portfolio',
+        },
+      },
+    );
+    if (initRes.kind !== 'none') {
+      throw new Error(`init failed: ${JSON.stringify(initRes.failure)}`);
+    }
+
+    const server = await createStudioServer({
+      root: projectDir,
+      appVersion: '0.0.0-test',
+      productionStyleFamilyRoots: [SWISS_FAMILY_ROOT, SOFT_FAMILY_ROOT],
+      runtimeVendorRoots: [RUNTIME_VENDORS_ROOT],
+      now: () => FIXED_NOW,
+    });
+
+    try {
+      await fetch(`${server.url}/api/open`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-psb-token': server.token },
+        body: JSON.stringify({ root: projectDir }),
+      });
+
+      const preProjectRaw = await readFile(join(projectDir, 'project.json'), 'utf8');
+      const pagesDir = join(projectDir, 'content', 'pages');
+
+      const remapRes = await fetch(`${server.url}/api/site/style-swap`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-psb-token': server.token },
+        body: JSON.stringify({
+          mode: 'remap-blocks',
+          targetFamilyId: 'soft-minimal',
+        }),
+      });
+      const remapBody = (await remapRes.json()) as {
+        ok: boolean;
+        value: {
+          mode: string;
+          fromFamilyId: string;
+          toFamilyId: string;
+          remappedCount: number;
+          updatedPageIds: string[];
+        };
+      };
+      expect(remapBody.ok).toBe(true);
+      expect(remapBody.value.mode).toBe('remap-blocks');
+      expect(remapBody.value.fromFamilyId).toBe('swiss-editorial');
+      expect(remapBody.value.toFamilyId).toBe('soft-minimal');
+      expect(remapBody.value.remappedCount).toBeGreaterThan(0);
+      expect(remapBody.value.updatedPageIds.length).toBeGreaterThan(0);
+
+      // Detail-preset page should now reference soft-minimal sm-detail-08 cleanly
+      const pageFiles = (await readdir(pagesDir)).sort();
+      let detailPresetText = '';
+      for (const file of pageFiles) {
+        const text = await readFile(join(pagesDir, file), 'utf8');
+        const fm = readFrontMatter(text) as { kind: string };
+        if (fm.kind === 'detail-preset') {
+          detailPresetText = text;
+          break;
+        }
+      }
+      expect(detailPresetText).toContain('sm-detail-08');
+      expect(detailPresetText).toContain('soft-minimal');
+
+      const checkOutcome = await runCheck(
+        { cwd: projectDir, deps, json: true },
+        {
+          global: { root: projectDir, waitSeconds: 0, noCommit: true, quiet: true },
+          check: { levels: ['save', 'relation', 'source'], only: [], assertWritable: false },
+        },
+      );
+      expect(checkOutcome.kind).toBe('none');
+
+      const restoreRes = await fetch(`${server.url}/api/site/style-swap/restore`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-psb-token': server.token },
+        body: JSON.stringify({ confirm: true }),
+      });
+      expect(((await restoreRes.json()) as { ok: boolean }).ok).toBe(true);
+      expect(await readFile(join(projectDir, 'project.json'), 'utf8')).toBe(preProjectRaw);
+    } finally {
+      await stopServer(server, projectDir);
+    }
+  });
 });

@@ -252,7 +252,9 @@ export async function loadBlockSource(
       Object.values(project.addresses).some((addresses) => addresses[work.id] !== undefined),
   );
   const activePages = pages.filter(
-    (page) => !page.withdrawn && (page.kind !== 'detail-preset' || hasDetails),
+    (page) =>
+      !page.withdrawn &&
+      (page.kind !== 'detail-preset' || hasDetails || options.pageOverride?.id === page.id),
   );
   const groups = new Map<
     string,
