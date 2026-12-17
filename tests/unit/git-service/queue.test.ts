@@ -95,4 +95,25 @@ describe('createGitQueue', () => {
 
     expect(queue.pendingKeys()).toEqual([]);
   });
+
+  it('任务失败结束后同样会清空队列，且不触发未处理拒绝', async () => {
+    const queue = createGitQueue();
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      await expect(queue.run('project-a', () => Promise.reject(new Error('boom')))).rejects.toThrow(
+        'boom',
+      );
+      // 清理挂在 microtask 上，让出一轮再断言。
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+      expect(queue.pendingKeys()).toEqual([]);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
 });
