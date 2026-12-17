@@ -1028,7 +1028,7 @@ export const jaMessages = {
     exportZip: 'zip 出力',
     exporting: 'エクスポート中…',
     exportDone: '{file} に出力しました',
-    exportNeedBuild: 'ビルド成果物がありません。先にビルドしてください。',
+    exportNeedBuild: '本番公開データがありません。先にステップ 2 の「公開」を実行してください。',
   },
   publish: {
     heading: '公開',
@@ -1050,10 +1050,12 @@ export const jaMessages = {
     recheck: '再チェック',
     checkExport: '出力サイトを検査',
     checkingExport: '出力サイトを検査中…',
-    checkExportNeedBuild: '本番成果物がありません。先に公開ビルドを実行してください。',
+    checkExportNeedBuild:
+      '本番公開データがありません。先にステップ 2 の「公開」を実行してください。',
     checkExportOk: '出力サイトの検査に合格しました。',
     checkExportIssues: '出力サイトに {count} 件の問題が見つかりました。',
-    checkExportStale: '成果物が古いため、再ビルドが必要です。',
+    checkExportStale:
+      '本番公開データが現在の編集より古くなっています（「プレビュービルド」では更新されません）。ステップ 2 の「公開」を実行してください。',
     checkExportArtifact: '検査対象：{dir}（ビルド {build}）',
     checkExportPages:
       '{count} ページ・{refs} 件のサイト内参照を検査しました（外部リンク {external}・アンカー {anchor} は種別によりスキップ）。',
@@ -1078,11 +1080,11 @@ export const jaMessages = {
     successTitle: '公開完了',
     successHint: '本番成果物が出力フォルダーに生成されました。ホスティングへ配信できます。',
     revealFolder: 'フォルダーで表示',
-    nextHeading: '公開後の公開ステップ',
+    nextHeading: '手動アップロードと独自ドメイン案内',
     nextItems: [
-      '出力フォルダーを任意の静的ホスティング（オブジェクトストレージや静的サイト基盤）にアップロードします。',
-      '独自ドメインを接続し、HTTPS 証明書を設定します。',
-      '中国本土ノードを利用する場合は事前に ICP 届出を完了してください。',
+      '一番簡単な方法：下のステップ 4「ワンクリック同期公開」を使えば手動アップロードは不要です。',
+      '手動アップロードする場合：ZIP を展開し、index.html を含むフォルダーをホスティングへアップロードします。',
+      '独自ドメインを使う場合：ホスティング側でドメインを紐付けてください（中国本土ノードでは事前の ICP 届出が必要です）。',
     ],
     siteFallback: '無題のサイト',
     precheckRunning: '公開レベルチェックを実行中…',
@@ -1113,7 +1115,7 @@ export const jaMessages = {
       'precondition:not-found': 'まだ公開されていません。',
       'precondition:publish-in-progress': '別の公開処理が実行中です。完了までお待ちください。',
       'precondition:invalid-state':
-        '成果物が現在の内容と一致しません。保存後に再ビルドしてから出力してください。',
+        '本番公開データが最新ではありません（「プレビュービルド」では更新されません）。ステップ 2 の「公開」を実行してください。',
       schema: 'データがプロジェクト構造と一致しません。',
       diagnostics: 'ブロッカーが残っています：上の診断を解消してから再試行してください。',
       readonly: '現在読み取り専用のため書き込めません。',

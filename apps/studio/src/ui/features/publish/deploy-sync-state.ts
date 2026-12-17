@@ -7,6 +7,7 @@ import type {
   DeploySyncPlatformView,
   DeploySyncTargetView,
 } from '../../data/types.js';
+import type { DeploySyncCopy } from './deploy-sync-copy.js';
 
 export interface DeploySyncFormState {
   readonly cfAccountId: string;
@@ -199,17 +200,145 @@ export function canRollbackLedgerEntry(
   return { allowed: false, reason: 'unsupported' };
 }
 
+export type PublishStepVisualState = 'done' | 'active' | 'warning' | 'error' | 'upcoming';
+
+export function formatSyncPhaseLabel(phase: string, copy: DeploySyncCopy): string {
+  const bare = phase.startsWith('deploy:') ? phase.slice('deploy:'.length) : phase;
+  switch (bare) {
+    case 'queued':
+      return copy.phases.queued;
+    case 'bundle':
+      return copy.phases.bundle;
+    case 'hash':
+      return copy.phases.hash;
+    case 'upload':
+      return copy.phases.upload;
+    case 'finalize':
+      return copy.phases.finalize;
+    case 'commit':
+      return copy.phases.commit;
+    case 'snapshot':
+      return copy.phases.snapshot;
+    case 'verify':
+      return copy.phases.verify;
+    case 'record':
+      return copy.phases.record;
+    case 'rollback':
+      return copy.phases.rollback;
+    default:
+      return phase;
+  }
+}
+
+export function isSyncPlatformName(value: string): value is DeploySyncPlatformView {
+  return value === 'cloudflare-pages' || value === 'github-pages' || value === 'alibaba-oss';
+}
+
+export function hasVaultSecretForPlatform(
+  entryPlatform: string,
+  vaultHintsByPlatform: Readonly<Partial<Record<DeploySyncPlatformView, string>>> | undefined,
+  activePlatform: DeploySyncPlatformView,
+  activeHint: string | null,
+): boolean {
+  if (!isSyncPlatformName(entryPlatform)) {
+    return false;
+  }
+  if (vaultHintsByPlatform !== undefined) {
+    return vaultHintsByPlatform[entryPlatform] !== undefined;
+  }
+  return entryPlatform === activePlatform ? activeHint !== null : activeHint !== null;
+}
+
+export function resolveTargetForRollback(
+  entryPlatform: string,
+  overview: DeployOverviewPayload | null,
+  form: DeploySyncFormState,
+): DeploySyncTargetView | null {
+  if (!isSyncPlatformName(entryPlatform)) {
+    return null;
+  }
+  const saved = overview?.targets.targets[entryPlatform];
+  if (saved !== undefined && saved.platform === entryPlatform) {
+    return saved;
+  }
+  return hasRequiredTargetFields(entryPlatform, form) ? targetFromForm(entryPlatform, form) : null;
+}
+
+export function formatSaveVaultError(reason: string | undefined, copy: DeploySyncCopy): string {
+  switch (reason) {
+    case 'bad-input':
+      return copy.vault.saveSecretErrors.badInput;
+    case 'invalid-credentials':
+      return copy.vault.saveSecretErrors.invalidCredentials;
+    case 'encryption-unavailable':
+      return copy.vault.saveSecretErrors.encryptionUnavailable;
+    case 'io-error':
+      return copy.vault.saveSecretErrors.ioError;
+    default:
+      return copy.vault.saveSecretErrors.fallback;
+  }
+}
+
+export function resolveDeployActionError(
+  res: {
+    readonly errorKind?: string;
+    readonly reason?: string;
+    readonly precondition?: Readonly<{ readonly reason?: string; readonly path?: string }>;
+    readonly usage?: Readonly<{ readonly arg?: string; readonly expected?: string }>;
+    readonly message?: string;
+  },
+  fallback: string,
+  copy: DeploySyncCopy,
+): string {
+  const preReason = res.precondition?.reason ?? res.reason;
+  if (preReason === 'deploy-sync-in-progress') {
+    return copy.errors.syncInProgress;
+  }
+  if (preReason === 'vault-missing') {
+    return copy.errors.vaultMissing;
+  }
+  if (preReason === 'encryption-unavailable') {
+    return copy.vaultUnavailableWarning;
+  }
+  if (res.errorKind === 'locked') {
+    return copy.errors.taskLocked;
+  }
+  const prePath = res.precondition?.path;
+  if (typeof prePath === 'string' && prePath.trim() !== '') {
+    return prePath.trim();
+  }
+  if (typeof res.message === 'string' && res.message.trim() !== '') {
+    return res.message.trim();
+  }
+  const expected = res.usage?.expected;
+  if (
+    typeof expected === 'string' &&
+    expected.trim() !== '' &&
+    preReason === 'deploy-plan-failed'
+  ) {
+    return expected.trim();
+  }
+  if (res.errorKind === 'usage' && typeof expected === 'string' && expected.trim() !== '') {
+    return expected.trim();
+  }
+  return fallback;
+}
+
 export interface DeploySyncViewProps {
+  readonly stepBaseReady?: boolean;
   readonly isDesktopAvailable: boolean;
   readonly encryptionAvailable: boolean;
   readonly readOnly: boolean;
   readonly publishRunning: boolean;
+  readonly buildRunning?: boolean;
   readonly platform: DeploySyncPlatformView;
   readonly form: DeploySyncFormState;
   readonly secrets: DeploySecretInputs;
   readonly vaultMaskedHint: string | null;
+  readonly vaultHintsByPlatform?: Readonly<Partial<Record<DeploySyncPlatformView, string>>>;
   readonly editingSecret: boolean;
   readonly vaultMessage: string | null;
+  readonly targetSavedNotice?: string | null;
   readonly planning: boolean;
   readonly syncing: boolean;
   readonly syncProgress: Readonly<{
@@ -220,7 +349,9 @@ export interface DeploySyncViewProps {
   readonly preflight: DeployPreflightPayload | null;
   readonly plan: DeploySyncPlanPayload | null;
   readonly diffConfirmOpen: boolean;
+  readonly clearSnapshotsConfirmOpen?: boolean;
   readonly rollbackTarget: DeployLedgerEntryView | null;
+  readonly lastActionKind?: 'sync' | 'rollback';
   readonly lastResult: DeploySyncExecutionResultView | null;
   readonly actionError: string | null;
   readonly overview: DeployOverviewPayload | null;
@@ -238,5 +369,7 @@ export interface DeploySyncViewProps {
   readonly onOpenRollback: (entry: DeployLedgerEntryView) => void;
   readonly onCancelRollback: () => void;
   readonly onConfirmRollback: () => void;
+  readonly onOpenClearSnapshotsConfirm?: () => void;
+  readonly onCancelClearSnapshotsConfirm?: () => void;
   readonly onClearSnapshots: () => void;
 }

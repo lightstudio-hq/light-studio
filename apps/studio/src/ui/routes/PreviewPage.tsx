@@ -241,6 +241,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
   const [fetchedLocales, setFetchedLocales] = useState<readonly string[] | null>(null);
   const [selectedLocale, setSelectedLocale] = useState<string | null>(null);
   const [altProbe, setAltProbe] = useState<PreviewProbe>({ state: 'unknown' });
+  const [refreshTick, setRefreshTick] = useState(0);
   const [frameHeightState, setFrameHeightState] = useState<Readonly<{
     readonly src: string;
     readonly height: number;
@@ -331,6 +332,8 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
       ? rawAddress.trim()
       : undefined;
 
+  const buildId = props.build.status === 'done' ? props.build.buildId : null;
+
   useEffect(() => {
     if (activeLocale === props.locale || props.client === undefined) {
       return;
@@ -344,10 +347,9 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [activeLocale, props.build.status, props.client, props.locale, subAddress]);
+  }, [activeLocale, buildId, props.build.status, props.client, props.locale, subAddress]);
 
   const effectiveProbe = activeLocale === props.locale ? props.probe : altProbe;
-  const buildId = props.build.status === 'done' ? props.build.buildId : null;
 
   const src = useMemo(() => {
     const encodedLocale = encodeURIComponent(activeLocale);
@@ -360,8 +362,16 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
             .join('/')}/`
         : '';
     const base = `/api/preview/${encodedLocale}/${subPath}`;
-    return buildId === null ? base : `${base}?v=${encodeURIComponent(buildId)}`;
-  }, [activeLocale, buildId, subAddress]);
+    const query = new URLSearchParams();
+    if (buildId !== null) {
+      query.set('v', buildId);
+    }
+    if (refreshTick > 0) {
+      query.set('r', String(refreshTick));
+    }
+    const qs = query.toString();
+    return qs.length > 0 ? `${base}?${qs}` : base;
+  }, [activeLocale, buildId, refreshTick, subAddress]);
 
   const frameHeight =
     frameHeightState !== null && frameHeightState.src === src ? frameHeightState.height : null;
@@ -431,6 +441,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
   const showActiveBanner = effectiveProbe.state === 'ready' && props.build.status !== 'idle';
 
   const handleRefresh = (): void => {
+    setRefreshTick((n) => n + 1);
     if (activeLocale !== props.locale && props.client !== undefined) {
       void props.client.probePreview(activeLocale, subAddress).then(setAltProbe);
     }

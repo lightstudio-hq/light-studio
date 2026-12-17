@@ -18,6 +18,7 @@ export interface ExportCheckOptions {
   readonly now: () => Date;
   readonly newId: () => string;
   readonly productionStyleFamilyRoots?: readonly string[];
+  readonly runtimeVendorRoots?: readonly string[];
 }
 
 export async function checkExportedSiteForStudio(
@@ -33,6 +34,9 @@ export async function checkExportedSiteForStudio(
       ...(options.productionStyleFamilyRoots === undefined
         ? {}
         : { productionStyleFamilyRoots: options.productionStyleFamilyRoots }),
+      ...(options.runtimeVendorRoots === undefined
+        ? {}
+        : { runtimeVendorRoots: options.runtimeVendorRoots }),
       stdout: () => {},
       stderr: () => {},
     }),

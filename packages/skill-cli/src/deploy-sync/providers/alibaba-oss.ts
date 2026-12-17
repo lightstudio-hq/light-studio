@@ -385,7 +385,6 @@ async function applyFilesToOss(
   for (const rel of uploadPaths) {
     const file = fileMap.get(rel)!;
     const objectKey = toOssObjectKey(prefix, rel);
-    const payloadSha = createHash('sha256').update(file.bytes).digest('hex');
     const signed = signOssV4Request({
       method: 'PUT',
       bucket: target.bucket,
@@ -395,7 +394,6 @@ async function applyFilesToOss(
         'content-type': file.contentType,
         'cache-control': file.cacheControl,
       },
-      payloadSha256: payloadSha,
       accessKeyId: creds.accessKeyId,
       accessKeySecret: creds.accessKeySecret,
       now: now(),
@@ -428,7 +426,6 @@ async function applyFilesToOss(
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-cache',
     },
-    payloadSha256: createHash('sha256').update(manifestBytes).digest('hex'),
     accessKeyId: creds.accessKeyId,
     accessKeySecret: creds.accessKeySecret,
     now: now(),
@@ -466,7 +463,6 @@ async function applyFilesToOss(
           'content-type': 'application/xml; charset=utf-8',
           'content-md5': contentMd5,
         },
-        payloadSha256: createHash('sha256').update(xmlBytes).digest('hex'),
         accessKeyId: creds.accessKeyId,
         accessKeySecret: creds.accessKeySecret,
         now: now(),

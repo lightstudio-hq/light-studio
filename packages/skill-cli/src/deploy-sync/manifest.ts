@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, stat } from 'node:fs/promises';
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises';
 import { extname, join, posix } from 'node:path';
 
 import {
@@ -126,7 +126,6 @@ async function walkBundleDir(
   prefix: string,
   out: { name: string; fullPath: string }[],
 ): Promise<void> {
-  const { readdir } = await import('node:fs/promises');
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
     const full = join(dir, entry.name);

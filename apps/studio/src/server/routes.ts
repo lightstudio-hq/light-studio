@@ -1383,6 +1383,9 @@ export async function handleRequest(
               : {
                   productionStyleFamilyRoots: deps.service.productionStyleFamilyRoots,
                 }),
+            ...(deps.service.runtimeVendorRoots.length === 0
+              ? {}
+              : { runtimeVendorRoots: deps.service.runtimeVendorRoots }),
           }),
         );
       });
@@ -1408,6 +1411,9 @@ export async function handleRequest(
             ...(deps.service.productionStyleFamilyRoots.length === 0
               ? {}
               : { productionStyleFamilyRoots: deps.service.productionStyleFamilyRoots }),
+            ...(deps.service.runtimeVendorRoots.length === 0
+              ? {}
+              : { runtimeVendorRoots: deps.service.runtimeVendorRoots }),
           }),
         );
       });

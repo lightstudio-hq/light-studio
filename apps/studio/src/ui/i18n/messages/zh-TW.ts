@@ -985,7 +985,7 @@ export const zhTWMessages = {
     exportZip: '匯出 zip',
     exporting: '正在匯出…',
     exportDone: '已匯出到 {file}',
-    exportNeedBuild: '還沒有建置產物，先建置再匯出。',
+    exportNeedBuild: '還沒有正式發布產物，請先在第 2 步點「發布」。',
   },
   publish: {
     heading: '發布',
@@ -1005,10 +1005,11 @@ export const zhTWMessages = {
     recheck: '重新檢查',
     checkExport: '檢查匯出網站',
     checkingExport: '正在檢查匯出網站…',
-    checkExportNeedBuild: '還沒有正式產物，先建置再檢查。',
+    checkExportNeedBuild: '還沒有正式發布產物，請先在第 2 步點「發布」生成。',
     checkExportOk: '匯出成品檢查通過。',
     checkExportIssues: '匯出成品發現 {count} 處問題。',
-    checkExportStale: '產物已過期，需要重新建置。',
+    checkExportStale:
+      '正式產物已舊於目前專案（提示：「建置預覽」只刷預覽），請先在第 2 步點「發布」。',
     checkExportArtifact: '檢查產物：{dir}（建置 {build}）',
     checkExportPages:
       '已檢查 {count} 個頁面、{refs} 處站內引用；外連 {external}、錨點 {anchor} 依類型略過。',
@@ -1032,11 +1033,11 @@ export const zhTWMessages = {
     successTitle: '發布成功',
     successHint: '正式產物已寫入輸出目錄，可以開始上線。',
     revealFolder: '在資料夾中顯示',
-    nextHeading: '下一步上線',
+    nextHeading: '手動上傳與網域說明',
     nextItems: [
-      '把輸出目錄上傳到任意靜態託管（物件儲存 / 靜態網站服務皆可）。',
-      '綁定自己的網域，並設定 HTTPS 憑證。',
-      '若使用中國大陸節點，先完成 ICP 備案再對外提供存取。',
+      '最省事的做法：直接用下方第 4 步「一鍵同步上線」，不必手動解壓與上傳。',
+      '如需手動上傳：先解壓匯出的 ZIP，把裡面含 index.html 的整個資料夾傳到託管空間即可。',
+      '想綁定自己的網址（如 yourname.com）：在託管平台後台綁定網域；若用中國大陸節點，須先完成備案。',
     ],
     siteFallback: '未命名網站',
     precheckRunning: '正在執行發布級檢查…',
@@ -1064,7 +1065,8 @@ export const zhTWMessages = {
       'precondition:manifest-mismatch': '清單與工作區不一致：建置之後內容又改過，重新發布即可。',
       'precondition:not-found': '還沒有發布過。',
       'precondition:publish-in-progress': '已有一個發布正在進行中，等它結束後再試。',
-      'precondition:invalid-state': '產物與目前內容不一致（儲存之後還沒重新建置），先建置再匯出。',
+      'precondition:invalid-state':
+        '正式產物已舊於目前內容（「建置預覽」不會更新匯出目錄），請先在第 2 步點「發布」再匯出。',
       schema: '資料不符合專案結構。',
       diagnostics: '有阻塞結論：依上方阻塞項處理後重試。',
       readonly: '目前唯讀，無法寫入。',

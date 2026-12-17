@@ -47,7 +47,7 @@ import {
   isEventForBuildTask,
   reduceBuildEvent,
 } from '../data/build-events.js';
-import type { BuildViewState } from '../data/build-events.js';
+import type { BuildEvent, BuildViewState } from '../data/build-events.js';
 import type { StudioClient } from '../data/client.js';
 import { StudioClientContext } from '../data/context.js';
 import { ImageStoreContext } from '../data/image-context.js';
@@ -242,8 +242,11 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const [checking, setChecking] = useState(false);
   const [preview, setPreview] = useState<PreviewProbe>({ state: 'unknown' });
   const [build, setBuild] = useState<BuildViewState>(initialBuildView);
-  // 本次构建任务的 id：发布任务走同一条事件流，只有认领自己发起的构建才更新预览态。
-  const buildTaskId = useRef<string | null>(null);
+  // 本次构建任务的 id 与早到事件缓冲：发布任务走同一条事件流，先建队列再等 HTTP 返回 taskId。
+  const buildTaskRef = useRef<{
+    id: string | null;
+    events: BuildEvent[];
+  } | null>(null);
   const [drawerByRoute, setDrawerByRoute] =
     useState<Readonly<Record<RouteId, boolean>>>(initialDrawerState);
   const drawerOpen = drawerByRoute[route.page];
@@ -422,7 +425,18 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       if (event.type === 'preview.ready') {
         refreshPreview();
       }
-      if (!isEventForBuildTask(event, buildTaskId.current)) {
+      const current = buildTaskRef.current;
+      if (current !== null && current.id === null) {
+        if (
+          event.type === 'task.progress' ||
+          event.type === 'task.done' ||
+          event.type === 'preview.ready'
+        ) {
+          current.events.push(event);
+        }
+        return;
+      }
+      if (!isEventForBuildTask(event, current?.id ?? null)) {
         return;
       }
       setBuild((previous) => reduceBuildEvent(previous, event));
@@ -455,16 +469,34 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     if (!canStartBuild(build)) {
       return;
     }
-    buildTaskId.current = null;
-    setBuild({ status: 'running', phase: 'queued', done: 0, total: 1 });
-    void client.buildPreview().then((result) => {
-      if (!result.ok) {
-        setBuild({ status: 'failed', errorKind: result.errorKind });
-        return;
-      }
-      buildTaskId.current = result.value.taskId;
-      refreshPreview();
-    });
+    const started: NonNullable<typeof buildTaskRef.current> = { id: null, events: [] };
+    buildTaskRef.current = started;
+    const queued: BuildViewState = { status: 'running', phase: 'queued', done: 0, total: 1 };
+    setBuild(queued);
+    void client
+      .buildPreview()
+      .then((result) => {
+        if (!result.ok) {
+          buildTaskRef.current = null;
+          setBuild({ status: 'failed', errorKind: result.errorKind });
+          return;
+        }
+        const id = result.value.taskId;
+        started.id = id;
+        const buffered = started.events.splice(0);
+        setBuild(
+          buffered.reduce<BuildViewState>(
+            (state, event) =>
+              isEventForBuildTask(event, id) ? reduceBuildEvent(state, event) : state,
+            queued,
+          ),
+        );
+        refreshPreview();
+      })
+      .catch(() => {
+        buildTaskRef.current = null;
+        setBuild({ status: 'failed', errorKind: 'env' });
+      });
   }, [build, client, refreshPreview]);
 
   const runCheck = useCallback(() => {

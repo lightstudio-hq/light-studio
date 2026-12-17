@@ -9,6 +9,7 @@ export interface DeploySyncCopy {
   readonly vaultUnavailableWarning: string;
   readonly readOnlyNotice: string;
   readonly platformLabels: Readonly<Record<DeploySyncPlatformView, string>>;
+  readonly platformTabLabels: Readonly<Record<DeploySyncPlatformView, string>>;
   readonly fields: {
     readonly cfAccountId: string;
     readonly cfProjectName: string;
@@ -37,11 +38,20 @@ export interface DeploySyncCopy {
     readonly savedWithHint: string;
     readonly notSaved: string;
     readonly saveTargetBtn: string;
+    readonly targetSavedOk: string;
+    readonly saveTargetFailed: string;
     readonly saveSecretBtn: string;
     readonly replaceSecretBtn: string;
     readonly cancelEditBtn: string;
     readonly removeSecretBtn: string;
     readonly savedOk: string;
+    readonly saveSecretErrors: {
+      readonly badInput: string;
+      readonly invalidCredentials: string;
+      readonly encryptionUnavailable: string;
+      readonly ioError: string;
+      readonly fallback: string;
+    };
   };
   readonly actions: {
     readonly checkPlanBtn: string;
@@ -66,6 +76,35 @@ export interface DeploySyncCopy {
     readonly message: string;
     readonly confirmBtn: string;
     readonly cancelBtn: string;
+  };
+  readonly clearSnapshotsDialog: {
+    readonly title: string;
+    readonly message: string;
+    readonly confirmBtn: string;
+    readonly cancelBtn: string;
+  };
+  readonly phases: {
+    readonly queued: string;
+    readonly bundle: string;
+    readonly hash: string;
+    readonly upload: string;
+    readonly finalize: string;
+    readonly commit: string;
+    readonly snapshot: string;
+    readonly verify: string;
+    readonly record: string;
+    readonly rollback: string;
+  };
+  readonly errors: {
+    readonly preflightFailed: string;
+    readonly planFailed: string;
+    readonly syncStartFailed: string;
+    readonly rollbackStartFailed: string;
+    readonly clearSnapshotsFailed: string;
+    readonly taskLocked: string;
+    readonly syncInProgress: string;
+    readonly vaultMissing: string;
+    readonly pollLost: string;
   };
   readonly history: {
     readonly title: string;
@@ -97,6 +136,11 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       'github-pages': 'GitHub Pages',
       'alibaba-oss': '阿里云 OSS',
     },
+    platformTabLabels: {
+      'cloudflare-pages': 'Cloudflare',
+      'github-pages': 'GitHub',
+      'alibaba-oss': '阿里云 OSS',
+    },
     fields: {
       cfAccountId: '账号 ID',
       cfProjectName: 'Pages 项目名',
@@ -125,11 +169,20 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       savedWithHint: '已加密保存（{hint}）',
       notSaved: '尚未保存平台凭证',
       saveTargetBtn: '保存目标配置',
+      targetSavedOk: '目标配置已保存。',
+      saveTargetFailed: '保存平台配置失败，请检查填写内容（不能包含密钥文本）。',
       saveSecretBtn: '加密保存凭证',
       replaceSecretBtn: '更换凭证',
       cancelEditBtn: '取消更换',
       removeSecretBtn: '移除凭证',
       savedOk: '已加密存入系统凭证保险箱。',
+      saveSecretErrors: {
+        badInput: '平台档案格式无效，请刷新页面后重试。',
+        invalidCredentials: '凭证格式有误或存在空字段，请完整填写后再保存。',
+        encryptionUnavailable: '当前系统未启用加密凭证保险箱，无法保存密钥。',
+        ioError: '写入本机加密保险箱文件失败，请检查磁盘空间与权限。',
+        fallback: '保存凭证失败，请检查输入后重试。',
+      },
     },
     actions: {
       checkPlanBtn: '检查权限与变动',
@@ -157,6 +210,36 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       message: '将按选中的历史记录把线上站点恢复到对应版本，并自动核验公网访问结果。',
       confirmBtn: '确认退回',
       cancelBtn: '取消',
+    },
+    clearSnapshotsDialog: {
+      title: '清空阿里云本地恢复快照？',
+      message:
+        '清空后将无法从本地退回此前保留的阿里云 OSS 历史版本（不影响已在阿里云线上的当前站点）。',
+      confirmBtn: '确认清空',
+      cancelBtn: '取消',
+    },
+    phases: {
+      queued: '排队准备中…',
+      bundle: '收集正式导出文件…',
+      hash: '核对文件指纹与线上清单…',
+      upload: '增量上传改动文件…',
+      finalize: '提交并激活线上版本…',
+      commit: '生成版本提交…',
+      snapshot: '保存本地恢复快照…',
+      verify: '巡检线上访问结果…',
+      record: '写入上线档案单…',
+      rollback: '恢复选定历史版本…',
+    },
+    errors: {
+      preflightFailed: '平台连接与权限核对失败，请确认账号参数与网络后重试。',
+      planFailed: '计算待同步变动清单失败，请确认平台配置与权限后重试。',
+      syncStartFailed: '发起同步任务失败，请确认没有正在进行的构建或发布后再试。',
+      rollbackStartFailed: '发起退回历史版本失败，请确认对应平台配置与凭证仍存在。',
+      clearSnapshotsFailed: '清空本地恢复快照失败，请稍后重试。',
+      taskLocked: '当前已有构建、发布或同步任务正在执行，请等待完成后重试。',
+      syncInProgress: '已有同步或退版任务正在进行，请等待当前任务完成。',
+      vaultMissing: '尚未在本机保险箱找到该平台的加密凭证，请先保存凭证。',
+      pollLost: '查询同步任务进度时连接中断，请刷新上线记录核对结果。',
     },
     history: {
       title: '最近上线档案与版本退回',
@@ -189,6 +272,11 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       'github-pages': 'GitHub Pages',
       'alibaba-oss': '阿里雲 OSS',
     },
+    platformTabLabels: {
+      'cloudflare-pages': 'Cloudflare',
+      'github-pages': 'GitHub',
+      'alibaba-oss': '阿里雲 OSS',
+    },
     fields: {
       cfAccountId: '帳號 ID',
       cfProjectName: 'Pages 專案名稱',
@@ -217,11 +305,20 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       savedWithHint: '已加密儲存（{hint}）',
       notSaved: '尚未儲存平台憑證',
       saveTargetBtn: '儲存目標配置',
+      targetSavedOk: '目標配置已儲存。',
+      saveTargetFailed: '儲存平台配置失敗，請檢查填寫內容（不可包含金鑰文本）。',
       saveSecretBtn: '加密儲存憑證',
       replaceSecretBtn: '更換憑證',
       cancelEditBtn: '取消更換',
       removeSecretBtn: '移除憑證',
       savedOk: '已加密存入系統憑證保險箱。',
+      saveSecretErrors: {
+        badInput: '平台檔案格式無效，請重新整理後再試。',
+        invalidCredentials: '憑證格式有誤或有空白欄位，請完整填寫後再儲存。',
+        encryptionUnavailable: '目前系統未啟用加密憑證保險箱，無法儲存金鑰。',
+        ioError: '寫入本機加密保險箱檔案失敗，請檢查磁碟空間與權限。',
+        fallback: '儲存憑證失敗，請檢查輸入後重試。',
+      },
     },
     actions: {
       checkPlanBtn: '檢查權限與變動',
@@ -248,6 +345,36 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       message: '將依所選歷史紀錄將線上站點恢復至對應版本，並自動核驗公網存取狀態。',
       confirmBtn: '確認退回',
       cancelBtn: '取消',
+    },
+    clearSnapshotsDialog: {
+      title: '清空阿里雲本地恢復快照？',
+      message:
+        '清空後將無法從本地退回此前保留的阿里雲 OSS 歷史版本（不影響目前已在線上執行的網站）。',
+      confirmBtn: '確認清空',
+      cancelBtn: '取消',
+    },
+    phases: {
+      queued: '排隊準備中…',
+      bundle: '整理正式匯出檔案…',
+      hash: '核對檔案指紋與線上清單…',
+      upload: '增量上傳變動檔案…',
+      finalize: '提交並啟用線上版本…',
+      commit: '建立版本提交…',
+      snapshot: '儲存本地恢復快照…',
+      verify: '巡檢線上存取結果…',
+      record: '寫入上線檔案單…',
+      rollback: '恢復選定歷史版本…',
+    },
+    errors: {
+      preflightFailed: '平台連線與權限核對失敗，請確認帳號參數與網路後重試。',
+      planFailed: '計算待同步變動清單失敗，請確認平台配置與權限後重試。',
+      syncStartFailed: '發起同步任務失敗，請確認沒有正在執行的建置或發布後再試。',
+      rollbackStartFailed: '發起退回歷史版本失敗，請確認對應平台配置與憑證仍存在。',
+      clearSnapshotsFailed: '清空本地恢復快照失敗，請稍後重試。',
+      taskLocked: '目前已有建置、發布或同步任務正在執行，請等待完成後重試。',
+      syncInProgress: '已有同步或退版任務正在進行，請等待目前任務完成。',
+      vaultMissing: '尚未在本機保險箱找到該平台的加密憑證，請先儲存憑證。',
+      pollLost: '查詢同步任務進度時連線中斷，請重新整理上線紀錄核對結果。',
     },
     history: {
       title: '最近上線檔案與版本退回',
@@ -281,6 +408,11 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       'github-pages': 'GitHub Pages',
       'alibaba-oss': 'Alibaba Cloud OSS',
     },
+    platformTabLabels: {
+      'cloudflare-pages': 'Cloudflare',
+      'github-pages': 'GitHub',
+      'alibaba-oss': 'Alibaba OSS',
+    },
     fields: {
       cfAccountId: 'Account ID',
       cfProjectName: 'Pages project name',
@@ -309,11 +441,20 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       savedWithHint: 'Encrypted & stored ({hint})',
       notSaved: 'No credentials stored yet',
       saveTargetBtn: 'Save target config',
+      targetSavedOk: 'Target settings saved.',
+      saveTargetFailed: 'Failed to save target settings (make sure no secrets are included).',
       saveSecretBtn: 'Save to vault',
       replaceSecretBtn: 'Replace secret',
       cancelEditBtn: 'Cancel',
       removeSecretBtn: 'Remove',
       savedOk: 'Saved in OS encrypted vault.',
+      saveSecretErrors: {
+        badInput: 'Invalid vault profile format; reload and try again.',
+        invalidCredentials: 'Credentials are empty or malformed; check all fields.',
+        encryptionUnavailable: 'OS credential encryption is unavailable here; cannot save secrets.',
+        ioError: 'Failed to write the local encrypted vault file; check disk permissions.',
+        fallback: 'Could not save credentials; verify inputs and retry.',
+      },
     },
     actions: {
       checkPlanBtn: 'Check permissions & diff',
@@ -342,6 +483,36 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
         'Restore the live site to the selected historical version and re-verify the public URL.',
       confirmBtn: 'Restore version',
       cancelBtn: 'Cancel',
+    },
+    clearSnapshotsDialog: {
+      title: 'Clear local Alibaba OSS snapshots?',
+      message:
+        'Clearing removes your local rollback snapshots for OSS. The currently live site on OSS is not affected.',
+      confirmBtn: 'Clear snapshots',
+      cancelBtn: 'Cancel',
+    },
+    phases: {
+      queued: 'Queued…',
+      bundle: 'Collecting release bundle…',
+      hash: 'Comparing checksums & manifest…',
+      upload: 'Uploading changed files…',
+      finalize: 'Finalizing live deployment…',
+      commit: 'Creating Git commit…',
+      snapshot: 'Saving local restore snapshot…',
+      verify: 'Verifying public URL…',
+      record: 'Recording in deployments ledger…',
+      rollback: 'Restoring selected version…',
+    },
+    errors: {
+      preflightFailed: 'Platform check failed; verify credentials, permissions, and network.',
+      planFailed: 'Could not calculate file changes; verify settings and permissions.',
+      syncStartFailed: 'Could not start sync task; ensure no build or publish is running.',
+      rollbackStartFailed: 'Could not start restore; verify target config and stored secret.',
+      clearSnapshotsFailed: 'Failed to clear local snapshots; try again later.',
+      taskLocked: 'Another build, publish, or sync task is currently running.',
+      syncInProgress: 'A sync or restore task is already in progress.',
+      vaultMissing: 'No encrypted secret found in the OS vault for this platform.',
+      pollLost: 'Lost connection while checking task progress; refresh history to verify.',
     },
     history: {
       title: 'Recent sync history & restore',
@@ -375,6 +546,11 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       'github-pages': 'GitHub Pages',
       'alibaba-oss': 'Alibaba Cloud OSS',
     },
+    platformTabLabels: {
+      'cloudflare-pages': 'Cloudflare',
+      'github-pages': 'GitHub',
+      'alibaba-oss': 'Alibaba OSS',
+    },
     fields: {
       cfAccountId: 'アカウント ID',
       cfProjectName: 'Pages プロジェクト名',
@@ -403,11 +579,20 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       savedWithHint: '暗号化保存済み（{hint}）',
       notSaved: '認証情報は未保存です',
       saveTargetBtn: '公開先設定を保存',
+      targetSavedOk: '公開先設定を保存しました。',
+      saveTargetFailed: '設定の保存に失敗しました（秘密情報が含まれていないか確認してください）。',
       saveSecretBtn: '暗号化して保存',
       replaceSecretBtn: '入れ替える',
       cancelEditBtn: 'キャンセル',
       removeSecretBtn: '削除',
       savedOk: 'OS の暗号化金庫に保存しました。',
+      saveSecretErrors: {
+        badInput: 'プロファイル形式が不正です。再読み込みしてやり直してください。',
+        invalidCredentials: '認証情報が空または形式不正です。入力内容を確認してください。',
+        encryptionUnavailable: 'OS の暗号化金庫が利用できないため保存できません。',
+        ioError: '暗号化金庫ファイルの書き込みに失敗しました。権限と空き容量を確認してください。',
+        fallback: '認証情報の保存に失敗しました。入力を確認して再試行してください。',
+      },
     },
     actions: {
       checkPlanBtn: '権限と差分を確認',
@@ -435,6 +620,37 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       message: '選択した履歴の状態でサイトを復元し、公開 URL を自動検証します。',
       confirmBtn: '復元する',
       cancelBtn: 'キャンセル',
+    },
+    clearSnapshotsDialog: {
+      title: 'OSS ローカル復元スナップショットを削除しますか？',
+      message:
+        '削除するとローカルからの OSS ロールバックができなくなります（公開中の OSS サイトには影響しません）。',
+      confirmBtn: '削除する',
+      cancelBtn: 'キャンセル',
+    },
+    phases: {
+      queued: '待機中…',
+      bundle: '公開用ファイルを収集中…',
+      hash: 'ファイルハッシュと差分を確認中…',
+      upload: '変更ファイルをアップロード中…',
+      finalize: '本番デプロイを確定中…',
+      commit: 'Git コミットを作成中…',
+      snapshot: 'ローカル復元スナップショットを保存中…',
+      verify: '公開 URL を検証中…',
+      record: '公開台帳へ記録中…',
+      rollback: '選択したバージョンへ復元中…',
+    },
+    errors: {
+      preflightFailed: '接続・権限チェックに失敗しました。設定とネットワークを確認してください。',
+      planFailed: '変更差分の計算に失敗しました。設定と権限を確認してください。',
+      syncStartFailed: '同期を開始できませんでした。他のビルドや公開が完了してからお試しください。',
+      rollbackStartFailed:
+        '復元を開始できませんでした。公開先設定と保存済み認証情報を確認してください。',
+      clearSnapshotsFailed: 'ローカルスナップショットの削除に失敗しました。',
+      taskLocked: '現在ほかのビルド・公開・同期処理が実行中です。完了後にお試しください。',
+      syncInProgress: 'すでに同期または復元タスクが実行中です。',
+      vaultMissing: 'この公開先の暗号化認証情報が見つかりません。先に保存してください。',
+      pollLost: '進捗確認中に接続が切れました。履歴を更新して結果を確認してください。',
     },
     history: {
       title: '最近の公開履歴と復元',

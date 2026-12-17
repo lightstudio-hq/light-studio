@@ -6,6 +6,7 @@
  * 共用同一条 `/api/events`，互不认领对方的任务。
  */
 
+import type { BuildViewState } from '../../data/build-events.js';
 import type {
   CheckPayload,
   PublishRecordPayload,
@@ -13,6 +14,8 @@ import type {
 } from '../../data/types.js';
 import { diagnosticMessage } from '../../data/mapping.js';
 import { interpolate, messages, pickText, type Locale } from '../../app/messages.js';
+import type { PublishStepVisualState } from './deploy-sync-state.js';
+import type { CheckExportState, ExportState } from './export-state.js';
 
 /** 发布任务的阶段；与 build 共用同一套三帧（queued / precheck / write），不另造形状。 */
 export type PublishPhase = 'queued' | 'precheck' | 'write';
@@ -345,4 +348,70 @@ export function rollbackFailureText(errorKind: string, reason?: string, lang?: L
     }
   }
   return failureText(errorKind, reason);
+}
+
+/** 计算右侧发布轨第 1～3 步的视觉进度状态（供竖向连线进度步骤轴染色）。 */
+export function computePublishStepStates(input: {
+  readonly precheck: PrecheckState;
+  readonly action: PublishActionState;
+  readonly record: RecordState;
+  readonly build?: BuildViewState;
+  readonly exportState: ExportState;
+  readonly checkExport: CheckExportState;
+}): {
+  readonly step1: PublishStepVisualState;
+  readonly step2: PublishStepVisualState;
+  readonly step3: PublishStepVisualState;
+} {
+  const step1: PublishStepVisualState =
+    input.precheck.status === 'failed' ||
+    (input.precheck.status === 'ready' && input.precheck.blocking.length > 0)
+      ? 'error'
+      : input.precheck.status === 'ready'
+        ? 'done'
+        : 'active';
+
+  const isExportStale =
+    input.exportState.status === 'failed' &&
+    input.exportState.errorKind === 'precondition' &&
+    input.exportState.reason === 'invalid-state';
+
+  const exportNeedsRepublish =
+    input.exportState.status === 'dist-missing' ||
+    isExportStale ||
+    input.checkExport.status === 'dist-missing' ||
+    (input.checkExport.status === 'done' &&
+      (input.checkExport.value.status === 'stale' ||
+        input.checkExport.value.status === 'incomplete'));
+
+  const step2: PublishStepVisualState =
+    input.action.status === 'failed' || input.build?.status === 'failed'
+      ? 'error'
+      : exportNeedsRepublish
+        ? 'warning'
+        : input.action.status === 'running' || input.build?.status === 'running'
+          ? 'active'
+          : input.action.status === 'done' || input.record.status === 'ready'
+            ? 'done'
+            : step1 === 'done'
+              ? 'active'
+              : 'upcoming';
+
+  const step3: PublishStepVisualState =
+    (!isExportStale && input.exportState.status === 'failed') ||
+    input.checkExport.status === 'failed' ||
+    (input.checkExport.status === 'done' && input.checkExport.value.status === 'issues')
+      ? 'error'
+      : exportNeedsRepublish
+        ? 'warning'
+        : input.exportState.status === 'running' || input.checkExport.status === 'running'
+          ? 'active'
+          : input.exportState.status === 'done' ||
+              (input.checkExport.status === 'done' && input.checkExport.value.status === 'ok')
+            ? 'done'
+            : step2 === 'done'
+              ? 'active'
+              : 'upcoming';
+
+  return { step1, step2, step3 };
 }

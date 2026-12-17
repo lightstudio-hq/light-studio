@@ -9,6 +9,11 @@ import { deploySyncCopy } from '../../../../apps/studio/src/ui/features/publish/
 import {
   defaultDeploySecretInputs,
   defaultDeploySyncForm,
+  formatSaveVaultError,
+  formatSyncPhaseLabel,
+  hasVaultSecretForPlatform,
+  resolveDeployActionError,
+  resolveTargetForRollback,
   vaultProfileKey,
   type DeploySyncViewProps,
 } from '../../../../apps/studio/src/ui/features/publish/deploy-sync-state.js';
@@ -99,6 +104,11 @@ describe('DeploySyncSection 一键同步上线界面（第 2 期）', () => {
 
     expect(out).toContain(copy.heading);
     expect(out).toContain(copy.rootDirLabel);
+    expect(out).toContain('data-psb="publish-step-sync-item"');
+    expect(out).toContain('data-step-state="done"');
+    expect(out).toContain(copy.platformTabLabels['cloudflare-pages']);
+    expect(out).toContain(copy.platformTabLabels['github-pages']);
+    expect(out).toContain(copy.platformTabLabels['alibaba-oss']);
     expect(out).toContain('••••8a9f');
     expect(out).toContain('https://light-demo.pages.dev/');
     expect(out).toContain(copy.actions.snapshotMissingTip);
@@ -145,6 +155,109 @@ describe('DeploySyncSection 一键同步上线界面（第 2 期）', () => {
       const c = deploySyncCopy(locale);
       expect(c.heading.trim().length).toBeGreaterThan(0);
       expect(c.diffDialog.safeDeleteNote.trim().length).toBeGreaterThan(0);
+      expect(c.clearSnapshotsDialog.title.trim().length).toBeGreaterThan(0);
+      expect(c.vault.targetSavedOk.trim().length).toBeGreaterThan(0);
+      expect(c.errors.pollLost.trim().length).toBeGreaterThan(0);
+      expect(c.phases.upload.trim().length).toBeGreaterThan(0);
     }
+  });
+
+  it('跨平台历史退回按钮按记录所属平台分别校验保险箱与目标配置，并正确渲染阶段名称与退回结果提示', () => {
+    const copy = deploySyncCopy('zh-CN');
+    const out = renderToStaticMarkup(
+      createElement(
+        DeploySyncView,
+        baseViewProps({
+          platform: 'github-pages',
+          vaultMaskedHint: null,
+          vaultHintsByPlatform: { 'cloudflare-pages': '••••cf99' },
+          lastActionKind: 'rollback',
+          lastResult: {
+            ok: true,
+            platform: 'cloudflare-pages',
+            url: 'https://light-demo.pages.dev/',
+            uploadedCount: 0,
+            deletedCount: 0,
+            skippedCount: 0,
+          },
+          overview: {
+            targets: {
+              schemaVersion: 1,
+              targets: {
+                'cloudflare-pages': {
+                  platform: 'cloudflare-pages',
+                  accountId: 'acc-01',
+                  projectName: 'light-demo',
+                  branch: 'main',
+                  environment: 'production',
+                },
+              },
+            },
+            ledger: {
+              schemaVersion: 1,
+              updatedAt: '2026-12-16T10:00:00.000Z',
+              latest: null,
+              history: [
+                {
+                  id: 'h-cf',
+                  platform: 'cloudflare-pages',
+                  url: 'https://light-demo.pages.dev/',
+                  basePath: '',
+                  projectOrBucket: 'light-demo',
+                  publishedAt: '2026-12-16T10:00:00.000Z',
+                  verifyStatus: 'passed',
+                  remoteDeploymentId: 'dep-01',
+                },
+                {
+                  id: 'h-gh',
+                  platform: 'github-pages',
+                  url: 'https://user.github.io/demo/',
+                  basePath: '',
+                  projectOrBucket: 'user/demo',
+                  publishedAt: '2026-12-16T09:30:00.000Z',
+                  verifyStatus: 'passed',
+                  commitSha: 'abc1234',
+                },
+              ],
+            },
+            snapshots: { snapshots: [], totalBytes: 0 },
+          },
+        }),
+      ),
+    );
+
+    const cfBtn = /<button[^>]*data-testid="deploy-rollback-h-cf"[^>]*>/u.exec(out);
+    const ghBtn = /<button[^>]*data-testid="deploy-rollback-h-gh"[^>]*>/u.exec(out);
+    expect(cfBtn?.[0]).not.toContain('disabled');
+    expect(ghBtn?.[0]).toContain('disabled');
+    expect(out).toContain(copy.result.rollbackOk);
+    expect(out).toContain('Cloudflare Pages');
+    expect(out).toContain('GitHub Pages');
+
+    expect(formatSyncPhaseLabel('deploy:upload', copy)).toBe(copy.phases.upload);
+    expect(formatSaveVaultError('invalid-credentials', copy)).toBe(
+      copy.vault.saveSecretErrors.invalidCredentials,
+    );
+    expect(
+      resolveDeployActionError(
+        {
+          errorKind: 'precondition',
+          precondition: { reason: 'deploy-plan-failed', path: 'Token 权限不足' },
+        },
+        copy.errors.planFailed,
+        copy,
+      ),
+    ).toBe('Token 权限不足');
+    expect(
+      hasVaultSecretForPlatform(
+        'cloudflare-pages',
+        { 'cloudflare-pages': '••••' },
+        'github-pages',
+        null,
+      ),
+    ).toBe(true);
+    expect(
+      resolveTargetForRollback('github-pages', null, { ...defaultDeploySyncForm(), ghOwner: 'u' }),
+    ).toBeNull();
   });
 });

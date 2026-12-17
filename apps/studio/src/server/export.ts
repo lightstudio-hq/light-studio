@@ -51,6 +51,7 @@ export interface ExportZipOptions {
   readonly now: () => Date;
   readonly newId: () => string;
   readonly productionStyleFamilyRoots?: readonly string[];
+  readonly runtimeVendorRoots?: readonly string[];
 }
 
 /**
@@ -146,6 +147,9 @@ function commandContext(options: ExportZipOptions): CommandContext {
       ...(options.productionStyleFamilyRoots === undefined
         ? {}
         : { productionStyleFamilyRoots: options.productionStyleFamilyRoots }),
+      ...(options.runtimeVendorRoots === undefined
+        ? {}
+        : { runtimeVendorRoots: options.runtimeVendorRoots }),
       // stdout/stderr 是 CLI 的机器接口；与 state.ts 同一口径——服务层一律吞掉。
       stdout: () => {},
       stderr: () => {},

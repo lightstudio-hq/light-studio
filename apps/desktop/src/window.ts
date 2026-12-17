@@ -11,7 +11,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BrowserWindow, Menu, type Input } from 'electron';
+import { BrowserWindow, Menu, shell, type Input } from 'electron';
 
 import { DEFAULT_DESKTOP_LOCALE, formatStudioWindowTitle, type DesktopLocale } from './i18n.js';
 
@@ -119,6 +119,105 @@ export function installDesktopApplicationMenu(platform: NodeJS.Platform = proces
   Menu.setApplicationMenu(null);
 }
 
+export type WindowOpenClassification =
+  | { readonly kind: 'local-preview'; readonly url: string }
+  | { readonly kind: 'external'; readonly url: string }
+  | { readonly kind: 'deny' };
+
+const PATH_TRAVERSAL_RE = /(?:%2e|%2f|%5c|\.\.|\\)/iu;
+
+/**
+ * 校验从渲染进程窗口触发的新窗口 / 外链请求（ADR-0028 安全边界）：
+ * - 仅放行 `http:` / `https:`，拒绝 `file:`、`javascript:`、`data:` 等危险协议；
+ * - 同源仅放行本地预览路径 `/api/preview/...`（无路径穿越）到独立无 preload 预览窗；
+ * - 非同源 `http:` / `https:` 转交系统默认浏览器 `shell.openExternal`。
+ */
+export function classifyWindowOpenUrl(rawUrl: string, uiUrl: string): WindowOpenClassification {
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '') {
+    return { kind: 'deny' };
+  }
+  let uiOrigin: string;
+  try {
+    uiOrigin = new URL(uiUrl).origin;
+  } catch {
+    return { kind: 'deny' };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl, uiOrigin);
+  } catch {
+    return { kind: 'deny' };
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return { kind: 'deny' };
+  }
+  if (parsed.origin === uiOrigin) {
+    const rawPathPart = rawUrl.split('?')[0]?.split('#')[0] ?? '';
+    if (PATH_TRAVERSAL_RE.test(rawPathPart) || PATH_TRAVERSAL_RE.test(parsed.pathname)) {
+      return { kind: 'deny' };
+    }
+    if (parsed.pathname === '/api/preview' || parsed.pathname.startsWith('/api/preview/')) {
+      return { kind: 'local-preview', url: parsed.toString() };
+    }
+    return { kind: 'deny' };
+  }
+  return { kind: 'external', url: parsed.toString() };
+}
+
+let previewWindow: BrowserWindow | null = null;
+
+function openLocalPreviewWindow(previewUrl: string, uiUrl: string, locale: DesktopLocale): void {
+  if (previewWindow !== null && !previewWindow.isDestroyed()) {
+    if (previewWindow.isMinimized()) {
+      previewWindow.restore();
+    }
+    previewWindow.focus();
+    void previewWindow.loadURL(previewUrl);
+    return;
+  }
+  const iconPath = resolveDesktopWindowIconPath();
+  const isMac = process.platform === 'darwin';
+  const win = new BrowserWindow({
+    title: formatStudioWindowTitle(locale),
+    ...(iconPath === undefined ? {} : { icon: iconPath }),
+    width: MAIN_WINDOW_SIZE.width,
+    height: 860,
+    minWidth: 420,
+    minHeight: 540,
+    backgroundColor: '#13161d',
+    autoHideMenuBar: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  if (!isMac) {
+    win.setMenu(null);
+  }
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    const classified = classifyWindowOpenUrl(url, uiUrl);
+    if (classified.kind === 'external') {
+      void shell.openExternal(classified.url);
+    } else if (classified.kind === 'local-preview') {
+      openLocalPreviewWindow(classified.url, uiUrl, locale);
+    }
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (classifyWindowOpenUrl(url, uiUrl).kind !== 'local-preview') {
+      event.preventDefault();
+    }
+  });
+  win.on('closed', () => {
+    if (previewWindow === win) {
+      previewWindow = null;
+    }
+  });
+  previewWindow = win;
+  void win.loadURL(previewUrl);
+}
+
 export function createMainWindow(
   _state: ShellState,
   uiUrl: string,
@@ -173,7 +272,8 @@ export function createMainWindow(
     }
   });
 
-  // D-150：页面不可信——新开窗口一律拒绝；导航只放行本机 UI 这一个源。
+  // D-150：页面不可信——主窗口只放行本机 UI 导航；同源本地预览打开独立无 preload 沙箱窗，
+  // 外部 https/http 转交系统默认浏览器，其余协议或敏感接口一概拒绝。
   let allowedPrefix = uiUrl;
   try {
     const parsedBase = new URL(uiUrl);
@@ -181,7 +281,21 @@ export function createMainWindow(
   } catch {
     allowedPrefix = uiUrl;
   }
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    const classified = classifyWindowOpenUrl(url, uiUrl);
+    if (classified.kind === 'local-preview') {
+      openLocalPreviewWindow(classified.url, uiUrl, locale);
+    } else if (classified.kind === 'external') {
+      void shell.openExternal(classified.url);
+    }
+    return { action: 'deny' };
+  });
+  win.on('closed', () => {
+    if (previewWindow !== null && !previewWindow.isDestroyed()) {
+      previewWindow.close();
+      previewWindow = null;
+    }
+  });
   win.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(allowedPrefix)) {
       event.preventDefault();

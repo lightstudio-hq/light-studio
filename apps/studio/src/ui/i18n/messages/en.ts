@@ -1029,7 +1029,7 @@ export const enMessages = {
     exportZip: 'Export zip',
     exporting: 'Exporting…',
     exportDone: 'Exported to {file}',
-    exportNeedBuild: 'No build artefacts yet; build first, then export.',
+    exportNeedBuild: 'No formal release output yet; click "Publish" in Step 2 first.',
   },
   publish: {
     heading: 'Publish',
@@ -1050,10 +1050,11 @@ export const enMessages = {
     recheck: 'Check again',
     checkExport: 'Check exported site',
     checkingExport: 'Checking the exported site…',
-    checkExportNeedBuild: 'No formal artefacts yet; build first, then check.',
+    checkExportNeedBuild: 'No formal release output yet; click "Publish" in Step 2 first.',
     checkExportOk: 'Exported site check passed.',
     checkExportIssues: '{count} issue(s) found in the exported site.',
-    checkExportStale: 'The artefacts are stale; rebuild before checking.',
+    checkExportStale:
+      'Release output is older than the project ("Build preview" does not update it). Click "Publish" in Step 2.',
     checkExportArtifact: 'Checked artefact: {dir} (build {build})',
     checkExportPages:
       'Checked {count} page(s) and {refs} internal references; {external} external and {anchor} anchors skipped by type.',
@@ -1078,11 +1079,11 @@ export const enMessages = {
     successTitle: 'Published',
     successHint: 'The formal artefacts are in the output directory and ready to go live.',
     revealFolder: 'Reveal in folder',
-    nextHeading: 'Next: go live',
+    nextHeading: 'Manual upload & domain guide',
     nextItems: [
-      'Upload the output directory to any static host (object storage or a static-site service).',
-      'Point your own domain at it and configure an HTTPS certificate.',
-      'If you use mainland China nodes, complete ICP filing before serving traffic.',
+      'Easiest path: use Step 4 "One-Click Sync" below without unzipping or uploading manually.',
+      'For manual upload: unzip the exported archive and upload the folder containing index.html.',
+      'To use your own domain (e.g. yourname.com): bind it in your host dashboard (ICP filing required for mainland China nodes).',
     ],
     siteFallback: 'Untitled site',
     precheckRunning: 'Running the publish-level checks…',
@@ -1114,7 +1115,7 @@ export const enMessages = {
       'precondition:not-found': 'Nothing published yet.',
       'precondition:publish-in-progress': 'A publish is already running; wait for it to finish.',
       'precondition:invalid-state':
-        'The artifact does not match the current content: build again before exporting.',
+        'Release output is older than your latest edits ("Build preview" does not refresh dist). Click "Publish" in Step 2 first.',
       schema: 'Data does not match the project schema.',
       diagnostics: 'Blocking findings remain: resolve them above and retry.',
       readonly: 'Read-only; writing is not allowed.',

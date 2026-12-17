@@ -167,7 +167,7 @@ describe('checkExportedSite 命令层', () => {
     ]);
   });
 
-  it('项目已改而产物未重建时给出 stale 与重新构建指引', async () => {
+  it('项目已改而产物未重建时给出 stale 与重新发布指引', async () => {
     const dir = await fixture('export-check-stale');
     const projectPath = join(dir, 'project.json');
     const project = JSON.parse(await readFile(projectPath, 'utf8')) as {
@@ -179,7 +179,8 @@ describe('checkExportedSite 命令层', () => {
     const value = await check(dir);
     expect(value.status).toBe('stale');
     expect(value.findings.map((finding) => finding.kind)).toContain('stale');
-    expect(value.hint).toContain('重新构建');
+    expect(value.hint).toContain('第 2 步「发布」');
+    expect(value.hint).toContain('构建预览');
   });
 
   it('没有正式产物时明确 dist-missing', async () => {

@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { DESKTOP_LOCALES, getDesktopMessages } from '../../../apps/desktop/src/i18n.js';
 
 import {
+  classifyWindowOpenUrl,
   DARKROOM_TITLEBAR_OVERLAY,
   LIGHT_TITLEBAR_OVERLAY,
   MAIN_WINDOW_SIZE,
@@ -95,6 +96,39 @@ describe('桌面无框主窗口与快捷键', () => {
     ).toBeNull();
   });
 
+  it('classifyWindowOpenUrl：放行同源本地预览与外部 https 链接，拒绝危险协议、路径穿越与后台接口', () => {
+    const uiUrl = 'http://127.0.0.1:4317/';
+    expect(classifyWindowOpenUrl('http://127.0.0.1:4317/api/preview/zh-CN/', uiUrl)).toEqual({
+      kind: 'local-preview',
+      url: 'http://127.0.0.1:4317/api/preview/zh-CN/',
+    });
+    expect(classifyWindowOpenUrl('/api/preview/en/work-1/', uiUrl)).toEqual({
+      kind: 'local-preview',
+      url: 'http://127.0.0.1:4317/api/preview/en/work-1/',
+    });
+    expect(classifyWindowOpenUrl('https://dash.cloudflare.com/pages', uiUrl)).toEqual({
+      kind: 'external',
+      url: 'https://dash.cloudflare.com/pages',
+    });
+    expect(classifyWindowOpenUrl('http://127.0.0.1:4317/api/deploy/overview', uiUrl)).toEqual({
+      kind: 'deny',
+    });
+    expect(classifyWindowOpenUrl('http://127.0.0.1:4317/api/preview/%2e%2e/secret', uiUrl)).toEqual(
+      {
+        kind: 'deny',
+      },
+    );
+    expect(classifyWindowOpenUrl('file:///C:/Windows/System32/calc.exe', uiUrl)).toEqual({
+      kind: 'deny',
+    });
+    expect(classifyWindowOpenUrl('javascript:alert(1)', uiUrl)).toEqual({
+      kind: 'deny',
+    });
+    expect(classifyWindowOpenUrl('', uiUrl)).toEqual({
+      kind: 'deny',
+    });
+  });
+
   it('window.ts 与 launcher-window.ts 按平台配置无框标题栏与 macOS 编辑菜单', () => {
     const windowSource = readFileSync(join(DESKTOP_SRC, 'window.ts'), 'utf8');
     const launcherWindowSource = readFileSync(join(DESKTOP_SRC, 'launcher-window.ts'), 'utf8');
@@ -102,6 +136,8 @@ describe('桌面无框主窗口与快捷键', () => {
     expect(windowSource).toContain("role: 'editMenu'");
     expect(windowSource).toContain("isMac ? 'hiddenInset' : 'hidden'");
     expect(windowSource).toContain('Menu.setApplicationMenu(null)');
+    expect(windowSource).toContain('openLocalPreviewWindow');
+    expect(windowSource).toContain('shell.openExternal');
     expect(launcherWindowSource).toContain('installDesktopApplicationMenu()');
     expect(launcherWindowSource).toContain("isMac ? 'hiddenInset' : 'hidden'");
     expect(launcherWindowSource).toContain('trafficLightPosition');

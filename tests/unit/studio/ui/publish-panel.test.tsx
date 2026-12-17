@@ -15,6 +15,7 @@ import {
 import type { PublishPanelViewProps } from '../../../../apps/studio/src/ui/features/publish/PublishPanel.js';
 import {
   canPublish,
+  computePublishStepStates,
   diagnosticsForPage,
   failureText,
   filePathForTarget,
@@ -294,11 +295,34 @@ describe('导出 zip（ADR-0050）', () => {
     expect(buttonTag(running, 'export-zip')).toContain('disabled');
   });
 
-  it('dist-missing：行内提示「先构建再导出」+ 构建入口；失败帧按 errorKind 查表', () => {
+  it('dist-missing：行内提示指向第 2 步正式发布 + 立即发布入口；失败帧按 errorKind 查表', () => {
     const missing = html(viewProps({ exportState: { status: 'dist-missing' } }));
     expect(missing).toContain('data-testid="export-dist-missing"');
     expect(missing).toContain(EXPORT_TEXT.exportNeedBuild);
-    expect(missing).toContain(EXPORT_TEXT.build);
+    expect(missing).toContain('立即正式发布');
+
+    const checkStale = html(
+      viewProps({
+        checkExport: {
+          status: 'done',
+          value: {
+            status: 'stale',
+            dist: 'dist',
+            artifacts: [],
+            findings: [],
+            counts: {
+              pages: 1,
+              checkedReferences: 2,
+              externalSkipped: 0,
+              anchorSkipped: 0,
+              specialSkipped: 0,
+              problems: 1,
+            },
+          },
+        },
+      }),
+    );
+    expect(checkStale).toContain('data-testid="check-export-republish"');
 
     const failed = html(viewProps({ exportState: { status: 'failed', errorKind: 'env' } }));
     expect(failed).toContain('data-testid="export-failure"');
@@ -670,9 +694,17 @@ describe('U5 三段式发布轨道与 K=3 历史版本展示', () => {
     expect(out).toContain('data-psb="publish-step-check"');
     expect(out).toContain('data-psb="publish-step-release"');
     expect(out).toContain('data-psb="publish-step-export"');
+    expect(out).toContain('data-step-state="active"');
+    expect(out).toContain('data-step-state="upcoming"');
+    expect(out).toContain('class="pub-step-connector"');
     expect(out).toContain('data-psb="publish-precheck-idle"');
+    expect(out).toContain('data-psb="publish-copy-dist"');
     expect(out).toContain('data-psb="publish-reveal-dist"');
     expect(out).toContain('E:/demo/site/dist/zh-CN');
+
+    const progressedOut = html(viewProps({ record: { status: 'ready', record: OK_RECORD } }));
+    expect(progressedOut).toContain('data-step-state="done"');
+    expect(progressedOut).toContain('data-step-state="active"');
   });
 
   it('server 模式在未执行回切前即列出最多 K=3 历史版本并高亮当前线上版本', () => {
@@ -768,5 +800,29 @@ describe('U5 三段式发布轨道与 K=3 历史版本展示', () => {
     expect(overLimit).toContain('data-psb="export-open-ai-hub"');
     expect(overLimit).not.toContain('data-psb="export-drop-cloudflare"');
     expect(overLimit).not.toContain('data-psb="export-drop-netlify"');
+  });
+
+  it('导出 ZIP 遇到产物过期（invalid-state）时渲染「立即正式发布」按钮并把第 2/3 步步骤轴标为 warning', () => {
+    const staleExport = html(
+      viewProps({
+        exportState: {
+          status: 'failed',
+          errorKind: 'precondition',
+          reason: 'invalid-state',
+        },
+      }),
+    );
+    expect(staleExport).toContain('data-testid="export-failure"');
+    expect(staleExport).toContain('data-testid="export-stale-republish"');
+    expect(staleExport).toContain('立即正式发布');
+    expect(
+      computePublishStepStates({
+        precheck: { status: 'ready', errors: 0, warnings: 0, blocking: [], pending: [] },
+        action: initialPublishAction,
+        record: { status: 'ready', record: OK_RECORD },
+        exportState: { status: 'failed', errorKind: 'precondition', reason: 'invalid-state' },
+        checkExport: initialCheckExportState,
+      }),
+    ).toEqual({ step1: 'done', step2: 'warning', step3: 'warning' });
   });
 });

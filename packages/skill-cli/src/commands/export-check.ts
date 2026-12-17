@@ -173,7 +173,8 @@ export async function checkExportedSite(
       kind: 'stale',
       from: DIST_DIR,
       target: formal.locales.map((entry) => `${DIST_DIR}/${entry.locale}`).join(', '),
-      detail: '产物与当前项目不一致，请重新正式构建后再检查或导出',
+      detail:
+        '正式发布目录已旧于当前项目（注：「构建预览」只刷新预览，不会更新正式产物），请点第 2 步「发布」后再检查或导出',
     });
   for (const locale of formal.locales) {
     const mismatch = await firstManifestEntryMismatch(
@@ -185,7 +186,7 @@ export async function checkExportedSite(
         kind: 'incomplete',
         from: `${DIST_DIR}/${locale.locale}`,
         target: mismatch.path,
-        detail: '清单声明的文件缺失或字节不一致，请重新正式构建',
+        detail: '清单声明的文件缺失或字节不一致，请点第 2 步「发布」重新生成正式产物',
       });
   }
 
@@ -197,7 +198,7 @@ export async function checkExportedSite(
     status === 'ok'
       ? undefined
       : hasStale || hasIncomplete
-        ? '请在发布面板重新构建正式站点，再运行本检查。'
+        ? '请点第 2 步「发布」生成最新正式产物，再重新检查（「构建预览」不会更新导出目录）。'
         : '按上表的页面与目标修正后重新构建并复查。';
   return succeeded({
     status,

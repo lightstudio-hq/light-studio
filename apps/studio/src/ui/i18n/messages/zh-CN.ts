@@ -985,7 +985,7 @@ export const zhCNMessages = {
     exportZip: '导出 zip',
     exporting: '正在导出…',
     exportDone: '已导出到 {file}',
-    exportNeedBuild: '还没有构建产物，先构建再导出。',
+    exportNeedBuild: '还没有正式发布产物，请先在第 2 步点「发布」。',
   },
   publish: {
     heading: '发布',
@@ -1005,10 +1005,11 @@ export const zhCNMessages = {
     recheck: '重新检查',
     checkExport: '检查导出网站',
     checkingExport: '正在检查导出网站…',
-    checkExportNeedBuild: '还没有正式产物，先构建再检查。',
+    checkExportNeedBuild: '还没有正式发布产物，请先在第 2 步点「发布」生成。',
     checkExportOk: '导出成品检查通过。',
     checkExportIssues: '导出成品发现 {count} 处问题。',
-    checkExportStale: '产物已过期，需要重新构建。',
+    checkExportStale:
+      '正式产物已旧于当前项目（提示：「构建预览」只刷预览），请先在第 2 步点「发布」。',
     checkExportArtifact: '检查产物：{dir}（构建 {build}）',
     checkExportPages:
       '已检查 {count} 个页面、{refs} 处站内引用；外链 {external}、锚点 {anchor} 按类型跳过。',
@@ -1032,11 +1033,11 @@ export const zhCNMessages = {
     successTitle: '发布成功',
     successHint: '正式产物已写入输出目录，可以开始上线。',
     revealFolder: '在文件夹中显示',
-    nextHeading: '下一步上线',
+    nextHeading: '手动上传与域名说明',
     nextItems: [
-      '把输出目录上传到任意静态托管（对象存储 / 静态站点服务均可）。',
-      '绑定自己的域名，并配置 HTTPS 证书。',
-      '若使用中国大陆节点，先完成 ICP 备案再对外访问。',
+      '最省事的做法：直接用下方第 4 步「一键同步上线」，不用手动解压和上传。',
+      '如需手动上传：先解压导出的 ZIP，把里面含 index.html 的整个文件夹传到托管空间即可。',
+      '想绑定自己的网址（如 yourname.com）：在托管平台后台绑定域名；若用中国大陆节点，需先完成备案。',
     ],
     siteFallback: '未命名站点',
     precheckRunning: '正在运行发布级检查…',
@@ -1064,7 +1065,8 @@ export const zhCNMessages = {
       'precondition:manifest-mismatch': '清单与工作区不一致：构建之后内容又改过，重新发布即可。',
       'precondition:not-found': '还没有发布过。',
       'precondition:publish-in-progress': '已有一个发布在进行中，等它结束后再试。',
-      'precondition:invalid-state': '产物与当前内容不一致（保存之后还没重新构建），先构建再导出。',
+      'precondition:invalid-state':
+        '正式产物已旧于当前内容（「构建预览」不会更新导出目录），请先在第 2 步点「发布」再导出。',
       schema: '数据不符合项目结构。',
       diagnostics: '有阻塞结论：按上方阻塞项处理后重试。',
       readonly: '当前只读，不能写入。',

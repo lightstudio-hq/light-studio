@@ -449,6 +449,7 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     // 桶内预先存在用户的无关文件，同步与回退期间严禁触碰
     remoteStore.set('keep-me.txt', { body: Buffer.from('user unrelated file', 'utf8') });
     const putHeadersByKey = new Map<string, Record<string, string>>();
+    const deleteHeaders: Record<string, string>[] = [];
     const deletedKeys: string[] = [];
 
     // 预写入上版 OSS 受管清单（含一个待清理旧文件 + 1 个已一致文件）
@@ -490,6 +491,7 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
         );
       }
       if (url.searchParams.has('delete') && init?.method === 'POST') {
+        deleteHeaders.push((init.headers ?? {}) as Record<string, string>);
         const xml = bodyTextOf(init.body);
         for (const m of xml.matchAll(/<Key>([^<]+)<\/Key>/gu)) {
           if (m[1]) {
@@ -548,9 +550,15 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     expect(deletedKeys).toEqual([staleKey]);
     // 无关文件 keep-me.txt 仍完好存在于远端存储中
     expect(remoteStore.has('keep-me.txt')).toBe(true);
-    // 验证 HTML 与图片头信息正确设置
+    // 验证 HTML 与图片头信息以及 OSS V4 必需的 UNSIGNED-PAYLOAD 头正确设置
     const indexKey = collected.files.find((f) => f.path.endsWith('index.html'))!.path;
     expect(putHeadersByKey.get(indexKey)?.['cache-control']).toBe('no-cache');
+    expect(putHeadersByKey.get(indexKey)?.['x-oss-content-sha256']).toBe('UNSIGNED-PAYLOAD');
+    expect(putHeadersByKey.get(MANAGED_MANIFEST_FILE)?.['x-oss-content-sha256']).toBe(
+      'UNSIGNED-PAYLOAD',
+    );
+    expect(deleteHeaders).toHaveLength(1);
+    expect(deleteHeaders[0]?.['x-oss-content-sha256']).toBe('UNSIGNED-PAYLOAD');
 
     // 从快照退回也绝不删除 keep-me.txt
     const rolled = await rollbackDeploySync(
