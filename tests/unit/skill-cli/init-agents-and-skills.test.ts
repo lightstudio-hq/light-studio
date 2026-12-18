@@ -138,7 +138,8 @@ describe('psb init 写入根目录 AGENTS.md 与 19 套技能卡 v4（ADR-0114�
     // 校验新增与升级技能卡关键能力与过时否定表述清除。
     expect(SKILL_FILES['psb-deploy/SKILL.md']?.content).toContain('psb deploy-check');
     expect(SKILL_FILES['psb-prototype/SKILL.md']?.content).toContain('--psb-');
-    expect(SKILL_FILES['psb-prototype/SKILL.md']?.content).toContain('psb_custom_block_studio');
+    expect(SKILL_FILES['psb-prototype/SKILL.md']?.content).toContain('psb_prototype_promote');
+    expect(SKILL_FILES['psb-custom-block/SKILL.md']?.content).toContain('psb_custom_block_studio');
     expect(SKILL_FILES['psb-protect/SKILL.md']?.content).toContain('settings.mediaProtection');
     expect(SKILL_FILES['psb-protect/SKILL.md']?.content).not.toContain(
       '当前版本尚未内置自动生成可见水印',

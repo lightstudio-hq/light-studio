@@ -1,6 +1,6 @@
 # 摄影建站工具 · 项目架构设计（Living Doc）
 
-> 状态：准备中（未建仓）｜ 最后更新：2026-10-25 ｜ 已记录轮次：Round 0–48 ｜ 下一步见 [`docs/ROADMAP.md`](ROADMAP.md)（进度权威）
+> 状态：准备中（未建仓）｜ 最后更新：2026-12-18 ｜ 已记录轮次：Round 0–116 ｜ 下一步见 [`docs/ROADMAP.md`](ROADMAP.md)（进度权威）
 >
 > **维护规则**：本文件记设计与决策，**不记进度**（进度在 `docs/ROADMAP.md`）。每轮讨论在第 13 节追加一节记录；已拍板决策只可新增，或新增一行标注「取代 D-0xx」，**不改写历史行**。
 >每轮讨论在第 13 节追加一节记录；已拍板决策只可新增，或新增一行标注「取代 D-0xx」，**不改写历史行**。
@@ -364,7 +364,7 @@
 | D-311 | **联系表选片、视觉自审通道与 `.studio/TASTE.md` 品味档案**：`@psb/media` 新增纯内存 WebP 12–16 格联系表合成器（`#01`–`#16` 编号与亮度基调计算，100% 隔离 `assets/originals/` 与 GPS）；新增 `psb_query_library`（返回 `ImageContent`）、`psb_curate_media`、`psb_import_and_rescan` 选片与补扫工具；`@psb/project-io` 管理受 4 KB 上限约束的 `.studio/TASTE.md` 与确定性启发式偏好草稿器，Studio 提供 `GET/POST /api/ai/taste` 与 `#/ai` 摄影品味表单（[ADR-0110](adr/0110-contact-sheet-culling-and-visual-audit.md)） | 已定 2026-12-18（Wave 1 · 1E） | 在守住原片与 GPS 隐私底线下赋予编码智能体直观视觉选片与品味记忆能力 | 高 |
 | D-312 | **AI 写入安全档位、暂存变更提案、可视化对比与渐进式追问**：`@psb/project-io` 新增 `.studio/ai-policy.json` 三档策略（`auto` / `tiered` / `staging`）、`.studio/ai-proposals/` 提案仓库与形式内容 SHA-256 修订指纹 `computeContentRevision`；`@psb/skill-cli` 提供零写盘覆盖层校验渲染、选择性采纳、单意图 Git 提交与 `psb_manage_proposals` 工具，并通过 `Server` 会话 `supportsElicitation` 能力标志在 `psb_manage_proposals` 与 `psb_compose_page_blocks` 输出结构化追问或文本兜底；Studio 新增 `/api/ai/policy`、`/api/proposals*` 路由与全屏三栏卷帘/并排对比抽屉及侧栏「提案箱」徽标入口（[ADR-0111](adr/0111-safety-tiers-staging-proposals-and-elicitation.md)） | 已定 2026-12-18（Wave 1 · 1D） | 为高影响 AI 修改提供先审后落盘的可视化对比护栏与安全把关 | 高 |
 | D-313 | **意图工具矩阵与四层渐进板块发现**：构建期脚本生成 `packages/templates/src/catalog-index.generated.json`；建立 L0 只读资源（`psb://catalog/taxonomy`、`psb://site/theme-tokens`、`psb://site/taste-profile`、`psb://studio/selection`）、L1 意图检索 `psb_discover_blocks`（返回 5–8 张候选卡与 `resource_link`）与 L2 精确契约+双底色 640px 预览 `psb_inspect_block`；新增 `inspectCssScope` 暴露 1-based CSS 审计行列号并由 `psb_custom_block_studio` 提供 Wave 1 只读列表、读取与静态审计（[ADR-0112](adr/0112-intent-tools-and-progressive-block-discovery.md)） | 已定 2026-12-18（Wave 1 · 1E） | 大幅降低 597 板块检索 token 消耗并补齐自定义板块行列号级安全审计 | 高 |
-| D-314 | **同源交互原型沙盒与自定义板块升格工厂（Wave 2 规划）**：规划 `.studio/prototypes/<id>/` 隔离沙盒、`/api/ai/prototype/*` 同源安全预览与 `psb_promote_prototype` 升格工厂（结合 `validateCustomBlockScript`、`inspectCssScope` 与安全档位提案流）；Wave 1 仅保留草案规范（[ADR-0113](adr/0113-same-origin-prototype-sandbox-and-promote-factory.md)） | 提案 2026-12-18（Wave 2 · 2B 预留） | 为后续无风险自定义交互原型试制与升格入库确立边界 | 中 |
+| D-314 | **同源交互原型沙盒与自定义板块升格工厂**：确立 `.studio/ai-prototypes/<protoId>/` 扁平白名单沙盒、`fragment.html` 规范、`/api/ai/prototypes/*` 严格 CSP 同源预览、Studio `#/prototypes` 原型工坊、`psb proto {init\|check\|promote\|clone-block}` 及四步转正工厂（结合 `validateCustomBlockScript`、`inspectCssScope`、`VisualCaptureProvider` 双视口自审与 `640px` 双底色缩略图，并严格服从 `.studio/ai-policy.json` 安全档位暂存提案或写锁落盘）（[ADR-0113](adr/0113-same-origin-prototype-sandbox-and-promote-factory.md)） | 定稿 2026-12-18（Wave 2 收官） | 为无风险自定义交互原型试制、视觉自审与升格入库确立统一安全边界 | 中 |
 | D-315 | **19 套双语建站技能卡 v4 升级与站点根目录 `AGENTS.md` 出厂注入**：全量刷新 17 对中英双语技能卡至 `version: 4` 并新增 `psb-deploy`、`psb-prototype` 共 19 对，清除过时否定表述并纳入协作锁与三级安全把关流程；`psb init` 幂等写入不含本机硬编码路径与密钥的站点根目录 `AGENTS.md`（[ADR-0114](adr/0114-skill-v4-bilingual-upgrade-and-root-agents.md)） | 已定 2026-12-18（Wave 1 · 1C） | 使 AI 客户端开箱即获准确最新的站点技能指引与根目录协作契约 | 中 |
 
 ## 3. 硬约束
@@ -2071,3 +2071,11 @@ D-276 统一了默认命令与显式空白站的初始化行为。详情见 [ADR
   2. **Studio 前端跨轨集成**：`StudioApp.tsx` 挂载侧栏「提案箱」导航与待审徽标（响应初始加载、`proposal.created`/`proposal.resolved`/`session.released` SSE 与 `ProposalsDrawer` 解决事件），并将 `isAiTakeoverLocked` 透传至 `PageEditorPage` 订阅 `psb:state-changed` 实现不重挂载即时锁定与刷新；`AiHubPage.tsx` 通过 `taste-client.ts` 接入 `#/ai`「摄影品味档案」表单；对齐 `types.ts` 中 11 个 `McpClientId` 与 `routes.ts` 允许客户端报错口径。
   3. **ADR 与文档总览收口**：新增 `ADR-0113`（`proposed`）保持 `0001..0114` 编号连续，在 `docs/ARCHITECTURE.md` §2 登记 `D-309`–`D-315`，并重生成 `docs/README.md` 索引。
 - **验证**：在 `w1-merge` 工作树执行 `pnpm typecheck`、`pnpm deps:check`、`pnpm skills:check`、`pnpm commands:check`、`node scripts/check-skill-commands.mjs`、`pnpm docs:check`、`pnpm docs:bilingual:check`、`pnpm lint`、`pnpm format:check` 及独立测试与 E2E 门禁实测验证。
+
+### Round 116：Wave 2 AI 协作拓展合流与实机打包收口（ADR-0108～ADR-0114 定稿）（2026-12-18）
+
+- **议题**：将 Wave 2-0 前置契约与 Track 2A（双轨视觉拍图与自审）、Track 2B（同源原型工坊与四步转正工厂）、Track 2C（无状态远程 MCP 与部署差异预览）按序汇流至 `feat/w2-closeout`，完成 `systemDeps` / `factory.ts` 真实 `VisualCaptureProvider` 联调、Windows 打包与仓外实机验证及文档收口。
+- **结论**：
+  1. **Wave 2-0 与三线并行合流**：依次并入 `feat/w2-0-contracts`（`97311d67`）、`feat/w2a-visual-capture`（`aced1472`）、`feat/w2b-prototype-factory`（`2c38e7d5`）与 `feat/w2c-remote-deploy`（`431b1b37`），守住 `F1`/`F5`/`F8` 包分层、`.lock` 红线 7、`assets/originals/` 只读与 `deploy-vault.ts` 密钥隔离、自托管零路径泄露及独立 Bearer 令牌与严格 CSP / 32 KB 脚本守卫。
+  2. **Closeout 默认拍图接线与移动端溢出修补**：`packages/skill-cli/src/deps.ts`（`systemDeps`）默认解析 `resolveVisualCaptureProvider`，`packages/skill-cli/src/index.ts` 导出 `resolveVisualCaptureProvider`、`evaluateVisualAudit` 与 `buildThumbViewportSpec`，`packages/skill-cli/src/prototype/factory.ts` 打通双视口检查、`640px` 双底色缩略图生成及 `renderPrototypeThumbnailHtml` 移动端基础图片限宽；`psb-prototype` 双语指南还原为 `version: 4` 并同步生成物；定稿 [ADR-0113](adr/0113-same-origin-prototype-sandbox-and-promote-factory.md)（`D-314`），`ADR-0108`～`ADR-0114` 全部为 `accepted`。
+- **验证**：在 `feat/w2-closeout` 实跑 `pnpm check`（352 测试文件、4,351 用例通过）、`pnpm docs:check`、`pnpm docs:bilingual:check`、`pnpm package`（`0.0.0-f90b2c0`）、`pnpm test:desktop`（14 通过 + 2 安装候选条件跳过）、仓外 `win-unpacked` 实机 `desktop-electron` 离屏截图与同屏热刷新及转正落盘，以及 4 张新增界面真实渲染截图抽查；`main` 分支保持 `77636c06` 未合并或推送。

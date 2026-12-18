@@ -230,9 +230,22 @@ describe('prototype-factory：init / check / autoFix', () => {
 
   it('checkPrototype 精准给出红黄绿灯与 1-based 行列号（script.mjs / style.css / HTML / >32KB）', async () => {
     const root = await createV2GitSite('proto-check');
-    const { deps } = makeDeps(root, { productionStyleFamilyRoots: STYLE_FAMILY_ROOTS });
+    const unavailableProvider: VisualCaptureProvider = {
+      backend: 'unavailable',
+      capture: () =>
+        Promise.resolve({
+          available: false,
+          backend: 'unavailable',
+          viewports: [],
+          reason: 'no-capture-backend',
+        }),
+    };
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      visualCaptureProvider: unavailableProvider,
+    });
 
-    // 1. 默认脚手架绿灯（无视觉注入时标记 skipped）
+    // 1. 默认脚手架绿灯（显式传入 unavailable stub 时标记 skipped）
     const cleanInit = await initPrototype(root, { id: 'clean-proto', title: '干净草案' }, deps);
     expect(cleanInit.ok).toBe(true);
     const cleanReport = await checkPrototype(root, 'clean-proto', deps);
@@ -243,7 +256,8 @@ describe('prototype-factory：init / check / autoFix', () => {
     expect(cleanReport.value.issues).toEqual([]);
     expect(cleanReport.value.visualAudit).toEqual({
       skipped: true,
-      reason: 'provider-not-injected',
+      backend: 'unavailable',
+      reason: 'no-capture-backend',
     });
 
     // 2. 黄灯：硬编码颜色 + 缺插槽 + 缺 --psb-* token

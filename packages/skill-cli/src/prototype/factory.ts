@@ -828,7 +828,7 @@ if (root) {
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(options.title)}</title>
-  <style>:root { ${rootCssVars} } *, *::before, *::after { box-sizing: border-box; } html, body { margin: 0; padding: 0; background: var(--psb-bg); color: var(--psb-ink); font-family: var(--psb-font-body, system-ui, sans-serif); } #psb-proto-root { padding: 16px; } ${motion === 'reduced' ? '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }' : ''} ${options.css}</style>
+  <style>:root { ${rootCssVars} } *, *::before, *::after { box-sizing: border-box; } html, body { margin: 0; padding: 0; background: var(--psb-bg); color: var(--psb-ink); font-family: var(--psb-font-body, system-ui, sans-serif); } #psb-proto-root { padding: 16px; } img { max-width: 100%; height: auto; } ${motion === 'reduced' ? '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }' : ''} ${options.css}</style>
 </head>
 <body>
   <main id="psb-proto-root" class="psb-block-scope" data-psb-instance="proto-preview" data-psb-root="proto-preview" data-tone="${options.tone}" data-motion="${motion}" data-inputs="${escapeHtml(JSON.stringify(data.text))}" data-params="${escapeHtml(JSON.stringify(data.params))}">${bodyHtml}</main>

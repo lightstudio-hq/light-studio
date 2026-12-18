@@ -31,6 +31,7 @@ import {
   createMcpServer,
   loadProjectBlock,
   type KernelDeps,
+  type VisualCaptureProvider,
 } from '../../../packages/skill-cli/src/index.js';
 import { applyProposal, discardProposal } from '../../../packages/skill-cli/src/proposal-engine.js';
 import {
@@ -67,6 +68,17 @@ afterAll(async () => {
   }
 });
 
+const UNAVAILABLE_VISUAL_PROVIDER: VisualCaptureProvider = {
+  backend: 'unavailable',
+  capture: () =>
+    Promise.resolve({
+      available: false,
+      backend: 'unavailable',
+      viewports: [],
+      reason: 'no-capture-backend',
+    }),
+};
+
 async function createV2Site(
   label: string,
   withGit = false,
@@ -81,6 +93,7 @@ async function createV2Site(
   const { deps } = makeDeps(REPO_ROOT, {
     productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
     runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    visualCaptureProvider: UNAVAILABLE_VISUAL_PROVIDER,
   });
   return { root, deps };
 }

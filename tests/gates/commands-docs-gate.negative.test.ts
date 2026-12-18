@@ -17,10 +17,11 @@ const scriptPath = path.join(repoRoot, 'scripts', 'check-commands-docs.mjs');
 
 /** 形状与真 args.ts 一致的迷你命令表：抽取器按真实声明形状解析。 */
 const ARGS_TS = [
-  "export type CommandName = 'init' | 'check' | 'session' | 'content' | 'link' | 'export';",
+  "export type CommandName = 'init' | 'check' | 'session' | 'content' | 'link' | 'export' | 'proto';",
   "export type SessionAction = 'begin' | 'status';",
   "export type ContentAction = 'list' | 'work';",
   "export type ContentEntityAction = 'create' | 'delete';",
+  "export type ProtoAction = 'init' | 'check';",
   'export interface OptionSpec {',
   '  readonly name: string;',
   "  readonly kind: 'value' | 'flag';",
@@ -42,6 +43,10 @@ const ARGS_TS = [
   'export const SESSION_OPTIONS: Readonly<Record<SessionAction, readonly OptionSpec[]>> = {',
   "  begin: [{ name: 'task', kind: 'value' }],",
   '  status: [],',
+  '};',
+  'export const PROTO_OPTIONS: Readonly<Record<ProtoAction, readonly OptionSpec[]>> = {',
+  "  init: [{ name: 'id', kind: 'value' }],",
+  "  check: [{ name: 'id', kind: 'value' }],",
   '};',
   "export const LINK_ACTIONS = ['set'] as const;",
   '',

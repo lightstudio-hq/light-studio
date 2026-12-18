@@ -1,7 +1,7 @@
 ---
 name: psb-prototype
 description: "《交互原型画稿与转正指南》：在 .studio/ai-prototypes/<id>/ 创建同源原型（fragment.html / style.css / script.mjs / data.json），按 --psb-* 令牌与 AST 安全围栏审计修复后，经四步工厂转正为 blocks/<id>/<version>/。用户说“先画个交互原型”“试一个动效/自定义区块草稿”或“把原型转成正式板块”时用。"
-version: 5
+version: 4
 ---
 **What** — 《交互原型画稿与转正指南》: safely author, audit, auto-fix, and promote interactive block prototypes from `.studio/ai-prototypes/<id>/fragment.html` into `blocks/<id>/<version>/index.html`.
 **When** — the user wants to experiment with a custom interactive section, scroll/gallery interaction, or clone an existing block into the same-origin Prototype Lab before locking it into a formal custom block.

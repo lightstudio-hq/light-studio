@@ -1,7 +1,7 @@
 ---
 name: psb-prototype
 description: "Interactive Prototype Sketch & Promote Guide: author prototypes in .studio/ai-prototypes/<id>/fragment.html using --psb-* tokens, system fonts, static fallback, and AST-safe init(), audit/auto-fix them, and promote via the 4-step factory into blocks/<id>/<version>/."
-version: 5
+version: 4
 ---
 **What** — Interactive Prototype Sketch & Promote Guide: safely author, audit, auto-fix, and promote interactive block prototypes from `.studio/ai-prototypes/<id>/fragment.html` into `blocks/<id>/<version>/index.html`.
 **When** — the user wants to experiment with a custom interactive section, scroll/gallery interaction, or clone an existing block into the same-origin Prototype Lab before locking it into a formal custom block.

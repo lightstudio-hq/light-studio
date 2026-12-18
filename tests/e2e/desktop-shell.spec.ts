@@ -157,8 +157,9 @@ test.afterEach(async () => {
 test('起窗：标题正确、preload 桥存在，--project 自动打开夹具项目', async () => {
   const { app, page } = await launchApp('open');
   const nav = page.getByRole('list', { name: '工作台导航' });
-  // 阶段 F2 含模板库与 AI 建站助手：左侧主导航共 9 项（router.ts ROUTE_ORDER）。
-  await expect(nav.getByRole('link')).toHaveCount(9);
+  // Wave 2 含模板库、AI 建站助手与原型工坊：左侧主导航共 10 项（router.ts ROUTE_ORDER）。
+  await expect(nav.getByRole('link')).toHaveCount(10);
+  await expect(nav.locator('a[href="#/prototypes"]')).toBeVisible();
   // 无原生菜单条、42px L 形一体化顶栏与初始「待检查」真实检查入口，运行检查后更新状态。
   expect(await app.evaluate(({ Menu }) => Menu.getApplicationMenu() !== null)).toBe(false);
   await expect(page.locator('[data-psb="topbar"]')).toBeVisible();

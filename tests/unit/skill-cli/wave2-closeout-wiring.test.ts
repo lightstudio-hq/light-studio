@@ -281,7 +281,7 @@ describe('Wave 2-Closeout 视觉截图接线与原型转正回归', () => {
     const viewportWidths = capturedRequests[0]!.viewports.map((vp) => vp.width);
     expect(viewportWidths).toEqual([1200, 390]);
 
-    // 注入手机端横向溢出，checkPrototype 应捕获 visual.horizontal_overflow 并降为黄灯
+    // 注入手机端横向溢出，checkPrototype 应捕获 visual.horizontal_overflow（error 级）并判为 red
     const overflowProvider = makeFakeVisualProvider({
       mobileOverflowPx: 42,
     });
@@ -292,13 +292,13 @@ describe('Wave 2-Closeout 视觉截图接线与原型转正回归', () => {
     if (!overflowReport.ok) return;
 
     expect(overflowReport.value.visualAudit.skipped).toBe(false);
-    expect(overflowReport.value.verdict).toBe('yellow');
-    expect(overflowReport.value.passed).toBe(true);
+    expect(overflowReport.value.verdict).toBe('red');
+    expect(overflowReport.value.passed).toBe(false);
     const overflowIssue = overflowReport.value.issues.find(
       (issue) => issue.code === 'visual.horizontal_overflow',
     );
     expect(overflowIssue).toBeDefined();
     expect(overflowIssue?.source).toBe('visual');
-    expect(overflowIssue?.severity).toBe('warning');
+    expect(overflowIssue?.severity).toBe('error');
   });
 });

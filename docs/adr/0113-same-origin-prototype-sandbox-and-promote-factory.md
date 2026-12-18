@@ -1,7 +1,7 @@
 ---
-title: ADR-0113 同源交互原型沙盒与自定义板块升格工厂（Wave 2 规划）
-summary: 登记 D-314（proposed）：规划 Wave 2 同源交互原型沙盒（.studio/ai-prototypes/<protoId>/fragment.html）、/api/ai/prototypes/* 与 Studio 同源 iframe + 工具栏、以及 psb_prototype_promote / psb proto promote 四步转正工厂（四维审计 + block.json 契约抽取 + 双底色预览图 + 按安全档位暂存提案或写锁落盘）。
-status: proposed
+title: ADR-0113 同源交互原型沙盒与自定义板块升格工厂
+summary: 登记 D-314（accepted）：确立 Wave 2 同源交互原型沙盒（.studio/ai-prototypes/<protoId>/fragment.html）、/api/ai/prototypes/* 与 Studio 同源 iframe + 工具栏、以及 psb_prototype_promote / psb proto promote 四步转正工厂（四维审计 + block.json 契约抽取 + 640px 双底色缩略图 + 按安全档位暂存提案或写锁落盘）。
+status: accepted
 updated: 2026-12-18
 sources:
   - docs/ARCHITECTURE.md
@@ -9,7 +9,7 @@ sources:
 
 # ADR-0113：同源交互原型沙盒与自定义板块升格工厂（D-314）
 
-- 状态：proposed（Wave 2 Track 2B 预留）
+- 状态：accepted（Wave 2 收官定稿，2026-12-18）
 - 日期：2026-12-18
 - 决策编号：D-314
 - 范围：`packages/project-io`、`packages/templates`、`packages/skill-cli`、`apps/studio`
@@ -27,8 +27,8 @@ sources:
 2. **四步转正工厂（`psb_prototype_promote` / `psb proto promote`）**：
    - Step 1：对原型执行 HTML / CSS / `script.mjs`（`validateCustomBlockScript` + `inspectCssScope`）及可选视觉审计；
    - Step 2：抽取结构化参数 `paramsSchema` 与 `inputs` 词条，生成正式自定义板块 `blocks/<blockId>/<version>/`（`block.json` + `index.html` + `style.css` + 可选 `script.mjs`）；
-   - Step 3：通过可选浏览器采样生成 `640x420` 深/浅双底色缩略图；
+   - Step 3：通过双轨 `VisualCaptureProvider`（桌面 Electron 离屏 / 本机无头 Chromium）生成 `640px` 深/浅双底色缩略图（`thumb-dark.webp` / `thumb-light.webp`）；
    - Step 4：严格服从 `.studio/ai-policy.json` 安全档位：在 `tiered` / `staging` 档位下默认生成 `promote-block` 暂存提案进入「提案箱」等待摄影师预览采纳（仅采纳落盘时原型状态流转为 `promoted`），在 `auto` 档位下受项目写锁保护落盘提交。
    - MCP Apps 关联：`psb_prototype_init` / `psb_prototype_check` 返回 `_meta['ui/resourceUri'] = 'ui://light-studio/prototype-lab'`。
-3. **当前阶段边界**：
-   - Track 2B 实现同源原型工坊、CLI 与 MCP 工具及四步转正工厂；本 ADR 按阶段约定暂保持 `proposed` 状态，待 Wave 2 全量验收通过后推进为 `accepted`。
+3. **收官状态**：
+   - Track 2B 实现同源原型工坊、CLI 与 MCP 工具及四步转正工厂，Wave 2-Closeout 完成真实 `VisualCaptureProvider` 双视口检查与双底色缩略图联调；本 ADR 已于 Wave 2 收官定稿为 `accepted`。

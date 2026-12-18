@@ -155,7 +155,7 @@ status: living
 - [ADR-0110 联系表选片与视觉自审通道](adr/0110-contact-sheet-culling-and-visual-audit.md) —— 约定在内存中基于派生 WebP 合成带编号的联系表图（Contact Sheet），严格隔离原片与 GPS 坐标，并支持 MCP 图片内容返回与批量选片操作。
 - [ADR-0111 AI 写入安全档位、暂存变更提案、可视化对比与渐进式追问](adr/0111-safety-tiers-staging-proposals-and-elicitation.md) —— 引入三档 AI 写入安全策略（auto/tiered/staging）、.studio/ai-proposals 暂存提案仓库、基于内容 SHA-256 指纹的乐观并发守卫、零写盘覆盖层校验渲染、选择性采纳与单意图 Git 提交、MCP Elicitation 文本兜底，以及 Studio 卷帘/并排视觉对比抽屉。
 - [ADR-0112 意图工具矩阵与四层渐进板块发现](adr/0112-intent-tools-and-progressive-block-discovery.md) —— 建立 L0–L2 四层渐进式板块发现链路与 14 域 MCP 工具矩阵映射，并补齐自定义板块脚本与作用域样式的行号级诊断能力。
-- [ADR-0113 同源交互原型沙盒与自定义板块升格工厂（Wave 2 规划）](adr/0113-same-origin-prototype-sandbox-and-promote-factory.md) —— 登记 D-314（proposed）：规划 Wave 2 同源交互原型沙盒（.studio/prototypes/）、/api/ai/prototype/* 与 Studio 同源 iframe + 工具栏、以及 psb_promote_prototype 升格工厂（脚本/样式审计 + 多语词条抽取 + 预览截图 + 写入或暂存提案）。
+- [ADR-0113 同源交互原型沙盒与自定义板块升格工厂](adr/0113-same-origin-prototype-sandbox-and-promote-factory.md) —— 登记 D-314（accepted）：确立 Wave 2 同源交互原型沙盒（.studio/ai-prototypes/<protoId>/fragment.html）、/api/ai/prototypes/* 与 Studio 同源 iframe + 工具栏、以及 psb_prototype_promote / psb proto promote 四步转正工厂（四维审计 + block.json 契约抽取 + 640px 双底色缩略图 + 按安全档位暂存提案或写锁落盘）。
 - [ADR-0114 19 套双语建站技能卡 v4 升级与站点根目录 AGENTS.md 出厂注入](adr/0114-skill-v4-bilingual-upgrade-and-root-agents.md) —— 将终端用户站点技能卡全面升级为 19 对中英双语 v4（新增 psb-deploy 与 psb-prototype，清除 C2 水印、D1-D2 自动 EXIF 与 v2 换风格等过时否定表述，纳入协作冲突保护锁与三级安全把关），并在 psb init 幂等写入站点根目录 AGENTS.md。
 
 ## 开发与发布（dev/）
@@ -497,4 +497,5 @@ status: living
 - [Stage F2 工作树手记（feat/f2-template-library）](records/2026-12-17-f2-工作树手记.md) —— 一级「模板库」入口、四语平权与大白话文案、多维筛选瀑布流及三设备/选页/新建页/三档换风格独立弹窗交付记录。
 - [Stage F3 工作树手记（feat/f3-page-editor-unification）](records/2026-12-17-f3-工作树手记.md) —— 页面编辑器统一接入 F2 三设备实时预览与三档换风格弹窗、自然比例缩略图、收藏同步与「全部模板 ↗」直达入口交付记录。
 - [Stage F4 工作树手记（feat/f4-e2e-desktop-closeout）](records/2026-12-17-f4-工作树手记.md) —— 模板库与页面编辑器全链路 E2E 闭环测试、Windows 桌面打包态真机验收、四张实机截图核验与 F1–F4 仓库收口手记。
+- [Wave 2 AI 协作拓展合流与实机打包收口手记（feat/w2-closeout）](records/2026-12-18-ai-collab-closeout.md) —— 记录 Wave 2-0 至 Track 2A/2B/2C 合流联调、真实 VisualCaptureProvider 缩略图接线、全仓门禁、Windows 打包真机实测、仓外拆包复核、四张实机渲染截图抽查与文档收口。
 - [记录层约定](records/README.md) —— docs/records/ 放什么、怎么命名、为什么只增不改；发布与治理变更记录的固定四项
