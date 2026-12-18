@@ -87,6 +87,10 @@ export interface DeployCheckArgs {
   readonly basePath?: string;
   readonly timeoutMs: number;
 }
+
+export interface McpArgs {
+  readonly followActive: boolean;
+}
 /** §3.1 的四级检查时机（与 `core-schema` 的 `DiagnosticCategory` 同值）。 */
 export const CHECK_LEVELS: readonly DiagnosticCategory[] = [
   'save',
@@ -229,6 +233,7 @@ export interface Invocation {
   readonly link?: LinkSetArgs;
   readonly export?: ExportArgs;
   readonly deployCheck?: DeployCheckArgs;
+  readonly mcp?: McpArgs;
   /** 规范化后的命令名，用于信封的 `command` 字段（如 `session begin`）。 */
   readonly commandLabel: string;
 }
@@ -310,7 +315,7 @@ export const COMMAND_OPTIONS: Readonly<Record<CommandName, readonly OptionSpec[]
     { name: 'base-path', kind: 'value' },
     { name: 'timeout', kind: 'value' },
   ],
-  mcp: [],
+  mcp: [{ name: 'follow-active', kind: 'flag' }],
 };
 
 /** `psb content` 各动作路径的专属选项（ADR-0037 §2.3 ①②③④⑤⑥⑪⑫）。 */
@@ -1427,7 +1432,12 @@ export function parseInvocation(
       return {
         help: false,
         version: false,
-        invocation: { command, global, commandLabel: 'mcp' },
+        invocation: {
+          command,
+          global,
+          mcp: { followActive: tokens.flags.has('follow-active') },
+          commandLabel: 'mcp',
+        },
       };
     }
   }

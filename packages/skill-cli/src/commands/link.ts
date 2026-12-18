@@ -29,15 +29,18 @@ import {
   readFrontMatter,
   readFrontMatterBody,
   readProject,
+  readProjectDocument,
+  readSchemaVersion,
   writeFrontMatter,
   writeProject,
+  writeProjectV2,
   writeTextAtomic,
 } from '@psb/project-io';
 
 import type { GlobalArgs, LinkSetArgs } from '../args.js';
-import { preconditionError, usageError, type CliFailure } from '../errors.js';
+import { preconditionError, usageError, versionError, type CliFailure } from '../errors.js';
 import { withWriteLock } from '../lock.js';
-import { loadLayers, versionGate, type ProjectLayers } from '../project.js';
+import { loadBlockContent, loadLayers, readBlockProject, versionGate } from '../project.js';
 import { cliSourceWriteGate, commitChanges } from './content-shared.js';
 import { failed, succeeded, type CommandContext, type CommandOutcome } from '../types.js';
 
@@ -46,12 +49,37 @@ export async function runLinkSet(
   input: { readonly global: GlobalArgs; readonly link: LinkSetArgs },
 ): Promise<CommandOutcome> {
   const root = input.global.root;
-  const gate = await versionGate(root);
-  if (gate !== null) {
-    return failed(gate);
+  const found = await readSchemaVersion(root);
+  if (found !== null && found > 2) {
+    return failed(versionError({ found, supported: 2 }));
   }
   if (!(await isProjectRoot(root))) {
     return failed(preconditionError('not-a-project', root));
+  }
+
+  let isV2 = false;
+  if (found === 2) {
+    const project = await readBlockProject(root);
+    if (!project.ok) {
+      return failed(project.failure);
+    }
+    isV2 = true;
+  } else {
+    const gate = await versionGate(root);
+    if (gate !== null) {
+      return failed(gate);
+    }
+  }
+
+  if (isV2 && input.link.mode === 'page') {
+    return failed(
+      usageError({
+        arg: '--page',
+        expected:
+          '仅支持 v1 页面 modules；v2 块站点请改用 psb content update 或 psb_update_page_blocks',
+        received: `${input.link.page ?? '--page'} (schemaVersion=2)`,
+      }),
+    );
   }
 
   const locked = await withWriteLock(
@@ -60,23 +88,26 @@ export async function runLinkSet(
       appVersion: ctx.deps.appVersion,
       ...(input.global.session === undefined ? {} : { sessionId: input.global.session }),
     },
-    { waitSeconds: input.global.waitSeconds },
+    {
+      waitSeconds: input.global.waitSeconds,
+      ...(isV2 ? { purpose: 'block-project' as const } : {}),
+    },
     async () => {
       const sourceGate = await cliSourceWriteGate(root);
       if (sourceGate !== null) {
         return { failure: sourceGate };
       }
-      const layers = await loadLayers(root);
-      if (!layers.ok) {
-        return { failure: layers.failure };
+      const loaded = isV2 ? await loadBlockContent(root) : await loadLayers(root);
+      if (!loaded.ok) {
+        return { failure: loaded.failure };
       }
       switch (input.link.mode) {
         case 'work':
-          return linkWork(root, input, layers.value);
+          return linkWork(root, input, loaded.value);
         case 'collection':
-          return linkCollection(root, input, layers.value.collections);
+          return linkCollection(root, input, loaded.value.collections);
         case 'nav':
-          return linkNav(root, input, layers.value.pages);
+          return linkNav(root, input, loaded.value.pages, isV2);
         case 'page':
           return linkPage(ctx, root, input);
       }
@@ -93,7 +124,10 @@ export async function runLinkSet(
 async function linkWork(
   root: string,
   input: { readonly global: GlobalArgs; readonly link: LinkSetArgs },
-  layers: ProjectLayers,
+  layers: {
+    readonly collections: readonly { readonly id: string; readonly workIds: readonly string[] }[];
+    readonly works: readonly { readonly id: string }[];
+  },
 ): Promise<{ readonly value: unknown } | { readonly failure: CliFailure }> {
   const workId = input.link.work ?? '';
   const targetId = input.link.collection ?? '';
@@ -233,6 +267,7 @@ async function linkNav(
   root: string,
   input: { readonly global: GlobalArgs; readonly link: LinkSetArgs },
   pages: readonly { readonly id: string }[],
+  isV2: boolean,
 ): Promise<{ readonly value: unknown } | { readonly failure: CliFailure }> {
   const pageId = input.link.page ?? '';
   const slot = input.link.slot ?? 0;
@@ -242,14 +277,34 @@ async function linkNav(
     return { failure: preconditionError('not-found', `content/pages/${pageId}.md`) };
   }
 
-  const projectResult = await readProject(root);
-  if (!projectResult.ok) {
-    return {
-      failure: schemaErrorFor('project.json'),
-    };
+  let navigation: readonly {
+    readonly pageId: string;
+    readonly label: Partial<Record<string, string>>;
+    readonly order: number;
+  }[];
+  let writeUpdatedNav: (
+    updated: { pageId: string; label: Partial<Record<string, string>>; order: number }[],
+  ) => Promise<void>;
+
+  if (isV2) {
+    const projectResult = await readProjectDocument(root).catch(() => null);
+    if (projectResult === null || !projectResult.ok || projectResult.value.kind !== 'v2') {
+      return { failure: schemaErrorFor('project.json') };
+    }
+    const projectV2 = projectResult.value.value;
+    navigation = projectV2.navigation;
+    writeUpdatedNav = (updated) => writeProjectV2(root, { ...projectV2, navigation: updated });
+  } else {
+    const projectResult = await readProject(root);
+    if (!projectResult.ok) {
+      return {
+        failure: schemaErrorFor('project.json'),
+      };
+    }
+    const project = projectResult.value;
+    navigation = project.navigation;
+    writeUpdatedNav = (updated) => writeProject(root, { ...project, navigation: updated });
   }
-  const project = projectResult.value;
-  const navigation = project.navigation;
 
   // 上限 = 现有导航项数 + 1（ADR-0037 ⑨）；越界是 usage。
   if (slot > navigation.length + 1) {
@@ -273,7 +328,7 @@ async function linkNav(
   const updated = [...navigation];
   updated.splice(slot - 1, 0, { pageId, label: {}, order: slot - 1 });
   try {
-    await writeProject(root, { ...project, navigation: updated });
+    await writeUpdatedNav(updated);
   } catch (error) {
     return { failure: ioFailure(error) };
   }

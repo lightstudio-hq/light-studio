@@ -59,7 +59,6 @@ import {
 import { withWriteLock } from '../lock.js';
 import { collectBlockReferences } from '@psb/compose';
 import { checkBlockDeletion } from '@psb/checks';
-import { isBlockProject } from '../block-source.js';
 import {
   loadBlockContent,
   loadBlockContentTolerant,
@@ -676,7 +675,11 @@ async function runTrashCommand(
   kind: 'work' | 'collection',
 ): Promise<CommandOutcome> {
   const root = global.root;
-  if (await isBlockProject(root)) {
+  const gate = await writeGate(root);
+  if (!gate.ok) {
+    return failed(gate.failure);
+  }
+  if (gate.block) {
     const pages = (await readPageDocuments(root)).flatMap((page) =>
       page.kind === 'v2' ? [page.value] : [],
     );
@@ -689,13 +692,6 @@ async function runTrashCommand(
     );
     if (diagnostics.length > 0) return failed({ errorKind: 'diagnostics', diagnostics });
   }
-  const gate = await versionGate(root);
-  if (gate !== null) {
-    return failed(gate);
-  }
-  if (!(await isProjectRoot(root))) {
-    return failed(preconditionError('not-a-project', root));
-  }
 
   const locked = await withWriteLock(
     root,
@@ -703,7 +699,10 @@ async function runTrashCommand(
       appVersion: ctx.deps.appVersion,
       ...(global.session === undefined ? {} : { sessionId: global.session }),
     },
-    { waitSeconds: global.waitSeconds },
+    {
+      waitSeconds: global.waitSeconds,
+      ...(gate.block ? { purpose: 'block-project' as const } : {}),
+    },
     async () => {
       const sourceGate = await cliSourceWriteGate(root);
       if (sourceGate !== null) {
@@ -956,12 +955,9 @@ async function runHideOrRestore(
     return failed(internalError('content.hideRestore.args'));
   }
   const root = global.root;
-  const gate = await versionGate(root);
-  if (gate !== null) {
-    return failed(gate);
-  }
-  if (!(await isProjectRoot(root))) {
-    return failed(preconditionError('not-a-project', root));
+  const gate = await writeGate(root);
+  if (!gate.ok) {
+    return failed(gate.failure);
   }
 
   if (args.type === 'page') {
@@ -999,7 +995,10 @@ async function runHideOrRestore(
       appVersion: ctx.deps.appVersion,
       ...(global.session === undefined ? {} : { sessionId: global.session }),
     },
-    { waitSeconds: global.waitSeconds },
+    {
+      waitSeconds: global.waitSeconds,
+      ...(gate.block ? { purpose: 'block-project' as const } : {}),
+    },
     async () => {
       const sourceGate = await cliSourceWriteGate(root);
       if (sourceGate !== null) {

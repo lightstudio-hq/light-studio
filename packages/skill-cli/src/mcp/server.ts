@@ -7,6 +7,8 @@
  * 3. `stdout` 仅输出合法 JSON-RPC 2.0 报文；人类日志/错误一律走 `stderr`（`--quiet` 可静默）。
  */
 
+import { isProjectRoot, readActiveSitePointer } from '@psb/project-io';
+
 import type { KernelDeps } from '../types.js';
 import { MCP_PROMPTS, getMcpPrompt } from './prompts.js';
 import {
@@ -29,6 +31,7 @@ const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
 export interface McpServerOptions {
   readonly root: string;
   readonly quiet: boolean;
+  readonly followActive?: boolean;
   readonly deps: KernelDeps;
 }
 
@@ -52,10 +55,47 @@ function negotiateProtocolVersion(params: unknown): string {
 }
 
 export function createMcpServer(options: McpServerOptions): McpServerInstance {
+  let activeRoot = options.root;
+  let manualSwitchRoot: string | null = null;
+  let lastPointerUpdatedAt: string | null = null;
+
   const ctx: McpRuntimeContext = {
-    root: options.root,
+    get root(): string {
+      return activeRoot;
+    },
+    set root(nextRoot: string) {
+      activeRoot = nextRoot;
+      manualSwitchRoot = nextRoot;
+    },
     quiet: options.quiet,
     deps: options.deps,
+  };
+
+  const refreshFollowActiveRoot = async (): Promise<void> => {
+    if (options.followActive !== true) {
+      return;
+    }
+    const pointer = await readActiveSitePointer({ env: options.deps.env });
+    if (pointer !== null && (await isProjectRoot(pointer.root))) {
+      if (pointer.updatedAt !== lastPointerUpdatedAt) {
+        activeRoot = pointer.root;
+        lastPointerUpdatedAt = pointer.updatedAt;
+        manualSwitchRoot = null;
+      } else if (manualSwitchRoot === null) {
+        activeRoot = pointer.root;
+      }
+      return;
+    }
+    if (pointer === null && manualSwitchRoot === null) {
+      lastPointerUpdatedAt = null;
+    }
+    if (
+      manualSwitchRoot === null &&
+      activeRoot !== options.root &&
+      (await isProjectRoot(options.root))
+    ) {
+      activeRoot = options.root;
+    }
   };
 
   const logStderr = (message: string): void => {
@@ -83,8 +123,9 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
     try {
       switch (request.method) {
         case 'initialize': {
+          await refreshFollowActiveRoot();
           const protocolVersion = negotiateProtocolVersion(request.params);
-          logStderr(`initialized (${protocolVersion}) for root ${options.root}`);
+          logStderr(`initialized (${protocolVersion}) for root ${ctx.root}`);
           return formatJsonRpcSuccess(id, {
             protocolVersion,
             capabilities: {
@@ -115,6 +156,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
               'tools/call requires params.name (string)',
             );
           }
+          await refreshFollowActiveRoot();
           const result = await callMcpTool(
             ctx,
             request.params['name'],
@@ -134,6 +176,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
               'resources/read requires params.uri (string)',
             );
           }
+          await refreshFollowActiveRoot();
           const read = await readMcpResource(ctx, request.params['uri']);
           if (!read.ok) {
             return formatJsonRpcError(id, JSON_RPC_ERRORS.INVALID_PARAMS, read.message);

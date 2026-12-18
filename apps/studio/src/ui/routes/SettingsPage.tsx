@@ -35,6 +35,7 @@ import {
   formatRestoreProgressLabel,
   resolveBackupRestoreFailureText,
 } from '../app/onboarding-helpers.js';
+import { routeToHash } from '../app/router.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import { SiteThemePanel } from '../components/SiteThemePanel.js';
 import { uploadAndRestoreBackup } from '../data/client.js';
@@ -907,8 +908,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
 
   const hasUpdateBridge =
     !isServer && props.updateBridge !== undefined && props.updateBridge !== null;
-  const hasAiBridge = !isServer && props.aiBridge !== undefined && props.aiBridge !== null;
-  const showAgentChapter = hasUpdateBridge || hasAiBridge;
+  const showAgentChapter = !isServer;
   const desktopBridgeAvailable =
     !isServer && typeof window !== 'undefined' && window.psbDesktop !== undefined;
 
@@ -2082,9 +2082,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   </h2>
                 </header>
 
-                {hasAiBridge && props.aiBridge != null ? (
-                  <AiInstructionsSection bridge={props.aiBridge} />
-                ) : null}
+                <AiAssistantRedirectSection lang={lang} />
 
                 {hasUpdateBridge && props.updateBridge != null ? (
                   <CheckUpdateSection bridge={props.updateBridge} />
@@ -2716,93 +2714,61 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
 }
 
 /**
- * 「AI 协作」（ADR-0089，仅桌面端）：自动折行，彻底消除横向滚动条。
+ * 「AI 助手」单行跳转卡：统一收口到 `#/ai` 接入向导与安全把关，移除旧双轨指令文本墙。
  */
-function AiInstructionsSection(props: { readonly bridge: AiInstructionsBridge }): ReactElement {
-  useUiLanguage();
-  const text = messages.settings;
-  const [instructions, setInstructions] = useState<string | null>(null);
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-
-  useEffect(() => {
-    let alive = true;
-    void props.bridge
-      .getAiInstructions()
-      .then((value) => {
-        if (alive) {
-          setInstructions(value);
-        }
-      })
-      .catch(() => {
-        if (alive) {
-          setInstructions('');
-        }
-      });
-    return () => {
-      alive = false;
-    };
-  }, [props.bridge]);
-
-  const copy = (): void => {
-    if (instructions === null || instructions === '') {
-      return;
-    }
-    const clipboard = typeof navigator === 'undefined' ? undefined : navigator.clipboard;
-    if (clipboard === undefined) {
-      setCopyState('failed');
-      return;
-    }
-    void clipboard
-      .writeText(instructions)
-      .then(() => {
-        setCopyState('copied');
-      })
-      .catch(() => {
-        setCopyState('failed');
-      });
-  };
+function AiAssistantRedirectSection(props: { readonly lang?: Locale }): ReactElement {
+  const copy = pickText(
+    {
+      'zh-CN': {
+        title: 'AI 助手',
+        desc: '接入向导、安全把关与连通检测已整合到 AI 助手页面',
+        cta: '前往 AI 助手',
+      },
+      'zh-TW': {
+        title: 'AI 助手',
+        desc: '接入精靈、安全把關與連通檢測已整合至 AI 助手頁面',
+        cta: '前往 AI 助手',
+      },
+      en: {
+        title: 'AI Assistant',
+        desc: 'Setup wizard, safety gate, and connection check live in AI Assistant',
+        cta: 'Open AI Hub',
+      },
+      ja: {
+        title: 'AI アシスタント',
+        desc: '接続ウィザード・安全ゲート・疎通確認は AI アシスタントに統合されました',
+        cta: 'AI 画面へ',
+      },
+    },
+    props.lang,
+  );
 
   return (
-    <div data-psb="settings-ai-section">
-      <div className="st-subhead">
-        <h3 className="st-subhead-label">{text.aiCardTitle}</h3>
+    <div className="st-row-spread" data-psb="settings-ai-section">
+      <div className="st-row-spread-text st-row-info">
+        <span className="st-row-main">{copy.title}</span>
+        <span className="st-row-sub">{copy.desc}</span>
       </div>
-      <p className="st-hint">{text.aiCardDescription}</p>
-
-      {instructions === null ? (
-        <p className="st-hint" role="status">
-          {text.aiLoading}
-        </p>
-      ) : instructions === '' ? (
-        <p className="st-hint" role="status">
-          {text.aiUnavailable}
-        </p>
-      ) : (
-        <div className="st-ai-wrap">
-          <pre className="st-ai-pre" data-testid="settings-ai-instructions">
-            {instructions}
-          </pre>
-          <div className="st-row-actions">
-            <button
-              className="btn btn-sm"
-              data-testid="settings-ai-copy"
-              onClick={copy}
-              type="button"
-            >
-              {text.aiCopy}
-            </button>
-          </div>
-          {copyState === 'idle' ? null : (
-            <p
-              className="st-hint"
-              data-testid="settings-ai-copy-result"
-              role={copyState === 'failed' ? 'alert' : 'status'}
-            >
-              {copyState === 'copied' ? text.aiCopied : text.aiCopyFailed}
-            </p>
-          )}
-        </div>
-      )}
+      <div className="st-row-actions st-row-control">
+        <a
+          className="btn btn-sm btn-primary btn-with-icon"
+          data-psb="settings-ai-redirect"
+          href={routeToHash('ai')}
+        >
+          <svg
+            aria-hidden="true"
+            fill="none"
+            height="14"
+            stroke="currentColor"
+            strokeWidth="1.6"
+            viewBox="0 0 24 24"
+            width="14"
+          >
+            <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z" />
+          </svg>
+          <span>{copy.cta}</span>
+        </a>
+      </div>
     </div>
   );
 }

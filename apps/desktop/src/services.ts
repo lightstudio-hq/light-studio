@@ -18,10 +18,10 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
-import { dirname, join, posix, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { InitInvocation, InitProcess } from './create-project.js';
@@ -238,7 +238,9 @@ export async function startApi(
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
-  return awaitWithSession(child, projectRoot, timeoutMs, locale);
+  const started = await awaitWithSession(child, projectRoot, timeoutMs, locale);
+  await updateDesktopUserPointer(projectRoot, started.child.pid).catch(() => undefined);
+  return started;
 }
 
 /**
@@ -278,7 +280,177 @@ export async function startPackagedApi(
       windowsHide: true,
     },
   );
-  return awaitWithSession(child, projectRoot, timeoutMs, locale);
+  const started = await awaitWithSession(child, projectRoot, timeoutMs, locale);
+  await updateDesktopUserPointer(projectRoot, started.child.pid).catch(() => undefined);
+  return started;
+}
+
+interface DesktopKnownSiteEntry {
+  readonly root: string;
+  readonly siteName: string;
+  readonly lastOpenedAt: string;
+  readonly schemaVersion?: number;
+}
+
+export function resolveDesktopUserPointerDir(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  platform: NodeJS.Platform = process.platform,
+  home: string = homedir(),
+): string {
+  const explicitPointer = env['PSB_USER_POINTER_DIR']?.trim();
+  if (explicitPointer !== undefined && explicitPointer.length > 0) {
+    return resolve(explicitPointer);
+  }
+  const desktopUserData = env['PSB_DESKTOP_USER_DATA']?.trim();
+  if (desktopUserData !== undefined && desktopUserData.length > 0) {
+    return resolve(desktopUserData);
+  }
+  if (platform === 'win32') {
+    const appData = env['APPDATA']?.trim();
+    const base =
+      appData !== undefined && appData.length > 0 ? appData : join(home, 'AppData', 'Roaming');
+    return join(base, 'light-studio');
+  }
+  if (platform === 'darwin') {
+    return join(home, 'Library', 'Application Support', 'light-studio');
+  }
+  const xdgConfig = env['XDG_CONFIG_HOME']?.trim();
+  const base = xdgConfig !== undefined && xdgConfig.length > 0 ? xdgConfig : join(home, '.config');
+  return join(base, 'light-studio');
+}
+
+async function writePointerJsonAtomic(target: string, value: unknown): Promise<void> {
+  const dir = dirname(target);
+  const temp = join(
+    dir,
+    `${basename(target)}.${String(process.pid)}.${String(Date.now())}.${Math.random().toString(36).slice(2, 8)}.tmp`,
+  );
+  await mkdir(dir, { recursive: true });
+  try {
+    await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    await rename(temp, target);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+async function readSiteMetaLite(
+  projectRoot: string,
+): Promise<{ readonly siteName: string; readonly schemaVersion?: number }> {
+  try {
+    const raw = await readFile(join(projectRoot, 'project.json'), 'utf8');
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as unknown;
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+      return { siteName: '' };
+    }
+    const doc = parsed as Record<string, unknown>;
+    const site = doc['site'];
+    const siteName =
+      typeof site === 'object' && site !== null && !Array.isArray(site)
+        ? typeof (site as Record<string, unknown>)['name'] === 'string'
+          ? ((site as Record<string, unknown>)['name'] as string)
+          : ''
+        : '';
+    const schemaVersion =
+      typeof doc['schemaVersion'] === 'number' && Number.isInteger(doc['schemaVersion'])
+        ? doc['schemaVersion']
+        : undefined;
+    return {
+      siteName,
+      ...(schemaVersion === undefined ? {} : { schemaVersion }),
+    };
+  } catch {
+    return { siteName: '' };
+  }
+}
+
+function normalizePointerRootKey(root: string, platform: NodeJS.Platform): string {
+  const normalized = resolve(root).replace(/[\\/]+$/u, '');
+  return platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+export async function updateDesktopUserPointer(
+  projectRoot: string,
+  pid?: number,
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly platform?: NodeJS.Platform;
+    readonly homeDir?: string;
+    readonly now?: () => Date;
+  },
+): Promise<void> {
+  const platform = options?.platform ?? process.platform;
+  const dir = resolveDesktopUserPointerDir(options?.env, platform, options?.homeDir);
+  const resolvedRoot = resolve(projectRoot);
+  const nowIso = (options?.now ?? (() => new Date()))().toISOString();
+  const meta = await readSiteMetaLite(resolvedRoot);
+
+  const activePointer = {
+    version: 1 as const,
+    root: resolvedRoot,
+    siteName: meta.siteName,
+    updatedAt: nowIso,
+    updatedBy: 'studio' as const,
+    ...(pid !== undefined && Number.isInteger(pid) && pid > 0 ? { pid } : {}),
+  };
+  await writePointerJsonAtomic(join(dir, 'active-project.json'), activePointer);
+
+  const knownFile = join(dir, 'known-sites.json');
+  let existingSites: DesktopKnownSiteEntry[] = [];
+  try {
+    const raw = await readFile(knownFile, 'utf8');
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as unknown;
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      (parsed as Record<string, unknown>)['version'] === 1 &&
+      Array.isArray((parsed as Record<string, unknown>)['sites'])
+    ) {
+      for (const item of (parsed as Record<string, unknown>)['sites'] as unknown[]) {
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
+        const rec = item as Record<string, unknown>;
+        if (
+          typeof rec['root'] === 'string' &&
+          rec['root'].trim().length > 0 &&
+          typeof rec['siteName'] === 'string' &&
+          typeof rec['lastOpenedAt'] === 'string'
+        ) {
+          existingSites.push({
+            root: resolve(rec['root']),
+            siteName: rec['siteName'],
+            lastOpenedAt: rec['lastOpenedAt'],
+            ...(typeof rec['schemaVersion'] === 'number' && Number.isInteger(rec['schemaVersion'])
+              ? { schemaVersion: rec['schemaVersion'] }
+              : {}),
+          });
+        }
+      }
+    }
+  } catch {
+    existingSites = [];
+  }
+
+  const targetKey = normalizePointerRootKey(resolvedRoot, platform);
+  const nextEntry: DesktopKnownSiteEntry = {
+    root: resolvedRoot,
+    siteName: meta.siteName,
+    lastOpenedAt: nowIso,
+    ...(meta.schemaVersion === undefined ? {} : { schemaVersion: meta.schemaVersion }),
+  };
+  const nextSites = [
+    nextEntry,
+    ...existingSites.filter((item) => normalizePointerRootKey(item.root, platform) !== targetKey),
+  ]
+    .sort((left, right) => right.lastOpenedAt.localeCompare(left.lastOpenedAt))
+    .slice(0, 50);
+
+  await writePointerJsonAtomic(knownFile, {
+    version: 1 as const,
+    sites: nextSites,
+    updatedAt: nowIso,
+  });
 }
 
 /** 等子进程写出的 `session.json` 并认 pid；失败路径按 pid 杀树，不留孤儿。 */

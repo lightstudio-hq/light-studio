@@ -1,29 +1,62 @@
 /**
- * Studio MCP 客户端配置生成与桌面端安全写入模块（ADR-0103 / D-304）。
+ * Studio MCP 客户端配置生成、桌面端安全写入、.mcpb 扩展包构建与连通自检模块（ADR-0103 / ADR-0108）。
  *
  * 安全边界：
- * 1. 仅接受白名单客户端标识（`claude-desktop | cursor | windsurf | codex`），绝不接受自由路径；
- * 2. 自托管模式（`runtimeMode === 'server'`）严禁探测或写入服务器宿主配置文件，仅返回只读引导 JSON；
- * 3. 写入已存在文件前必须先生成同目录 `.bak` 备份，坏文件直接拒写并原样保留。
+ * 1. 仅接受白名单客户端标识（11 端）；仅其中 8 个桌面/编辑器白名单路径允许自动写入（`canAutoApply: true`），
+ *    `cherry-studio` / `chatbox` / `jan` 仅提供只读片段（`canAutoApply: false`）；绝不接受外部自由路径；
+ * 2. 自托管模式（`runtimeMode === 'server'`）严禁探测、写入或启动服务器宿主本地配置/子进程；
+ * 3. 写入已存在文件前必须先生成同目录 `.bak` 备份，坏文件直接拒写并原样保留；
+ * 4. 桌面全局配置统一使用 `--follow-active`，绝不把单个站点路径写死进全局配置文件。
  */
 
+import { spawn } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 import { readProjectDocument, writeTextAtomic } from '@psb/project-io';
+import { createZip, dosDateTimeOf } from '@psb/skill-cli';
 
 import type { StudioFailure, StudioRuntimeMode } from './types.js';
 
-export const MCP_CLIENT_IDS = ['claude-desktop', 'cursor', 'windsurf', 'codex'] as const;
+export const MCP_CLIENT_IDS = [
+  'claude-desktop',
+  'cursor',
+  'windsurf',
+  'codex',
+  'claude-code',
+  'antigravity',
+  'vscode',
+  'trae',
+  'cherry-studio',
+  'chatbox',
+  'jan',
+] as const;
 export type McpClientId = (typeof MCP_CLIENT_IDS)[number];
 
+const AUTO_APPLY_CLIENTS = new Set<McpClientId>([
+  'claude-desktop',
+  'cursor',
+  'windsurf',
+  'codex',
+  'claude-code',
+  'antigravity',
+  'vscode',
+  'trae',
+]);
+
 export const MCP_SERVER_NAME = 'light-studio';
+export const CLI_RELATIVE_MCP_COMMAND = 'psb mcp --root .';
 
 export function isMcpClientId(value: unknown): value is McpClientId {
   return typeof value === 'string' && (MCP_CLIENT_IDS as readonly string[]).includes(value);
+}
+
+export function canClientAutoApply(clientId: McpClientId): boolean {
+  return AUTO_APPLY_CLIENTS.has(clientId);
 }
 
 export interface McpConfigEnv {
@@ -59,6 +92,7 @@ export interface McpPresetsPayload {
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  readonly cliCommand: string;
   readonly genericJson: string;
   readonly clients: readonly McpClientPresetItem[];
 }
@@ -70,6 +104,20 @@ export interface McpApplyPayload {
   readonly createdNew: boolean;
   readonly serverName: string;
   readonly appliedAt: string;
+}
+
+export interface McpBundleArchive {
+  readonly fileName: string;
+  readonly bytes: Buffer;
+  readonly entries: number;
+}
+
+export interface McpProbeResult {
+  readonly ok: boolean;
+  readonly latencyMs: number;
+  readonly serverInfo: { readonly name: string; readonly version: string } | null;
+  readonly toolCount: number;
+  readonly error?: string;
 }
 
 export type McpConfigResult<T> = { readonly ok: true; readonly value: T } | StudioFailure;
@@ -114,33 +162,26 @@ function resolveEnv(overrides: McpConfigEnv | undefined): ResolvedMcpEnv {
   };
 }
 
-/** 根据客户端白名单映射跨平台默认配置文件路径（绝不接受外部传入路径）。 */
-export function resolveClientConfigPath(clientId: McpClientId, env?: McpConfigEnv): string {
+function platformAppConfigRoot(resolved: ResolvedMcpEnv): string {
+  if (resolved.platform === 'win32') {
+    return resolved.appDataDir && resolved.appDataDir.trim().length > 0
+      ? resolved.appDataDir
+      : join(resolved.homeDir, 'AppData', 'Roaming');
+  }
+  if (resolved.platform === 'darwin') {
+    return join(resolved.homeDir, 'Library', 'Application Support');
+  }
+  return resolved.xdgConfigHome && resolved.xdgConfigHome.trim().length > 0
+    ? resolved.xdgConfigHome
+    : join(resolved.homeDir, '.config');
+}
+
+/** 根据客户端白名单映射跨平台默认配置文件路径（仅片段型客户端返回 `null`，绝不接受外部传入路径）。 */
+export function resolveClientConfigPath(clientId: McpClientId, env?: McpConfigEnv): string | null {
   const resolved = resolveEnv(env);
   switch (clientId) {
-    case 'claude-desktop': {
-      if (resolved.platform === 'win32') {
-        const appData =
-          resolved.appDataDir && resolved.appDataDir.trim().length > 0
-            ? resolved.appDataDir
-            : join(resolved.homeDir, 'AppData', 'Roaming');
-        return join(appData, 'Claude', 'claude_desktop_config.json');
-      }
-      if (resolved.platform === 'darwin') {
-        return join(
-          resolved.homeDir,
-          'Library',
-          'Application Support',
-          'Claude',
-          'claude_desktop_config.json',
-        );
-      }
-      const configRoot =
-        resolved.xdgConfigHome && resolved.xdgConfigHome.trim().length > 0
-          ? resolved.xdgConfigHome
-          : join(resolved.homeDir, '.config');
-      return join(configRoot, 'Claude', 'claude_desktop_config.json');
-    }
+    case 'claude-desktop':
+      return join(platformAppConfigRoot(resolved), 'Claude', 'claude_desktop_config.json');
     case 'cursor':
       return join(resolved.homeDir, '.cursor', 'mcp.json');
     case 'windsurf':
@@ -152,6 +193,18 @@ export function resolveClientConfigPath(clientId: McpClientId, env?: McpConfigEn
           : join(resolved.homeDir, '.codex');
       return join(codexRoot, 'config.toml');
     }
+    case 'claude-code':
+      return join(resolved.homeDir, '.claude.json');
+    case 'antigravity':
+      return join(resolved.homeDir, '.gemini', 'antigravity', 'mcp_config.json');
+    case 'vscode':
+      return join(platformAppConfigRoot(resolved), 'Code', 'User', 'mcp.json');
+    case 'trae':
+      return join(platformAppConfigRoot(resolved), 'Trae', 'User', 'mcp.json');
+    case 'cherry-studio':
+    case 'chatbox':
+    case 'jan':
+      return null;
   }
 }
 
@@ -167,8 +220,8 @@ function commonParentDir(paths: readonly string[]): string | undefined {
   return parents.every((entry) => entry === first) ? first : undefined;
 }
 
-/** 探测桌面运行态或源码开发态的可执行启动命令与参数。 */
-function resolveDesktopCommand(projectRoot: string, env?: McpConfigEnv): ResolvedCommand {
+/** 探测桌面运行态或源码开发态的全局启动命令（使用 `--follow-active`，不写死单个站点路径）。 */
+function resolveDesktopCommand(env?: McpConfigEnv): ResolvedCommand {
   const resolved = resolveEnv(env);
   const moduleDir = dirname(fileURLToPath(import.meta.url));
   const extraEnv: Record<string, string> = {};
@@ -215,7 +268,7 @@ function resolveDesktopCommand(projectRoot: string, env?: McpConfigEnv): Resolve
       }
       return {
         command: resolved.execPath,
-        args: [kernelServer, '--cli-mode', 'mcp', '--root', projectRoot],
+        args: [kernelServer, '--cli-mode', 'mcp', '--follow-active'],
         env: packagedEnv,
       };
     }
@@ -223,7 +276,7 @@ function resolveDesktopCommand(projectRoot: string, env?: McpConfigEnv): Resolve
     if (resolved.platform === 'win32' && existsSync(psbCmd)) {
       return {
         command: 'cmd.exe',
-        args: ['/d', '/s', '/c', psbCmd, 'mcp', '--root', projectRoot],
+        args: ['/d', '/s', '/c', psbCmd, 'mcp', '--follow-active'],
         env: {},
       };
     }
@@ -231,7 +284,7 @@ function resolveDesktopCommand(projectRoot: string, env?: McpConfigEnv): Resolve
     if (resolved.platform !== 'win32' && existsSync(psbPosix)) {
       return {
         command: psbPosix,
-        args: ['mcp', '--root', projectRoot],
+        args: ['mcp', '--follow-active'],
         env: {},
       };
     }
@@ -243,7 +296,7 @@ function resolveDesktopCommand(projectRoot: string, env?: McpConfigEnv): Resolve
   if (existsSync(psbScript)) {
     return {
       command: resolved.execPath,
-      args: [psbScript, 'mcp', '--root', projectRoot],
+      args: [psbScript, 'mcp', '--follow-active'],
       env: extraEnv,
     };
   }
@@ -251,7 +304,7 @@ function resolveDesktopCommand(projectRoot: string, env?: McpConfigEnv): Resolve
   // 3. 回退到 PATH 上的 psb 命令
   return {
     command: 'psb',
-    args: ['mcp', '--root', projectRoot],
+    args: ['mcp', '--follow-active'],
     env: extraEnv,
   };
 }
@@ -259,7 +312,7 @@ function resolveDesktopCommand(projectRoot: string, env?: McpConfigEnv): Resolve
 function resolveServerModeCommand(): ResolvedCommand {
   return {
     command: 'psb',
-    args: ['mcp', '--root', '<LOCAL_SITE_PATH>'],
+    args: ['mcp', '--root', '.'],
     env: {},
   };
 }
@@ -271,6 +324,16 @@ function buildJsonSnippet(spec: ResolvedCommand): string {
     ...(Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
   };
   return `${JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: entry } }, null, 2)}\n`;
+}
+
+function buildVsCodeSnippet(spec: ResolvedCommand): string {
+  const entry: Record<string, unknown> = {
+    type: 'stdio',
+    command: spec.command,
+    args: spec.args,
+    ...(Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
+  };
+  return `${JSON.stringify({ servers: { [MCP_SERVER_NAME]: entry } }, null, 2)}\n`;
 }
 
 function tomlQuote(value: string): string {
@@ -294,6 +357,16 @@ function buildCodexTomlSnippet(spec: ResolvedCommand): string {
   return `${lines.join('\n')}\n`;
 }
 
+function snippetForClient(clientId: McpClientId, spec: ResolvedCommand): string {
+  if (clientId === 'codex') {
+    return buildCodexTomlSnippet(spec);
+  }
+  if (clientId === 'vscode') {
+    return buildVsCodeSnippet(spec);
+  }
+  return buildJsonSnippet(spec);
+}
+
 async function readSiteName(root: string): Promise<string> {
   try {
     const doc = await readProjectDocument(root);
@@ -314,25 +387,22 @@ export async function buildMcpPresets(options: {
   const isServer = options.runtimeMode === 'server';
   const siteName = options.projectRoot !== null ? await readSiteName(options.projectRoot) : '';
 
-  const spec =
-    isServer || options.projectRoot === null
-      ? resolveServerModeCommand()
-      : resolveDesktopCommand(options.projectRoot, options.env);
+  const spec = isServer ? resolveServerModeCommand() : resolveDesktopCommand(options.env);
 
   const genericJson = buildJsonSnippet(spec);
-  const codexToml = buildCodexTomlSnippet(spec);
   const canAutoApply = !isServer && options.projectRoot !== null;
 
   const clients: McpClientPresetItem[] = MCP_CLIENT_IDS.map((id) => {
     const format: 'json' | 'toml' = id === 'codex' ? 'toml' : 'json';
     const configPath = isServer ? null : resolveClientConfigPath(id, options.env);
+    const clientCanAutoApply = canAutoApply && canClientAutoApply(id) && configPath !== null;
     return {
       id,
       format,
       configPath,
       exists: configPath === null ? null : existsSync(configPath),
-      snippet: format === 'toml' ? codexToml : genericJson,
-      canAutoApply,
+      snippet: snippetForClient(id, spec),
+      canAutoApply: clientCanAutoApply,
     };
   });
 
@@ -345,6 +415,7 @@ export async function buildMcpPresets(options: {
     command: spec.command,
     args: spec.args,
     env: spec.env,
+    cliCommand: CLI_RELATIVE_MCP_COMMAND,
     genericJson,
     clients,
   };
@@ -402,13 +473,27 @@ function mergeCodexToml(
 
 export async function applyMcpClientConfig(options: {
   readonly clientId: McpClientId;
-  readonly projectRoot: string;
+  readonly projectRoot?: string;
   readonly env?: McpConfigEnv;
 }): Promise<McpConfigResult<McpApplyPayload>> {
+  if (!canClientAutoApply(options.clientId)) {
+    return {
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'manual-config-only' },
+    };
+  }
   const resolvedEnv = resolveEnv(options.env);
   const now = resolvedEnv.now();
   const configPath = resolveClientConfigPath(options.clientId, options.env);
-  const spec = resolveDesktopCommand(options.projectRoot, options.env);
+  if (configPath === null) {
+    return {
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'manual-config-only' },
+    };
+  }
+  const spec = resolveDesktopCommand(options.env);
 
   let rawExisting: string | null = null;
   try {
@@ -465,7 +550,8 @@ export async function applyMcpClientConfig(options: {
       rootObj = parsed;
     }
 
-    const rawServers = rootObj['mcpServers'];
+    const containerKey = options.clientId === 'vscode' ? 'servers' : 'mcpServers';
+    const rawServers = rootObj[containerKey];
     if (rawServers !== undefined && !isPlainObject(rawServers)) {
       return {
         ok: false,
@@ -475,13 +561,14 @@ export async function applyMcpClientConfig(options: {
     }
 
     const entry: Record<string, unknown> = {
+      ...(options.clientId === 'vscode' ? { type: 'stdio' } : {}),
       command: spec.command,
       args: spec.args,
       ...(Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
     };
     const mergedObj: Record<string, unknown> = {
       ...rootObj,
-      mcpServers: {
+      [containerKey]: {
         ...(rawServers ?? {}),
         [MCP_SERVER_NAME]: entry,
       },
@@ -510,4 +597,334 @@ export async function applyMcpClientConfig(options: {
       appliedAt: now.toISOString(),
     },
   };
+}
+
+/** 在内存中零临时文件生成 `.mcpb` 扩展包归档。 */
+export function buildMcpBundleArchive(options?: {
+  readonly env?: McpConfigEnv;
+  readonly appVersion?: string;
+}): McpBundleArchive {
+  const resolved = resolveEnv(options?.env);
+  const spec = resolveDesktopCommand(options?.env);
+  const version = options?.appVersion ?? '0.0.0';
+  const { dosDate, dosTime } = dosDateTimeOf(resolved.now());
+  const encoder = new TextEncoder();
+
+  const manifest = {
+    manifest_version: '0.2',
+    name: MCP_SERVER_NAME,
+    display_name: 'Light Studio',
+    version,
+    description:
+      'Connect local AI assistants to your active Light Studio photography workspace with follow-active site switching.',
+    author: {
+      name: 'Light Studio',
+    },
+    server: {
+      type: 'node',
+      mcp_config: {
+        command: spec.command,
+        args: spec.args,
+        ...(Object.keys(spec.env).length > 0 ? { env: spec.env } : {}),
+      },
+    },
+  };
+
+  const readme = [
+    '# Light Studio MCP Bundle',
+    '',
+    'This package connects local AI assistants to your currently active Light Studio site.',
+    '',
+    '- Global follow-active mode: automatically tracks the active site in Light Studio.',
+    `- Project directory CLI command: \`${CLI_RELATIVE_MCP_COMMAND}\``,
+    '',
+  ].join('\n');
+
+  const archive = createZip([
+    {
+      name: 'manifest.json',
+      data: encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`),
+      dosDate,
+      dosTime,
+    },
+    {
+      name: 'mcp-config.json',
+      data: encoder.encode(buildJsonSnippet(spec)),
+      dosDate,
+      dosTime,
+    },
+    {
+      name: 'README.md',
+      data: encoder.encode(readme),
+      dosDate,
+      dosTime,
+    },
+  ]);
+
+  return {
+    fileName: `${MCP_SERVER_NAME}.mcpb`,
+    bytes: Buffer.from(archive.bytes),
+    entries: archive.entries,
+  };
+}
+
+function parseJsonRpcMessages(buffer: string): {
+  readonly messages: readonly Record<string, unknown>[];
+  readonly rest: string;
+} {
+  const messages: Record<string, unknown>[] = [];
+  let cursor = buffer;
+
+  while (cursor.length > 0) {
+    const trimmedStart = cursor.replace(/^(?:\r?\n)+/u, '');
+    if (trimmedStart.length === 0) {
+      cursor = '';
+      break;
+    }
+    if (/^content-length:/iu.test(trimmedStart)) {
+      const headerEndMatch = /\r?\n\r?\n/u.exec(trimmedStart);
+      if (headerEndMatch === null) {
+        cursor = trimmedStart;
+        break;
+      }
+      const headerText = trimmedStart.slice(0, headerEndMatch.index);
+      const lenMatch = /content-length:\s*(\d+)/iu.exec(headerText);
+      const bodyStart = headerEndMatch.index + headerEndMatch[0].length;
+      if (lenMatch === null) {
+        cursor = trimmedStart.slice(bodyStart);
+        continue;
+      }
+      const length = Number.parseInt(lenMatch[1]!, 10);
+      const body = trimmedStart.slice(bodyStart);
+      if (Buffer.byteLength(body, 'utf8') < length) {
+        cursor = trimmedStart;
+        break;
+      }
+      const rawBuf = Buffer.from(body, 'utf8');
+      const frame = rawBuf.subarray(0, length).toString('utf8');
+      cursor = rawBuf.subarray(length).toString('utf8');
+      try {
+        const parsed = JSON.parse(frame) as unknown;
+        if (isPlainObject(parsed)) {
+          messages.push(parsed);
+        }
+      } catch {
+        // 忽略无效 JSON 帧。
+      }
+      continue;
+    }
+
+    const nl = trimmedStart.indexOf('\n');
+    if (nl < 0) {
+      cursor = trimmedStart;
+      break;
+    }
+    const line = trimmedStart.slice(0, nl).trim();
+    cursor = trimmedStart.slice(nl + 1);
+    if (line.length === 0) {
+      continue;
+    }
+    try {
+      const parsed = JSON.parse(line) as unknown;
+      if (isPlainObject(parsed)) {
+        messages.push(parsed);
+      }
+    } catch {
+      // 忽略非 JSON-RPC 行。
+    }
+  }
+
+  return { messages, rest: cursor };
+}
+
+/** 受控执行一次真实 stdio MCP `initialize` + `tools/list` 连通探测（Windows 安全，不裸起 .cmd）。 */
+export async function probeMcpConnection(options?: {
+  readonly env?: McpConfigEnv;
+  readonly cwd?: string;
+  readonly timeoutMs?: number;
+  readonly command?: string;
+  readonly args?: readonly string[];
+  readonly spawnEnv?: Readonly<Record<string, string>>;
+}): Promise<McpProbeResult> {
+  const started = performance.now();
+  const resolvedEnv = resolveEnv(options?.env);
+  const spec =
+    options?.command !== undefined
+      ? {
+          command: options.command,
+          args: options.args ?? [],
+          env: options.spawnEnv ?? {},
+        }
+      : resolveDesktopCommand(options?.env);
+
+  const timeoutMs = options?.timeoutMs ?? 8000;
+  let spawnCmd = spec.command;
+  let spawnArgs = [...spec.args];
+  if (resolvedEnv.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(spawnCmd)) {
+    spawnArgs = ['/d', '/s', '/c', spawnCmd, ...spawnArgs];
+    spawnCmd = process.env['ComSpec'] ?? 'cmd.exe';
+  }
+
+  const childEnv: NodeJS.ProcessEnv = {
+    ...process.env,
+    ...spec.env,
+    ...(options?.spawnEnv ?? {}),
+  };
+
+  return new Promise<McpProbeResult>((resolveProbe) => {
+    let settled = false;
+    let stdoutBuffer = '';
+    let stderrTail = '';
+    let serverInfo: { readonly name: string; readonly version: string } | null = null;
+    let toolsRequested = false;
+
+    const child = spawn(spawnCmd, spawnArgs, {
+      ...(options?.cwd === undefined ? {} : { cwd: options.cwd }),
+      env: childEnv,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      shell: false,
+      windowsHide: true,
+    });
+
+    const cleanup = (): void => {
+      clearTimeout(timer);
+      try {
+        child.stdin.end();
+      } catch {
+        // 忽略关闭失败。
+      }
+      if (!child.killed && child.exitCode === null) {
+        try {
+          child.kill();
+        } catch {
+          // 忽略退出清理失败。
+        }
+      }
+    };
+
+    const finish = (result: McpProbeResult): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      cleanup();
+      resolveProbe(result);
+    };
+
+    const timer = setTimeout(() => {
+      finish({
+        ok: false,
+        latencyMs: Math.max(0, Math.round(performance.now() - started)),
+        serverInfo,
+        toolCount: 0,
+        error: stderrTail.trim() || `probe timeout after ${String(timeoutMs)}ms`,
+      });
+    }, timeoutMs);
+
+    child.on('error', (error) => {
+      finish({
+        ok: false,
+        latencyMs: Math.max(0, Math.round(performance.now() - started)),
+        serverInfo: null,
+        toolCount: 0,
+        error: error.message,
+      });
+    });
+
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderrTail = `${stderrTail}${chunk.toString('utf8')}`.slice(-1024);
+    });
+
+    child.stdout.on('data', (chunk: Buffer) => {
+      stdoutBuffer += chunk.toString('utf8');
+      const parsed = parseJsonRpcMessages(stdoutBuffer);
+      stdoutBuffer = parsed.rest;
+
+      for (const msg of parsed.messages) {
+        if (msg['id'] === 1) {
+          if (isPlainObject(msg['error'])) {
+            finish({
+              ok: false,
+              latencyMs: Math.max(0, Math.round(performance.now() - started)),
+              serverInfo: null,
+              toolCount: 0,
+              error:
+                typeof msg['error']['message'] === 'string'
+                  ? msg['error']['message']
+                  : 'initialize failed',
+            });
+            return;
+          }
+          const result = isPlainObject(msg['result']) ? msg['result'] : undefined;
+          const info =
+            result !== undefined && isPlainObject(result['serverInfo'])
+              ? result['serverInfo']
+              : undefined;
+          if (info !== undefined && typeof info['name'] === 'string') {
+            serverInfo = {
+              name: info['name'],
+              version: typeof info['version'] === 'string' ? info['version'] : '',
+            };
+          }
+          if (!toolsRequested) {
+            toolsRequested = true;
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`,
+            );
+            child.stdin.write(
+              `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`,
+            );
+          }
+        } else if (msg['id'] === 2) {
+          if (isPlainObject(msg['error'])) {
+            finish({
+              ok: false,
+              latencyMs: Math.max(0, Math.round(performance.now() - started)),
+              serverInfo,
+              toolCount: 0,
+              error:
+                typeof msg['error']['message'] === 'string'
+                  ? msg['error']['message']
+                  : 'tools/list failed',
+            });
+            return;
+          }
+          const result = isPlainObject(msg['result']) ? msg['result'] : undefined;
+          const tools =
+            result !== undefined && Array.isArray(result['tools']) ? result['tools'] : [];
+          finish({
+            ok: true,
+            latencyMs: Math.max(0, Math.round(performance.now() - started)),
+            serverInfo,
+            toolCount: tools.length,
+          });
+          return;
+        }
+      }
+    });
+
+    child.on('exit', (code) => {
+      if (!settled) {
+        finish({
+          ok: false,
+          latencyMs: Math.max(0, Math.round(performance.now() - started)),
+          serverInfo,
+          toolCount: 0,
+          error: stderrTail.trim() || `process exited with code ${String(code)}`,
+        });
+      }
+    });
+
+    const initReq = {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-03-26',
+        capabilities: {},
+        clientInfo: { name: 'light-studio-probe', version: '1.0.0' },
+      },
+    };
+    child.stdin.write(`${JSON.stringify(initReq)}\n`);
+  });
 }
