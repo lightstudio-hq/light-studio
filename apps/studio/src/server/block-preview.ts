@@ -7,24 +7,38 @@
  * 渲染复用 `packages/site-runtime` 的 `renderBlockPage({ purpose: 'review', runtimeVendors })`，
  * 保持严格 `script-src 'self'` 与零 `'unsafe-inline'` CSP。
  */
-import { extname } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { extname, join } from 'node:path';
 
 import {
   BlockSlugSchema,
   ExactVersionSchema,
   PageCompositionSchema,
   SiteButtonKitIdSchema,
+  type Asset,
+  type AssetArtifactFile,
   type Binding,
+  type BlockInstance,
   type BlockResourceView,
+  type Collection,
   type DesignBlockInstance,
   type PageComposition,
   type PageV2,
   type ProjectV2,
   type SiteButtonKitId,
   type StyleFamilyReference,
+  type Work,
 } from '@psb/core-schema';
 import { sha256Hex } from '@psb/media';
-import { ID_PATTERN, createProjectBlocksReader, readComposition } from '@psb/project-io';
+import {
+  ID_PATTERN,
+  createProjectBlocksReader,
+  readComposition,
+  readPageDocuments,
+  readProjectDocument,
+  type ProposalItem,
+  type ProposalRecord,
+} from '@psb/project-io';
 import {
   SITE_TEMPLATE_RECIPES,
   assembleSiteTemplate,
@@ -33,7 +47,9 @@ import {
   createBlockPageView,
   createBlockSourceSnapshot,
   createNodeResourceSource,
+  loadAssetFiles,
   loadBlock,
+  loadContentTolerant,
   loadProjectBlock,
   loadRuntimeVendors,
   loadStyleFamily,
@@ -1118,5 +1134,725 @@ export function readBlockPreviewAsset(
       errorKind: 'precondition',
       precondition: { reason: 'not-found', path: hash },
     },
+  };
+}
+
+export interface RenderProposalPreviewOptions {
+  readonly proposal: ProposalRecord;
+  readonly selectedItemIds?: readonly string[] | undefined;
+  readonly locale?: string | null | undefined;
+  readonly productionStyleFamilyRoots: readonly string[];
+  readonly runtimeVendorRoots: readonly string[];
+  readonly projectRoot: string | null;
+  readonly assetStore: BlockPreviewAssetStore;
+  readonly appVersion: string;
+}
+
+export type ProposalPreviewResult =
+  | {
+      readonly ok: true;
+      readonly proposalId: string;
+      readonly pageId: string;
+      readonly pageTitle: string;
+      readonly beforeHtml: string;
+      readonly afterHtml: string;
+    }
+  | { readonly ok: false; readonly status: 400 | 404; readonly failure: StudioFailure };
+
+interface PreviewSiteState {
+  project: ProjectV2;
+  readonly pages: Map<string, PageV2>;
+  readonly works: Map<string, Work>;
+  collections: Collection[];
+}
+
+function isPreviewRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function escapeHtmlText(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function mimeForPreviewFormat(format: AssetArtifactFile['format']): string {
+  switch (format) {
+    case 'webp':
+      return 'image/webp';
+    case 'avif':
+      return 'image/avif';
+    case 'jpeg':
+      return 'image/jpeg';
+  }
+}
+
+function applyPreviewLocalizedPatch(
+  existing: Readonly<Record<string, string | undefined>> | undefined,
+  incoming: unknown,
+): Record<string, string> {
+  const base: Record<string, string> = {};
+  if (existing !== undefined) {
+    for (const [k, v] of Object.entries(existing)) {
+      if (typeof v === 'string') {
+        base[k] = v;
+      }
+    }
+  }
+  if (isPreviewRecord(incoming)) {
+    for (const [k, v] of Object.entries(incoming)) {
+      if (typeof v === 'string') {
+        base[k] = v;
+      }
+    }
+  }
+  return base;
+}
+
+function applyProposalItemToPreviewState(state: PreviewSiteState, item: ProposalItem): void {
+  const patch = item.patch;
+  switch (item.operation) {
+    case 'update-page-blocks': {
+      const existing = state.pages.get(item.targetId);
+      if (existing === undefined) {
+        if (isPreviewRecord(item.after) && 'layout' in item.after && 'kind' in item.after) {
+          state.pages.set(item.targetId, structuredClone(item.after) as unknown as PageV2);
+        }
+        return;
+      }
+      if (isPreviewRecord(item.after) && 'layout' in item.after && 'kind' in item.after) {
+        state.pages.set(item.targetId, structuredClone(item.after) as unknown as PageV2);
+      } else if (isPreviewRecord(item.after) && Array.isArray(item.after['blocks'])) {
+        state.pages.set(item.targetId, {
+          ...existing,
+          layout: {
+            ...existing.layout,
+            blocks: structuredClone(item.after['blocks']) as BlockInstance[],
+          },
+        });
+      } else if (patch !== undefined) {
+        if (isPreviewRecord(patch['layout'])) {
+          state.pages.set(item.targetId, {
+            ...existing,
+            layout: structuredClone(patch['layout']) as unknown as PageV2['layout'],
+          });
+        } else if (Array.isArray(patch['blocks'])) {
+          state.pages.set(item.targetId, {
+            ...existing,
+            layout: {
+              ...existing.layout,
+              blocks: structuredClone(patch['blocks']) as BlockInstance[],
+            },
+          });
+        } else if (typeof patch['blockInstanceId'] === 'string') {
+          const instanceId = patch['blockInstanceId'];
+          state.pages.set(item.targetId, {
+            ...existing,
+            layout: {
+              ...existing.layout,
+              blocks: existing.layout.blocks.map((block) => {
+                if (block.instanceId !== instanceId) return block;
+                return {
+                  ...block,
+                  params: isPreviewRecord(patch['params'])
+                    ? { ...block.params, ...patch['params'] }
+                    : block.params,
+                  bindings: isPreviewRecord(patch['bindings'])
+                    ? ({ ...block.bindings, ...patch['bindings'] } as BlockInstance['bindings'])
+                    : block.bindings,
+                } as BlockInstance;
+              }),
+            },
+          });
+        }
+      }
+      return;
+    }
+
+    case 'upsert-page': {
+      const candidate = isPreviewRecord(item.after)
+        ? (item.after as unknown as PageV2)
+        : isPreviewRecord(patch?.['page'])
+          ? (patch['page'] as unknown as PageV2)
+          : undefined;
+      if (candidate !== undefined) {
+        state.pages.set(item.targetId, structuredClone(candidate));
+      }
+      if (Array.isArray(patch?.['navigation'])) {
+        state.project = {
+          ...state.project,
+          navigation: structuredClone(patch['navigation']) as ProjectV2['navigation'],
+        };
+      }
+      return;
+    }
+
+    case 'delete-page': {
+      state.pages.delete(item.targetId);
+      state.project = {
+        ...state.project,
+        navigation: state.project.navigation.filter((n) => n.pageId !== item.targetId),
+      };
+      return;
+    }
+
+    case 'upsert-work': {
+      const work = isPreviewRecord(item.after)
+        ? (item.after as unknown as Work)
+        : isPreviewRecord(patch?.['work'])
+          ? (patch['work'] as unknown as Work)
+          : undefined;
+      if (work !== undefined) {
+        state.works.set(item.targetId, structuredClone(work));
+      }
+      if (typeof patch?.['collectionId'] === 'string') {
+        const colId = patch['collectionId'];
+        state.collections = state.collections.map((c) =>
+          c.id === colId && !c.workIds.includes(item.targetId)
+            ? { ...c, workIds: [...c.workIds, item.targetId] }
+            : c,
+        );
+      }
+      return;
+    }
+
+    case 'delete-work': {
+      state.works.delete(item.targetId);
+      state.collections = state.collections.map((c) => ({
+        ...c,
+        workIds: c.workIds.filter((id) => id !== item.targetId),
+      }));
+      return;
+    }
+
+    case 'upsert-collection': {
+      const col = isPreviewRecord(item.after)
+        ? (item.after as unknown as Collection)
+        : isPreviewRecord(patch?.['collection'])
+          ? (patch['collection'] as unknown as Collection)
+          : undefined;
+      if (col !== undefined) {
+        const idx = state.collections.findIndex((c) => c.id === col.id);
+        if (idx >= 0) {
+          state.collections = state.collections.map((c, i) => (i === idx ? col : c));
+        } else {
+          state.collections = [...state.collections, col];
+        }
+      }
+      return;
+    }
+
+    case 'delete-collection': {
+      state.collections = state.collections.filter((c) => c.id !== item.targetId);
+      return;
+    }
+
+    case 'update-site-theme': {
+      const rawTheme = isPreviewRecord(item.after)
+        ? 'site' in item.after && isPreviewRecord(item.after['site'])
+          ? (item.after['site']['theme'] as Record<string, unknown> | undefined)
+          : item.after
+        : isPreviewRecord(patch?.['theme'])
+          ? patch['theme']
+          : patch;
+      if (isPreviewRecord(rawTheme)) {
+        state.project = {
+          ...state.project,
+          site: {
+            ...state.project.site,
+            theme: {
+              ...(state.project.site.theme ?? {}),
+              ...(rawTheme as NonNullable<ProjectV2['site']['theme']>),
+            },
+          },
+        };
+      }
+      return;
+    }
+
+    case 'style-swap': {
+      if (isPreviewRecord(item.after) && 'schemaVersion' in item.after && 'site' in item.after) {
+        state.project = structuredClone(item.after) as unknown as ProjectV2;
+      }
+      if (isPreviewRecord(patch?.['project'])) {
+        state.project = structuredClone(patch['project']) as unknown as ProjectV2;
+      }
+      if (isPreviewRecord(patch?.['theme'])) {
+        state.project = {
+          ...state.project,
+          site: {
+            ...state.project.site,
+            theme: {
+              ...(state.project.site.theme ?? {}),
+              ...(patch['theme'] as NonNullable<ProjectV2['site']['theme']>),
+            },
+          },
+        };
+      }
+      if (Array.isArray(patch?.['pages'])) {
+        for (const rawPage of patch['pages']) {
+          if (isPreviewRecord(rawPage) && typeof rawPage['id'] === 'string') {
+            state.pages.set(rawPage['id'], structuredClone(rawPage) as unknown as PageV2);
+          }
+        }
+      }
+      return;
+    }
+
+    case 'update-copy-i18n': {
+      if (item.targetKind === 'project') {
+        const nextSite = { ...state.project.site };
+        if (typeof patch?.['name'] === 'string') nextSite.name = patch['name'];
+        if (typeof patch?.['author'] === 'string') nextSite.author = patch['author'];
+        if (isPreviewRecord(patch?.['footer'])) {
+          nextSite.footer = applyPreviewLocalizedPatch(nextSite.footer, patch['footer']);
+        }
+        state.project = {
+          ...state.project,
+          site: nextSite,
+          ...(Array.isArray(patch?.['navigation'])
+            ? { navigation: structuredClone(patch['navigation']) as ProjectV2['navigation'] }
+            : {}),
+        };
+      } else if (item.targetKind === 'page') {
+        const page = state.pages.get(item.targetId);
+        if (page !== undefined) {
+          state.pages.set(item.targetId, {
+            ...page,
+            ...(typeof patch?.['title'] === 'string' ? { title: patch['title'] } : {}),
+            ...(isPreviewRecord(patch?.['intro'])
+              ? { intro: applyPreviewLocalizedPatch(page.intro, patch['intro']) }
+              : {}),
+          });
+        }
+      } else if (item.targetKind === 'work') {
+        const work = state.works.get(item.targetId);
+        if (work !== undefined) {
+          state.works.set(item.targetId, {
+            ...work,
+            ...(typeof patch?.['title'] === 'string' ? { title: patch['title'] } : {}),
+            ...(isPreviewRecord(patch?.['text'])
+              ? { text: applyPreviewLocalizedPatch(work.text, patch['text']) }
+              : {}),
+          });
+        }
+      } else if (item.targetKind === 'collection' && typeof patch?.['name'] === 'string') {
+        state.collections = state.collections.map((c) =>
+          c.id === item.targetId ? { ...c, name: patch['name'] as string } : c,
+        );
+      }
+      return;
+    }
+
+    case 'update-media-protection': {
+      const nextSettings = { ...state.project.settings };
+      if (isPreviewRecord(patch?.['mediaProtection'])) {
+        nextSettings.mediaProtection = {
+          ...(nextSettings.mediaProtection ?? {}),
+          ...(patch['mediaProtection'] as NonNullable<ProjectV2['settings']['mediaProtection']>),
+        };
+      }
+      if (typeof patch?.['defaultLightbox'] === 'boolean') {
+        nextSettings.defaultLightbox = patch['defaultLightbox'];
+      }
+      if (typeof patch?.['localeSwitcher'] === 'string') {
+        nextSettings.localeSwitcher = patch['localeSwitcher'] as NonNullable<
+          ProjectV2['settings']['localeSwitcher']
+        >;
+      }
+      state.project = { ...state.project, settings: nextSettings };
+      return;
+    }
+
+    case 'promote-block':
+    case 'custom': {
+      if (isPreviewRecord(patch?.['page']) && typeof patch['page']['id'] === 'string') {
+        state.pages.set(patch['page']['id'], structuredClone(patch['page']) as unknown as PageV2);
+      }
+      return;
+    }
+  }
+}
+
+function renderFallbackStateHtml(
+  project: ProjectV2,
+  page: PageV2 | undefined,
+  works: readonly Work[],
+  collections: readonly Collection[],
+  locale: string,
+  emptyNotice: string,
+): string {
+  const palette = project.site.theme?.palette ?? 'darkroom';
+  const isLight = palette === 'paper' || palette === 'pure';
+  const bg = isLight ? '#faf8f4' : '#0f1218';
+  const card = isLight ? '#ffffff' : '#181c24';
+  const fg = isLight ? '#18181b' : '#f3f5f8';
+  const muted = isLight ? '#52525b' : '#98a2b3';
+  const border = isLight ? 'rgba(24,24,27,0.12)' : 'rgba(255,255,255,0.12)';
+  const pageTitle = page?.title ?? project.site.name;
+  const pageIntro = page?.intro[locale] ?? page?.intro[project.site.sourceLocale] ?? '';
+
+  const blockCards =
+    page === undefined
+      ? `<div class="card"><p>${escapeHtmlText(emptyNotice)}</p></div>`
+      : page.layout.blocks.length === 0
+        ? `<div class="card"><p>${escapeHtmlText(emptyNotice)}</p></div>`
+        : page.layout.blocks
+            .map(
+              (block, index) =>
+                `<div class="card"><div class="meta">#${String(index + 1)} · ${escapeHtmlText(block.blockId)} · ${escapeHtmlText(block.variantId)}</div><pre>${escapeHtmlText(JSON.stringify(block.params))}</pre></div>`,
+            )
+            .join('');
+
+  return `<!DOCTYPE html>
+<html lang="${escapeHtmlText(locale)}">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>${escapeHtmlText(pageTitle)}</title>
+<style>
+  body { margin: 0; padding: 24px; background: ${bg}; color: ${fg}; font-family: system-ui, -apple-system, sans-serif; }
+  header { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid ${border}; }
+  h1 { margin: 0 0 6px; font-size: 20px; }
+  .sub { margin: 0; font-size: 13px; color: ${muted}; }
+  .meta-bar { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: ${muted}; }
+  .card { padding: 14px; margin-bottom: 12px; border: 1px solid ${border}; border-radius: 8px; background: ${card}; }
+  .meta { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+  pre { margin: 0; font-size: 11px; color: ${muted}; white-space: pre-wrap; word-break: break-word; }
+</style>
+</head>
+<body>
+  <header>
+    <h1>${escapeHtmlText(pageTitle)}</h1>
+    ${pageIntro !== '' ? `<p class="sub">${escapeHtmlText(pageIntro)}</p>` : ''}
+    <div class="meta-bar">
+      <span>${escapeHtmlText(project.site.name)}</span>
+      <span>色盘: ${escapeHtmlText(palette)}</span>
+      <span>作品: ${String(works.length)}</span>
+      <span>合集: ${String(collections.length)}</span>
+    </div>
+  </header>
+  ${blockCards}
+</body>
+</html>`;
+}
+
+async function renderSingleProposalStateHtml(options: {
+  readonly state: PreviewSiteState;
+  readonly targetPageId: string;
+  readonly locale: string;
+  readonly assets: readonly Asset[];
+  readonly previewAssetFiles: Readonly<Record<string, readonly AssetArtifactFile[]>>;
+  readonly mediaFiles: ReadonlyMap<string, PreviewOverlayMediaFile>;
+  readonly productionStyleFamilyRoots: readonly string[];
+  readonly runtimeVendorRoots: readonly string[];
+  readonly projectRoot: string;
+  readonly assetStore: BlockPreviewAssetStore;
+  readonly appVersion: string;
+  readonly missingNotice: string;
+}): Promise<string> {
+  const page = options.state.pages.get(options.targetPageId);
+  const works = [...options.state.works.values()];
+  if (page === undefined || page.layout.blocks.length === 0) {
+    return renderFallbackStateHtml(
+      options.state.project,
+      page,
+      works,
+      options.state.collections,
+      options.locale,
+      options.missingNotice,
+    );
+  }
+
+  const renderBundles: BlockRenderBundle[] = [];
+  const resources: BlockResourceView[] = [];
+  const vendorSet = new Set<RuntimeVendorId>();
+  const loadedKeys = new Set<string>();
+
+  for (const block of page.layout.blocks) {
+    if (block.source === 'system') {
+      continue;
+    }
+    const familyId =
+      block.source === 'design'
+        ? (block.family?.id ?? options.state.project.site.styleFamily?.id ?? '')
+        : '';
+    const key = `${block.source}:${familyId}:${block.blockId}:${block.blockVersion}:${block.variantId}`;
+    if (loadedKeys.has(key)) {
+      continue;
+    }
+    loadedKeys.add(key);
+
+    if (block.source === 'design' && familyId === '') {
+      continue;
+    }
+
+    const loaded = await loadTargetBlock({
+      origin: block.source === 'project' ? 'project' : 'official',
+      familyId,
+      blockId: block.blockId,
+      version: block.blockVersion,
+      variantId: block.variantId,
+      productionStyleFamilyRoots: options.productionStyleFamilyRoots,
+      projectRoot: options.projectRoot,
+    });
+    if (loaded === null) {
+      continue;
+    }
+    for (const vendorId of loaded.resource.runtimeAssets ?? []) {
+      vendorSet.add(vendorId);
+    }
+    resources.push(loaded.resource);
+    renderBundles.push({
+      bundle: loaded.bundle,
+      resource: loaded.resource,
+      files: loaded.runtimeFiles,
+      ...(loaded.enhancement === undefined ? {} : { enhancement: loaded.enhancement }),
+    });
+  }
+
+  if (renderBundles.length === 0) {
+    return renderFallbackStateHtml(
+      options.state.project,
+      page,
+      works,
+      options.state.collections,
+      options.locale,
+      options.missingNotice,
+    );
+  }
+
+  const runtimeVendors =
+    vendorSet.size > 0
+      ? await loadRuntimeVendors(options.runtimeVendorRoots, [...vendorSet])
+      : undefined;
+
+  const previewProject: ProjectV2 = {
+    ...options.state.project,
+    site: {
+      ...options.state.project.site,
+      basePath: PREVIEW_ASSET_BASE_PATH,
+    },
+  };
+
+  const snapshot = createBlockSourceSnapshot({
+    project: previewProject,
+    pages: [...options.state.pages.values()],
+    works,
+    collections: options.state.collections,
+    assets: options.assets,
+    resources,
+    assetFiles: options.previewAssetFiles,
+    toolVersion: options.appVersion,
+    renderContractVersion: 4,
+  });
+
+  const resolved = resolvePageBlocks(page, snapshot, {
+    locale: options.locale,
+    purpose: 'review',
+    sha256Hex,
+  });
+  const pageView = createBlockPageView(snapshot, resolved);
+  const rendered = renderBlockPage({
+    page: pageView,
+    bundles: renderBundles,
+    purpose: 'review',
+    sha256Hex,
+    ...(runtimeVendors === undefined ? {} : { runtimeVendors }),
+  });
+
+  if (!rendered.ok) {
+    return renderFallbackStateHtml(
+      options.state.project,
+      page,
+      works,
+      options.state.collections,
+      options.locale,
+      options.missingNotice,
+    );
+  }
+
+  registerRenderedPreviewAssets(
+    options.assetStore,
+    rendered.value.resources,
+    rendered.value.imagePaths,
+    options.mediaFiles,
+  );
+
+  return rewritePreviewAssetUrls(rendered.value.rendered.html);
+}
+
+function notFoundProposalPreview(path: string): ProposalPreviewResult {
+  return {
+    ok: false,
+    status: 404,
+    failure: {
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'not-found', path },
+    },
+  };
+}
+
+/**
+ * 在内存中渲染提案改前（before）与改后（after）完整预览 HTML（Track 1D / ADR-0111）。
+ */
+export async function renderProposalPreview(
+  options: RenderProposalPreviewOptions,
+): Promise<ProposalPreviewResult> {
+  if (options.projectRoot === null) {
+    return notFoundProposalPreview(options.proposal.id);
+  }
+  const projectDoc = await readProjectDocument(options.projectRoot);
+  if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
+    return notFoundProposalPreview(options.proposal.id);
+  }
+
+  const content = await loadContentTolerant(options.projectRoot, { skipPages: true }).catch(
+    () => null,
+  );
+  if (content === null) {
+    return notFoundProposalPreview(options.proposal.id);
+  }
+  const pageDocs = await readPageDocuments(options.projectRoot).catch(() => []);
+  const diskAssetFiles = await loadAssetFiles(options.projectRoot, content.value.assets).catch(
+    (): Readonly<Record<string, readonly AssetArtifactFile[]>> => ({}),
+  );
+
+  const previewAssetFiles: Record<string, AssetArtifactFile[]> = {};
+  const mediaFiles = new Map<string, PreviewOverlayMediaFile>();
+  for (const asset of content.value.assets) {
+    const files = diskAssetFiles[asset.id] ?? [];
+    const mapped: AssetArtifactFile[] = [];
+    for (const f of files) {
+      try {
+        const bytes = new Uint8Array(await readFile(join(options.projectRoot, f.path)));
+        const flatPath = `assets/${asset.sha256.slice(0, 12)}-${String(f.w)}.${f.format}`;
+        mediaFiles.set(flatPath, {
+          bytes,
+          mime: mimeForPreviewFormat(f.format),
+          sha256: f.sha256,
+        });
+        mapped.push({
+          ...f,
+          path: flatPath,
+        });
+      } catch {
+        // 忽略单个缺档文件
+      }
+    }
+    if (mapped.length > 0) {
+      previewAssetFiles[asset.id] = mapped;
+    }
+  }
+
+  const beforePages = new Map<string, PageV2>();
+  for (const doc of pageDocs) {
+    if (doc.kind === 'v2') {
+      beforePages.set(doc.value.id, structuredClone(doc.value));
+    }
+  }
+  const beforeWorks = new Map<string, Work>();
+  for (const work of content.value.works) {
+    beforeWorks.set(work.id, structuredClone(work));
+  }
+
+  const beforeState: PreviewSiteState = {
+    project: structuredClone(projectDoc.value.value),
+    pages: beforePages,
+    works: beforeWorks,
+    collections: structuredClone([...content.value.collections]),
+  };
+
+  const afterState: PreviewSiteState = {
+    project: structuredClone(beforeState.project),
+    pages: new Map(
+      [...beforeState.pages.entries()].map(([id, page]) => [id, structuredClone(page)]),
+    ),
+    works: new Map(
+      [...beforeState.works.entries()].map(([id, work]) => [id, structuredClone(work)]),
+    ),
+    collections: structuredClone(beforeState.collections),
+  };
+
+  const selectedSet =
+    options.selectedItemIds !== undefined
+      ? new Set(options.selectedItemIds)
+      : new Set(
+          options.proposal.items
+            .filter((item) => item.selectedByDefault !== false && item.status !== 'discarded')
+            .map((item) => item.id),
+        );
+
+  const selectedItems = options.proposal.items.filter((item) => selectedSet.has(item.id));
+  for (const item of selectedItems) {
+    applyProposalItemToPreviewState(afterState, item);
+  }
+
+  const candidatePageId =
+    options.proposal.overlay?.previewPageIds?.find(
+      (id) => beforeState.pages.has(id) || afterState.pages.has(id),
+    ) ??
+    selectedItems.find((item) => item.targetKind === 'page')?.targetId ??
+    options.proposal.items.find((item) => item.targetKind === 'page')?.targetId ??
+    [...beforeState.pages.values()].find((p) => p.kind === 'home')?.id ??
+    beforeState.pages.keys().next().value ??
+    afterState.pages.keys().next().value ??
+    '';
+
+  const locale =
+    options.locale !== undefined &&
+    options.locale !== null &&
+    options.locale !== '' &&
+    beforeState.project.site.locales.includes(options.locale)
+      ? options.locale
+      : beforeState.project.site.sourceLocale;
+
+  const targetPageTitle =
+    afterState.pages.get(candidatePageId)?.title ??
+    beforeState.pages.get(candidatePageId)?.title ??
+    options.proposal.title;
+
+  const [beforeHtml, afterHtml] = await Promise.all([
+    renderSingleProposalStateHtml({
+      state: beforeState,
+      targetPageId: candidatePageId,
+      locale,
+      assets: content.value.assets,
+      previewAssetFiles,
+      mediaFiles,
+      productionStyleFamilyRoots: options.productionStyleFamilyRoots,
+      runtimeVendorRoots: options.runtimeVendorRoots,
+      projectRoot: options.projectRoot,
+      assetStore: options.assetStore,
+      appVersion: options.appVersion,
+      missingNotice: '当前线上暂无该页面或未放置板块',
+    }),
+    renderSingleProposalStateHtml({
+      state: afterState,
+      targetPageId: candidatePageId,
+      locale,
+      assets: content.value.assets,
+      previewAssetFiles,
+      mediaFiles,
+      productionStyleFamilyRoots: options.productionStyleFamilyRoots,
+      runtimeVendorRoots: options.runtimeVendorRoots,
+      projectRoot: options.projectRoot,
+      assetStore: options.assetStore,
+      appVersion: options.appVersion,
+      missingNotice: '改后页面暂无板块或已被移入回收区',
+    }),
+  ]);
+
+  return {
+    ok: true,
+    proposalId: options.proposal.id,
+    pageId: candidatePageId,
+    pageTitle: targetPageTitle,
+    beforeHtml,
+    afterHtml,
   };
 }

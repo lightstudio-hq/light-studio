@@ -1,0 +1,1646 @@
+/**
+ * AI 写入安全档位判定、零写盘覆盖层校验、If-Match 并发守卫与提案选择性采纳引擎（ADR-0111 / Track 1D）。
+ *
+ * - `classifyWriteIntent(op, entityCount)`：区分 `'small'` 与 `'large'` 写入影响面；
+ * - `shouldStageProposal(tier, size)`：按 `'auto' | 'tiered' | 'staging'` 决定直写或入箱；
+ * - `validateProposalOverlay(root, items, deps)`：纯内存叠加 + `@psb/compose` + `@psb/validation` 校验；
+ * - `applyProposal(...)`：持 `.lock` + `If-Match` 修订指纹核对 + 应用选中条目 + `@psb/git-service` 单意图提交；
+ * - `discardProposal(...)`：仅标记提案为 `'discarded'`，零修改正式项目文件。
+ */
+
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import {
+  CollectionSchema,
+  DIAGNOSTIC_CODES,
+  PageV2Schema,
+  ProjectV2Schema,
+  WorkSchema,
+  type BlockInstance,
+  type BlockResourceView,
+  type Collection,
+  type Diagnostic,
+  type PageV2,
+  type ProjectV2,
+  type Work,
+} from '@psb/core-schema';
+import { createBlockSourceSnapshot, resolvePageBlocks } from '@psb/compose';
+import { sha256Hex } from '@psb/media';
+import {
+  ID_PATTERN,
+  PROJECT_FILE_NAME,
+  canonicalJson,
+  collectionsFilePath,
+  computeContentRevision,
+  moveCollectionToTrash,
+  movePageToTrash,
+  moveWorkToTrash,
+  pagesDirPath,
+  readAiPolicy,
+  readFrontMatterBody,
+  readPageDocuments,
+  readProjectDocument,
+  readProposal,
+  worksDirPath,
+  writeFrontMatter,
+  writeProjectV2,
+  writeProposal,
+  writeTextAtomic,
+  type ProposalItem,
+  type ProposalOperationKind,
+  type ProposalOverlaySummary,
+  type ProposalRecord,
+  type SafetyTier,
+} from '@psb/project-io';
+import { blockResourceView, loadBlock, loadProjectBlock, loadStyleFamily } from '@psb/templates';
+import { aggregateDiagnostics, countDiagnostics, createDiagnostic } from '@psb/validation';
+
+import {
+  collectOfficialBlockIds,
+  createNodeResourceSource,
+  loadBlockSource,
+} from './block-source.js';
+import {
+  cliSourceWriteGate,
+  commitChanges,
+  ioFailureOf,
+  pendingHistoryGate,
+} from './commands/content-shared.js';
+import { preconditionError, schemaError, usageError, type CliFailure } from './errors.js';
+import { withWriteLock } from './lock.js';
+import { loadBlockContent } from './project.js';
+import type { KernelDeps } from './types.js';
+
+export type WriteIntentSize = 'small' | 'large';
+
+const ALWAYS_LARGE_OPERATIONS = new Set<string>([
+  'delete-work',
+  'delete-collection',
+  'delete-page',
+  'style-swap',
+  'remap-blocks',
+  'rebuild-starter',
+  'promote-block',
+  'enable-custom-block',
+  'deploy',
+  'replace_all',
+  'reorder',
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 评估写操作影响面：
+ * - `small`：单条作品/页面文案或 i18n 更新、素材筛选整理、单块局部参数/单点微调、仅改主题色盘字体；
+ * - `large`：整页板块替换或重排、批量 `>= 5` 实体、跨风格族重映射、删除作品/合集/页面、启用自定义板块、部署。
+ */
+export function classifyWriteIntent(
+  op: ProposalOperationKind | (string & {}),
+  entityCount = 1,
+  options?: { readonly subOp?: string; readonly mode?: string },
+): WriteIntentSize {
+  if (entityCount >= 5) {
+    return 'large';
+  }
+  if (ALWAYS_LARGE_OPERATIONS.has(op)) {
+    return 'large';
+  }
+  if (options?.mode === 'remap-blocks' || options?.mode === 'rebuild-starter') {
+    return 'large';
+  }
+  if (options?.subOp !== undefined && ALWAYS_LARGE_OPERATIONS.has(options.subOp)) {
+    return 'large';
+  }
+  if (op === 'update-page-blocks' || op === 'compose-page-blocks') {
+    if (
+      (options?.subOp === 'replace_at' ||
+        options?.subOp === 'patch_params' ||
+        options?.subOp === 'tweak-block-params') &&
+      entityCount <= 1
+    ) {
+      return 'small';
+    }
+    if (options?.subOp === 'append' && entityCount <= 1) {
+      return 'small';
+    }
+    return 'large';
+  }
+  return 'small';
+}
+
+/** 根据安全档位与影响面决定是否暂存为提案。 */
+export function shouldStageProposal(tier: SafetyTier, size: WriteIntentSize): boolean {
+  if (tier === 'auto') {
+    return false;
+  }
+  if (tier === 'staging') {
+    return true;
+  }
+  return size === 'large';
+}
+
+export interface RevisionCheckResult {
+  readonly ok: boolean;
+  readonly currentRevision: string;
+  readonly conflictFailure?: CliFailure;
+}
+
+export function revisionConflictFailure(
+  expectedRevision: string,
+  currentRevision: string,
+  path = PROJECT_FILE_NAME,
+): CliFailure & { readonly expectedRevision: string; readonly currentRevision: string } {
+  return {
+    errorKind: 'precondition',
+    precondition: { reason: 'revision-conflict', path },
+    expectedRevision,
+    currentRevision,
+  };
+}
+
+export async function checkExpectedRevision(
+  root: string,
+  expectedRevision?: string,
+): Promise<
+  | { readonly ok: true; readonly currentRevision: string }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  const revResult = await computeContentRevision(root);
+  if (!revResult.ok) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  const currentRevision = revResult.value.revision;
+  if (expectedRevision !== undefined && expectedRevision !== currentRevision) {
+    return {
+      ok: false,
+      failure: revisionConflictFailure(expectedRevision, currentRevision),
+    };
+  }
+  return { ok: true, currentRevision };
+}
+
+export interface MemorySiteState {
+  project: ProjectV2;
+  readonly pages: Map<string, { page: PageV2; body: string }>;
+  readonly works: Map<string, { work: Work; body: string }>;
+  collections: Collection[];
+  readonly deletedPageIds: Set<string>;
+  readonly deletedWorkIds: Set<string>;
+  readonly deletedCollectionIds: Set<string>;
+  readonly touchedPageIds: Set<string>;
+  readonly touchedWorkIds: Set<string>;
+  touchedProject: boolean;
+  touchedCollections: boolean;
+}
+
+export interface OverlayValidationOutput {
+  readonly ok: true;
+  readonly overlay: ProposalOverlaySummary;
+  readonly diagnostics: readonly Diagnostic[];
+  readonly state: MemorySiteState;
+}
+
+export interface OverlayValidationFailure {
+  readonly ok: false;
+  readonly failure: CliFailure;
+  readonly overlay: ProposalOverlaySummary;
+}
+
+function applyLocalizedPatch(
+  existing: Readonly<Record<string, string | undefined>> | undefined,
+  incoming: unknown,
+): Record<string, string> {
+  const base: Record<string, string> = {};
+  if (existing !== undefined) {
+    for (const [k, v] of Object.entries(existing)) {
+      if (typeof v === 'string') {
+        base[k] = v;
+      }
+    }
+  }
+  if (isRecord(incoming)) {
+    for (const [loc, val] of Object.entries(incoming)) {
+      if (typeof val === 'string') {
+        base[loc] = val;
+      }
+    }
+  }
+  return base;
+}
+
+async function readCurrentMemoryState(
+  root: string,
+): Promise<
+  | { readonly ok: true; readonly state: MemorySiteState }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  const projectDoc = await readProjectDocument(root);
+  if (!projectDoc.ok) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  if (projectDoc.value.kind !== 'v2') {
+    return { ok: false, failure: preconditionError('invalid-state', PROJECT_FILE_NAME) };
+  }
+
+  const content = await loadBlockContent(root, { includePages: false });
+  if (!content.ok) {
+    return { ok: false, failure: content.failure };
+  }
+
+  const pageDocs = await readPageDocuments(root);
+  const pages = new Map<string, { page: PageV2; body: string }>();
+  for (const doc of pageDocs) {
+    if (doc.kind === 'v2') {
+      pages.set(doc.value.id, { page: structuredClone(doc.value), body: doc.body });
+    }
+  }
+
+  const works = new Map<string, { work: Work; body: string }>();
+  for (const work of content.value.works) {
+    let body: string;
+    try {
+      const raw = await readFile(join(worksDirPath(root), `${work.id}.md`), 'utf8');
+      body = readFrontMatterBody(raw);
+    } catch {
+      body = '';
+    }
+    works.set(work.id, { work: structuredClone(work), body });
+  }
+
+  return {
+    ok: true,
+    state: {
+      project: structuredClone(projectDoc.value.value),
+      pages,
+      works,
+      collections: structuredClone([...content.value.collections]),
+      deletedPageIds: new Set(),
+      deletedWorkIds: new Set(),
+      deletedCollectionIds: new Set(),
+      touchedPageIds: new Set(),
+      touchedWorkIds: new Set(),
+      touchedProject: false,
+      touchedCollections: false,
+    },
+  };
+}
+
+export class ProposalTargetNotFoundError extends Error {
+  constructor(
+    readonly targetKind: string,
+    readonly targetId: string,
+    readonly targetPath: string,
+  ) {
+    super(`Missing proposal target: ${targetKind} ${targetId} (${targetPath})`);
+    this.name = 'ProposalTargetNotFoundError';
+  }
+}
+
+function applyItemToMemoryState(state: MemorySiteState, item: ProposalItem): void {
+  const patch = item.patch;
+
+  switch (item.operation) {
+    case 'update-page-blocks': {
+      const entry = state.pages.get(item.targetId);
+      if (entry === undefined) {
+        if (isRecord(item.after)) {
+          const parsed = PageV2Schema.safeParse(item.after);
+          if (parsed.success) {
+            state.pages.set(item.targetId, {
+              page: structuredClone(parsed.data),
+              body: typeof patch?.['body'] === 'string' ? patch['body'] : '',
+            });
+            state.touchedPageIds.add(item.targetId);
+            return;
+          }
+        }
+        throw new ProposalTargetNotFoundError(
+          'page',
+          item.targetId,
+          `content/pages/${item.targetId}.md`,
+        );
+      }
+      if (isRecord(item.after) && 'layout' in item.after && 'kind' in item.after) {
+        entry.page = structuredClone(item.after) as unknown as PageV2;
+      } else if (isRecord(item.after) && Array.isArray(item.after['blocks'])) {
+        entry.page = {
+          ...entry.page,
+          layout: {
+            ...entry.page.layout,
+            blocks: structuredClone(item.after['blocks']) as BlockInstance[],
+            ...(typeof item.after['pageHeading'] === 'string'
+              ? { pageHeading: item.after['pageHeading'] as PageV2['layout']['pageHeading'] }
+              : {}),
+          },
+        };
+      } else if (patch !== undefined) {
+        if (isRecord(patch['layout'])) {
+          entry.page = {
+            ...entry.page,
+            layout: structuredClone(patch['layout']) as unknown as PageV2['layout'],
+          };
+        } else if (Array.isArray(patch['blocks'])) {
+          entry.page = {
+            ...entry.page,
+            layout: {
+              ...entry.page.layout,
+              blocks: structuredClone(patch['blocks']) as BlockInstance[],
+              ...(typeof patch['pageHeading'] === 'string'
+                ? { pageHeading: patch['pageHeading'] as PageV2['layout']['pageHeading'] }
+                : {}),
+              ...(isRecord(patch['chrome'])
+                ? { chrome: patch['chrome'] as unknown as PageV2['layout']['chrome'] }
+                : {}),
+            },
+          };
+        } else if (typeof patch['blockInstanceId'] === 'string') {
+          const instanceId = patch['blockInstanceId'];
+          entry.page = {
+            ...entry.page,
+            layout: {
+              ...entry.page.layout,
+              blocks: entry.page.layout.blocks.map((block) => {
+                if (block.instanceId !== instanceId || block.source === 'system') {
+                  return block;
+                }
+                const nextParams = isRecord(patch['params'])
+                  ? { ...block.params, ...patch['params'] }
+                  : block.params;
+                const nextBindings = isRecord(patch['bindings'])
+                  ? { ...block.bindings, ...patch['bindings'] }
+                  : block.bindings;
+                return {
+                  ...block,
+                  params: nextParams as typeof block.params,
+                  bindings: nextBindings as typeof block.bindings,
+                  ...(patch['surface'] !== undefined
+                    ? { surface: patch['surface'] as typeof block.surface }
+                    : {}),
+                  ...(patch['clickAction'] !== undefined
+                    ? { clickAction: patch['clickAction'] as typeof block.clickAction }
+                    : {}),
+                  ...(patch['blockLink'] !== undefined
+                    ? { blockLink: patch['blockLink'] as typeof block.blockLink }
+                    : {}),
+                };
+              }),
+            },
+          };
+        }
+        if (typeof patch['body'] === 'string') {
+          entry.body = patch['body'];
+        }
+      }
+      state.touchedPageIds.add(item.targetId);
+      return;
+    }
+
+    case 'upsert-page': {
+      const existing = state.pages.get(item.targetId);
+      const sourcePage = isRecord(item.after)
+        ? (item.after as unknown as PageV2)
+        : isRecord(patch?.['page'])
+          ? (patch['page'] as unknown as PageV2)
+          : existing?.page;
+      if (sourcePage !== undefined) {
+        const nextBody =
+          typeof patch?.['body'] === 'string' ? patch['body'] : (existing?.body ?? '');
+        state.pages.set(item.targetId, { page: structuredClone(sourcePage), body: nextBody });
+        state.deletedPageIds.delete(item.targetId);
+        state.touchedPageIds.add(item.targetId);
+      }
+      if (isRecord(patch?.['addresses'])) {
+        const nextAddresses: Record<string, Record<string, string>> = {
+          ...state.project.addresses,
+        };
+        for (const [locale, slug] of Object.entries(patch['addresses'])) {
+          if (typeof slug === 'string') {
+            nextAddresses[locale] = { ...(nextAddresses[locale] ?? {}), [item.targetId]: slug };
+          }
+        }
+        state.project = { ...state.project, addresses: nextAddresses };
+        state.touchedProject = true;
+      }
+      if (Array.isArray(patch?.['navigation'])) {
+        state.project = {
+          ...state.project,
+          navigation: structuredClone(patch['navigation']) as ProjectV2['navigation'],
+        };
+        state.touchedProject = true;
+      }
+      return;
+    }
+
+    case 'delete-page': {
+      if (!state.pages.has(item.targetId)) {
+        throw new ProposalTargetNotFoundError(
+          'page',
+          item.targetId,
+          `content/pages/${item.targetId}.md`,
+        );
+      }
+      state.pages.delete(item.targetId);
+      state.touchedPageIds.delete(item.targetId);
+      state.deletedPageIds.add(item.targetId);
+      const nextNav = state.project.navigation.filter((nav) => nav.pageId !== item.targetId);
+      if (nextNav.length !== state.project.navigation.length) {
+        state.project = { ...state.project, navigation: nextNav };
+        state.touchedProject = true;
+      }
+      return;
+    }
+
+    case 'upsert-work': {
+      const existing = state.works.get(item.targetId);
+      const sourceWork = isRecord(item.after)
+        ? (item.after as unknown as Work)
+        : isRecord(patch?.['work'])
+          ? (patch['work'] as unknown as Work)
+          : existing?.work;
+      if (sourceWork !== undefined) {
+        const nextBody =
+          typeof patch?.['body'] === 'string' ? patch['body'] : (existing?.body ?? '');
+        state.works.set(item.targetId, { work: structuredClone(sourceWork), body: nextBody });
+        state.deletedWorkIds.delete(item.targetId);
+        state.touchedWorkIds.add(item.targetId);
+      }
+      if (typeof patch?.['collectionId'] === 'string') {
+        const colId = patch['collectionId'];
+        state.collections = state.collections.map((col) =>
+          col.id === colId && !col.workIds.includes(item.targetId)
+            ? { ...col, workIds: [...col.workIds, item.targetId] }
+            : col,
+        );
+        state.touchedCollections = true;
+      }
+      return;
+    }
+
+    case 'delete-work': {
+      if (!state.works.has(item.targetId)) {
+        throw new ProposalTargetNotFoundError(
+          'work',
+          item.targetId,
+          `content/works/${item.targetId}.md`,
+        );
+      }
+      state.works.delete(item.targetId);
+      state.touchedWorkIds.delete(item.targetId);
+      state.deletedWorkIds.add(item.targetId);
+      let changed = false;
+      state.collections = state.collections.map((col) => {
+        if (!col.workIds.includes(item.targetId)) {
+          return col;
+        }
+        changed = true;
+        return { ...col, workIds: col.workIds.filter((id) => id !== item.targetId) };
+      });
+      if (changed) {
+        state.touchedCollections = true;
+      }
+      return;
+    }
+
+    case 'upsert-collection': {
+      if (Array.isArray(item.after)) {
+        state.collections = structuredClone(item.after) as Collection[];
+        state.touchedCollections = true;
+        return;
+      }
+      if (Array.isArray(patch?.['collections'])) {
+        state.collections = structuredClone(patch['collections']) as Collection[];
+        state.touchedCollections = true;
+        return;
+      }
+      const nextCol = isRecord(item.after)
+        ? (item.after as unknown as Collection)
+        : isRecord(patch?.['collection'])
+          ? (patch['collection'] as unknown as Collection)
+          : undefined;
+      if (nextCol !== undefined) {
+        const idx = state.collections.findIndex((c) => c.id === nextCol.id);
+        if (idx >= 0) {
+          state.collections = state.collections.map((c, i) =>
+            i === idx ? structuredClone(nextCol) : c,
+          );
+        } else {
+          state.collections = [...state.collections, structuredClone(nextCol)];
+        }
+        state.deletedCollectionIds.delete(nextCol.id);
+        state.touchedCollections = true;
+      }
+      return;
+    }
+
+    case 'delete-collection': {
+      if (!state.collections.some((c) => c.id === item.targetId)) {
+        throw new ProposalTargetNotFoundError(
+          'collection',
+          item.targetId,
+          'content/collections.json',
+        );
+      }
+      const beforeLen = state.collections.length;
+      state.collections = state.collections.filter((c) => c.id !== item.targetId);
+      state.deletedCollectionIds.add(item.targetId);
+      if (state.collections.length !== beforeLen) {
+        state.touchedCollections = true;
+      }
+      return;
+    }
+
+    case 'update-site-theme': {
+      const rawTheme = isRecord(item.after)
+        ? 'site' in item.after && isRecord(item.after['site'])
+          ? (item.after['site']['theme'] as Record<string, unknown> | undefined)
+          : item.after
+        : isRecord(patch?.['theme'])
+          ? patch['theme']
+          : patch;
+      if (isRecord(rawTheme)) {
+        state.project = {
+          ...state.project,
+          site: {
+            ...state.project.site,
+            theme: {
+              ...(state.project.site.theme ?? {}),
+              ...(rawTheme as NonNullable<ProjectV2['site']['theme']>),
+            },
+          },
+        };
+        state.touchedProject = true;
+      }
+      return;
+    }
+
+    case 'style-swap': {
+      if (isRecord(item.after) && 'schemaVersion' in item.after && 'site' in item.after) {
+        state.project = structuredClone(item.after) as unknown as ProjectV2;
+        state.touchedProject = true;
+      }
+      if (patch !== undefined) {
+        if (isRecord(patch['project'])) {
+          state.project = structuredClone(patch['project']) as unknown as ProjectV2;
+          state.touchedProject = true;
+        }
+        if (isRecord(patch['theme'])) {
+          state.project = {
+            ...state.project,
+            site: {
+              ...state.project.site,
+              theme: {
+                ...(state.project.site.theme ?? {}),
+                ...(patch['theme'] as NonNullable<ProjectV2['site']['theme']>),
+              },
+            },
+          };
+          state.touchedProject = true;
+        }
+        if (Array.isArray(patch['pages'])) {
+          for (const rawPage of patch['pages']) {
+            if (isRecord(rawPage) && typeof rawPage['id'] === 'string') {
+              const pageId = rawPage['id'];
+              const existing = state.pages.get(pageId);
+              state.pages.set(pageId, {
+                page: structuredClone(rawPage) as unknown as PageV2,
+                body: existing?.body ?? '',
+              });
+              state.touchedPageIds.add(pageId);
+            }
+          }
+        }
+        if (Array.isArray(patch['collections'])) {
+          state.collections = structuredClone(patch['collections']) as Collection[];
+          state.touchedCollections = true;
+        }
+      }
+      return;
+    }
+
+    case 'update-copy-i18n': {
+      if (item.targetKind === 'project') {
+        const nextSite = { ...state.project.site };
+        if (typeof patch?.['name'] === 'string') {
+          nextSite.name = patch['name'];
+        }
+        if (typeof patch?.['author'] === 'string') {
+          nextSite.author = patch['author'];
+        }
+        if (isRecord(patch?.['footer'])) {
+          nextSite.footer = applyLocalizedPatch(nextSite.footer, patch['footer']);
+        }
+        const nextSettings = { ...state.project.settings };
+        if (typeof patch?.['localeSwitcher'] === 'string') {
+          nextSettings.localeSwitcher = patch['localeSwitcher'] as NonNullable<
+            ProjectV2['settings']['localeSwitcher']
+          >;
+        }
+        let nextNav = state.project.navigation;
+        if (Array.isArray(patch?.['navigation'])) {
+          nextNav = structuredClone(patch['navigation']) as ProjectV2['navigation'];
+        }
+        state.project = {
+          ...state.project,
+          site: nextSite,
+          settings: nextSettings,
+          navigation: nextNav,
+        };
+        state.touchedProject = true;
+        return;
+      }
+
+      if (item.targetKind === 'page') {
+        const entry = state.pages.get(item.targetId);
+        if (entry === undefined) {
+          throw new ProposalTargetNotFoundError(
+            'page',
+            item.targetId,
+            `content/pages/${item.targetId}.md`,
+          );
+        }
+        let nextPage = { ...entry.page };
+        if (typeof patch?.['title'] === 'string') {
+          nextPage = { ...nextPage, title: patch['title'] };
+        }
+        if (isRecord(patch?.['intro'])) {
+          nextPage = { ...nextPage, intro: applyLocalizedPatch(nextPage.intro, patch['intro']) };
+        }
+        if (
+          isRecord(patch?.['blockText']) &&
+          typeof patch['blockText']['instanceId'] === 'string'
+        ) {
+          const targetInst = patch['blockText']['instanceId'];
+          const inputName =
+            typeof patch['blockText']['inputName'] === 'string'
+              ? patch['blockText']['inputName']
+              : 'text';
+          const valuePatch = patch['blockText']['value'];
+          nextPage = {
+            ...nextPage,
+            layout: {
+              ...nextPage.layout,
+              blocks: nextPage.layout.blocks.map((block): BlockInstance => {
+                if (block.instanceId !== targetInst || block.source === 'system') {
+                  return block;
+                }
+                const prevBinding = block.bindings[inputName];
+                const prevVal =
+                  prevBinding?.type === 'text' ? prevBinding.value : ({} as Record<string, string>);
+                return {
+                  ...block,
+                  bindings: {
+                    ...block.bindings,
+                    [inputName]: {
+                      type: 'text' as const,
+                      value: applyLocalizedPatch(prevVal, valuePatch),
+                      ...(prevBinding?.type === 'text' && prevBinding.format !== undefined
+                        ? { format: prevBinding.format }
+                        : {}),
+                    },
+                  },
+                };
+              }),
+            },
+          };
+        }
+        if (typeof patch?.['body'] === 'string') {
+          entry.body = patch['body'];
+        }
+        entry.page = nextPage;
+        state.touchedPageIds.add(item.targetId);
+        return;
+      }
+
+      if (item.targetKind === 'work') {
+        const entry = state.works.get(item.targetId);
+        if (entry === undefined) {
+          throw new ProposalTargetNotFoundError(
+            'work',
+            item.targetId,
+            `content/works/${item.targetId}.md`,
+          );
+        }
+        let nextWork = { ...entry.work };
+        if (typeof patch?.['title'] === 'string') {
+          nextWork = { ...nextWork, title: patch['title'] };
+        }
+        if (isRecord(patch?.['text'])) {
+          nextWork = { ...nextWork, text: applyLocalizedPatch(nextWork.text, patch['text']) };
+        }
+        if (typeof patch?.['body'] === 'string') {
+          entry.body = patch['body'];
+        }
+        entry.work = nextWork;
+        state.touchedWorkIds.add(item.targetId);
+        return;
+      }
+
+      if (item.targetKind === 'collection') {
+        if (!state.collections.some((col) => col.id === item.targetId)) {
+          throw new ProposalTargetNotFoundError(
+            'collection',
+            item.targetId,
+            'content/collections.json',
+          );
+        }
+        if (typeof patch?.['name'] === 'string') {
+          state.collections = state.collections.map((col) =>
+            col.id === item.targetId ? { ...col, name: patch['name'] as string } : col,
+          );
+          state.touchedCollections = true;
+        }
+      }
+      return;
+    }
+
+    case 'update-media-protection': {
+      const nextSettings = { ...state.project.settings };
+      if (isRecord(patch?.['mediaProtection'])) {
+        nextSettings.mediaProtection = {
+          ...(nextSettings.mediaProtection ?? {}),
+          ...(patch['mediaProtection'] as NonNullable<ProjectV2['settings']['mediaProtection']>),
+        };
+      } else if (isRecord(item.after)) {
+        nextSettings.mediaProtection = item.after;
+      }
+      if (typeof patch?.['defaultLightbox'] === 'boolean') {
+        nextSettings.defaultLightbox = patch['defaultLightbox'];
+      }
+      if (typeof patch?.['localeSwitcher'] === 'string') {
+        nextSettings.localeSwitcher = patch['localeSwitcher'] as NonNullable<
+          ProjectV2['settings']['localeSwitcher']
+        >;
+      }
+      if (isRecord(patch?.['params']) && typeof patch['params']['enabled'] === 'boolean') {
+        nextSettings.params = { enabled: patch['params']['enabled'] };
+      }
+      state.project = { ...state.project, settings: nextSettings };
+      state.touchedProject = true;
+      return;
+    }
+
+    case 'promote-block':
+    case 'custom': {
+      if (patch !== undefined) {
+        if (isRecord(patch['project'])) {
+          state.project = structuredClone(patch['project']) as unknown as ProjectV2;
+          state.touchedProject = true;
+        }
+        if (isRecord(patch['page']) && typeof patch['page']['id'] === 'string') {
+          const pageId = patch['page']['id'];
+          const existing = state.pages.get(pageId);
+          state.pages.set(pageId, {
+            page: structuredClone(patch['page']) as unknown as PageV2,
+            body: typeof patch['body'] === 'string' ? patch['body'] : (existing?.body ?? ''),
+          });
+          state.touchedPageIds.add(pageId);
+        }
+      }
+      return;
+    }
+  }
+}
+
+export function applyProposalItemsToMemoryState(
+  state: MemorySiteState,
+  items: readonly ProposalItem[],
+): void {
+  for (const item of items) {
+    applyItemToMemoryState(state, item);
+  }
+}
+
+async function collectMissingResourcesForPages(
+  root: string,
+  pages: readonly PageV2[],
+  project: ProjectV2,
+  existingResources: readonly BlockResourceView[],
+  deps: KernelDeps,
+): Promise<{
+  readonly resources: BlockResourceView[];
+  readonly diagnostics: Diagnostic[];
+}> {
+  const resources = [...existingResources];
+  const seen = new Set(
+    resources.map(
+      (r) => `${r.origin}:${r.styleFamilyId ?? ''}:${r.blockId}:${r.blockVersion}:${r.variantId}`,
+    ),
+  );
+  const diagnostics: Diagnostic[] = [];
+
+  const familyRoots = deps.productionStyleFamilyRoots ?? [];
+  const familyByKey = new Map<string, string>();
+  for (const candidate of familyRoots) {
+    const loaded = await loadStyleFamily(createNodeResourceSource(candidate));
+    if (loaded.ok && loaded.value.provenance.status === 'approved') {
+      familyByKey.set(
+        `${loaded.value.id}/${loaded.value.version}/${loaded.value.digest}`,
+        candidate,
+      );
+    }
+  }
+  const officialBlockIds = await collectOfficialBlockIds(familyRoots);
+
+  for (const page of pages) {
+    if (page.withdrawn) {
+      continue;
+    }
+    for (const block of page.layout.blocks) {
+      if (block.source === 'design') {
+        const ref = block.family ?? project.site.styleFamily;
+        if (ref === null) {
+          continue;
+        }
+        const key = `official:${ref.id}:${block.blockId}:${block.blockVersion}:${block.variantId}`;
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        const famRoot = familyByKey.get(`${ref.id}/${ref.version}/${ref.digest}`);
+        if (famRoot === undefined) {
+          continue;
+        }
+        const loaded = await loadBlock(createNodeResourceSource(famRoot), {
+          blockId: block.blockId,
+          version: block.blockVersion,
+          variantId: block.variantId,
+        });
+        if (!loaded.ok) {
+          diagnostics.push(...loaded.diagnostics);
+          continue;
+        }
+        resources.push(
+          blockResourceView(loaded.value, {
+            admission: 'production-approved',
+            familyDigest: ref.digest,
+            adapterVersion: loaded.value.manifest.provenance.adapted?.adapterVersion ?? 'native',
+          }),
+        );
+      } else if (block.source === 'project') {
+        const key = `project::${block.blockId}:${block.blockVersion}:${block.variantId}`;
+        if (seen.has(key)) {
+          continue;
+        }
+        seen.add(key);
+        const { createProjectBlocksReader } = await import('@psb/project-io');
+        const { projectBlockResourceView } = await import('@psb/templates');
+        const loaded = await loadProjectBlock(
+          createProjectBlocksReader(root),
+          {
+            blockId: block.blockId,
+            version: block.blockVersion,
+            variantId: block.variantId,
+          },
+          { officialBlockIds },
+        );
+        if (!loaded.ok) {
+          diagnostics.push(...loaded.diagnostics);
+          continue;
+        }
+        resources.push(projectBlockResourceView(loaded.value));
+      }
+    }
+  }
+
+  return { resources, diagnostics };
+}
+
+/**
+ * 纯内存零写盘覆盖层校验与编排：
+ * 读取磁盘基线 -> 内存应用变更 -> Zod 校验 -> `@psb/compose` (`resolvePageBlocks`) + `@psb/validation` 诊断门。
+ */
+export async function validateProposalOverlay(
+  root: string,
+  items: readonly ProposalItem[],
+  deps: KernelDeps,
+): Promise<OverlayValidationOutput | OverlayValidationFailure> {
+  const loadedState = await readCurrentMemoryState(root);
+  if (!loadedState.ok) {
+    return {
+      ok: false,
+      failure: loadedState.failure,
+      overlay: { passed: false, errorCount: 1, warningCount: 0 },
+    };
+  }
+
+  const state = loadedState.state;
+  try {
+    applyProposalItemsToMemoryState(state, items);
+  } catch (error) {
+    if (error instanceof ProposalTargetNotFoundError) {
+      return {
+        ok: false,
+        failure: preconditionError('not-found', error.targetPath),
+        overlay: { passed: false, errorCount: 1, warningCount: 0 },
+      };
+    }
+    throw error;
+  }
+
+  const schemaIssues: Array<{
+    path: string;
+    expected: string;
+    received: string;
+    sourceFile: string;
+  }> = [];
+  const projectCheck = ProjectV2Schema.safeParse(state.project);
+  if (!projectCheck.success) {
+    for (const issue of projectCheck.error.issues) {
+      schemaIssues.push({
+        path: issue.path.join('.'),
+        expected: 'valid ProjectV2',
+        received: issue.message,
+        sourceFile: PROJECT_FILE_NAME,
+      });
+    }
+  } else {
+    state.project = projectCheck.data;
+  }
+
+  const collectionsCheck = CollectionSchema.array().safeParse(state.collections);
+  if (!collectionsCheck.success) {
+    for (const issue of collectionsCheck.error.issues) {
+      schemaIssues.push({
+        path: issue.path.join('.'),
+        expected: 'valid Collection[]',
+        received: issue.message,
+        sourceFile: 'content/collections.json',
+      });
+    }
+  } else {
+    state.collections = collectionsCheck.data;
+  }
+
+  for (const [workId, entry] of state.works) {
+    const workCheck = WorkSchema.safeParse(entry.work);
+    if (!workCheck.success) {
+      for (const issue of workCheck.error.issues) {
+        schemaIssues.push({
+          path: issue.path.join('.'),
+          expected: 'valid Work',
+          received: issue.message,
+          sourceFile: `content/works/${workId}.md`,
+        });
+      }
+    } else {
+      entry.work = workCheck.data;
+    }
+  }
+
+  for (const [pageId, entry] of state.pages) {
+    const pageCheck = PageV2Schema.safeParse(entry.page);
+    if (!pageCheck.success) {
+      for (const issue of pageCheck.error.issues) {
+        schemaIssues.push({
+          path: issue.path.join('.'),
+          expected: 'valid PageV2',
+          received: issue.message,
+          sourceFile: `content/pages/${pageId}.md`,
+        });
+      }
+    } else {
+      entry.page = pageCheck.data;
+    }
+  }
+
+  if (schemaIssues.length > 0) {
+    return {
+      ok: false,
+      failure: schemaError(schemaIssues),
+      overlay: {
+        passed: false,
+        errorCount: schemaIssues.length,
+        warningCount: 0,
+      },
+    };
+  }
+
+  const baseSource = await loadBlockSource(root, {
+    toolVersion: deps.appVersion,
+    ...(deps.productionStyleFamilyRoots === undefined
+      ? {}
+      : { productionStyleFamilyRoots: deps.productionStyleFamilyRoots }),
+    ...(deps.runtimeVendorRoots === undefined
+      ? {}
+      : { runtimeVendorRoots: deps.runtimeVendorRoots }),
+  });
+
+  if (!baseSource.ok) {
+    return {
+      ok: false,
+      failure: baseSource.failure,
+      overlay: { passed: false, errorCount: 1, warningCount: 0 },
+    };
+  }
+
+  const overlayPages = [...state.pages.values()].map((entry) => entry.page);
+  const overlayWorks = [...state.works.values()].map((entry) => entry.work);
+
+  const needsFullRelationScan =
+    state.deletedWorkIds.size > 0 ||
+    state.deletedCollectionIds.size > 0 ||
+    state.deletedPageIds.size > 0 ||
+    state.touchedCollections ||
+    state.touchedWorkIds.size > 0 ||
+    state.touchedProject;
+
+  const pagesToResolve =
+    !needsFullRelationScan && state.touchedPageIds.size > 0
+      ? overlayPages.filter((p) => state.touchedPageIds.has(p.id) && !p.withdrawn)
+      : overlayPages.filter((p) => !p.withdrawn);
+
+  const collected = await collectMissingResourcesForPages(
+    root,
+    pagesToResolve,
+    state.project,
+    baseSource.snapshot.resources,
+    deps,
+  );
+
+  const overlaySnapshot = createBlockSourceSnapshot({
+    ...baseSource.snapshot,
+    project: state.project,
+    pages: overlayPages,
+    works: overlayWorks,
+    collections: state.collections,
+    resources: collected.resources,
+  });
+
+  const rawDiagnostics: Diagnostic[] = [...baseSource.diagnostics, ...collected.diagnostics];
+  for (const page of pagesToResolve) {
+    const resolved = resolvePageBlocks(page, overlaySnapshot, {
+      locale: state.project.site.sourceLocale,
+      purpose: 'production',
+      sha256Hex,
+    });
+    rawDiagnostics.push(...resolved.diagnostics);
+  }
+
+  // 关系级完整性校核（覆盖跨页引用删除与合集父子悬空）
+  const remainingWorkIds = new Set(overlayWorks.map((w) => w.id));
+  const remainingCollectionIds = new Set(state.collections.map((c) => c.id));
+  const remainingPageIds = new Set(overlayPages.map((p) => p.id));
+
+  for (const page of overlayPages) {
+    for (const block of page.layout.blocks) {
+      if (block.source === 'system') continue;
+      for (const [inputName, binding] of Object.entries(block.bindings)) {
+        if (binding.type === 'works') {
+          for (const wId of binding.workIds) {
+            if (!remainingWorkIds.has(wId)) {
+              rawDiagnostics.push(
+                createDiagnostic({
+                  code: 'work.missing',
+                  params: {
+                    workId: wId,
+                    field: `content/pages/${page.id}.md#block.${block.instanceId}.${inputName}`,
+                  },
+                  target: { kind: 'work', id: wId },
+                }),
+              );
+            }
+          }
+        } else if (binding.type === 'collection') {
+          if (!remainingCollectionIds.has(binding.collectionId)) {
+            rawDiagnostics.push(
+              createDiagnostic({
+                code: 'collection.delete_blocked_by_page',
+                params: {
+                  collectionId: binding.collectionId,
+                  count: 1,
+                  ids: page.id,
+                },
+                target: { kind: 'collection', id: binding.collectionId },
+              }),
+            );
+          }
+        } else if (binding.type === 'entity-field' && binding.id !== undefined) {
+          if (binding.entity === 'work' && !remainingWorkIds.has(binding.id)) {
+            rawDiagnostics.push(
+              createDiagnostic({
+                code: 'work.missing',
+                params: {
+                  workId: binding.id,
+                  field: `content/pages/${page.id}.md#block.${block.instanceId}.${inputName}`,
+                },
+                target: { kind: 'work', id: binding.id },
+              }),
+            );
+          }
+        } else if (binding.type === 'links') {
+          for (const entry of binding.entries) {
+            if (entry.target.type === 'work' && !remainingWorkIds.has(entry.target.workId)) {
+              rawDiagnostics.push(
+                createDiagnostic({
+                  code: 'work.missing',
+                  params: {
+                    workId: entry.target.workId,
+                    field: `content/pages/${page.id}.md#block.${block.instanceId}.${inputName}`,
+                  },
+                  target: { kind: 'work', id: entry.target.workId },
+                }),
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+
+  for (const deletedColId of state.deletedCollectionIds) {
+    const childIds = state.collections
+      .filter((col) => col.parentId === deletedColId)
+      .map((col) => col.id);
+    if (childIds.length > 0) {
+      rawDiagnostics.push(
+        createDiagnostic({
+          code: 'collection.has_children',
+          params: {
+            collectionId: deletedColId,
+            count: childIds.length,
+            ids: childIds.join(','),
+          },
+          target: { kind: 'collection', id: deletedColId },
+        }),
+      );
+    }
+  }
+
+  state.project.navigation.forEach((navItem, navIndex) => {
+    if (!remainingPageIds.has(navItem.pageId)) {
+      rawDiagnostics.push(
+        createDiagnostic({
+          code: 'page.nav_missing_page',
+          params: { navIndex, pageId: navItem.pageId },
+          target: { kind: 'project', id: PROJECT_FILE_NAME },
+        }),
+      );
+    }
+  });
+
+  const diagnostics = aggregateDiagnostics(rawDiagnostics);
+  const counts = countDiagnostics(diagnostics);
+  const categories = new Map(DIAGNOSTIC_CODES.map((entry) => [entry.code, entry.category]));
+  const blockingErrors = diagnostics.filter(
+    (entry) =>
+      entry.severity === 'error' &&
+      ['save', 'relation', 'source'].includes(categories.get(entry.code) ?? ''),
+  );
+
+  const previewPageIds =
+    state.touchedPageIds.size > 0
+      ? [...state.touchedPageIds].filter((id) => state.pages.has(id))
+      : overlayPages.filter((p) => p.kind === 'home').map((p) => p.id);
+
+  const overlay: ProposalOverlaySummary = {
+    passed: blockingErrors.length === 0,
+    errorCount: blockingErrors.length,
+    warningCount: counts.warning,
+    ...(previewPageIds.length > 0 ? { previewPageIds } : {}),
+  };
+
+  if (blockingErrors.length > 0) {
+    return {
+      ok: false,
+      failure: { errorKind: 'diagnostics', diagnostics: blockingErrors },
+      overlay,
+    };
+  }
+
+  return {
+    ok: true,
+    overlay,
+    diagnostics,
+    state,
+  };
+}
+
+export interface StageProposalInput {
+  readonly title: string;
+  readonly summary?: string;
+  readonly items: readonly ProposalItem[];
+  readonly safetyTier?: SafetyTier;
+  readonly expectedRevision?: string;
+  readonly createdBy?: { readonly clientName?: string; readonly sessionId?: string };
+}
+
+export interface StageProposalResult {
+  readonly proposal: ProposalRecord;
+  readonly overlay: ProposalOverlaySummary;
+  readonly revision: string;
+}
+
+/** 将候选变更打包校验并暂存至 `.studio/ai-proposals/<id>.json`（零修改正式文件）。 */
+export async function stageProposal(
+  root: string,
+  input: StageProposalInput,
+  deps: KernelDeps,
+): Promise<
+  | { readonly ok: true; readonly value: StageProposalResult }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  const revCheck = await checkExpectedRevision(root, input.expectedRevision);
+  if (!revCheck.ok) {
+    return revCheck;
+  }
+  const policyRes = await readAiPolicy(root, deps.now);
+  const effectiveTier = input.safetyTier ?? (policyRes.ok ? policyRes.value.safetyTier : 'tiered');
+
+  const validated = await validateProposalOverlay(root, input.items, deps);
+  if (!validated.ok) {
+    return { ok: false, failure: validated.failure };
+  }
+
+  const nowIso = deps.now().toISOString();
+  const id = deps.newId();
+  const record: ProposalRecord = {
+    version: 1,
+    id,
+    title: input.title,
+    ...(input.summary === undefined ? {} : { summary: input.summary }),
+    status: 'pending',
+    safetyTier: effectiveTier,
+    baseRevision: revCheck.currentRevision,
+    createdAt: nowIso,
+    updatedAt: nowIso,
+    ...(input.createdBy === undefined ? {} : { createdBy: input.createdBy }),
+    items: input.items.map((item) => ({
+      ...item,
+      selectedByDefault: item.selectedByDefault ?? true,
+      status: item.status ?? 'pending',
+    })),
+    overlay: validated.overlay,
+  };
+
+  const written = await writeProposal(root, record);
+  if (!written.ok) {
+    return { ok: false, failure: preconditionError('invalid-state', id) };
+  }
+  return {
+    ok: true,
+    value: {
+      proposal: written.value,
+      overlay: validated.overlay,
+      revision: revCheck.currentRevision,
+    },
+  };
+}
+
+/** 把已通过校验的 `MemorySiteState` 原子写入磁盘，并返回受影响的 POSIX 相对路径列表。 */
+export async function commitMemorySiteStateToDisk(
+  root: string,
+  state: MemorySiteState,
+  deps: KernelDeps,
+): Promise<
+  | { readonly ok: true; readonly touchedPaths: readonly string[] }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  const touched = new Set<string>();
+  const nowIso = deps.now().toISOString();
+
+  // 1. 先写入更新文件（作品 / 合集 / 页面 / project.json），解除旧引用后再执行删除进回收区
+  try {
+    for (const workId of state.touchedWorkIds) {
+      const entry = state.works.get(workId);
+      if (entry === undefined) continue;
+      const rel = `content/works/${workId}.md`;
+      await writeTextAtomic(
+        join(worksDirPath(root), `${workId}.md`),
+        writeFrontMatter(entry.work, entry.body),
+      );
+      touched.add(rel);
+    }
+
+    if (state.touchedCollections) {
+      await writeTextAtomic(collectionsFilePath(root), canonicalJson(state.collections));
+      touched.add('content/collections.json');
+    }
+
+    for (const pageId of state.touchedPageIds) {
+      const entry = state.pages.get(pageId);
+      if (entry === undefined) continue;
+      const rel = `content/pages/${pageId}.md`;
+      await writeTextAtomic(
+        join(pagesDirPath(root), `${pageId}.md`),
+        writeFrontMatter(entry.page, entry.body),
+      );
+      touched.add(rel);
+    }
+
+    if (state.touchedProject) {
+      await writeProjectV2(root, state.project);
+      touched.add(PROJECT_FILE_NAME);
+    }
+  } catch (error) {
+    return { ok: false, failure: ioFailureOf(error) };
+  }
+
+  // 2. 再执行删除（经 project-io `.trash/` 写路径保证牵连与 .gitignore 正确）
+  for (const workId of state.deletedWorkIds) {
+    const res = await moveWorkToTrash(root, { id: workId, deletedAt: nowIso });
+    if (!res.ok) {
+      return {
+        ok: false,
+        failure: preconditionError('invalid-state', `content/works/${workId}.md`),
+      };
+    }
+    for (const p of res.record.changedPaths) touched.add(p);
+    touched.add(res.record.originalPath);
+  }
+  for (const colId of state.deletedCollectionIds) {
+    const res = await moveCollectionToTrash(root, { id: colId, deletedAt: nowIso });
+    if (!res.ok) {
+      return { ok: false, failure: preconditionError('invalid-state', 'content/collections.json') };
+    }
+    for (const p of res.record.changedPaths) touched.add(p);
+  }
+  for (const pageId of state.deletedPageIds) {
+    const res = await movePageToTrash(root, { id: pageId, deletedAt: nowIso });
+    if (!res.ok) {
+      return {
+        ok: false,
+        failure: preconditionError('invalid-state', `content/pages/${pageId}.md`),
+      };
+    }
+    for (const p of res.record.changedPaths) touched.add(p);
+    touched.add(res.record.originalPath);
+  }
+
+  return { ok: true, touchedPaths: [...touched].sort() };
+}
+
+function deterministicCommitSummary(proposalId: string, itemCount: number): string {
+  const uuidLike = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/iu;
+  const tsLike = /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}|\b\d{2}:\d{2}:\d{2}\b/u;
+  if (uuidLike.test(proposalId) || tsLike.test(proposalId) || proposalId.trim() === '') {
+    return `proposal-${String(itemCount)}-items`;
+  }
+  return proposalId.trim();
+}
+
+export interface ApplyProposalOptions {
+  readonly expectedRevision?: string;
+  readonly noCommit?: boolean;
+  readonly sessionId?: string;
+}
+
+export interface ApplyProposalResult {
+  readonly proposal: ProposalRecord;
+  readonly commitId: string | null;
+  readonly revision: string;
+  readonly touchedPaths: readonly string[];
+}
+
+/**
+ * 采纳暂存提案：
+ * 1. 获取 `.lock`（尊重活跃会话锁）；
+ * 2. 校验 `If-Match` 修订指纹（同时防陈旧提案覆盖后续改动）；
+ * 3. 纯内存零写盘复核选中条目；
+ * 4. 原子落盘选中条目并通过 `@psb/git-service`（`formatCommitMessage`）单意图提交；
+ * 5. 更新提案状态为 `'applied'` 或 `'partially-applied'`。
+ */
+export async function applyProposal(
+  root: string,
+  proposalId: string,
+  selectedItemIds: readonly string[] | undefined,
+  deps: KernelDeps,
+  options: ApplyProposalOptions = {},
+): Promise<
+  | { readonly ok: true; readonly value: ApplyProposalResult }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  const initialRead = await readProposal(root, proposalId);
+  if (!initialRead.ok) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'proposalId',
+        expected: 'valid proposal id',
+        received: proposalId,
+      }),
+    };
+  }
+  if (initialRead.value === null) {
+    return {
+      ok: false,
+      failure: preconditionError('not-found', `.studio/ai-proposals/${proposalId}.json`),
+    };
+  }
+  if (initialRead.value.status === 'applied' || initialRead.value.status === 'discarded') {
+    return {
+      ok: false,
+      failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+    };
+  }
+
+  const locked = await withWriteLock(
+    root,
+    {
+      appVersion: deps.appVersion,
+      ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+    },
+    { waitSeconds: 0, purpose: 'block-project' },
+    async (): Promise<
+      | { readonly ok: true; readonly value: ApplyProposalResult }
+      | { readonly ok: false; readonly failure: CliFailure }
+    > => {
+      const sourceGate = await cliSourceWriteGate(root);
+      if (sourceGate !== null) {
+        return { ok: false, failure: sourceGate };
+      }
+      const pendingGate = await pendingHistoryGate(root);
+      if (pendingGate !== null) {
+        return { ok: false, failure: pendingGate };
+      }
+
+      const freshRead = await readProposal(root, proposalId);
+      if (!freshRead.ok || freshRead.value === null) {
+        return {
+          ok: false,
+          failure: preconditionError('not-found', `.studio/ai-proposals/${proposalId}.json`),
+        };
+      }
+      const proposal = freshRead.value;
+      if (proposal.status === 'applied' || proposal.status === 'discarded') {
+        return {
+          ok: false,
+          failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+        };
+      }
+
+      const revRes = await computeContentRevision(root, deps.now);
+      if (!revRes.ok) {
+        return { ok: false, failure: preconditionError('not-a-project', root) };
+      }
+      const currentRevision = revRes.value.revision;
+      const expected = options.expectedRevision ?? proposal.baseRevision;
+      if (expected !== currentRevision) {
+        return {
+          ok: false,
+          failure: revisionConflictFailure(expected, currentRevision),
+        };
+      }
+
+      const requestedIds =
+        selectedItemIds !== undefined
+          ? selectedItemIds
+          : proposal.items
+              .filter((item) => item.selectedByDefault !== false && item.status !== 'applied')
+              .map((item) => item.id);
+      const selectedSet = new Set(requestedIds);
+      const selectedItems = proposal.items.filter(
+        (item) =>
+          selectedSet.has(item.id) && item.status !== 'applied' && item.status !== 'discarded',
+      );
+      if (selectedItems.length === 0) {
+        return {
+          ok: false,
+          failure: usageError({
+            arg: 'itemIds',
+            expected: 'at least one pending proposal item id',
+            received: JSON.stringify(requestedIds),
+          }),
+        };
+      }
+
+      const validated = await validateProposalOverlay(root, selectedItems, deps);
+      if (!validated.ok) {
+        return { ok: false, failure: validated.failure };
+      }
+
+      const written = await commitMemorySiteStateToDisk(root, validated.state, deps);
+      if (!written.ok) {
+        return written;
+      }
+
+      const allAppliedIds = new Set<string>([
+        ...(proposal.appliedItemIds ?? []),
+        ...selectedItems.map((item) => item.id),
+      ]);
+      const nextStatus: ProposalRecord['status'] =
+        allAppliedIds.size >= proposal.items.length ? 'applied' : 'partially-applied';
+
+      const committed = await commitChanges({
+        root,
+        command: 'ai proposal apply',
+        summary: deterministicCommitSummary(proposal.id, selectedItems.length),
+        details: {
+          proposal: ID_PATTERN.test(proposal.id)
+            ? proposal.id
+            : deterministicCommitSummary(proposal.id, selectedItems.length),
+          items: selectedItems.length,
+          status: nextStatus,
+        },
+        paths: written.touchedPaths,
+        noCommit: options.noCommit === true,
+      });
+      if (!committed.ok) {
+        return { ok: false, failure: committed.failure };
+      }
+
+      const nextRev = await computeContentRevision(root, deps.now);
+      const resolvedRevision = nextRev.ok ? nextRev.value.revision : currentRevision;
+
+      const updatedItems: ProposalItem[] = proposal.items.map((item) => {
+        if (allAppliedIds.has(item.id)) {
+          return { ...item, status: 'applied' };
+        }
+        if (item.status === 'discarded') {
+          return item;
+        }
+        return {
+          ...item,
+          status: nextStatus === 'partially-applied' ? 'pending' : 'skipped',
+        };
+      });
+
+      const updatedProposal: ProposalRecord = {
+        ...proposal,
+        status: nextStatus,
+        ...(nextStatus === 'partially-applied' ? { baseRevision: resolvedRevision } : {}),
+        updatedAt: deps.now().toISOString(),
+        items: updatedItems,
+        appliedItemIds: [...allAppliedIds],
+        ...(committed.commitId === null ? {} : { commitId: committed.commitId }),
+      };
+
+      const savedProposal = await writeProposal(root, updatedProposal);
+      if (!savedProposal.ok) {
+        return {
+          ok: false,
+          failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+        };
+      }
+
+      return {
+        ok: true,
+        value: {
+          proposal: savedProposal.value,
+          commitId: committed.commitId,
+          revision: resolvedRevision,
+          touchedPaths: written.touchedPaths,
+        },
+      };
+    },
+  );
+
+  if (!locked.ok) {
+    return { ok: false, failure: locked.failure };
+  }
+  return locked.value;
+}
+
+/** 丢弃暂存提案：仅标记 `'discarded'`，绝不触碰任何正式文件。 */
+export async function discardProposal(
+  root: string,
+  proposalId: string,
+  deps: KernelDeps,
+): Promise<
+  | { readonly ok: true; readonly value: { readonly proposal: ProposalRecord } }
+  | { readonly ok: false; readonly failure: CliFailure }
+> {
+  const read = await readProposal(root, proposalId);
+  if (!read.ok) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'proposalId',
+        expected: 'valid proposal id',
+        received: proposalId,
+      }),
+    };
+  }
+  if (read.value === null) {
+    return {
+      ok: false,
+      failure: preconditionError('not-found', `.studio/ai-proposals/${proposalId}.json`),
+    };
+  }
+  const proposal = read.value;
+  if (proposal.status === 'applied') {
+    return {
+      ok: false,
+      failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+    };
+  }
+  const updated: ProposalRecord = {
+    ...proposal,
+    status: 'discarded',
+    updatedAt: deps.now().toISOString(),
+    items: proposal.items.map((item) => ({
+      ...item,
+      status: item.status === 'applied' ? 'applied' : 'discarded',
+    })),
+  };
+  const saved = await writeProposal(root, updated);
+  if (!saved.ok) {
+    return {
+      ok: false,
+      failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+    };
+  }
+  return { ok: true, value: { proposal: saved.value } };
+}

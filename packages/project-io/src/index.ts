@@ -204,5 +204,25 @@ export { setCollectionWithdrawn, setPageWithdrawn, setWorkWithdrawn } from './wi
 // === Track 1B exports ===
 
 // === Track 1D exports ===
+export {
+  AI_POLICY_FILE_NAME,
+  AI_PROPOSALS_DIR_NAME,
+  DEFAULT_SAFETY_TIER,
+  PROPOSAL_ID_PATTERN,
+  STUDIO_DIR_NAME,
+  aiPolicyFilePath,
+  aiProposalFilePath,
+  aiProposalsDirPath,
+  computeContentRevision,
+  deleteProposal,
+  isSafetyTier,
+  isValidProposalId,
+  listProposals,
+  readAiPolicy,
+  readProposal,
+  studioDirPath,
+  writeAiPolicy,
+  writeProposal,
+} from './ai-proposals.js';
 
 // === Track 1E exports ===
