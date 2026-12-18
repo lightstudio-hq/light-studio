@@ -108,6 +108,7 @@ import {
 } from './web-release.js';
 import {
   applyMcpClientConfig,
+  AUTO_APPLY_CLIENTS,
   buildMcpPresets,
   isMcpClientId,
   type McpConfigEnv,
@@ -2354,7 +2355,7 @@ export async function handleRequest(
             res,
             usageFailure(
               'clientId',
-              'claude-desktop | cursor | windsurf | codex',
+              Array.from(AUTO_APPLY_CLIENTS).join(' | '),
               typeof clientId === 'string' ? clientId : describeType(clientId),
             ),
           );

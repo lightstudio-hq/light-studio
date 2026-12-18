@@ -63,7 +63,7 @@ import {
 } from '../../proposal-engine.js';
 import type { KernelDeps } from '../../types.js';
 import { type CatalogBlockSummary, loadAllCatalogSummaries } from '../catalog.js';
-import { buildElicitationPayload, resolveElicitationSupport } from '../elicitation.js';
+import { buildElicitationPayload } from '../elicitation.js';
 import {
   effectiveDeps,
   errorResult,
@@ -1832,7 +1832,7 @@ async function handleComposePageBlocks(
           ? { defaultOptionId: args['defaultOptionId'] }
           : {}),
       },
-      resolveElicitationSupport(ctx),
+      ctx.supportsElicitation === true,
     );
     return okResult(payload);
   }
@@ -2214,6 +2214,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_create_work',
       description:
         '从已导入的照片素材创建单图作品（1 张）或组照作品（多张），支持填写标题、多语文案、正文并可选归入指定合集，严格复用项目锁与安全把关策略。',
+      annotations: {
+        title: '创建摄影作品',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['assetIds'],
@@ -2252,6 +2259,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_manage_collection',
       description:
         '创建合集、重命名合集，或调整合集内的作品成员归属与顺序，严格校验树形无环与 schema 后按安全策略直写或暂存。',
+      annotations: {
+        title: '管理合集与成员',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['action'],
@@ -2288,6 +2302,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_update_page_blocks',
       description:
         '向指定 v2 页面追加、整页替换、局部替换、重排或移除板块；支持传入简写 official blockId 自动补齐版本/变体/默认参数，按安全策略直写或生成待审提案。',
+      annotations: {
+        title: '更新页面板块',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['pageId', 'operation'],
@@ -2329,6 +2350,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_update_site_theme',
       description:
         '更新 v2 站点的全站 5 项视觉主题配置：palette（色盘）、fontPair（字体搭配）、radiusTier（圆角档位）、buttonKit（按钮套件）、scalePreset（字号比例）。',
+      annotations: {
+        title: '更新全站主题',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         properties: {
@@ -2352,6 +2380,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_upsert_works_and_collections',
       description:
         '批量创建、更新或移入回收区管理作品与合集；支持 If-Match 修订指纹、dryRun 内存预检与安全档位自动分流。',
+      annotations: {
+        title: '批量编辑作品与合集',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         properties: {
@@ -2374,6 +2409,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_manage_pages_and_nav',
       description:
         '创建、更新、删除非首页页面，修改多语页面地址或调整顶部导航顺序，受安全把关与 If-Match 并发守卫保护。',
+      annotations: {
+        title: '管理页面与导航',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['action'],
@@ -2408,6 +2450,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_compose_page_blocks',
       description:
         '页面板块组合与局部微调意图工具：支持局部参数微调（patch_params）、板块编排（append/replace_all/replace_at/reorder/remove）以及发起结构化选项追问（elicit_layout）。',
+      annotations: {
+        title: '页面板块组合与微调',
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['operation'],
@@ -2453,6 +2502,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_update_copy_and_i18n',
       description: '批量或单点更新站点、页面、作品、合集及板块的多语文案与语言切换器显示模式。',
+      annotations: {
+        title: '更新多语文案与语言切换',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['updates'],
@@ -2473,6 +2529,13 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_style_and_protection',
       description:
         '统一更新站点主题外观、全局灯箱、语言切换器以及无损水印/EXIF 底框/防盗保护配置。',
+      annotations: {
+        title: '更新风格外观与版权保护',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         properties: {

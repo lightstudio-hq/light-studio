@@ -816,7 +816,11 @@ test.describe('Stage 6 桌面工作台双视口验收（1440×900 & 1100×800）
       await expect(panel.locator('[data-psb^="site-theme-button-"]')).toHaveCount(40);
       await expect(panel.locator('[data-psb="site-theme-scale"]')).toBeVisible();
 
-      await expect(page.getByTestId('settings-ai-instructions')).toBeVisible();
+      await expect(page.locator('[data-psb="settings-ai-section"]')).toBeVisible();
+      await expect(page.locator('[data-psb="settings-ai-redirect"]')).toHaveAttribute(
+        'href',
+        '#/ai',
+      );
       await assertNoHorizontalOverflow(page);
     }
 
@@ -987,7 +991,7 @@ test.describe('Stage 6 自托管服务端全链路验收（/admin/ + server-sess
       await page.goto(`${server2.url}/admin/#/settings`);
       await expect(page.locator('[data-psb="settings-backup-btn"]')).toBeVisible();
       await expect(page.locator('[data-testid^="settings-update-"]')).toHaveCount(0);
-      await expect(page.locator('[data-testid="settings-ai-instructions"]')).toHaveCount(0);
+      await expect(page.locator('[data-psb="settings-ai-section"]')).toHaveCount(0);
 
       await page.goto(`${server2.url}/admin/#/preview`);
       await expect(page.locator('[data-psb="preview-page"]')).toBeVisible();

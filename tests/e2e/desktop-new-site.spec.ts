@@ -182,15 +182,13 @@ test('首启新建站点 → 编辑保存 → 关闭 → 最近项目重开', as
   await expect(studio.getByText(/^已保存/u)).toBeVisible({ timeout: 30_000 });
   await studio.locator('[data-psb="editor-back"]').click();
 
-  // 设置页「AI 协作」（ADR-0089）：本机说明含站点目录、正式入口与冲突处理。
+  // 设置页「AI 助手」单行跳转卡：点击直达 `#/ai` 接入向导。
   await nav.getByRole('link', { name: '设置', exact: true }).click();
   await studio.locator('[data-psb="settings-tab-agent"]').click();
-  const instructions = studio.getByTestId('settings-ai-instructions');
-  await expect(instructions).toBeVisible({ timeout: 30_000 });
-  await expect(instructions).toContainText(root);
-  await expect(instructions).toContainText('scripts\\psb.mjs');
-  await expect(instructions).toContainText('--wait');
-  await expect(instructions).toContainText('.lock');
+  await expect(studio.locator('[data-psb="settings-ai-section"]')).toBeVisible({ timeout: 30_000 });
+  await studio.locator('[data-psb="settings-ai-redirect"]').click();
+  await expect(studio.locator('[data-psb="ai-hub-page"]')).toBeVisible({ timeout: 30_000 });
+  await expect(studio.locator('[data-psb="ai-config-snippet"]')).toContainText('--follow-active');
 
   // 最近项目已落盘后再关，保证重开走「最近项目」而不是启动页。
   await expect

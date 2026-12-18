@@ -182,6 +182,21 @@ describe('psb mcp 协议与传输层', () => {
       'psb_deploy_check',
       'psb_get_deployments',
       'psb_record_deployment',
+      'psb_session_control',
+      'psb_list_sites',
+      'psb_switch_site',
+      'psb_query_library',
+      'psb_curate_media',
+      'psb_import_and_rescan',
+      'psb_discover_blocks',
+      'psb_inspect_block',
+      'psb_custom_block_studio',
+      'psb_manage_proposals',
+      'psb_upsert_works_and_collections',
+      'psb_manage_pages_and_nav',
+      'psb_compose_page_blocks',
+      'psb_update_copy_and_i18n',
+      'psb_style_and_protection',
     ]);
 
     const resList = (await server.handleRequest({
@@ -194,6 +209,10 @@ describe('psb mcp 协议与传输层', () => {
       'psb://site/overview',
       'psb://catalog/official-blocks',
       'psb://site/theme-options',
+      'psb://catalog/taxonomy',
+      'psb://site/theme-tokens',
+      'psb://site/taste-profile',
+      'psb://studio/selection',
     ]);
 
     const themeResource = (await server.handleRequest({

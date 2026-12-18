@@ -104,7 +104,7 @@ When splitting work across parallel worktrees: edit only your assigned directori
 
 ## 9. End-User Site Skills (`.agents/skills/`) vs. Contributor Skills (`.github/skills/`)
 
-- `.agents/skills/` is **product output**, not coding rules for this repository: 17 markdown skills (`psb-site` router + 16 task cards, plus `.en.md` pairs) bundled by `@psb/skill-cli` into end-user photography site folders during `psb init`.
+- `.agents/skills/` is **product output**, not coding rules for this repository: 19 markdown skills (`psb-site` router + 18 task cards, plus `.en.md` pairs) bundled by `@psb/skill-cli` into end-user photography site folders during `psb init`.
   - Checksums live in `.agents/_shared/version.json`; whenever any file under `.agents/skills/` changes, run `pnpm skills:gen` and verify with `pnpm skills:check`.
   - Changing `.agents/skills/` is a product-behavior change: follow `docs/specs/skill-commands.md` and related ADRs (`0032`–`0035`).
 - `.github/skills/` holds **contributor workflow skills** (`contrib-create-pr`, `contrib-block-author`, `contrib-block-polish`, `contrib-draft-adr`, `contrib-deploy-guide`, `contrib-showcase-site`) for contributors developing inside this repository.

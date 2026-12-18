@@ -37,7 +37,7 @@ export const MCP_CLIENT_IDS = [
 ] as const;
 export type McpClientId = (typeof MCP_CLIENT_IDS)[number];
 
-const AUTO_APPLY_CLIENTS = new Set<McpClientId>([
+export const AUTO_APPLY_CLIENTS = new Set<McpClientId>([
   'claude-desktop',
   'cursor',
   'windsurf',

@@ -67,8 +67,8 @@ async function maybeScreenshot(page: Page, fileName: string): Promise<void> {
   await page.screenshot({ path: join(SCREENSHOT_DIR, fileName), fullPage: false });
 }
 
-test.describe('C3 AI 建站助手连接中心（#/ai）', () => {
-  test('侧栏入口、5 客户端切换、模拟桌面自动配置、心愿卡复制、四语与双主题双视口布局', async ({
+test.describe('C3 AI 助手连接中心（#/ai）', () => {
+  test('侧栏入口、安全把关、4 向导页签与 11 客户端切换、模拟桌面自动配置、四语与双主题双视口布局', async ({
     page,
     context,
   }) => {
@@ -102,20 +102,26 @@ test.describe('C3 AI 建站助手连接中心（#/ai）', () => {
     await expect(nav.getByRole('link')).toHaveCount(9);
 
     const aiNavLink = page.locator('.psb-nav-item[href="#/ai"]');
-    await expect(aiNavLink).toContainText('AI 建站助手');
+    await expect(aiNavLink).toContainText('AI 助手');
     await aiNavLink.click();
 
     await expect(page.locator('[data-psb="ai-hub-page"]')).toBeVisible();
-    await expect(page.locator('[data-psb="ai-hub-site-stats"]')).toContainText('当前站点');
-    await expect(page.locator('[data-psb="ai-config-snippet"]')).toContainText('light-studio');
-    await expect(page.locator('[data-psb="ai-config-snippet"]')).toContainText('e2e-studio');
-    await expect(page.locator('[data-psb^="ai-wish-card-"]')).toHaveCount(9);
+    await expect(page.locator('[data-psb="ai-hub-site-stats"]')).toContainText('张照片');
+    await expect(page.locator('[data-psb="ai-wizard-tab-prompt"]')).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    await expect(page.locator('[data-psb="ai-config-snippet"]')).toContainText('--follow-active');
+    await expect(page.locator('[data-psb="ai-hub-safety"]')).toBeVisible();
+    await expect(page.locator('[data-psb="ai-hub-taste"]')).toBeVisible();
     await assertNoHorizontalOverflow(page);
 
-    // 截图 1：简体中文 · 深色主题 · Claude Desktop · 1440×900
+    // 截图 1：简体中文 · 深色主题 · AI 指令 · 1440×900
     await maybeScreenshot(page, '01-ai-hub-zh-CN-claude-dark-1440.png');
 
-    // 切换到 Cursor 并触发桌面一键自动配置（命中安全模拟路由）
+    // 切换到桌面端页签、选中 Cursor 并触发桌面一键自动配置（命中安全模拟路由）
+    await page.locator('[data-psb="ai-wizard-tab-desktop"]').click();
+    await expect(page.locator('[data-psb="ai-config-snippet"]')).toContainText('light-studio');
     await page.locator('[data-psb="ai-tab-cursor"]').click();
     await expect(page.locator('[data-psb="ai-config-path"]')).toContainText('.cursor');
     await page.locator('[data-psb="ai-auto-apply-btn"]').click();
@@ -125,7 +131,7 @@ test.describe('C3 AI 建站助手连接中心（#/ai）', () => {
     // 截图 2：简体中文 · Cursor 自动配置成功反馈（含 .bak 备份提示）· 1440×900
     await maybeScreenshot(page, '02-ai-hub-zh-CN-cursor-apply-success-1440.png');
 
-    // 切换到 Windsurf、Codex CLI 与通用 JSON
+    // 切换到 Windsurf、Codex CLI 与仅手动片段端（Cherry Studio）
     await page.locator('[data-psb="ai-tab-windsurf"]').click();
     await expect(page.locator('[data-psb="ai-config-path"]')).toContainText('windsurf');
 
@@ -143,29 +149,30 @@ test.describe('C3 AI 建站助手连接中心（#/ai）', () => {
     await assertNoHorizontalOverflow(page);
     await maybeScreenshot(page, '03-ai-hub-zh-CN-codex-toml-light-1440.png');
 
-    // 切回暗色并测通用 JSON
+    // 切回暗色并测仅手动配置客户端（Cherry Studio 不提供自动写入按钮）
     await page.locator('[data-psb="theme-toggle"]').click();
-    await page.locator('[data-psb="ai-tab-generic"]').click();
+    await page.locator('[data-psb="ai-tab-cherry-studio"]').click();
     await expect(page.locator('[data-psb="ai-auto-apply-btn"]')).toHaveCount(0);
 
-    // 切换到英文并复制第一张心愿卡
+    // 切换到英文并复制 AI 接入指令
     await switchLang(page, 'en');
     await expect(aiNavLink).toContainText('AI Assistant');
-    const firstWishCopy = page.locator('[data-psb="ai-wish-copy-organize-photos"]');
-    await firstWishCopy.click();
-    await expect(firstWishCopy).toContainText('Copied');
+    const copyPromptBtn = page.locator('[data-psb="ai-copy-prompt-btn"]');
+    await copyPromptBtn.click();
+    await expect(copyPromptBtn).toContainText('Copied');
     await assertNoHorizontalOverflow(page);
 
-    // 截图 4：英文 · 心愿卡已复制反馈 · 1440×900
+    // 截图 4：英文 · 接入指令已复制反馈 · 1440×900
     await maybeScreenshot(page, '04-ai-hub-en-wish-copied-1440.png');
 
     // 切换到日文与 1100×800 视口校验紧凑布局无溢出
     await page.setViewportSize({ width: 1100, height: 800 });
     await switchLang(page, 'ja');
-    await expect(aiNavLink).toContainText('AI サイトアシスタント');
+    await expect(aiNavLink).toContainText('AI アシスタント');
+    await page.locator('[data-psb="ai-wizard-tab-desktop"]').click();
     await page.locator('[data-psb="ai-tab-claude-desktop"]').click();
     await expect(page.locator('[data-psb="ai-tab-claude-desktop"]')).toHaveAttribute(
-      'aria-selected',
+      'aria-pressed',
       'true',
     );
     await expect(page.locator('[data-psb="ai-config-path"]')).toContainText('Claude');
@@ -177,7 +184,7 @@ test.describe('C3 AI 建站助手连接中心（#/ai）', () => {
     // 切换到繁体中文并回到 1440×900 截图 6
     await page.setViewportSize({ width: 1440, height: 900 });
     await switchLang(page, 'zh-TW');
-    await expect(aiNavLink).toContainText('AI 建站助手');
+    await expect(aiNavLink).toContainText('AI 助手');
     await assertNoHorizontalOverflow(page);
     await maybeScreenshot(page, '06-ai-hub-zh-TW-1440.png');
   });

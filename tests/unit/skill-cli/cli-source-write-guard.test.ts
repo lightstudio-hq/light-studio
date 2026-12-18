@@ -40,7 +40,13 @@ import { join, relative, sep } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { main } from '../../../packages/skill-cli/src/main.js';
-import { writeProjectV2, writeTextAtomic } from '../../../packages/project-io/src/index.js';
+import {
+  readFrontMatter,
+  readPageDocuments,
+  writeFrontMatter,
+  writeProjectV2,
+  writeTextAtomic,
+} from '../../../packages/project-io/src/index.js';
 import { freshDir, makeDeps, MINIMAL_FIXTURE, removeDir } from './helpers.js';
 
 // —— 夹具实体 id（26 位大写 ULID）——
@@ -385,6 +391,31 @@ function expectGateRejection(result: RunResult): void {
   expect(result.newIdCalls).toBe(0);
 }
 
+async function upgradePagesToV2(root: string): Promise<void> {
+  const docs = await readPageDocuments(root);
+  for (const doc of docs) {
+    if (doc.kind !== 'v1') {
+      continue;
+    }
+    const { modules: _ignored, ...rest } = doc.value;
+    void _ignored;
+    await writeTextAtomic(
+      doc.path,
+      writeFrontMatter(
+        {
+          ...rest,
+          layout: {
+            mode: 'blocks',
+            blocks: [],
+            chrome: { navigation: 'auto', footer: 'auto' },
+          },
+        },
+        doc.body,
+      ),
+    );
+  }
+}
+
 /** 合法 v2 项目文档（与模板片同源形状；`site.styleFamily` 是 ProjectV2Schema 必填）。 */
 function v2Document(name: string): Parameters<typeof writeProjectV2>[1] {
   return {
@@ -669,31 +700,31 @@ describe('坏 JSON / 未来版本 / 合法 v2：逐动作记录实际首先命�
         JSON.stringify({ ...parsed, schemaVersion: 3 }),
         'utf8',
       );
-      const isContentCreate = action.name === 'work create' || action.name === 'collection create';
       const result = await runMain(action.argv(root, aux), root);
-      // W16 F1-02：两个建骨架动作的命令层版本门只声明本命令支持的 2（不抬高全局
-      // `SUPPORTED_SCHEMA_VERSION`）；其余五个写动作仍是既有 `versionGate` 的 1。
+      // Track 1B 起七个写动作均在命令层支持 v2（supported = 2），拒绝 schemaVersion = 3。
       expect(result.code).toBe(6);
       expect(result.envelope).toMatchObject({
         ok: false,
         errorKind: 'version',
         exitCode: 6,
-        state: { found: 3, supported: isContentCreate ? 2 : 1 },
+        state: { found: 3, supported: 2 },
       });
       expect(result.envelope.value).toBeUndefined();
     }, 30_000);
 
     it(`${action.name}：合法 v2（外部显式准备，原字节不被请求改动）`, async () => {
-      const { root, aux } = await prepareRoot(`guard-v2-${ACTION_ARGV.indexOf(action)}`);
+      const { root, aux } = await prepareRoot(`guard-v2-${ACTION_ARGV.indexOf(action)}`, true);
       roots.push(root);
       await writeProjectV2(root, v2Document(`guard-v2-${ACTION_ARGV.indexOf(action)}`));
+      await upgradePagesToV2(root);
+      await git(['add', '-A'], root);
+      await git(['commit', '--quiet', '-m', 'upgrade fixture to v2'], root);
       const v2Bytes = await readFile(join(root, 'project.json'));
       const result = await runMain(action.argv(root, aux), root);
+      expect(result.code).toBe(0);
+      expect(result.envelope).toMatchObject({ ok: true, exitCode: 0 });
+
       if (action.name === 'work create' || action.name === 'collection create') {
-        // W16 F1-02：两个建骨架动作已在命令层定向放行合法 v2（取锁 purpose =
-        // block-project），其余五个写动作不在本片范围、仍由既有上游 versionGate 拒绝。
-        expect(result.code).toBe(0);
-        expect(result.envelope).toMatchObject({ ok: true, exitCode: 0 });
         expect(result.newIdCalls).toBe(1);
         const created = String(result.envelope.value?.['id']);
         if (action.name === 'work create') {
@@ -708,22 +739,30 @@ describe('坏 JSON / 未来版本 / 合法 v2：逐动作记录实际首先命�
           ) as { id: string }[];
           expect(collections.some((entry) => entry.id === created)).toBe(true);
         }
-        // 写入目标只有作品文件 / collections.json：`project.json` 原字节不动。
-        expect((await readFile(join(root, 'project.json'))).equals(v2Bytes)).toBe(true);
-        return;
+      } else if (action.name === 'work delete') {
+        expect(existsSync(join(root, 'content', 'works', `${WORK_SPARE}.md`))).toBe(false);
+        expect(existsSync(join(root, '.trash', 'content', 'works', `${WORK_SPARE}.md`))).toBe(true);
+      } else if (action.name === 'collection delete') {
+        expect(existsSync(join(root, '.trash', 'content', 'collections', `${C_TARGET}.json`))).toBe(
+          true,
+        );
+      } else if (action.name === 'hide') {
+        const front = readFrontMatter(
+          readFileSync(join(root, 'content', 'works', `${WORK}.md`), 'utf8'),
+        ) as Record<string, unknown>;
+        expect(front['withdrawn']).toBe(true);
+      } else if (action.name === 'restore') {
+        const front = readFrontMatter(
+          readFileSync(join(root, 'content', 'works', `${WORK_HIDDEN}.md`), 'utf8'),
+        ) as Record<string, unknown>;
+        expect(front['withdrawn']).toBe(false);
+      } else if (action.name === 'link set') {
+        const collections = JSON.parse(
+          readFileSync(join(root, 'content', 'collections.json'), 'utf8'),
+        ) as { id: string; workIds: string[] }[];
+        expect(collections.find((entry) => entry.id === C_TARGET)?.workIds).toContain(WORK);
       }
-      // 合法 v2 仍由既有上游 versionGate（supported=1）拒绝，本片不开放真实 v2
-      // CLI 写权限。删除两动作另先经 runTrashCommand 的 isBlockProject 预检查
-      // （content.ts:507），本次夹具下该预检查未产生诊断，故仍落到 versionGate；
-      // 该预检查「确实先于 versionGate」的实测对照见下一 describe，不用全族笼统描述。
-      expect(result.code).toBe(6);
-      expect(result.envelope).toMatchObject({
-        ok: false,
-        errorKind: 'version',
-        exitCode: 6,
-        state: { found: 2, supported: 1 },
-      });
-      expect(result.envelope.value).toBeUndefined();
+      // 写入目标不包含 project.json：原字节不动。
       expect((await readFile(join(root, 'project.json'))).equals(v2Bytes)).toBe(true);
     }, 30_000);
   }
@@ -947,12 +986,14 @@ describe('同一保存的 argv/deps 三相连续（content 一路 + link 一路�
 
         // 相 3：外部显式准备合法 v2（测试准备，不重新 open），重发同一 argv。
         await writeProjectV2(root, v2Document(`guard-tri-${phases.indexOf(phase)}`));
+        await upgradePagesToV2(root);
+        await git(['add', '-A'], root);
+        await git(['commit', '--quiet', '-m', 'upgrade tri fixture to v2'], root);
         const v2Bytes = await readFile(join(root, 'project.json'));
         const at3 = made.out.length;
         const code3 = await main([...argv], deps);
         const env3 = parse(at3);
         if (phase.name === 'content work create') {
-          // W16 F1-02：该动作已在命令层定向放行合法 v2，同一 argv/deps 在相 3 成功。
           expect(code3).toBe(0);
           expect(env3).toMatchObject({ ok: true, exitCode: 0 });
           expect(newIdCalls).toBe(1);
@@ -965,15 +1006,13 @@ describe('同一保存的 argv/deps 三相连续（content 一路 + link 一路�
           expect((await readFile(join(root, 'project.json'))).equals(v2Bytes)).toBe(true);
           return;
         }
-        // link 相 3 仍按原有上游规则拒绝：合法 v2 → versionGate → version/6，不是新门放行。
-        expect(code3).toBe(6);
-        expect(env3).toMatchObject({
-          ok: false,
-          errorKind: 'version',
-          exitCode: 6,
-          state: { found: 2, supported: 1 },
-        });
-        expect(env3.value).toBeUndefined();
+        // Track 1B 起 link set --work 同样已在命令层放行合法 v2。
+        expect(code3).toBe(0);
+        expect(env3).toMatchObject({ ok: true, exitCode: 0 });
+        const collections = JSON.parse(
+          readFileSync(join(root, 'content', 'collections.json'), 'utf8'),
+        ) as { id: string; workIds: string[] }[];
+        expect(collections.find((entry) => entry.id === C_TARGET)?.workIds).toContain(WORK);
         expect((await readFile(join(root, 'project.json'))).equals(v2Bytes)).toBe(true);
         expect(newIdCalls).toBe(0);
       },

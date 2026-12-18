@@ -9,6 +9,12 @@
 
 import type { Locale } from '../../i18n/locale-store.js';
 import type { SafetyTierView } from '../../data/onboarding-client.js';
+import type {
+  TasteSpacingPreferenceView,
+  TasteTonePreferenceView,
+  TasteVoicePreferenceView,
+  TasteWatermarkPreferenceView,
+} from '../../data/taste-client.js';
 
 export type AiHubClientId =
   | 'claude-desktop'
@@ -111,6 +117,25 @@ export interface AiHubCopy {
   readonly probeServerOnly: string;
   readonly bundleDownloaded: string;
   readonly bundleFailed: string;
+  readonly tasteTitle: string;
+  readonly tasteStatusLocal: string;
+  readonly tasteStatusDirty: string;
+  readonly tasteStatusSaving: string;
+  readonly tasteStatusSaved: string;
+  readonly tasteStatusError: string;
+  readonly tasteSpacingLabel: string;
+  readonly tasteSpacingOptions: Readonly<Record<TasteSpacingPreferenceView, string>>;
+  readonly tasteToneLabel: string;
+  readonly tasteToneOptions: Readonly<Record<TasteTonePreferenceView, string>>;
+  readonly tasteVoiceLabel: string;
+  readonly tasteVoiceOptions: Readonly<Record<TasteVoicePreferenceView, string>>;
+  readonly tasteWatermarkLabel: string;
+  readonly tasteWatermarkOptions: Readonly<Record<TasteWatermarkPreferenceView, string>>;
+  readonly tasteRulesLabel: string;
+  readonly tasteRulesPlaceholder: string;
+  readonly tasteSaveBtn: string;
+  readonly tasteLoadError: string;
+  readonly tasteSaveError: string;
   readonly clientLabels: Readonly<Record<AiHubClientId, string>>;
   readonly buildWishes: (site: AiHubSiteContext) => readonly AiHubWishCard[];
 }
@@ -171,6 +196,41 @@ const ZH_CN: AiHubCopy = {
   probeServerOnly: '网页服务器模式不支持本机连通检测。',
   bundleDownloaded: '扩展包已开始下载。',
   bundleFailed: '扩展包下载失败，请稍后重试。',
+  tasteTitle: '摄影品味档案',
+  tasteStatusLocal: '已存本地',
+  tasteStatusDirty: '待保存',
+  tasteStatusSaving: '正在保存',
+  tasteStatusSaved: '刚刚已保存',
+  tasteStatusError: '保存失败',
+  tasteSpacingLabel: '画廊留白',
+  tasteSpacingOptions: {
+    airy: '呼吸感',
+    dense: '紧凑',
+    spacious: '宽松',
+  },
+  tasteToneLabel: '暗房色调',
+  tasteToneOptions: {
+    carbon: '碳黑',
+    'warm-slate': '暖灰',
+    paper: '纸白',
+  },
+  tasteVoiceLabel: '文字风格',
+  tasteVoiceOptions: {
+    restraint: '克制留白',
+    narrative: '叙事散文',
+    minimal: '极简短句',
+  },
+  tasteWatermarkLabel: '版权水印',
+  tasteWatermarkOptions: {
+    none: '无水印',
+    corner: '右下极小',
+    footer: '底栏角标',
+  },
+  tasteRulesLabel: '补充偏好',
+  tasteRulesPlaceholder: '竖图不强行横裁；中文不加英文副题',
+  tasteSaveBtn: '保存',
+  tasteLoadError: '暂时没读取到品味档案。',
+  tasteSaveError: '保存品味档案失败，请稍后重试。',
   clientLabels: {
     'claude-desktop': 'Claude Desktop',
     cursor: 'Cursor',
@@ -256,6 +316,41 @@ const ZH_TW: AiHubCopy = {
   probeServerOnly: '網頁伺服器模式不支援本機連通檢測。',
   bundleDownloaded: '擴充包已開始下載。',
   bundleFailed: '擴充包下載失敗，請稍後重試。',
+  tasteTitle: '攝影品味檔案',
+  tasteStatusLocal: '已存本機',
+  tasteStatusDirty: '待儲存',
+  tasteStatusSaving: '正在儲存',
+  tasteStatusSaved: '剛剛已儲存',
+  tasteStatusError: '儲存失敗',
+  tasteSpacingLabel: '畫廊留白',
+  tasteSpacingOptions: {
+    airy: '呼吸感',
+    dense: '緊湊',
+    spacious: '寬鬆',
+  },
+  tasteToneLabel: '暗房色調',
+  tasteToneOptions: {
+    carbon: '碳黑',
+    'warm-slate': '暖灰',
+    paper: '紙白',
+  },
+  tasteVoiceLabel: '文字風格',
+  tasteVoiceOptions: {
+    restraint: '克制留白',
+    narrative: '敘事散文',
+    minimal: '極簡短句',
+  },
+  tasteWatermarkLabel: '版權浮水印',
+  tasteWatermarkOptions: {
+    none: '無浮水印',
+    corner: '右下極小',
+    footer: '底欄角標',
+  },
+  tasteRulesLabel: '補充偏好',
+  tasteRulesPlaceholder: '直圖不強行橫裁；中文不加英文副題',
+  tasteSaveBtn: '儲存',
+  tasteLoadError: '暫時無法讀取品味檔案。',
+  tasteSaveError: '儲存品味檔案失敗，請稍後重試。',
   clientLabels: {
     'claude-desktop': 'Claude Desktop',
     cursor: 'Cursor',
@@ -342,6 +437,41 @@ const EN: AiHubCopy = {
   probeServerOnly: 'Local connection probe is available only in desktop mode.',
   bundleDownloaded: 'Bundle download started.',
   bundleFailed: 'Bundle download failed. Try again.',
+  tasteTitle: 'Taste Profile',
+  tasteStatusLocal: 'Saved',
+  tasteStatusDirty: 'Unsaved',
+  tasteStatusSaving: 'Saving',
+  tasteStatusSaved: 'Saved now',
+  tasteStatusError: 'Failed',
+  tasteSpacingLabel: 'Gallery spacing',
+  tasteSpacingOptions: {
+    airy: 'Airy',
+    dense: 'Dense',
+    spacious: 'Spacious',
+  },
+  tasteToneLabel: 'Darkroom tone',
+  tasteToneOptions: {
+    carbon: 'Carbon',
+    'warm-slate': 'Warm slate',
+    paper: 'Paper',
+  },
+  tasteVoiceLabel: 'Copy voice',
+  tasteVoiceOptions: {
+    restraint: 'Restraint',
+    narrative: 'Narrative',
+    minimal: 'Minimal',
+  },
+  tasteWatermarkLabel: 'Watermark',
+  tasteWatermarkOptions: {
+    none: 'None',
+    corner: 'Corner',
+    footer: 'Footer',
+  },
+  tasteRulesLabel: 'Extra rules',
+  tasteRulesPlaceholder: 'Keep portraits vertical; avoid mixed subtitles',
+  tasteSaveBtn: 'Save',
+  tasteLoadError: 'Could not load taste profile.',
+  tasteSaveError: 'Failed to save taste profile.',
   clientLabels: {
     'claude-desktop': 'Claude Desktop',
     cursor: 'Cursor',
@@ -429,6 +559,41 @@ const JA: AiHubCopy = {
   probeServerOnly: '疎通確認はデスクトップモードのみ利用できます。',
   bundleDownloaded: '拡張パックのダウンロードを開始しました。',
   bundleFailed: 'ダウンロードに失敗しました。再試行してください。',
+  tasteTitle: '写真テイスト設定',
+  tasteStatusLocal: '保存済',
+  tasteStatusDirty: '未保存',
+  tasteStatusSaving: '保存中',
+  tasteStatusSaved: '保存完了',
+  tasteStatusError: '保存失敗',
+  tasteSpacingLabel: '余白の広さ',
+  tasteSpacingOptions: {
+    airy: 'ゆとり',
+    dense: '高密度',
+    spacious: 'ゆったり',
+  },
+  tasteToneLabel: '暗室トーン',
+  tasteToneOptions: {
+    carbon: 'カーボン',
+    'warm-slate': 'ウォームグレー',
+    paper: 'ペーパー',
+  },
+  tasteVoiceLabel: '文章スタイル',
+  tasteVoiceOptions: {
+    restraint: '控えめ',
+    narrative: '物語調',
+    minimal: '最小限',
+  },
+  tasteWatermarkLabel: '透かし表示',
+  tasteWatermarkOptions: {
+    none: 'なし',
+    corner: '右下極小',
+    footer: 'フッター角',
+  },
+  tasteRulesLabel: '補足ルール',
+  tasteRulesPlaceholder: '縦写真は横トリミングしない；日本語に英語副題を混ぜない',
+  tasteSaveBtn: '保存',
+  tasteLoadError: 'テイスト設定を読み込めませんでした。',
+  tasteSaveError: 'テイスト設定を保存できませんでした。',
   clientLabels: {
     'claude-desktop': 'Claude Desktop',
     cursor: 'Cursor',

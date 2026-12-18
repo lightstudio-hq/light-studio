@@ -5,7 +5,7 @@
  * 1. 顶部标题、站点状态胶囊与「去页面」跳转按钮；
  * 2. 「安全把关」三档卡片（直接生效 / 分级把关 / 全部暂存）；
  * 3. 「接入向导」四页签（AI 指令 / 桌面端 11 客户端 / 命令行相对 cwd / .mcpb 扩展包）与实时连通自检；
- * 4. 底部预留 `data-psb="ai-hub-taste-slot"` 挂载位供 Wave 1-Merge 接入品味档案表单。
+ * 4. 底部「摄影品味档案」表单读取/保存 `.studio/TASTE.md`（间距、暗房色调、文字风格、版权水印、补充偏好）。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -20,7 +20,14 @@ import {
   type SafetyTierView,
 } from '../../data/onboarding-client.js';
 import { useRuntimeContext } from '../../data/runtime-context.js';
-import type { McpApplyPayload, McpClientId, McpPresetsPayload } from '../../data/types.js';
+import {
+  createTasteClient,
+  type TasteSpacingPreferenceView,
+  type TasteTonePreferenceView,
+  type TasteVoicePreferenceView,
+  type TasteWatermarkPreferenceView,
+} from '../../data/taste-client.js';
+import type { McpApplyPayload, McpPresetsPayload } from '../../data/types.js';
 import {
   AI_HUB_CLIENT_IDS,
   getAiHubCopy,
@@ -36,6 +43,20 @@ export interface AiHubPageProps {
 }
 
 const WIZARD_TABS: readonly AiHubWizardTabId[] = ['prompt', 'desktop', 'cli', 'bundle'];
+const TASTE_SPACING_OPTIONS: readonly TasteSpacingPreferenceView[] = ['airy', 'dense', 'spacious'];
+const TASTE_TONE_OPTIONS: readonly TasteTonePreferenceView[] = ['carbon', 'warm-slate', 'paper'];
+const TASTE_VOICE_OPTIONS: readonly TasteVoicePreferenceView[] = [
+  'restraint',
+  'narrative',
+  'minimal',
+];
+const TASTE_WATERMARK_OPTIONS: readonly TasteWatermarkPreferenceView[] = [
+  'none',
+  'corner',
+  'footer',
+];
+
+type TasteFormStatus = 'local' | 'dirty' | 'saving' | 'saved' | 'error';
 
 const DEFAULT_FALLBACK_CLI = 'psb mcp --root .';
 
@@ -225,6 +246,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   const copy = useMemo(() => getAiHubCopy(uiLang), [uiLang]);
   const runtime = useRuntimeContext();
   const onboardingClient = useMemo(() => createOnboardingClient(), []);
+  const tasteClient = useMemo(() => createTasteClient(), []);
 
   const [safetyTier, setSafetyTier] = useState<SafetyTierView>('tiered');
   const [activeTab, setActiveTab] = useState<AiHubWizardTabId>('prompt');
@@ -245,6 +267,16 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     message: string;
   }> | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [tasteSpacing, setTasteSpacing] = useState<TasteSpacingPreferenceView>('airy');
+  const [tasteTone, setTasteTone] = useState<TasteTonePreferenceView>('carbon');
+  const [tasteVoice, setTasteVoice] = useState<TasteVoicePreferenceView>('restraint');
+  const [tasteWatermark, setTasteWatermark] = useState<TasteWatermarkPreferenceView>('none');
+  const [tasteRulesText, setTasteRulesText] = useState('');
+  const [tastePreferredFamilies, setTastePreferredFamilies] = useState<
+    readonly string[] | undefined
+  >(undefined);
+  const [tasteStatus, setTasteStatus] = useState<TasteFormStatus>('local');
+  const [tasteErrorKind, setTasteErrorKind] = useState<'load' | 'save' | null>(null);
 
   const reloadPresets = useCallback((): void => {
     setPresetsState({ status: 'loading' });
@@ -303,6 +335,33 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   }, [onboardingClient, props.siteContext.projectRoot, safetyTier]);
 
   useEffect(() => {
+    let alive = true;
+    void tasteClient.getTasteProfile().then((result) => {
+      if (!alive) {
+        return;
+      }
+      if (!result.ok) {
+        setTasteStatus('error');
+        setTasteErrorKind('load');
+        return;
+      }
+      const profile = result.value;
+      setTasteSpacing(profile.spacing);
+      setTasteTone(profile.tone);
+      setTasteVoice(profile.voice);
+      setTasteWatermark(profile.watermark);
+      const joinedRules = profile.rules.join('；');
+      setTasteRulesText(joinedRules.length > 0 ? joinedRules : (profile.notes ?? ''));
+      setTastePreferredFamilies(profile.preferredFamilies);
+      setTasteStatus('local');
+      setTasteErrorKind(null);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [tasteClient, props.siteContext.projectRoot]);
+
+  useEffect(() => {
     if (copiedId === null && copyErrorId === null) {
       return undefined;
     }
@@ -337,7 +396,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   const handleApply = useCallback(
     async (clientId: AiHubClientId): Promise<void> => {
       setApplyState({ kind: 'applying', clientId });
-      const result = await props.client.mcpApply(clientId as McpClientId);
+      const result = await props.client.mcpApply(clientId);
       if (result.ok) {
         setApplyState({ kind: 'success', clientId, payload: result.value });
         setReloadSeq((seq) => seq + 1);
@@ -409,6 +468,54 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     }
     setBundleFeedback({ kind: 'ok', message: copy.bundleDownloaded });
   }, [bundleBusy, copy.bundleDownloaded, copy.bundleFailed, onboardingClient]);
+
+  const handleSaveTaste = useCallback(async (): Promise<void> => {
+    if (tasteStatus === 'saving') {
+      return;
+    }
+    setTasteStatus('saving');
+    setTasteErrorKind(null);
+    const rules = tasteRulesText
+      .split(/[;；\n]+/u)
+      .map((item) => item.trim())
+      .filter((item) => item.length > 0)
+      .slice(0, 20);
+    const result = await tasteClient.saveTasteProfile({
+      spacing: tasteSpacing,
+      tone: tasteTone,
+      voice: tasteVoice,
+      watermark: tasteWatermark,
+      rules,
+      ...(tastePreferredFamilies === undefined
+        ? {}
+        : { preferredFamilies: tastePreferredFamilies }),
+      source: 'manual',
+    });
+    if (!result.ok) {
+      setTasteStatus('error');
+      setTasteErrorKind('save');
+      return;
+    }
+    const saved = result.value;
+    setTasteSpacing(saved.spacing);
+    setTasteTone(saved.tone);
+    setTasteVoice(saved.voice);
+    setTasteWatermark(saved.watermark);
+    const joinedRules = saved.rules.join('；');
+    setTasteRulesText(joinedRules.length > 0 ? joinedRules : (saved.notes ?? ''));
+    setTastePreferredFamilies(saved.preferredFamilies);
+    setTasteStatus('saved');
+    setTasteErrorKind(null);
+  }, [
+    tasteClient,
+    tastePreferredFamilies,
+    tasteRulesText,
+    tasteSpacing,
+    tasteStatus,
+    tasteTone,
+    tasteVoice,
+    tasteWatermark,
+  ]);
 
   const presetsData = presetsState.status === 'ready' ? presetsState.data : null;
   const presetsClients = (presetsData?.clients ?? []) as readonly PresetClientItemLike[];
@@ -856,7 +963,153 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         ) : null}
       </section>
 
-      <section className="psb-ai-section" data-psb="ai-hub-taste-slot" />
+      <div className="psb-ai-section" data-psb="ai-hub-taste-slot">
+        <section aria-label={copy.tasteTitle} className="psb-ai-panel" data-psb="ai-hub-taste">
+          <div className="psb-ai-panel-head">
+            <h2 className="psb-ai-section-title">{copy.tasteTitle}</h2>
+            <span
+              className={
+                tasteStatus === 'saved'
+                  ? 'psb-ai-badge psb-ai-badge--ok'
+                  : tasteStatus === 'dirty' || tasteStatus === 'saving'
+                    ? 'psb-ai-badge psb-ai-badge--warn'
+                    : tasteStatus === 'error'
+                      ? 'psb-ai-badge psb-ai-badge--error'
+                      : 'psb-ai-badge'
+              }
+              data-psb="ai-taste-status"
+              role="status"
+            >
+              {tasteStatus === 'saved'
+                ? copy.tasteStatusSaved
+                : tasteStatus === 'dirty'
+                  ? copy.tasteStatusDirty
+                  : tasteStatus === 'saving'
+                    ? copy.tasteStatusSaving
+                    : tasteStatus === 'error'
+                      ? copy.tasteStatusError
+                      : copy.tasteStatusLocal}
+            </span>
+          </div>
+
+          <div className="psb-ai-form-grid">
+            <div className="psb-ai-field">
+              <label htmlFor="taste-spacing">{copy.tasteSpacingLabel}</label>
+              <select
+                data-psb="ai-taste-spacing"
+                id="taste-spacing"
+                onChange={(event) => {
+                  setTasteSpacing(event.target.value as TasteSpacingPreferenceView);
+                  setTasteStatus('dirty');
+                  setTasteErrorKind(null);
+                }}
+                value={tasteSpacing}
+              >
+                {TASTE_SPACING_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {copy.tasteSpacingOptions[opt]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="psb-ai-field">
+              <label htmlFor="taste-tone">{copy.tasteToneLabel}</label>
+              <select
+                data-psb="ai-taste-tone"
+                id="taste-tone"
+                onChange={(event) => {
+                  setTasteTone(event.target.value as TasteTonePreferenceView);
+                  setTasteStatus('dirty');
+                  setTasteErrorKind(null);
+                }}
+                value={tasteTone}
+              >
+                {TASTE_TONE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {copy.tasteToneOptions[opt]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="psb-ai-field">
+              <label htmlFor="taste-voice">{copy.tasteVoiceLabel}</label>
+              <select
+                data-psb="ai-taste-voice"
+                id="taste-voice"
+                onChange={(event) => {
+                  setTasteVoice(event.target.value as TasteVoicePreferenceView);
+                  setTasteStatus('dirty');
+                  setTasteErrorKind(null);
+                }}
+                value={tasteVoice}
+              >
+                {TASTE_VOICE_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {copy.tasteVoiceOptions[opt]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="psb-ai-field">
+              <label htmlFor="taste-watermark">{copy.tasteWatermarkLabel}</label>
+              <select
+                data-psb="ai-taste-watermark"
+                id="taste-watermark"
+                onChange={(event) => {
+                  setTasteWatermark(event.target.value as TasteWatermarkPreferenceView);
+                  setTasteStatus('dirty');
+                  setTasteErrorKind(null);
+                }}
+                value={tasteWatermark}
+              >
+                {TASTE_WATERMARK_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {copy.tasteWatermarkOptions[opt]}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="psb-ai-field">
+            <label htmlFor="taste-rules">{copy.tasteRulesLabel}</label>
+            <div className="psb-ai-inline-field">
+              <input
+                data-psb="ai-taste-rules"
+                id="taste-rules"
+                onChange={(event) => {
+                  setTasteRulesText(event.target.value);
+                  setTasteStatus('dirty');
+                  setTasteErrorKind(null);
+                }}
+                placeholder={copy.tasteRulesPlaceholder}
+                type="text"
+                value={tasteRulesText}
+              />
+              <button
+                className="btn btn-sm btn-primary"
+                data-psb="ai-taste-save-btn"
+                disabled={tasteStatus === 'saving'}
+                onClick={() => {
+                  void handleSaveTaste();
+                }}
+                type="button"
+              >
+                {tasteStatus === 'saving' ? copy.tasteStatusSaving : copy.tasteSaveBtn}
+              </button>
+            </div>
+          </div>
+
+          {tasteErrorKind !== null ? (
+            <div className="psb-ai-error-box" data-psb="ai-taste-error" role="alert">
+              <span>{tasteErrorKind === 'load' ? copy.tasteLoadError : copy.tasteSaveError}</span>
+            </div>
+          ) : null}
+        </section>
+      </div>
     </div>
   );
 }

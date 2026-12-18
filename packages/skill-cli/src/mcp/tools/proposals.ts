@@ -13,6 +13,7 @@ import {
 } from '@psb/project-io';
 
 import { applyProposal, discardProposal } from '../../proposal-engine.js';
+import { buildElicitationPayload } from '../elicitation.js';
 import {
   effectiveDeps,
   errorResult,
@@ -22,6 +23,40 @@ import {
   type McpToolCallResult,
   type McpToolEntry,
 } from './shared.js';
+
+async function missingProposalIdResult(
+  ctx: McpRuntimeContext,
+  root: string,
+  action: 'inspect' | 'apply' | 'discard',
+): Promise<McpToolCallResult> {
+  const message = `${action} 操作必须提供 proposalId`;
+  const listed = await listProposals(root);
+  const candidates = listed.ok
+    ? listed.value.filter((proposal) =>
+        action === 'inspect'
+          ? true
+          : proposal.status === 'pending' || proposal.status === 'partially-applied',
+      )
+    : [];
+  if (candidates.length === 0) {
+    return errorResult(message);
+  }
+  const elicitation = buildElicitationPayload(
+    {
+      title: '请选择目标提案',
+      prompt: `当前有 ${String(candidates.length)} 个可选提案，请确认要操作的 proposalId：`,
+      fieldName: 'proposalId',
+      options: candidates.map((proposal) => ({
+        id: proposal.id,
+        label: proposal.title,
+        description: `${proposal.status} · ${String(proposal.items.length)} 项改动`,
+      })),
+      ...(candidates[0] === undefined ? {} : { defaultOptionId: candidates[0].id }),
+    },
+    ctx.supportsElicitation === true,
+  );
+  return errorResult(message, { elicitation });
+}
 
 async function handleManageProposals(
   ctx: McpRuntimeContext,
@@ -94,7 +129,7 @@ async function handleManageProposals(
     case 'inspect': {
       const proposalId = typeof args['proposalId'] === 'string' ? args['proposalId'] : '';
       if (proposalId === '') {
-        return errorResult('inspect 操作必须提供 proposalId');
+        return missingProposalIdResult(ctx, root, 'inspect');
       }
       const read = await readProposal(root, proposalId);
       if (!read.ok) {
@@ -119,7 +154,7 @@ async function handleManageProposals(
     case 'apply': {
       const proposalId = typeof args['proposalId'] === 'string' ? args['proposalId'] : '';
       if (proposalId === '') {
-        return errorResult('apply 操作必须提供 proposalId');
+        return missingProposalIdResult(ctx, root, 'apply');
       }
       const itemIds = Array.isArray(args['itemIds'])
         ? args['itemIds'].filter((item): item is string => typeof item === 'string')
@@ -152,7 +187,7 @@ async function handleManageProposals(
     case 'discard': {
       const proposalId = typeof args['proposalId'] === 'string' ? args['proposalId'] : '';
       if (proposalId === '') {
-        return errorResult('discard 操作必须提供 proposalId');
+        return missingProposalIdResult(ctx, root, 'discard');
       }
       const discarded = await discardProposal(root, proposalId, deps);
       if (!discarded.ok) {

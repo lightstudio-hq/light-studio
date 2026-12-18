@@ -150,6 +150,13 @@ status: living
 - [ADR-0105 可配置四态语言切换器与开箱即部署静态导出包](adr/0105-configurable-locale-switcher-and-deploy-ready-export.md) —— 冻结站点级四态语言切换器（header-dropdown / header-inline / footer / hidden）、零内联脚本外置渐进增强与单/多语言开箱即部署 ZIP 导出根布局，并校准 hosting-exits 托管路径指南。
 - [ADR-0106 桌面端多平台一键同步上线与系统安全凭证保险箱](adr/0106-desktop-multi-platform-sync-and-vault.md) —— 新增 @psb/skill-cli/deploy-sync 三平台（Cloudflare Pages / GitHub Pages / 阿里云 OSS）增量同步与受管防误删核心、Electron safeStorage 主进程隔离凭证保险箱与安全中继、Studio 桌面专属 /api/deploy/* 接口及发布面板「一键同步上线」四语图形界面。
 - [ADR-0107 模板库自然比例缩略图、统一实时预览通道与三层渐进式换风格后端底座](adr/0107-template-library-natural-thumbs-and-progressive-style-swap.md) —— 升级官方板块缩略图为 640px 自然比例 WebP 并于 /api/blocks 透出 thumbSizes（零修改 block.json 与三级摘要），新增实时样片/站点切换预览及组合/整站模板预览路由，并提供三层渐进式样式切换与一键原子回切快照接口。
+- [ADR-0108 开放多工具 MCP 接入向导、动态活跃站点指针与 #/ai 重构](adr/0108-open-mcp-onboarding-probe-and-pointer.md) —— 登记 D-309：新增用户级活跃站点指针与已知站点存储（--follow-active 与 psb_list_sites / psb_switch_site），扩展 Studio MCP 配置至 11 客户端并增加连通探测与 .mcpb 扩展包，重构 #/ai 为安全把关与四页签接入向导并清理设置页双轨说明
+- [ADR-0109 人机并发冲突守卫、Studio 只读锁定与 1 秒热同步](adr/0109-human-ai-conflict-guard-and-studio-sync.md) —— 扩展 LockInfo.clientName（兼容旧版 .lock）、新增 .studio/ai-focus.json 焦点投影与会话接管生命周期编排，并在 Studio 服务端提供 HTTP 423 写锁守卫与 /api/collab/* 协同端点、前端提供协作状态胶囊/横幅/焦点跳转与 1 秒防抖热刷新。
+- [ADR-0110 联系表选片与视觉自审通道](adr/0110-contact-sheet-culling-and-visual-audit.md) —— 约定在内存中基于派生 WebP 合成带编号的联系表图（Contact Sheet），严格隔离原片与 GPS 坐标，并支持 MCP 图片内容返回与批量选片操作。
+- [ADR-0111 AI 写入安全档位、暂存变更提案、可视化对比与渐进式追问](adr/0111-safety-tiers-staging-proposals-and-elicitation.md) —— 引入三档 AI 写入安全策略（auto/tiered/staging）、.studio/ai-proposals 暂存提案仓库、基于内容 SHA-256 指纹的乐观并发守卫、零写盘覆盖层校验渲染、选择性采纳与单意图 Git 提交、MCP Elicitation 文本兜底，以及 Studio 卷帘/并排视觉对比抽屉。
+- [ADR-0112 意图工具矩阵与四层渐进板块发现](adr/0112-intent-tools-and-progressive-block-discovery.md) —— 建立 L0–L2 四层渐进式板块发现链路与 14 域 MCP 工具矩阵映射，并补齐自定义板块脚本与作用域样式的行号级诊断能力。
+- [ADR-0113 同源交互原型沙盒与自定义板块升格工厂（Wave 2 规划）](adr/0113-same-origin-prototype-sandbox-and-promote-factory.md) —— 登记 D-314（proposed）：规划 Wave 2 同源交互原型沙盒（.studio/prototypes/）、/api/ai/prototype/* 与 Studio 同源 iframe + 工具栏、以及 psb_promote_prototype 升格工厂（脚本/样式审计 + 多语词条抽取 + 预览截图 + 写入或暂存提案）。
+- [ADR-0114 19 套双语建站技能卡 v4 升级与站点根目录 AGENTS.md 出厂注入](adr/0114-skill-v4-bilingual-upgrade-and-root-agents.md) —— 将终端用户站点技能卡全面升级为 19 对中英双语 v4（新增 psb-deploy 与 psb-prototype，清除 C2 水印、D1-D2 自动 EXIF 与 v2 换风格等过时否定表述，纳入协作冲突保护锁与三级安全把关），并在 psb init 幂等写入站点根目录 AGENTS.md。
 
 ## 开发与发布（dev/）
 

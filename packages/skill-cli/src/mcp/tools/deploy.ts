@@ -210,6 +210,13 @@ export const DEPLOY_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_build_or_publish',
       description:
         '执行本地预览构建（preview）、正式静态构建（build）、安全发布（publish）或导出静态网站压缩包（export），全面复用原有锁、检查与指纹新鲜度校验链。',
+      annotations: {
+        title: '构建发布与导出',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['mode'],
@@ -234,6 +241,13 @@ export const DEPLOY_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_deploy_check',
       description:
         '只读执行上线前本地产物检查（1,000 文件 Cloudflare 网页拖拽门限、25 MiB 单文件限制、_headers 规则与 basePath 对齐）或上线后公网网址无缓存巡检，不写盘不取锁。',
+      annotations: {
+        title: '上线前体检与巡检',
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
       inputSchema: {
         type: 'object',
         properties: {
@@ -272,6 +286,13 @@ export const DEPLOY_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_get_deployments',
       description:
         '只读读取站点本地无密钥「上线档案单」（.studio/deployments.json），返回最近一次发布记录（latest）与最多 10 条历史记录。',
+      annotations: {
+        title: '读取上线档案',
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         properties: {
@@ -287,6 +308,13 @@ export const DEPLOY_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_record_deployment',
       description:
         '向站点本地 .studio/deployments.json 写入一条无密钥发版记录（平台、公网网址、自定义域名、basePath、公开项目名/桶名、版本标签与体检结果）；严格拒绝任何疑似令牌或密码文本。',
+      annotations: {
+        title: '记录上线档案',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         required: ['platform', 'url', 'projectOrBucket'],

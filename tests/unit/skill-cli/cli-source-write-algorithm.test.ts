@@ -62,8 +62,10 @@ import type { ContentLayers } from '../../../packages/skill-cli/src/project.js';
 import {
   canonicalJson,
   readFrontMatter,
+  readPageDocuments,
   readProject,
   readProjectDocument,
+  writeFrontMatter,
   writeProjectV2,
   writeTextAtomic,
 } from '../../../packages/project-io/src/index.js';
@@ -272,6 +274,28 @@ async function controlled(
         Object.entries(original.addresses).map(([locale, entries]) => [locale, { ...entries }]),
       ),
     });
+    const pageDocs = await readPageDocuments(root);
+    for (const pageDoc of pageDocs) {
+      if (pageDoc.kind !== 'v1') {
+        continue;
+      }
+      const { modules: _ignored, ...rest } = pageDoc.value;
+      void _ignored;
+      await writeTextAtomic(
+        pageDoc.path,
+        writeFrontMatter(
+          {
+            ...rest,
+            layout: {
+              mode: 'blocks',
+              blocks: [],
+              chrome: { navigation: 'auto', footer: 'auto' },
+            },
+          },
+          pageDoc.body,
+        ),
+      );
+    }
   }
   const initialized = await gitInit(root);
   expect(initialized.ok).toBe(true);
@@ -299,7 +323,12 @@ async function addSparePage(dir: string, pageId: string): Promise<void> {
       'parentId: null',
       'title: 新页',
       'intro: {}',
-      'modules: []',
+      'layout:',
+      '  mode: blocks',
+      '  blocks: []',
+      '  chrome:',
+      '    navigation: auto',
+      '    footer: auto',
       'inNavigation: false',
       'order: 9',
       'withdrawn: false',
@@ -852,8 +881,8 @@ describe('受控 v2 夹具 · ⑧ link set --collection（原业务断言逐条�
   });
 });
 
-describe('受控 v2 夹具 · ⑨ link set --nav（原业务断言逐条保留 + 降版精确断言）', () => {
-  it('happy：空槽插入，导航数组顺序即槽位（legacy 写径落 v1 形状，显式断言）', async () => {
+describe('受控 v2 夹具 · ⑨ link set --nav（原业务断言逐条保留 + v2 导航落盘）', () => {
+  it('happy：空槽插入，导航数组顺序即槽位（v2 写径保留 schemaVersion=2）', async () => {
     const dir = await controlled('algo-link-nav', 'minimal', true);
     await addSparePage(dir, NEW_PAGE);
     const { code, envelope } = await run(
@@ -869,9 +898,7 @@ describe('受控 v2 夹具 · ⑨ link set --nav（原业务断言逐条保留 +
       navigation: { pageId: string }[];
     };
     expect(project.navigation.map((item) => item.pageId)).toEqual([MIN_HOME, NEW_PAGE]);
-    // 降版声明（见文件头）：产品既有 `writeProject` 是 v1-only 写手，正向落盘
-    // 回到 v1 形状。此断言只记录受控环境旧算法行为，不批准 v2 降版政策。
-    expect(project.schemaVersion).toBe(1);
+    expect(project.schemaVersion).toBe(2);
   });
 
   it('冲突拒绝：槽位已被占 / 该页已在导航 → nav-slot-occupied 退出码 2', async () => {
@@ -915,9 +942,9 @@ describe('受控 v2 夹具 · ⑨ link set --nav（原业务断言逐条保留 +
   });
 });
 
-describe('受控 v2 夹具 · ⑩ link set --page（原业务断言逐条保留）', () => {
-  it('happy：--modules 文件逐项替换带 source 模块的 source，catalog 不动', async () => {
-    const dir = await controlled('algo-link-page', 'typical', true);
+describe('受控 v2 夹具 · ⑩ link set --page（v2 块站点拒绝旧 modules 写入口）', () => {
+  it('v2 站点调用 link set --page 统一返回 usage --page，页面文件保持不变', async () => {
+    const dir = await controlled('algo-link-page-v2-reject', 'typical', true);
     const modulesFile = join(dir, '..', 'algo-link-page-modules.json');
     await writeFile(
       modulesFile,
@@ -927,95 +954,17 @@ describe('受控 v2 夹具 · ⑩ link set --page（原业务断言逐条保留�
       ]),
       'utf8',
     );
+    const beforeBytes = await readFile(join(dir, 'content', 'pages', `${P_HOME}.md`));
     const { code, envelope } = await run(
       ['link', 'set', '--root', dir, '--page', P_HOME, '--modules', modulesFile],
       dir,
     );
-    expect(code).toBe(0);
-    const after = envelope.value?.['after'] as { type: string; source: Record<string, unknown> }[];
-    expect(after).toHaveLength(2);
-    expect(after[0]?.source).toEqual({ mode: 'fixed', workIds: [W1] });
-    expect(after[1]?.source).toEqual({
-      mode: 'follow',
-      collectionId: C_CHILD,
-      includeDescendants: false,
-    });
-
-    const front = readFrontMatter(
-      readFileSync(join(dir, 'content', 'pages', `${P_HOME}.md`), 'utf8'),
-    ) as { modules: { type: string; source?: Record<string, unknown> }[] };
-    expect(front.modules[0]?.type).toBe('catalog');
-    expect(front.modules[1]?.source).toEqual({ mode: 'fixed', workIds: [W1] });
-    expect(front.modules[2]?.source).toEqual({
-      mode: 'follow',
-      collectionId: C_CHILD,
-      includeDescendants: false,
-    });
-  });
-
-  it('参数错：条目带多余键 / 长度不符 / 文件不可读 → usage 退出码 2', async () => {
-    const dir = await controlled('algo-link-page-bad', 'typical', true);
-    const extraKey = join(dir, '..', 'algo-link-extra-key.json');
-    await writeFile(
-      extraKey,
-      JSON.stringify([
-        { source: { mode: 'fixed', workIds: [W1] }, title: '多出来的键' },
-        { source: { mode: 'follow', collectionId: C_ROOT, includeDescendants: false } },
-      ]),
-      'utf8',
-    );
-    const withExtra = await run(
-      ['link', 'set', '--root', dir, '--page', P_HOME, '--modules', extraKey],
-      dir,
-    );
-    expect(withExtra.code).toBe(2);
-    expect(withExtra.envelope.errorKind).toBe('usage');
-    expect(withExtra.envelope.usage?.arg).toBe('--modules');
-
-    const wrongLength = join(dir, '..', 'algo-link-short.json');
-    await writeFile(
-      wrongLength,
-      JSON.stringify([{ source: { mode: 'fixed', workIds: [W1] } }]),
-      'utf8',
-    );
-    const short = await run(
-      ['link', 'set', '--root', dir, '--page', P_HOME, '--modules', wrongLength],
-      dir,
-    );
-    expect(short.code).toBe(2);
-    expect(short.envelope.usage?.arg).toBe('--modules');
-
-    const missingFile = await run(
-      [
-        'link',
-        'set',
-        '--root',
-        dir,
-        '--page',
-        P_HOME,
-        '--modules',
-        join(dir, '..', 'algo-no-such.json'),
-      ],
-      dir,
-    );
-    expect(missingFile.code).toBe(2);
-    expect(missingFile.envelope.usage?.arg).toBe('--modules');
-  });
-
-  it('页面不存在 → precondition not-found 退出码 2', async () => {
-    const dir = await controlled('algo-link-page-ghost', 'typical', true);
-    const modulesFile = join(dir, '..', 'algo-link-any.json');
-    await writeFile(
-      modulesFile,
-      JSON.stringify([{ source: { mode: 'fixed', workIds: [W1] } }]),
-      'utf8',
-    );
-    const { code, envelope } = await run(
-      ['link', 'set', '--root', dir, '--page', ABSENT_PAGE, '--modules', modulesFile],
-      dir,
-    );
     expect(code).toBe(2);
-    expect(envelope.precondition?.reason).toBe('not-found');
+    expect(envelope.errorKind).toBe('usage');
+    expect(envelope.usage?.arg).toBe('--page');
+    expect(
+      (await readFile(join(dir, 'content', 'pages', `${P_HOME}.md`))).equals(beforeBytes),
+    ).toBe(true);
   });
 });
 

@@ -77,6 +77,7 @@ export interface McpRuntimeContext {
   readonly root: string;
   readonly quiet: boolean;
   readonly deps: KernelDeps;
+  readonly supportsElicitation?: boolean;
 }
 
 export type McpToolHandler = (

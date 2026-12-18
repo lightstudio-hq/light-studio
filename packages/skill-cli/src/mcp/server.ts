@@ -10,6 +10,7 @@
 import { isProjectRoot, readActiveSitePointer } from '@psb/project-io';
 
 import type { KernelDeps } from '../types.js';
+import { supportsClientElicitation } from './elicitation.js';
 import { MCP_PROMPTS, getMcpPrompt } from './prompts.js';
 import {
   JSON_RPC_ERRORS,
@@ -58,6 +59,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
   let activeRoot = options.root;
   let manualSwitchRoot: string | null = null;
   let lastPointerUpdatedAt: string | null = null;
+  let supportsElicitation = false;
 
   const ctx: McpRuntimeContext = {
     get root(): string {
@@ -66,6 +68,9 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
     set root(nextRoot: string) {
       activeRoot = nextRoot;
       manualSwitchRoot = nextRoot;
+    },
+    get supportsElicitation(): boolean {
+      return supportsElicitation;
     },
     quiet: options.quiet,
     deps: options.deps,
@@ -125,6 +130,10 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
         case 'initialize': {
           await refreshFollowActiveRoot();
           const protocolVersion = negotiateProtocolVersion(request.params);
+          const clientCapabilities = isRecord(request.params)
+            ? request.params['capabilities']
+            : undefined;
+          supportsElicitation = supportsClientElicitation(clientCapabilities);
           logStderr(`initialized (${protocolVersion}) for root ${ctx.root}`);
           return formatJsonRpcSuccess(id, {
             protocolVersion,

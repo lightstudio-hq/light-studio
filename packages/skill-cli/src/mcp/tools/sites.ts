@@ -211,6 +211,13 @@ export const SITES_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_site_overview',
       description:
         '只读获取当前摄影站点的完整概览：站点名称、作者、语言列表、风格族与主题 5 项、页面清单、合集结构、作品/素材数量、锁状态与最新只读检查摘要。',
+      annotations: {
+        title: '站点全览',
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         properties: {
@@ -226,6 +233,13 @@ export const SITES_TOOL_ENTRIES: readonly McpToolEntry[] = [
       name: 'psb_run_check',
       description:
         '执行只读全站检查（save 日常保存级或 publish 发布前严格级），不写盘不取锁，返回人类可读的问题摘要、诊断 code 与可写状态。',
+      annotations: {
+        title: '站点只读检查',
+        readOnlyHint: true,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
       inputSchema: {
         type: 'object',
         properties: {

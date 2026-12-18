@@ -91,7 +91,7 @@ async function setupServerWithFakeHome(
 }
 
 describe('Studio /api/mcp/* 配置生成与安全写入', () => {
-  it('GET /api/mcp/presets 返回当前项目真实路径、跨平台默认配置与存在性检测', async () => {
+  it('GET /api/mcp/presets 返回 11 个客户端、--follow-active 全局配置与存在性检测', async () => {
     const { server, projectRoot, fakeHome } = await setupServerWithFakeHome('mcp-presets');
     const cursorDir = join(fakeHome, '.cursor');
     await mkdir(cursorDir, { recursive: true });
@@ -107,19 +107,32 @@ describe('Studio /api/mcp/* 配置生成与安全写入', () => {
         runtimeMode: string;
         canAutoApply: boolean;
         projectRoot: string;
-        clients: Array<{ id: string; exists: boolean; configPath: string; snippet: string }>;
+        clients: Array<{
+          id: string;
+          exists: boolean | null;
+          configPath: string | null;
+          snippet: string;
+          canAutoApply: boolean;
+        }>;
       };
     };
     expect(json.ok).toBe(true);
     expect(json.value.runtimeMode).toBe('desktop');
     expect(json.value.canAutoApply).toBe(true);
     expect(json.value.projectRoot).toBe(projectRoot);
+    expect(json.value.clients).toHaveLength(11);
     const cursor = json.value.clients.find((c) => c.id === 'cursor')!;
     const claude = json.value.clients.find((c) => c.id === 'claude-desktop')!;
+    const cherry = json.value.clients.find((c) => c.id === 'cherry-studio')!;
     expect(cursor.exists).toBe(true);
+    expect(cursor.canAutoApply).toBe(true);
     expect(claude.exists).toBe(false);
+    expect(claude.canAutoApply).toBe(true);
+    expect(cherry.canAutoApply).toBe(false);
+    expect(cherry.configPath).toBeNull();
     expect(cursor.snippet).toContain('light-studio');
-    expect(cursor.snippet).toContain(projectRoot.replaceAll('\\', '\\\\'));
+    expect(cursor.snippet).toContain('--follow-active');
+    expect(cursor.snippet).not.toContain(projectRoot.replaceAll('\\', '\\\\'));
   });
 
   it('POST /api/mcp/apply 保留既有 mcpServers 条目并生成 .bak 备份', async () => {
@@ -403,8 +416,7 @@ describe('Studio /api/mcp/* 配置生成与安全写入', () => {
       join(fakeResources, 'kernel', 'server.mjs'),
       '--cli-mode',
       'mcp',
-      '--root',
-      projectRoot,
+      '--follow-active',
     ]);
     expect(body.value.env['ELECTRON_RUN_AS_NODE']).toBe('1');
     expect(body.value.env['PSB_GIT_EXECUTABLE']).toBe(join(fakeResources, 'git', 'cmd', 'git.exe'));
@@ -479,8 +491,7 @@ describe('Studio /api/mcp/* 配置生成与安全写入', () => {
       join(fakeResources, 'kernel', 'server.mjs'),
       '--cli-mode',
       'mcp',
-      '--root',
-      projectRoot,
+      '--follow-active',
     ]);
     expect(body.value.env['ELECTRON_RUN_AS_NODE']).toBe('1');
     expect(body.value.env['PSB_GIT_EXECUTABLE']).toBeUndefined();

@@ -213,23 +213,18 @@ test('安装包副本（仓外）新建 → 编辑保存 → 关闭 → 重开�
     }).trim(),
   ).toBe('PSB 摄影建站工具|psb@localhost');
 
-  // 设置页「AI 协作」：本机说明含站点绝对目录、正式命令与冲突处理。
+  // 设置页「AI 助手」单行跳转卡：直达 `#/ai`，验证 `--follow-active` 与一键复制。
   await studio
     .getByRole('list', { name: '工作台导航' })
     .getByRole('link', { name: '设置', exact: true })
     .click();
   await studio.locator('[data-psb="settings-tab-agent"]').click();
-  const instructions = studio.getByTestId('settings-ai-instructions');
-  await expect(instructions).toBeVisible({ timeout: 30_000 });
-  await expect(instructions).toContainText(siteRoot);
-  await expect(instructions).toContainText('resources\\bin\\psb.cmd');
-  await expect(instructions).toContainText('errorKind "locked"');
-  // r90：首提交站点也能用的只读示例——diff HEAD 看当前改动，show HEAD 看提交内容。
-  await expect(instructions).toContainText('diff HEAD');
-  await expect(instructions).toContainText('show HEAD');
-  await expect(instructions).not.toContainText('HEAD~1');
-  await studio.getByTestId('settings-ai-copy').click();
-  await expect(studio.getByTestId('settings-ai-copy-result')).toContainText('已复制');
+  await expect(studio.locator('[data-psb="settings-ai-section"]')).toBeVisible({ timeout: 30_000 });
+  await studio.locator('[data-psb="settings-ai-redirect"]').click();
+  await expect(studio.locator('[data-psb="ai-hub-page"]')).toBeVisible({ timeout: 30_000 });
+  await expect(studio.locator('[data-psb="ai-config-snippet"]')).toContainText('--follow-active');
+  await studio.locator('[data-psb="ai-copy-prompt-btn"]').click();
+  await expect(studio.locator('[data-psb="ai-copy-prompt-btn"]')).toContainText('已复制');
 
   // 真实窗口操作：点「页面」直接进首页全屏编辑器，改标题并保存。
   await studio

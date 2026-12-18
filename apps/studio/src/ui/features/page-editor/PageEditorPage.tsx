@@ -97,6 +97,8 @@ export interface PageEditorPageProps {
   readonly assets?: readonly AssetSummaryView[];
   /** 保存成功后通知外层（StudioApp 重拉 /api/state，列表投影跟着变）。 */
   readonly onSaved?: () => void;
+  /** 外层协作锁态（SSE session.locked / session.released 实时透传）。 */
+  readonly readOnly?: boolean;
 }
 
 type ReadyState = Extract<PageEditorViewState, { status: 'ready' }>;
@@ -133,6 +135,12 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   );
   const siteThemeSaved = savedSiteThemeOverride ?? props.siteTheme ?? loadedSiteTheme;
   const siteThemeDraft = siteThemeDraftState ?? siteThemeSaved;
+  const isDirtyRef = useRef(false);
+  useEffect(() => {
+    isDirtyRef.current =
+      (state.status === 'ready' && isPageDirty(state.draft, state.saved)) ||
+      !sameSiteTheme(siteThemeDraft, siteThemeSaved);
+  }, [siteThemeDraft, siteThemeSaved, state]);
   // 读盘时的 intro 完整映射：保存补丁要整对象替换，其它语言键从这里带回。
   const [introAll, setIntroAll] = useState<Readonly<Record<string, unknown>>>({});
   // 预览是旁路信息：探测失败/没有构建不影响编辑；undefined = 还没探过。
@@ -193,26 +201,48 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
 
   useEffect(() => {
     let alive = true;
-    void client
-      .state()
-      .then((result) => {
-        if (!alive || !result.ok) return;
-        if (props.siteTheme === undefined) {
-          setLoadedSiteTheme(result.value.project.site.theme);
-        }
-        setProjectMeta({
-          lock: result.value.lock,
-          site: result.value.project.site,
-          navigation: result.value.project.navigation,
-          schemaVersion: result.value.project.schemaVersion,
-          addresses: result.value.project.addresses,
-        });
-      })
-      .catch(() => undefined);
+    void refreshProjectMeta();
+    if (typeof window === 'undefined') {
+      return () => {
+        alive = false;
+      };
+    }
+    const handleStateChanged = (): void => {
+      if (!alive) return;
+      void refreshProjectMeta();
+      if (isDirtyRef.current) return;
+      void client
+        .getPageContent(props.pageId)
+        .then((result) => {
+          if (!alive || !result.ok || isDirtyRef.current) return;
+          let saved: PageDraft;
+          try {
+            saved = readPageDraft(result.value.frontmatter, props.sourceLocale);
+          } catch {
+            return;
+          }
+          setIntroAll(readIntroAll(result.value.frontmatter));
+          initialLoadedLayoutRef.current = saved.layout;
+          initialDigestsLoadedRef.current = result.value.fallbackDigests !== undefined;
+          setFallbackDigests(result.value.fallbackDigests ?? {});
+          lastTextEditAtRef.current = 0;
+          setHistory({ past: [], future: [] });
+          setState({
+            status: 'ready',
+            draft: saved,
+            saved,
+            saving: false,
+            outcome: null,
+          });
+        })
+        .catch(() => undefined);
+    };
+    window.addEventListener('psb:state-changed', handleStateChanged);
     return () => {
       alive = false;
+      window.removeEventListener('psb:state-changed', handleStateChanged);
     };
-  }, [client, props.siteTheme, props.pageId]);
+  }, [client, props.pageId, props.sourceLocale, refreshProjectMeta]);
 
   useEffect(() => {
     let alive = true;
@@ -683,7 +713,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     return { ok: false, errorKind: res.errorKind };
   }, [client, onSaved, props.pageId, refreshProjectMeta]);
 
-  const pageReadOnly = projectMeta.lock !== null;
+  const pageReadOnly = props.readOnly === true || projectMeta.lock !== null;
 
   const onSave = useCallback((): void => {
     if (pageReadOnly || state.status !== 'ready' || state.saving) {

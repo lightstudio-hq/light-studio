@@ -84,10 +84,12 @@ import { AiHubPage } from '../features/ai-hub/AiHubPage.js';
 import { getAiHubCopy } from '../features/ai-hub/ai-hub-copy.js';
 import { ImportPage } from '../features/import/ImportPage.js';
 import { PageEditorPage } from '../features/page-editor/PageEditorPage.js';
+import { ProposalsDrawer } from '../features/proposals/ProposalsDrawer.js';
 import { TemplateLibraryPage } from '../features/template-library/TemplateLibraryPage.js';
 import { TopbarPortal } from '../features/page-editor/TopbarPortal.js';
 import { SeriesEditorPage } from '../features/series-editor/SeriesEditorPage.js';
 import { WorkEditorPage } from '../features/work-editor/WorkEditorPage.js';
+import { createProposalsClient } from '../data/proposals-client.js';
 import { MediaHostPage } from '../routes/MediaHostPage.js';
 import { NavigationPage } from '../routes/NavigationPage.js';
 import { PreviewPage } from '../routes/PreviewPage.js';
@@ -160,6 +162,13 @@ function desktopBridge(): ExtendedDesktopBridge | undefined {
 }
 
 const DEFAULT_PREVIEW_LOCALE = 'zh-CN';
+
+const PROPOSALS_NAV_TEXT: Record<Locale, string> = {
+  'zh-CN': '提案箱',
+  'zh-TW': '提案箱',
+  en: 'Inbox',
+  ja: '提案箱',
+};
 
 /** 推挤与覆盖的分界（visual-restoration-plan.md §3.4）。SSR 无 window 时按推挤式渲染。 */
 function initialDrawerState(): Readonly<Record<RouteId, boolean>> {
@@ -378,8 +387,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   });
   const [collabRecovering, setCollabRecovering] = useState(false);
   const collabRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [proposalCount, _setProposalCount] = useState<number>(0);
-  const [proposalsDrawerOpen, _setProposalsDrawerOpen] = useState<boolean>(false);
+  const [proposalCount, setProposalCount] = useState<number>(0);
+  const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState<boolean>(false);
+  const proposalsClient = useMemo(() => createProposalsClient(), []);
 
   const handleSessionExpired = useCallback((): void => {
     setAuthBoot((previous) => {
@@ -402,6 +412,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
+    setProposalCount(0);
+    setProposalsDrawerOpen(false);
   }, []);
 
   const client = useMemo(
@@ -513,6 +525,21 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       .catch(() => undefined);
   }, []);
 
+  const refreshProposalCount = useCallback((): void => {
+    void proposalsClient
+      .listProposals()
+      .then((result) => {
+        if (!result.ok) {
+          return;
+        }
+        const pendingCount = result.value.proposals.filter(
+          (item) => item.status === 'pending' || item.status === 'partially-applied',
+        ).length;
+        setProposalCount(pendingCount);
+      })
+      .catch(() => undefined);
+  }, [proposalsClient]);
+
   const fetchSnapshot = useCallback((): void => {
     void client.state().then((result) => {
       setSnapshot(
@@ -527,7 +554,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       );
     });
     refreshCollabStatus();
-  }, [client, refreshCollabStatus]);
+    refreshProposalCount();
+  }, [client, refreshCollabStatus, refreshProposalCount]);
 
   const scheduleHotRefresh = useCallback(
     (dispatchLockEvent: boolean): void => {
@@ -587,14 +615,24 @@ export function StudioApp(props: StudioAppProps): ReactElement {
           startedAt: null,
           safeToForceUnlock: false,
         }));
+        refreshProposalCount();
         scheduleHotRefresh(true);
+        return;
+      }
+      if (event.type === 'proposal.created') {
+        refreshProposalCount();
+        return;
+      }
+      if (event.type === 'proposal.resolved') {
+        refreshProposalCount();
+        scheduleHotRefresh(false);
         return;
       }
       if (event.type === 'file.changed') {
         scheduleHotRefresh(false);
       }
     },
-    [scheduleHotRefresh],
+    [refreshProposalCount, scheduleHotRefresh],
   );
 
   const handleRecoverCollab = useCallback((): void => {
@@ -1185,7 +1223,66 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       <span>{collabPillLabel}</span>
     </span>
   );
-  const proposalsDrawerMount: ReactElement | null = proposalsDrawerOpen ? null : null;
+  const proposalsLabel = pickText(PROPOSALS_NAV_TEXT, uiLang);
+  const proposalsNavSlot: ReactElement = (
+    <li className="psb-nav-group" data-psb="proposals-nav-slot">
+      <ul className="psb-nav-group-list">
+        <li>
+          <button
+            aria-expanded={proposalsDrawerOpen}
+            className="psb-nav-item psb-proposals-nav-btn"
+            data-psb="nav-proposals"
+            onClick={() => {
+              setProposalsDrawerOpen(true);
+            }}
+            title={proposalsLabel}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              className="psb-nav-icon"
+              fill="none"
+              height="16"
+              stroke="currentColor"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth="1.75"
+              viewBox="0 0 24 24"
+              width="16"
+            >
+              <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+              <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+            </svg>
+            <span className="psb-nav-label">{proposalsLabel}</span>
+            {proposalCount > 0 ? (
+              <span className="psb-proposals-nav-badge" data-psb="nav-proposals-badge">
+                {proposalCount}
+              </span>
+            ) : null}
+          </button>
+        </li>
+      </ul>
+    </li>
+  );
+  const proposalsDrawerMount: ReactElement | null = proposalsDrawerOpen ? (
+    <ProposalsDrawer
+      client={proposalsClient}
+      onClose={() => {
+        setProposalsDrawerOpen(false);
+      }}
+      onResolved={(event) => {
+        refreshProposalCount();
+        if (event.status === 'applied' || event.status === 'partially-applied') {
+          fetchSnapshot();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('psb:state-changed'));
+          }
+        }
+      }}
+      open={proposalsDrawerOpen}
+      variant="drawer"
+    />
+  ) : null;
 
   return (
     <RuntimeProvider value={runtimeContextValue}>
@@ -1537,7 +1634,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                     <NavList
                       route={route.page}
                       proposalCount={proposalCount}
-                      proposalsNavSlot={null}
+                      proposalsNavSlot={proposalsNavSlot}
                     />
                   }
                   main={
@@ -1963,6 +2060,7 @@ function MainArea(props: {
               collections={data.collections ?? []}
               works={data.works ?? []}
               assets={data.assets ?? []}
+              readOnly={isAiTakeoverLocked}
               onSaved={props.onWorkSaved}
             />
           )}

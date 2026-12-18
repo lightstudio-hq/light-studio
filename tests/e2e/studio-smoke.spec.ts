@@ -688,7 +688,10 @@ test.describe('v2 统一工作台核心主链路', () => {
       .check({ force: true });
     await page.getByRole('button', { name: '开始导入' }).click();
 
-    await expect(page.getByRole('status')).toContainText('已导入 2 张照片', { timeout: 60_000 });
+    await expect(page.locator('.imp-done-summary[role="status"]')).toContainText(
+      '已导入 2 张照片',
+      { timeout: 60_000 },
+    );
     await expect(page.locator('[data-psb="import-post-summary"]')).toContainText(
       '同时已为你新建了 2 件单图作品。',
       { timeout: 30_000 },

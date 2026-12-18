@@ -318,6 +318,66 @@
   color: var(--ok);
 }
 
+.psb-ai-badge--warn {
+  border-color: rgba(224, 169, 68, 0.48);
+  background: rgba(224, 169, 68, 0.14);
+  color: var(--warn);
+}
+
+.psb-ai-badge--error {
+  border-color: rgba(229, 111, 106, 0.48);
+  background: rgba(229, 111, 106, 0.14);
+  color: var(--danger);
+}
+
+.psb-ai-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.psb-ai-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.psb-ai-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.psb-ai-field select,
+.psb-ai-field input {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-low);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.psb-ai-field select:focus-visible,
+.psb-ai-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.psb-ai-inline-field {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.psb-ai-inline-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 .psb-ai-actions {
   display: flex;
   flex-wrap: wrap;
@@ -413,11 +473,15 @@
 :root[data-theme='light'] .psb-ai-tier-btn,
 :root[data-theme='light'] .psb-ai-seg-group,
 :root[data-theme='light'] .psb-ai-client-chip,
+:root[data-theme='light'] .psb-ai-field select,
+:root[data-theme='light'] .psb-ai-field input,
 .psb-theme[data-theme='light'] .psb-ai-code-block,
 .psb-theme[data-theme='light'] .psb-ai-meta-row,
 .psb-theme[data-theme='light'] .psb-ai-tier-btn,
 .psb-theme[data-theme='light'] .psb-ai-seg-group,
-.psb-theme[data-theme='light'] .psb-ai-client-chip {
+.psb-theme[data-theme='light'] .psb-ai-client-chip,
+.psb-theme[data-theme='light'] .psb-ai-field select,
+.psb-theme[data-theme='light'] .psb-ai-field input {
   background: #f8fafc;
 }
 
@@ -438,7 +502,8 @@
     padding: 18px 16px 32px;
   }
 
-  .psb-ai-tier-grid {
+  .psb-ai-tier-grid,
+  .psb-ai-form-grid {
     grid-template-columns: 1fr;
   }
 }

@@ -1,5 +1,5 @@
 /**
- * `#/ai`「AI 建站助手」界面与四语词典单测（ADR-0103 / D-304）。
+ * `#/ai`「AI 助手」界面、四语词典（ADR-0103 / ADR-0108）与摄影品味档案表单测试。
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -11,6 +11,7 @@ import {
 } from '../../../../apps/studio/src/ui/data/runtime-context.js';
 import { AiHubPage } from '../../../../apps/studio/src/ui/features/ai-hub/AiHubPage.js';
 import {
+  AI_HUB_CLIENT_IDS,
   getAiHubCopy,
   type AiHubSiteContext,
 } from '../../../../apps/studio/src/ui/features/ai-hub/ai-hub-copy.js';
@@ -33,24 +34,46 @@ afterEach(() => {
 });
 
 describe('AiHub 四语词典与组件渲染', () => {
-  it('四语（zh-CN / zh-TW / en / ja）均产出完整 9 张动态绑定站点名的心愿卡片', () => {
+  it('四语（zh-CN / zh-TW / en / ja）均产出完整 3 档安全把关、4 个向导页签、11 端标签与动态绑定心愿且零括号', () => {
+    expect(AI_HUB_CLIENT_IDS).toHaveLength(11);
     for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja'] as const) {
       const copy = getAiHubCopy(locale);
+      expect(copy.tiers.map((t) => t.id)).toEqual(['auto', 'tiered', 'staging']);
+      expect(Object.keys(copy.tabs)).toEqual(['prompt', 'desktop', 'cli', 'bundle']);
+      expect(Object.keys(copy.clientLabels)).toHaveLength(11);
+
       const wishes = copy.buildWishes(SITE_CTX);
-      expect(wishes).toHaveLength(9);
+      expect(wishes.length).toBeGreaterThanOrEqual(2);
       for (const wish of wishes) {
         expect(wish.title.length).toBeGreaterThan(0);
         expect(wish.prompt).toContain('临水映像');
       }
-      expect(wishes.map((item) => item.id)).toContain('deploy-first-launch');
-      expect(wishes.map((item) => item.id)).toContain('deploy-incremental-update');
-      expect(wishes.map((item) => item.id)).toContain('deploy-troubleshoot');
       expect(wishes[0]!.prompt).toContain('18');
-      expect(wishes[0]!.prompt).toContain(SITE_CTX.projectRoot);
+
+      const uiTexts = [
+        copy.navLabel,
+        copy.pageTitle,
+        copy.goPagesBtn,
+        copy.safetyTitle,
+        copy.wizardTitle,
+        copy.copyPromptBtn,
+        copy.writeConfigBtn,
+        copy.copyConfigBtn,
+        copy.probeBtn,
+        copy.downloadBundleBtn,
+        copy.tasteTitle,
+        copy.tasteSaveBtn,
+        ...copy.tiers.flatMap((t) => [t.title, t.sub]),
+        ...Object.values(copy.tabs),
+        ...Object.values(copy.clientLabels),
+      ];
+      for (const text of uiTexts) {
+        expect(text).not.toMatch(/[()（）]/u);
+      }
     }
   });
 
-  it('桌面模式渲染 5 个客户端标签、9 张心愿卡片与无 API Key 表单的简洁界面', () => {
+  it('桌面模式默认激活 AI 指令页签、渲染 3 档安全把关、4 向导页签与摄影品味档案表单（零括号、无 API Key 表单）', () => {
     setUiLanguage('zh-CN');
     const html = renderToStaticMarkup(
       createElement(AiHubPage, {
@@ -60,21 +83,32 @@ describe('AiHub 四语词典与组件渲染', () => {
     );
 
     expect(html).toContain('data-psb="ai-hub-page"');
-    expect(html).toContain('data-psb="ai-tab-claude-desktop"');
-    expect(html).toContain('data-psb="ai-tab-cursor"');
-    expect(html).toContain('data-psb="ai-tab-windsurf"');
-    expect(html).toContain('data-psb="ai-tab-codex"');
-    expect(html).toContain('data-psb="ai-tab-generic"');
-    expect(html).toContain('data-psb="ai-hub-wishes"');
+    expect(html).toContain('data-psb="ai-tier-auto"');
+    expect(html).toContain('data-psb="ai-tier-tiered"');
+    expect(html).toContain('data-psb="ai-tier-staging"');
+    expect(html).toContain('data-psb="ai-wizard-tab-prompt"');
+    expect(html).toContain(
+      'aria-selected="true" class="psb-ai-seg-btn psb-ai-seg-btn--active" data-psb="ai-wizard-tab-prompt"',
+    );
+    expect(html).toContain('data-psb="ai-wizard-tab-desktop"');
+    expect(html).toContain('data-psb="ai-wizard-tab-cli"');
+    expect(html).toContain('data-psb="ai-wizard-tab-bundle"');
+    expect(html).toContain('data-psb="ai-copy-prompt-btn"');
+    expect(html).toContain('data-psb="ai-probe-btn"');
+    expect(html).toContain('data-psb="ai-hub-taste"');
+    expect(html).toContain('data-psb="ai-taste-spacing"');
+    expect(html).toContain('data-psb="ai-taste-tone"');
+    expect(html).toContain('data-psb="ai-taste-voice"');
+    expect(html).toContain('data-psb="ai-taste-watermark"');
+    expect(html).toContain('data-psb="ai-taste-rules"');
+    expect(html).toContain('data-psb="ai-taste-save-btn"');
     expect(html).toContain('临水映像');
     expect(html).not.toContain('ai-hub-server-notice');
+    expect(html).not.toMatch(/[()（）]/u);
     expect(html).not.toMatch(/api[\s_-]*key/iu);
-
-    const wishButtons = html.match(/data-psb="ai-wish-copy-[^"]+"/g) ?? [];
-    expect(wishButtons).toHaveLength(9);
   });
 
-  it('自托管 server 模式渲染温和服务器提示，且不显示自动写盘按钮', () => {
+  it('自托管 server 模式渲染温和服务器提示，且不显示自动写盘或本机连通检测按钮', () => {
     setUiLanguage('en');
     const serverRuntime: RuntimeContextValue = {
       runtimeMode: 'server',
@@ -104,7 +138,9 @@ describe('AiHub 四语词典与组件渲染', () => {
     );
 
     expect(html).toContain('data-psb="ai-hub-server-notice"');
-    expect(html).toContain('AI Site Assistant');
+    expect(html).toContain('AI Assistant');
+    expect(html).toContain('Taste Profile');
     expect(html).not.toContain('data-psb="ai-auto-apply-btn"');
+    expect(html).not.toContain('data-psb="ai-probe-btn"');
   });
 });

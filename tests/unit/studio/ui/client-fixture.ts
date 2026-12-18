@@ -1880,20 +1880,33 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
       } satisfies ApiResult<TimelinePayload>),
     mcpPresets: () => {
       const isServer = authState.runtimeMode === 'server';
-      const targetRoot = isServer ? '<LOCAL_SITE_PATH>' : 'C:/Users/demo/Pictures/linshui-site';
+      const args = isServer ? ['mcp', '--root', '.'] : ['mcp', '--follow-active'];
       const jsonSnippet = `${JSON.stringify(
         {
           mcpServers: {
             'light-studio': {
               command: 'psb',
-              args: ['mcp', '--root', targetRoot],
+              args,
             },
           },
         },
         null,
         2,
       )}\n`;
-      const tomlSnippet = `[mcp_servers."light-studio"]\ncommand = "psb"\nargs = ["mcp", "--root", "${targetRoot}"]\n`;
+      const vscodeSnippet = `${JSON.stringify(
+        {
+          servers: {
+            'light-studio': {
+              type: 'stdio',
+              command: 'psb',
+              args,
+            },
+          },
+        },
+        null,
+        2,
+      )}\n`;
+      const tomlSnippet = `[mcp_servers."light-studio"]\ncommand = "psb"\nargs = ${JSON.stringify(args)}\n`;
       return Promise.resolve({
         ok: true as const,
         value: {
@@ -1903,8 +1916,9 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
           siteName: project.site.name,
           serverName: 'light-studio',
           command: 'psb',
-          args: ['mcp', '--root', targetRoot],
+          args,
           env: {},
+          cliCommand: 'psb mcp --root .',
           genericJson: jsonSnippet,
           clients: [
             {
@@ -1941,6 +1955,62 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
               snippet: tomlSnippet,
               canAutoApply: !isServer,
             },
+            {
+              id: 'claude-code',
+              format: 'json',
+              configPath: isServer ? null : 'C:/Users/demo/.claude.json',
+              exists: isServer ? null : false,
+              snippet: jsonSnippet,
+              canAutoApply: !isServer,
+            },
+            {
+              id: 'antigravity',
+              format: 'json',
+              configPath: isServer ? null : 'C:/Users/demo/.gemini/antigravity/mcp_config.json',
+              exists: isServer ? null : false,
+              snippet: jsonSnippet,
+              canAutoApply: !isServer,
+            },
+            {
+              id: 'vscode',
+              format: 'json',
+              configPath: isServer ? null : 'C:/Users/demo/AppData/Roaming/Code/User/mcp.json',
+              exists: isServer ? null : false,
+              snippet: vscodeSnippet,
+              canAutoApply: !isServer,
+            },
+            {
+              id: 'trae',
+              format: 'json',
+              configPath: isServer ? null : 'C:/Users/demo/AppData/Roaming/Trae/User/mcp.json',
+              exists: isServer ? null : false,
+              snippet: jsonSnippet,
+              canAutoApply: !isServer,
+            },
+            {
+              id: 'cherry-studio',
+              format: 'json',
+              configPath: null,
+              exists: null,
+              snippet: jsonSnippet,
+              canAutoApply: false,
+            },
+            {
+              id: 'chatbox',
+              format: 'json',
+              configPath: null,
+              exists: null,
+              snippet: jsonSnippet,
+              canAutoApply: false,
+            },
+            {
+              id: 'jan',
+              format: 'json',
+              configPath: null,
+              exists: null,
+              snippet: jsonSnippet,
+              canAutoApply: false,
+            },
           ],
         } satisfies McpPresetsPayload,
       });
@@ -1955,7 +2025,7 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
         });
       }
       const paths: Readonly<
-        Record<McpClientId, { readonly path: string; readonly existed: boolean }>
+        Record<McpClientId, { readonly path: string | null; readonly existed: boolean }>
       > = {
         'claude-desktop': {
           path: 'C:/Users/demo/AppData/Roaming/Claude/claude_desktop_config.json',
@@ -1964,8 +2034,25 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
         cursor: { path: 'C:/Users/demo/.cursor/mcp.json', existed: false },
         windsurf: { path: 'C:/Users/demo/.codeium/windsurf/mcp_config.json', existed: false },
         codex: { path: 'C:/Users/demo/.codex/config.toml', existed: true },
+        'claude-code': { path: 'C:/Users/demo/.claude.json', existed: false },
+        antigravity: {
+          path: 'C:/Users/demo/.gemini/antigravity/mcp_config.json',
+          existed: false,
+        },
+        vscode: { path: 'C:/Users/demo/AppData/Roaming/Code/User/mcp.json', existed: false },
+        trae: { path: 'C:/Users/demo/AppData/Roaming/Trae/User/mcp.json', existed: false },
+        'cherry-studio': { path: null, existed: false },
+        chatbox: { path: null, existed: false },
+        jan: { path: null, existed: false },
       };
       const target = paths[clientId];
+      if (target.path === null) {
+        return Promise.resolve({
+          ok: false as const,
+          errorKind: 'precondition' as const,
+          precondition: { reason: 'manual-config-only' },
+        });
+      }
       return Promise.resolve({
         ok: true as const,
         value: {
