@@ -177,3 +177,66 @@ export {
 } from './project-block-load.js';
 export type { ScriptGuardReason, ScriptGuardResult, ScriptGuardViolation } from './script-guard.js';
 export { MAX_CUSTOM_BLOCK_SCRIPT_BYTES, validateCustomBlockScript } from './script-guard.js';
+
+// ---- Track 1E: 静态板块索引、主题令牌快照与 CSS 行号级作用域审计（ADR-0112）----
+
+import catalogIndexJson from './catalog-index.generated.json' with { type: 'json' };
+
+export interface CatalogIndexFamily {
+  readonly id: string;
+  readonly version: string;
+  readonly digest: string;
+  readonly name: Readonly<Record<string, string>>;
+  readonly blockCount: number;
+}
+
+export interface CatalogIndexCategory {
+  readonly category: string;
+  readonly count: number;
+  readonly families: readonly string[];
+  readonly pageKinds: readonly string[];
+}
+
+export interface CatalogIndexBlock {
+  readonly familyId: string;
+  readonly blockId: string;
+  readonly version: string;
+  readonly category: string;
+  readonly pageKinds: readonly string[];
+  readonly name: Readonly<Record<string, string>>;
+  readonly description?: Readonly<Record<string, string>>;
+  readonly variantCount: number;
+  readonly variantIds: readonly string[];
+  readonly hasScript: boolean;
+  readonly photoCountRange: readonly [number, number] | null;
+  readonly orientationAffinity: 'any' | 'landscape' | 'portrait' | 'square' | 'wide';
+  readonly density: 'airy' | 'balanced' | 'dense';
+  readonly moodTags: readonly string[];
+}
+
+export interface CatalogIndex {
+  readonly version: number;
+  readonly totalFamilies: number;
+  readonly totalBlocks: number;
+  readonly families: readonly CatalogIndexFamily[];
+  readonly categories: readonly CatalogIndexCategory[];
+  readonly blocks: readonly CatalogIndexBlock[];
+}
+
+export const OFFICIAL_CATALOG_INDEX: CatalogIndex = catalogIndexJson as CatalogIndex;
+
+export function getOfficialCatalogIndex(): CatalogIndex {
+  return OFFICIAL_CATALOG_INDEX;
+}
+
+export type { FamilyTokensSnapshotInput, ThemeTokensSnapshot } from './theme-tokens-snapshot.js';
+export { buildThemeTokensSnapshot } from './theme-tokens-snapshot.js';
+export type {
+  InspectCssScopeOptions,
+  ScopeCssDiagnostic,
+  ScopeCssDiagnosticReason,
+  ScopeCssInspectionResult,
+  ScopeCssOptions,
+  ScopedCss,
+} from './scope-css.js';
+export { inspectCssScope, scopeCss } from './scope-css.js';

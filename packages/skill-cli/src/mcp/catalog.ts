@@ -6,13 +6,22 @@
  */
 
 import { existsSync, readdirSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import type { PageKind } from '@psb/core-schema';
+import { normalizePreviewWebp } from '@psb/media';
 import { createProjectBlocksReader } from '@psb/project-io';
-import type { BlockManifest, BlockVariant, ParamsNode } from '@psb/templates';
-import { loadProductionFamilyCatalog, loadProjectBlocksCatalog } from '@psb/templates';
+import type { BlockManifest, BlockVariant, CatalogIndexBlock, ParamsNode } from '@psb/templates';
+import {
+  getOfficialCatalogIndex,
+  isWithinRoot,
+  loadProductionFamilyCatalog,
+  loadProjectBlock,
+  loadProjectBlocksCatalog,
+  validateRelativePath,
+} from '@psb/templates';
 
 import { collectOfficialBlockIds, createNodeResourceSource } from '../block-source.js';
 import type { KernelDeps } from '../types.js';
@@ -316,4 +325,505 @@ export async function searchBlocksCatalog(
     availableCategories: categories,
     availableFamilies: loaded.families,
   };
+}
+
+export interface CatalogTaxonomySummary {
+  readonly version: number;
+  readonly totalFamilies: number;
+  readonly totalBlocks: number;
+  readonly families: readonly { readonly id: string; readonly blocks: number }[];
+  readonly categories: Readonly<Record<string, number>>;
+}
+
+/** L0 紧凑分类树（< 300 tokens），用于初次上下文定位。 */
+export function getCatalogTaxonomy(): CatalogTaxonomySummary {
+  const index = getOfficialCatalogIndex();
+  const categories: Record<string, number> = {};
+  for (const item of index.categories) {
+    categories[item.category] = item.count;
+  }
+  return {
+    version: index.version,
+    totalFamilies: index.totalFamilies,
+    totalBlocks: index.totalBlocks,
+    families: index.families.map((fam) => ({ id: fam.id, blocks: fam.blockCount })),
+    categories,
+  };
+}
+
+export interface DiscoverBlocksOptions {
+  readonly root?: string;
+  readonly deps: KernelDeps;
+  readonly query?: string;
+  readonly pageKind?: PageKind;
+  readonly category?: string;
+  readonly familyId?: string;
+  readonly photoCount?: number;
+  readonly orientation?: 'any' | 'landscape' | 'portrait' | 'square' | 'wide';
+  readonly density?: 'airy' | 'balanced' | 'dense';
+  readonly mood?: string;
+  readonly origin?: 'all' | 'design' | 'project';
+  readonly limit?: number;
+}
+
+export interface DiscoveredBlockCard {
+  readonly origin: 'design' | 'project';
+  readonly familyId: string | null;
+  readonly blockId: string;
+  readonly version: string;
+  readonly category: string;
+  readonly pageKinds: readonly PageKind[];
+  readonly name: Readonly<Record<string, string>>;
+  readonly description?: Readonly<Record<string, string>>;
+  readonly variantIds: readonly string[];
+  readonly photoCountRange: readonly [number, number] | null;
+  readonly orientationAffinity: 'any' | 'landscape' | 'portrait' | 'square' | 'wide';
+  readonly density: 'airy' | 'balanced' | 'dense';
+  readonly moodTags: readonly string[];
+  readonly hasScript: boolean;
+  readonly score: number;
+}
+
+export interface DiscoverBlocksResult {
+  readonly totalOfficialBlocks: number;
+  readonly matchedCount: number;
+  readonly items: readonly DiscoveredBlockCard[];
+}
+
+function scoreIndexBlock(
+  entry: CatalogIndexBlock,
+  opts: {
+    readonly normalizedQuery: string;
+    readonly photoCount?: number;
+    readonly orientation?: string;
+    readonly density?: string;
+    readonly mood?: string;
+  },
+): number {
+  let score = 1;
+  if (opts.normalizedQuery !== '') {
+    const tokens = opts.normalizedQuery.split(/\s+/u).filter(Boolean);
+    const idLower = entry.blockId.toLowerCase();
+    const catLower = entry.category.toLowerCase();
+    const textHaystack = [
+      idLower,
+      catLower,
+      entry.familyId.toLowerCase(),
+      ...Object.values(entry.name).map((v) => v.toLowerCase()),
+      ...(entry.description === undefined
+        ? []
+        : Object.values(entry.description).map((v) => v.toLowerCase())),
+      ...entry.moodTags,
+    ].join(' ');
+    let hits = 0;
+    for (const token of tokens) {
+      if (idLower.includes(token)) {
+        hits += 4;
+      } else if (catLower.includes(token)) {
+        hits += 3;
+      } else if (textHaystack.includes(token)) {
+        hits += 1.5;
+      }
+    }
+    if (hits === 0) {
+      return -1;
+    }
+    score += hits;
+  }
+  if (opts.photoCount !== undefined && entry.photoCountRange !== null) {
+    const [min, max] = entry.photoCountRange;
+    if (opts.photoCount >= min && opts.photoCount <= max) {
+      score += 3;
+    } else {
+      score -= Math.min(
+        2,
+        Math.abs(opts.photoCount < min ? min - opts.photoCount : opts.photoCount - max) * 0.5,
+      );
+    }
+  }
+  if (opts.orientation !== undefined && opts.orientation !== 'any') {
+    if (entry.orientationAffinity === opts.orientation) {
+      score += 2.5;
+    } else if (entry.orientationAffinity === 'any') {
+      score += 0.5;
+    }
+  }
+  if (opts.density !== undefined && entry.density === opts.density) {
+    score += 2;
+  }
+  if (opts.mood !== undefined && opts.mood !== '') {
+    const moodLower = opts.mood.toLowerCase();
+    if (entry.moodTags.some((tag) => tag.toLowerCase() === moodLower)) {
+      score += 2;
+    }
+  }
+  return score;
+}
+
+/** L1 轻量意图检索：从静态索引返回前 5–8 张卡片，按匹配度排序。 */
+export async function discoverBlocks(
+  options: DiscoverBlocksOptions,
+): Promise<DiscoverBlocksResult> {
+  const index = getOfficialCatalogIndex();
+  const normalizedQuery = (options.query ?? '').trim().toLowerCase();
+  const originFilter = options.origin ?? 'all';
+  const limit = Math.min(8, Math.max(1, Math.trunc(options.limit ?? 6)));
+
+  const scored: DiscoveredBlockCard[] = [];
+
+  if (originFilter !== 'project') {
+    for (const entry of index.blocks) {
+      if (
+        options.familyId !== undefined &&
+        options.familyId !== '' &&
+        entry.familyId !== options.familyId
+      ) {
+        continue;
+      }
+      if (
+        options.category !== undefined &&
+        options.category !== '' &&
+        entry.category !== options.category
+      ) {
+        continue;
+      }
+      if (options.pageKind !== undefined && !entry.pageKinds.includes(options.pageKind)) {
+        continue;
+      }
+      const score = scoreIndexBlock(entry, {
+        normalizedQuery,
+        ...(options.photoCount === undefined ? {} : { photoCount: options.photoCount }),
+        ...(options.orientation === undefined ? {} : { orientation: options.orientation }),
+        ...(options.density === undefined ? {} : { density: options.density }),
+        ...(options.mood === undefined ? {} : { mood: options.mood }),
+      });
+      if (score < 0) {
+        continue;
+      }
+      scored.push({
+        origin: 'design',
+        familyId: entry.familyId,
+        blockId: entry.blockId,
+        version: entry.version,
+        category: entry.category,
+        pageKinds: entry.pageKinds as readonly PageKind[],
+        name: entry.name,
+        ...(entry.description === undefined ? {} : { description: entry.description }),
+        variantIds: entry.variantIds,
+        photoCountRange: entry.photoCountRange,
+        orientationAffinity: entry.orientationAffinity,
+        density: entry.density,
+        moodTags: entry.moodTags,
+        hasScript: entry.hasScript,
+        score: Math.round(score * 100) / 100,
+      });
+    }
+  }
+
+  if (
+    originFilter !== 'design' &&
+    options.root !== undefined &&
+    existsSync(join(options.root, 'blocks'))
+  ) {
+    const familyRoots = resolveProductionStyleFamilyRoots(options.deps);
+    const officialBlockIds = await collectOfficialBlockIds(familyRoots);
+    const projectCatalog = await loadProjectBlocksCatalog(createProjectBlocksReader(options.root), {
+      officialBlockIds,
+    });
+    for (const entry of projectCatalog.blocks) {
+      if (
+        options.category !== undefined &&
+        options.category !== '' &&
+        entry.manifest.category !== options.category
+      ) {
+        continue;
+      }
+      if (options.pageKind !== undefined && !entry.manifest.pageKinds.includes(options.pageKind)) {
+        continue;
+      }
+      const summary = summarizeManifest(entry.manifest, 'project', null);
+      if (normalizedQuery !== '' && !matchesQuery(summary, normalizedQuery)) {
+        continue;
+      }
+      scored.push({
+        origin: 'project',
+        familyId: null,
+        blockId: entry.blockId,
+        version: entry.version,
+        category: entry.manifest.category,
+        pageKinds: entry.manifest.pageKinds,
+        name: entry.manifest.name,
+        ...(entry.manifest.description === undefined
+          ? {}
+          : { description: entry.manifest.description }),
+        variantIds: entry.manifest.variants.map((v) => v.id),
+        photoCountRange: null,
+        orientationAffinity: 'any',
+        density: 'balanced',
+        moodTags: ['custom'],
+        hasScript: entry.hasScript,
+        score: 2,
+      });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) {
+      return b.score - a.score;
+    }
+    return a.blockId < b.blockId ? -1 : a.blockId > b.blockId ? 1 : 0;
+  });
+
+  return {
+    totalOfficialBlocks: index.totalBlocks,
+    matchedCount: scored.length,
+    items: scored.slice(0, limit),
+  };
+}
+
+export interface InspectBlockOptions {
+  readonly root?: string;
+  readonly deps: KernelDeps;
+  readonly blockId: string;
+  readonly familyId?: string;
+  readonly version?: string;
+  readonly variantId?: string;
+  readonly origin?: 'design' | 'project';
+}
+
+export interface InspectBlockResult {
+  readonly origin: 'design' | 'project';
+  readonly family: {
+    readonly id: string;
+    readonly version: string;
+    readonly digest: string;
+  } | null;
+  readonly manifest: BlockManifest;
+  readonly variants: readonly {
+    readonly id: string;
+    readonly name: Readonly<Record<string, string>>;
+    readonly description?: Readonly<Record<string, string>>;
+    readonly defaultParams: Record<string, unknown>;
+    readonly paramsSchema?: ParamsNode;
+    readonly contentRequirements?: BlockVariant['contentRequirements'];
+    readonly header?: BlockVariant['header'];
+    readonly defaultClickAction?: BlockVariant['defaultClickAction'];
+    readonly hasScript: boolean;
+  }[];
+  readonly previews: {
+    readonly darkWebpBase64?: string;
+    readonly lightWebpBase64?: string;
+  };
+}
+
+async function readSafeBlockThumbWebp(
+  boundaryRoot: string,
+  versionDir: string,
+  candidates: readonly string[],
+): Promise<string | undefined> {
+  let resolvedBoundary: string;
+  let resolvedVersionDir: string;
+  try {
+    resolvedBoundary = await realpath(boundaryRoot);
+    resolvedVersionDir = await realpath(versionDir);
+  } catch {
+    return undefined;
+  }
+  if (!isWithinRoot(resolvedBoundary, resolvedVersionDir)) {
+    return undefined;
+  }
+  for (const rel of candidates) {
+    if (validateRelativePath(rel) !== null || extname(rel).toLowerCase() !== '.webp') {
+      continue;
+    }
+    let resolvedFile: string;
+    try {
+      resolvedFile = await realpath(join(resolvedVersionDir, rel));
+    } catch {
+      continue;
+    }
+    if (
+      !isWithinRoot(resolvedVersionDir, resolvedFile) ||
+      !isWithinRoot(resolvedBoundary, resolvedFile)
+    ) {
+      continue;
+    }
+    try {
+      const raw = await readFile(resolvedFile);
+      const normalized = await normalizePreviewWebp(raw, 640);
+      return normalized.toString('base64');
+    } catch {
+      continue;
+    }
+  }
+  return undefined;
+}
+
+function buildThumbCandidates(
+  variant: BlockVariant | undefined,
+  manifest: BlockManifest,
+  tone: 'dark' | 'light',
+): readonly string[] {
+  const ordered: string[] = [];
+  const push = (value: string | undefined): void => {
+    if (value !== undefined && value.trim() !== '' && !ordered.includes(value)) {
+      ordered.push(value);
+    }
+  };
+  const variantDefaultPath =
+    variant !== undefined && variant.id !== 'default'
+      ? `variants/${variant.id}/thumb-${tone}.webp`
+      : undefined;
+  if (tone === 'light') {
+    push(variant?.preview?.thumbnailLight);
+    push(variant?.preview?.thumbnail);
+    push(variantDefaultPath);
+    push(manifest.preview?.thumbnailLight);
+    push(manifest.preview?.thumbnail);
+    push('thumb-light.webp');
+  } else {
+    push(variant?.preview?.thumbnailDark);
+    push(variant?.preview?.thumbnail);
+    push(variantDefaultPath);
+    push(manifest.preview?.thumbnailDark);
+    push(manifest.preview?.thumbnail);
+    push('thumb-dark.webp');
+  }
+  return ordered;
+}
+
+function formatVariantDetails(variants: readonly BlockVariant[]): InspectBlockResult['variants'] {
+  return variants.map((variant) => ({
+    id: variant.id,
+    name: variant.name,
+    ...(variant.description === undefined ? {} : { description: variant.description }),
+    defaultParams: extractDefaultParams(variant.paramsSchema),
+    ...(variant.paramsSchema === undefined ? {} : { paramsSchema: variant.paramsSchema }),
+    ...(variant.contentRequirements === undefined
+      ? {}
+      : { contentRequirements: variant.contentRequirements }),
+    ...(variant.header === undefined ? {} : { header: variant.header }),
+    ...(variant.defaultClickAction === undefined
+      ? {}
+      : { defaultClickAction: variant.defaultClickAction }),
+    hasScript: variant.files.script !== undefined,
+  }));
+}
+
+/** L2 精确检查：加载完整板块变体契约（含 `paramsSchema` / `contentRequirements`）与 640px 双底色 WebP 预览图。 */
+export async function inspectBlockDetail(
+  options: InspectBlockOptions,
+): Promise<InspectBlockResult | null> {
+  const familyRoots = resolveProductionStyleFamilyRoots(options.deps);
+  if (options.origin !== 'project') {
+    for (const familyRoot of familyRoots) {
+      const source = createNodeResourceSource(familyRoot);
+      const familyCatalog = await loadProductionFamilyCatalog(source);
+      if (!familyCatalog.ok || familyCatalog.value === null) {
+        continue;
+      }
+      if (options.familyId !== undefined && familyCatalog.value.id !== options.familyId) {
+        continue;
+      }
+      const foundBlock = familyCatalog.value.blocks.find(
+        (entry) =>
+          entry.blockId === options.blockId &&
+          (options.version === undefined || entry.version === options.version),
+      );
+      if (foundBlock === undefined) {
+        continue;
+      }
+      const manifest = foundBlock.manifest;
+      const targetVariant =
+        options.variantId === undefined
+          ? manifest.variants[0]
+          : (manifest.variants.find((v) => v.id === options.variantId) ?? manifest.variants[0]);
+      const versionDir = join(familyRoot, 'blocks', foundBlock.blockId, foundBlock.version);
+      const [darkWebpBase64, lightWebpBase64] = await Promise.all([
+        readSafeBlockThumbWebp(
+          familyRoot,
+          versionDir,
+          buildThumbCandidates(targetVariant, manifest, 'dark'),
+        ),
+        readSafeBlockThumbWebp(
+          familyRoot,
+          versionDir,
+          buildThumbCandidates(targetVariant, manifest, 'light'),
+        ),
+      ]);
+      return {
+        origin: 'design',
+        family: {
+          id: familyCatalog.value.id,
+          version: familyCatalog.value.version,
+          digest: familyCatalog.value.digest,
+        },
+        manifest,
+        variants: formatVariantDetails(manifest.variants),
+        previews: {
+          ...(darkWebpBase64 === undefined ? {} : { darkWebpBase64 }),
+          ...(lightWebpBase64 === undefined ? {} : { lightWebpBase64 }),
+        },
+      };
+    }
+  }
+
+  if (
+    options.origin !== 'design' &&
+    options.root !== undefined &&
+    existsSync(join(options.root, 'blocks'))
+  ) {
+    const officialBlockIds = await collectOfficialBlockIds(familyRoots);
+    const reader = createProjectBlocksReader(options.root);
+    const catalog = await loadProjectBlocksCatalog(reader, { officialBlockIds });
+    const entry = catalog.blocks.find(
+      (item) =>
+        item.blockId === options.blockId &&
+        (options.version === undefined || item.version === options.version),
+    );
+    if (entry !== undefined) {
+      const targetVariant =
+        options.variantId === undefined
+          ? entry.manifest.variants[0]
+          : (entry.manifest.variants.find((v) => v.id === options.variantId) ??
+            entry.manifest.variants[0]);
+      const loaded = await loadProjectBlock(
+        reader,
+        {
+          blockId: entry.blockId,
+          version: entry.version,
+          ...(targetVariant === undefined ? {} : { variantId: targetVariant.id }),
+        },
+        { officialBlockIds },
+      );
+      if (loaded.ok) {
+        const blocksRoot = join(options.root, 'blocks');
+        const versionDir = join(blocksRoot, entry.blockId, entry.version);
+        const [darkWebpBase64, lightWebpBase64] = await Promise.all([
+          readSafeBlockThumbWebp(
+            blocksRoot,
+            versionDir,
+            buildThumbCandidates(targetVariant, loaded.value.bundle.manifest, 'dark'),
+          ),
+          readSafeBlockThumbWebp(
+            blocksRoot,
+            versionDir,
+            buildThumbCandidates(targetVariant, loaded.value.bundle.manifest, 'light'),
+          ),
+        ]);
+        return {
+          origin: 'project',
+          family: null,
+          manifest: loaded.value.bundle.manifest,
+          variants: formatVariantDetails(loaded.value.bundle.manifest.variants),
+          previews: {
+            ...(darkWebpBase64 === undefined ? {} : { darkWebpBase64 }),
+            ...(lightWebpBase64 === undefined ? {} : { lightWebpBase64 }),
+          },
+        };
+      }
+    }
+  }
+
+  return null;
 }

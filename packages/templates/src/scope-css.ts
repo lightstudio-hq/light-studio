@@ -21,6 +21,41 @@ export interface ScopedCss {
   readonly referencedIds: readonly string[];
 }
 
+export type ScopeCssDiagnosticReason =
+  | 'css-parse'
+  | 'at-rule-import'
+  | 'at-rule-font-face'
+  | 'at-rule-unsupported'
+  | 'position-fixed'
+  | 'selector-global'
+  | 'selector-parse'
+  | 'namespace-collision'
+  | 'html-reference';
+
+export interface ScopeCssDiagnostic {
+  readonly reason: ScopeCssDiagnosticReason;
+  readonly detail: string;
+  readonly line: number;
+  readonly column: number;
+}
+
+export interface InspectCssScopeOptions {
+  readonly instanceId?: string;
+  readonly idMap?: ReadonlyMap<string, string>;
+  readonly allowFontFace?: boolean;
+}
+
+export type ScopeCssInspectionResult =
+  | {
+      readonly ok: true;
+      readonly scoped: ScopedCss;
+      readonly diagnostics: readonly [];
+    }
+  | {
+      readonly ok: false;
+      readonly diagnostics: readonly ScopeCssDiagnostic[];
+    };
+
 const SUPPORTED_AT_RULES = new Set([
   'media',
   'supports',
@@ -307,7 +342,12 @@ function canResolveRootInherit(root: Root): boolean {
   let unsupported = false;
   root.walkRules((rule) => {
     if (isKeyframeChild(rule)) return;
-    const selectorInfo = rootSelectorInfo(rule);
+    let selectorInfo: Omit<RootStyleDeclaration, 'declaration' | 'rule' | 'context'>;
+    try {
+      selectorInfo = rootSelectorInfo(rule);
+    } catch {
+      return;
+    }
     if (selectorInfo.rootKinds.size === 0) return;
     rule.walkDecls((declaration) => {
       const item: RootStyleDeclaration = {
@@ -485,5 +525,213 @@ export function scopeCss(css: string, options: ScopeCssOptions): Result<ScopedCs
       scopeSelector: makeScopeSelector(options.instanceId),
       referencedIds: [...referencedIds],
     },
+  };
+}
+
+function posOfNode(node: {
+  readonly source?: { readonly start?: { readonly line: number; readonly column: number } };
+}): {
+  readonly line: number;
+  readonly column: number;
+} {
+  return {
+    line: node.source?.start?.line ?? 1,
+    column: node.source?.start?.column ?? 1,
+  };
+}
+
+/**
+ * 面向自定义板块审计的结构化 CSS 作用域检查：保留原有 `scopeCss` 的同时，
+ * 针对 `@import`、`@font-face`、`position: fixed` 与语法解析错误给出精确 1-based `line` / `column`。
+ */
+export function inspectCssScope(
+  css: string,
+  options: InspectCssScopeOptions = {},
+): ScopeCssInspectionResult {
+  const instanceId = options.instanceId ?? 'i-inspect';
+  if (!isValidInstanceId(instanceId)) {
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          reason: 'namespace-collision',
+          detail: `invalid instanceId "${instanceId}"`,
+          line: 1,
+          column: 1,
+        },
+      ],
+    };
+  }
+
+  let root: Root;
+  try {
+    root = postcss.parse(css, { from: undefined });
+  } catch (error) {
+    const syntax = error as {
+      readonly reason?: string;
+      readonly message?: string;
+      readonly line?: number;
+      readonly column?: number;
+    };
+    return {
+      ok: false,
+      diagnostics: [
+        {
+          reason: 'css-parse',
+          detail: syntax.reason ?? syntax.message ?? 'CSS syntax error',
+          line: typeof syntax.line === 'number' && syntax.line >= 1 ? syntax.line : 1,
+          column: typeof syntax.column === 'number' && syntax.column >= 1 ? syntax.column : 1,
+        },
+      ],
+    };
+  }
+
+  const diagnostics: ScopeCssDiagnostic[] = [];
+  const allowFontFace = options.allowFontFace === true;
+
+  if (!canResolveRootInherit(root)) {
+    diagnostics.push({
+      reason: 'selector-global',
+      detail: 'unsupported root inherit rule on html/body/:root',
+      line: 1,
+      column: 1,
+    });
+  }
+  if (rootFontSizeConflict(root)) {
+    diagnostics.push({
+      reason: 'selector-global',
+      detail: 'root font-size override conflicts with rem units',
+      line: 1,
+      column: 1,
+    });
+  }
+
+  const keyframes = new Map<string, string>();
+  const fontFamilies = new Map<string, string>();
+
+  root.walkAtRules((atRule: AtRule) => {
+    const name = atRule.name.toLowerCase();
+    const pos = posOfNode(atRule);
+    if (name === 'import') {
+      diagnostics.push({
+        reason: 'at-rule-import',
+        detail: '@import is forbidden in scoped block CSS',
+        ...pos,
+      });
+      return;
+    }
+    if (name === 'font-face' && !allowFontFace) {
+      diagnostics.push({
+        reason: 'at-rule-font-face',
+        detail: '@font-face is forbidden in custom block CSS',
+        ...pos,
+      });
+      return;
+    }
+    if (!SUPPORTED_AT_RULES.has(name) || (name === 'layer' && atRule.params.trim() === '')) {
+      diagnostics.push({
+        reason: 'at-rule-unsupported',
+        detail: `unsupported @${atRule.name} rule`,
+        ...pos,
+      });
+      return;
+    }
+    if (name === 'keyframes' || name === '-webkit-keyframes') {
+      const original = firstName(atRule.params);
+      if (original !== undefined) {
+        const namespaced = `${instanceId}-${original}`;
+        keyframes.set(original, namespaced);
+        const value = valueParser(atRule.params);
+        const token = value.nodes.find((node) => node.type === 'word' || node.type === 'string');
+        if (token !== undefined) token.value = namespaced;
+        atRule.params = valueParser.stringify(value.nodes);
+      }
+    }
+    if (name === 'property' && atRule.params.trim().startsWith('--')) {
+      atRule.params = namespacedProperty(atRule.params.trim(), instanceId);
+    }
+    if (name === 'layer') {
+      atRule.params = rewriteLayerParams(atRule.params, instanceId);
+    }
+    if (name === 'font-face') {
+      atRule.walkDecls('font-family', (declaration) => {
+        const family = firstFamily(declaration.value);
+        if (family === undefined) return;
+        const namespaced = `${instanceId}-${family}`;
+        fontFamilies.set(family, namespaced);
+        declaration.value = rewriteFamilyList(declaration.value, new Map([[family, namespaced]]));
+      });
+    }
+  });
+
+  const ids = options.idMap ?? new Map<string, string>();
+  const referencedIds = new Set<string>();
+  const scopeOpts: ScopeCssOptions = {
+    blockId: 'inspect',
+    resource: 'style.css',
+    instanceId,
+    idMap: ids,
+  };
+  root.walkRules((rule) => {
+    if (isKeyframeChild(rule)) return;
+    const pos = posOfNode(rule);
+    try {
+      if (!transformRuleSelector(rule, scopeOpts, ids, referencedIds)) {
+        diagnostics.push({
+          reason: 'html-reference',
+          detail: `unmapped selector reference "${rule.selector}"`,
+          ...pos,
+        });
+      }
+    } catch {
+      diagnostics.push({
+        reason: 'selector-parse',
+        detail: `invalid selector "${rule.selector}"`,
+        ...pos,
+      });
+    }
+  });
+
+  root.walkDecls((declaration) => {
+    const pos = posOfNode(declaration);
+    if (
+      declaration.prop.toLowerCase() === 'position' &&
+      declaration.value.trim().toLowerCase() === 'fixed'
+    ) {
+      diagnostics.push({
+        reason: 'position-fixed',
+        detail: 'position: fixed is forbidden in scoped block CSS',
+        ...pos,
+      });
+    }
+    if (declaration.prop.startsWith('--')) {
+      declaration.prop = namespacedProperty(declaration.prop, instanceId);
+    }
+    if (declaration.prop.toLowerCase() === 'font-family') {
+      declaration.value = rewriteFamilyList(declaration.value, fontFamilies);
+    }
+    const rewritten = rewriteCssValue(declaration.value, instanceId, ids);
+    if (rewritten.missingId !== undefined) {
+      diagnostics.push({
+        reason: 'html-reference',
+        detail: `missing HTML id reference "${rewritten.missingId}"`,
+        ...pos,
+      });
+    }
+    declaration.value = rewriteValueNames(rewritten.value, keyframes);
+  });
+
+  if (diagnostics.length > 0) {
+    return { ok: false, diagnostics };
+  }
+
+  return {
+    ok: true,
+    scoped: {
+      css: root.toString(),
+      scopeSelector: makeScopeSelector(instanceId),
+      referencedIds: [...referencedIds],
+    },
+    diagnostics: [],
   };
 }

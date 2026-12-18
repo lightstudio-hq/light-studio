@@ -65,6 +65,16 @@ export type {
   VariantStaleReason,
 } from './render.js';
 
+// 见 docs/adr/0110（纯内存联系表合成与只读派生选图）
+export type {
+  ContactSheetAspect,
+  ContactSheetCell,
+  ContactSheetEntry,
+  ContactSheetResult,
+  ContactSheetToneTag,
+  GenerateContactSheetOptions,
+} from './contact-sheet.js';
+
 // —— 函数与错误类 ——
 
 // 见 docs/architecture/packages.md §5.3（统一异常收敛）
@@ -118,10 +128,23 @@ export { createWorkerPool, defaultConcurrency } from './pool.js';
 // 见 docs/architecture/packages.md §5.3、docs/specs/build-output.md §7、docs/adr/0104 D-305（派生图渲染、缓存判断与双色氛围采样）
 export { extractAmbientColors, inspectVariant, renderVariants } from './render.js';
 
+// 见 docs/adr/0110（纯内存联系表合成、只读派生选图与预览图缩放）
+export {
+  generateContactSheet,
+  normalizePreviewWebp,
+  pickPublicWebpVariant,
+} from './contact-sheet.js';
+
 // —— 常量 ——
 
 // 见 docs/architecture/packages.md §5.3（错误码封闭表）
 export { MEDIA_ERROR_CODES } from './errors.js';
+
+// 见 docs/adr/0110（联系表默认格数常量）
+export {
+  DEFAULT_CONTACT_SHEET_MAX_FRAMES,
+  RECOMMENDED_CONTACT_SHEET_FRAMES,
+} from './contact-sheet.js';
 
 // 见 docs/specs/data-model.md §13、docs/adr/0098 D-295（8 种受支持相机 RAW 格式）
 export { RAW_IMAGE_FORMATS } from './meta.js';

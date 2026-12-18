@@ -257,3 +257,16 @@ export {
 } from './ai-proposals.js';
 
 // === Track 1E exports ===
+export type { TasteProfileNormalizedInput, HeuristicTasteInput } from './taste-profile.js';
+export {
+  MAX_TASTE_FILE_BYTES,
+  TASTE_FILE_RELATIVE_PATH,
+  buildHeuristicTasteProfile,
+  parseTasteProfileMarkdown,
+  readTasteProfile,
+  readTasteProfileOutcome,
+  serializeTasteProfileMarkdown,
+  tasteProfileFilePath,
+  validateTasteProfileInput,
+  writeTasteProfile,
+} from './taste-profile.js';
