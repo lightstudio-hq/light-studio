@@ -14,6 +14,7 @@ import {
 } from '@psb/core-schema';
 import {
   buildHeuristicTasteProfile,
+  listPrototypes,
   readTasteProfile,
   type AiFocusSelection,
 } from '@psb/project-io';
@@ -81,6 +82,13 @@ export const MCP_RESOURCES: readonly McpResourceDefinition[] = [
     description:
       '读取 .studio/ai-focus.json 记录的工作台当前焦点（超过 2 小时自动标记 stale: true）。',
     mimeType: 'application/json',
+  },
+  {
+    uri: 'ui://light-studio/prototype-lab',
+    name: 'Light Studio 交互原型工坊视图',
+    description:
+      'MCP Apps HTML 描述符：供支持 MCP Apps 的宿主渲染同源原型工坊容器与当前原型列表（ADR-0113）。',
+    mimeType: 'text/html; charset=utf-8',
   },
 ];
 
@@ -206,6 +214,62 @@ export async function readMcpResource(
             text: JSON.stringify({ selection, stale }, null, 2),
           },
         ],
+      };
+    }
+    case 'ui://light-studio/prototype-lab': {
+      const prototypes = await listPrototypes(ctx.root);
+      const snap = await readSiteSnapshot(ctx.root);
+      const theme = snap.ok && 'theme' in snap.project.site ? snap.project.site.theme : undefined;
+      const themeSnapshot = buildThemeTokensSnapshot(theme);
+      const varsCss = Object.entries(themeSnapshot.cssVariables)
+        .map(([k, v]) => `${k}: ${v};`)
+        .join(' ');
+      const escapeHtml = (text: string): string =>
+        text
+          .replaceAll('&', '&amp;')
+          .replaceAll('<', '&lt;')
+          .replaceAll('>', '&gt;')
+          .replaceAll('"', '&quot;')
+          .replaceAll("'", '&#39;');
+      const itemsHtml =
+        prototypes.length === 0
+          ? '<li class="empty">暂无原型草案</li>'
+          : prototypes
+              .map(
+                (p) =>
+                  `<li data-proto-id="${escapeHtml(p.id)}" data-status="${escapeHtml(p.status)}">` +
+                  `<strong>${escapeHtml(p.title)}</strong> ` +
+                  `<span>${escapeHtml(p.id)}</span> ` +
+                  `<em>${escapeHtml(p.status)}</em>` +
+                  `</li>`,
+              )
+              .join('\n');
+      const html = `<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Light Studio 交互原型工坊</title>
+<style>
+  :root { ${varsCss} }
+  body { margin: 0; padding: 16px; font-family: system-ui, sans-serif; background: var(--psb-bg, #11141a); color: var(--psb-fg, #f4f5f7); }
+  h1 { font-size: 16px; margin: 0 0 12px; }
+  ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+  li { padding: 10px 12px; border: 1px solid rgba(255,255,255,0.12); border-radius: 6px; display: flex; gap: 12px; align-items: center; }
+  em { margin-left: auto; font-style: normal; opacity: 0.75; }
+</style>
+</head>
+<body>
+  <main data-mcp-app="ui://light-studio/prototype-lab">
+    <h1>交互原型工坊</h1>
+    <ul>
+      ${itemsHtml}
+    </ul>
+  </main>
+</body>
+</html>`;
+      return {
+        ok: true,
+        contents: [{ uri, mimeType: 'text/html; charset=utf-8', text: html }],
       };
     }
     default:

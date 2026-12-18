@@ -23,6 +23,7 @@ export type RouteId =
   | 'pages'
   | 'templates'
   | 'ai'
+  | 'prototypes'
   | 'media'
   | 'collections'
   | 'import'
@@ -42,6 +43,7 @@ export const ROUTE_ORDER: readonly RouteId[] = [
   'pages',
   'templates',
   'ai',
+  'prototypes',
   'media',
   'collections',
   'import',

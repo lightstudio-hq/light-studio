@@ -8,7 +8,7 @@
  * - `discardProposal(...)`：仅标记提案为 `'discarded'`，零修改正式项目文件。
  */
 
-import { readFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -30,22 +30,28 @@ import { sha256Hex } from '@psb/media';
 import {
   ID_PATTERN,
   PROJECT_FILE_NAME,
+  blocksDirPath,
   canonicalJson,
   collectionsFilePath,
   computeContentRevision,
+  createProjectBlocksReader,
+  isPathWithinRoot,
   moveCollectionToTrash,
   movePageToTrash,
   moveWorkToTrash,
   pagesDirPath,
+  projectBlockDirPath,
   readAiPolicy,
   readFrontMatterBody,
   readPageDocuments,
   readProjectDocument,
   readProposal,
+  readPrototype,
   worksDirPath,
   writeFrontMatter,
   writeProjectV2,
   writeProposal,
+  writePrototypeFiles,
   writeTextAtomic,
   type ProposalItem,
   type ProposalOperationKind,
@@ -53,7 +59,15 @@ import {
   type ProposalRecord,
   type SafetyTier,
 } from '@psb/project-io';
-import { blockResourceView, loadBlock, loadProjectBlock, loadStyleFamily } from '@psb/templates';
+import {
+  blockResourceView,
+  loadBlock,
+  loadProjectBlock,
+  loadStyleFamily,
+  projectBlockResourceView,
+  validateRelativePath,
+  type ResourceSource,
+} from '@psb/templates';
 import { aggregateDiagnostics, countDiagnostics, createDiagnostic } from '@psb/validation';
 
 import {
@@ -70,6 +84,7 @@ import {
 import { preconditionError, schemaError, usageError, type CliFailure } from './errors.js';
 import { withWriteLock } from './lock.js';
 import { loadBlockContent } from './project.js';
+import type { StagedBlockFilesPayload } from './prototype/types.js';
 import type { KernelDeps } from './types.js';
 
 export type WriteIntentSize = 'small' | 'large';
@@ -182,6 +197,20 @@ export async function checkExpectedRevision(
   return { ok: true, currentRevision };
 }
 
+export interface StagedProjectBlockEntry {
+  readonly blockId: string;
+  readonly version: string;
+  readonly files: StagedBlockFilesPayload;
+  readonly protoId?: string;
+  readonly targetPath: string;
+}
+
+export interface StagedPrototypeUpdate {
+  readonly protoId: string;
+  readonly blockId: string;
+  readonly version: string;
+}
+
 export interface MemorySiteState {
   project: ProjectV2;
   readonly pages: Map<string, { page: PageV2; body: string }>;
@@ -192,6 +221,8 @@ export interface MemorySiteState {
   readonly deletedCollectionIds: Set<string>;
   readonly touchedPageIds: Set<string>;
   readonly touchedWorkIds: Set<string>;
+  readonly stagedBlocks: Map<string, StagedProjectBlockEntry>;
+  readonly stagedProtoUpdates: Map<string, StagedPrototypeUpdate>;
   touchedProject: boolean;
   touchedCollections: boolean;
 }
@@ -282,6 +313,8 @@ async function readCurrentMemoryState(
       deletedCollectionIds: new Set(),
       touchedPageIds: new Set(),
       touchedWorkIds: new Set(),
+      stagedBlocks: new Map(),
+      stagedProtoUpdates: new Map(),
       touchedProject: false,
       touchedCollections: false,
     },
@@ -782,7 +815,62 @@ function applyItemToMemoryState(state: MemorySiteState, item: ProposalItem): voi
       return;
     }
 
-    case 'promote-block':
+    case 'promote-block': {
+      if (patch !== undefined) {
+        const blockId = typeof patch['blockId'] === 'string' ? patch['blockId'] : undefined;
+        const version = typeof patch['version'] === 'string' ? patch['version'] : undefined;
+        const protoId = typeof patch['protoId'] === 'string' ? patch['protoId'] : undefined;
+        const rawBlockFiles = isRecord(patch['blockFiles']) ? patch['blockFiles'] : undefined;
+        if (
+          blockId !== undefined &&
+          version !== undefined &&
+          rawBlockFiles !== undefined &&
+          typeof rawBlockFiles['block.json'] === 'string' &&
+          typeof rawBlockFiles['index.html'] === 'string' &&
+          typeof rawBlockFiles['style.css'] === 'string'
+        ) {
+          const files: StagedBlockFilesPayload = {
+            'block.json': rawBlockFiles['block.json'],
+            'index.html': rawBlockFiles['index.html'],
+            'style.css': rawBlockFiles['style.css'],
+            ...(typeof rawBlockFiles['script.mjs'] === 'string'
+              ? { 'script.mjs': rawBlockFiles['script.mjs'] }
+              : {}),
+            ...(typeof rawBlockFiles['thumb-dark.webp'] === 'string'
+              ? { 'thumb-dark.webp': rawBlockFiles['thumb-dark.webp'] }
+              : {}),
+            ...(typeof rawBlockFiles['thumb-light.webp'] === 'string'
+              ? { 'thumb-light.webp': rawBlockFiles['thumb-light.webp'] }
+              : {}),
+          };
+          state.stagedBlocks.set(`${blockId}@${version}`, {
+            blockId,
+            version,
+            files,
+            ...(protoId === undefined ? {} : { protoId }),
+            targetPath: item.targetPath ?? `blocks/${blockId}/${version}/block.json`,
+          });
+          if (protoId !== undefined) {
+            state.stagedProtoUpdates.set(protoId, { protoId, blockId, version });
+          }
+        }
+        if (isRecord(patch['project'])) {
+          state.project = structuredClone(patch['project']) as unknown as ProjectV2;
+          state.touchedProject = true;
+        }
+        if (isRecord(patch['page']) && typeof patch['page']['id'] === 'string') {
+          const pageId = patch['page']['id'];
+          const existing = state.pages.get(pageId);
+          state.pages.set(pageId, {
+            page: structuredClone(patch['page']) as unknown as PageV2,
+            body: typeof patch['body'] === 'string' ? patch['body'] : (existing?.body ?? ''),
+          });
+          state.touchedPageIds.add(pageId);
+        }
+      }
+      return;
+    }
+
     case 'custom': {
       if (patch !== undefined) {
         if (isRecord(patch['project'])) {
@@ -813,12 +901,183 @@ export function applyProposalItemsToMemoryState(
   }
 }
 
+export function createMemoryProjectBlocksReader(
+  entries: readonly StagedProjectBlockEntry[],
+): ResourceSource {
+  const fileMap = new Map<string, Uint8Array>();
+  const dirMap = new Map<string, Set<string>>();
+  const encoder = new TextEncoder();
+
+  const addFile = (rel: string, bytes: Uint8Array): void => {
+    fileMap.set(rel, bytes);
+    const parts = rel.split('/');
+    for (let i = 0; i < parts.length - 1; i += 1) {
+      const parent = parts.slice(0, i).join('/');
+      const child = parts[i] ?? '';
+      let set = dirMap.get(parent);
+      if (set === undefined) {
+        set = new Set();
+        dirMap.set(parent, set);
+      }
+      if (child !== '') {
+        set.add(child);
+      }
+    }
+    const dir = parts.slice(0, -1).join('/');
+    let leafSet = dirMap.get(dir);
+    if (leafSet === undefined) {
+      leafSet = new Set();
+      dirMap.set(dir, leafSet);
+    }
+    const leaf = parts[parts.length - 1];
+    if (leaf !== undefined && leaf !== '') {
+      leafSet.add(leaf);
+    }
+  };
+
+  for (const entry of entries) {
+    const prefix = `${entry.blockId}/${entry.version}`;
+    addFile(`${prefix}/block.json`, encoder.encode(entry.files['block.json']));
+    addFile(`${prefix}/index.html`, encoder.encode(entry.files['index.html']));
+    addFile(`${prefix}/style.css`, encoder.encode(entry.files['style.css']));
+    if (entry.files['script.mjs'] !== undefined) {
+      addFile(`${prefix}/script.mjs`, encoder.encode(entry.files['script.mjs']));
+    }
+    if (entry.files['thumb-dark.webp'] !== undefined) {
+      addFile(
+        `${prefix}/thumb-dark.webp`,
+        new Uint8Array(Buffer.from(entry.files['thumb-dark.webp'], 'base64')),
+      );
+    }
+    if (entry.files['thumb-light.webp'] !== undefined) {
+      addFile(
+        `${prefix}/thumb-light.webp`,
+        new Uint8Array(Buffer.from(entry.files['thumb-light.webp'], 'base64')),
+      );
+    }
+  }
+
+  return {
+    rootPath(): Promise<string> {
+      return Promise.resolve('/__mem_blocks__');
+    },
+    readFile(relPath: string): Promise<Uint8Array | null> {
+      return Promise.resolve(fileMap.get(relPath) ?? null);
+    },
+    statFile(relPath: string): Promise<'file' | 'directory' | 'other' | null> {
+      if (fileMap.has(relPath)) return Promise.resolve('file');
+      const key = relPath.replace(/^\/+|\/+$/gu, '');
+      if (dirMap.has(key)) return Promise.resolve('directory');
+      return Promise.resolve(null);
+    },
+    listDir(relPath: string): Promise<string[] | null> {
+      const key = relPath.replace(/^\/+|\/+$/gu, '');
+      const set = dirMap.get(key);
+      return Promise.resolve(set === undefined ? null : [...set].sort());
+    },
+    realpath(relPath: string): Promise<string | null> {
+      const normalized = relPath.replace(/^\/+|\/+$/gu, '');
+      if (fileMap.has(normalized) || dirMap.has(normalized)) {
+        return Promise.resolve(`/__mem_blocks__/${normalized}`);
+      }
+      return Promise.resolve(null);
+    },
+  };
+}
+
+export async function writeStagedBlockFilesToDisk(
+  root: string,
+  blockId: string,
+  version: string,
+  files: StagedBlockFilesPayload,
+): Promise<readonly string[]> {
+  const projectReal = await realpath(root);
+  const blocksRoot = blocksDirPath(projectReal);
+  const existingBlocks = await lstat(blocksRoot).catch(() => null);
+  if (existingBlocks === null) {
+    await mkdir(blocksRoot, { recursive: true });
+  }
+  const blocksReal = await realpath(blocksRoot);
+  if (!isPathWithinRoot(projectReal, blocksReal)) {
+    throw new Error('escape');
+  }
+
+  const blockDir = projectBlockDirPath(projectReal, blockId);
+  const existingBlockDir = await lstat(blockDir).catch(() => null);
+  if (existingBlockDir === null) {
+    await mkdir(blockDir, { recursive: true });
+  }
+  const blockReal = await realpath(blockDir);
+  if (!isPathWithinRoot(blocksReal, blockReal)) {
+    throw new Error('escape');
+  }
+
+  const versionDir = projectBlockDirPath(projectReal, blockId, version);
+  const existingVersionDir = await lstat(versionDir).catch(() => null);
+  if (existingVersionDir === null) {
+    await mkdir(versionDir, { recursive: true });
+  }
+  const versionReal = await realpath(versionDir);
+  if (!isPathWithinRoot(blocksReal, versionReal)) {
+    throw new Error('escape');
+  }
+
+  const writtenRelPaths: string[] = [];
+  const textEntries: Array<readonly [string, string]> = [
+    ['block.json', files['block.json']],
+    ['index.html', files['index.html']],
+    ['style.css', files['style.css']],
+  ];
+  if (files['script.mjs'] !== undefined) {
+    textEntries.push(['script.mjs', files['script.mjs']]);
+  }
+
+  for (const [name, content] of textEntries) {
+    if (validateRelativePath(name) !== null) {
+      throw new Error('invalid-path');
+    }
+    const targetPath = join(versionReal, name);
+    const info = await lstat(targetPath).catch(() => null);
+    if (info !== null && info.isSymbolicLink()) {
+      throw new Error('escape');
+    }
+    await writeTextAtomic(targetPath, content);
+    writtenRelPaths.push(`blocks/${blockId}/${version}/${name}`);
+  }
+
+  const binaryEntries: Array<readonly [string, string]> = [];
+  if (files['thumb-dark.webp'] !== undefined) {
+    binaryEntries.push(['thumb-dark.webp', files['thumb-dark.webp']]);
+  }
+  if (files['thumb-light.webp'] !== undefined) {
+    binaryEntries.push(['thumb-light.webp', files['thumb-light.webp']]);
+  }
+
+  for (const [name, base64] of binaryEntries) {
+    if (validateRelativePath(name) !== null) {
+      throw new Error('invalid-path');
+    }
+    const targetPath = join(versionReal, name);
+    const info = await lstat(targetPath).catch(() => null);
+    if (info !== null && info.isSymbolicLink()) {
+      throw new Error('escape');
+    }
+    const tmp = join(versionReal, `.${name}.${process.pid}.tmp`);
+    await writeFile(tmp, Buffer.from(base64, 'base64'));
+    await rename(tmp, targetPath);
+    writtenRelPaths.push(`blocks/${blockId}/${version}/${name}`);
+  }
+
+  return writtenRelPaths;
+}
+
 async function collectMissingResourcesForPages(
   root: string,
   pages: readonly PageV2[],
   project: ProjectV2,
   existingResources: readonly BlockResourceView[],
   deps: KernelDeps,
+  stagedBlocks?: ReadonlyMap<string, StagedProjectBlockEntry>,
 ): Promise<{
   readonly resources: BlockResourceView[];
   readonly diagnostics: Diagnostic[];
@@ -885,10 +1144,13 @@ async function collectMissingResourcesForPages(
           continue;
         }
         seen.add(key);
-        const { createProjectBlocksReader } = await import('@psb/project-io');
-        const { projectBlockResourceView } = await import('@psb/templates');
+        const stagedEntry = stagedBlocks?.get(`${block.blockId}@${block.blockVersion}`);
+        const reader =
+          stagedEntry !== undefined
+            ? createMemoryProjectBlocksReader([stagedEntry])
+            : createProjectBlocksReader(root);
         const loaded = await loadProjectBlock(
-          createProjectBlocksReader(root),
+          reader,
           {
             blockId: block.blockId,
             version: block.blockVersion,
@@ -1058,7 +1320,26 @@ export async function validateProposalOverlay(
     state.project,
     baseSource.snapshot.resources,
     deps,
+    state.stagedBlocks,
   );
+
+  const rawDiagnostics: Diagnostic[] = [...baseSource.diagnostics, ...collected.diagnostics];
+
+  // 对尚未挂载到页面的 promote-block 暂存文件同样执行内存载入与校验（摘要、CSS 隔离、JS 静态守卫、官方 ID 冲突）
+  if (state.stagedBlocks.size > 0) {
+    const officialBlockIds = await collectOfficialBlockIds(deps.productionStyleFamilyRoots ?? []);
+    const stagedReader = createMemoryProjectBlocksReader([...state.stagedBlocks.values()]);
+    for (const stagedEntry of state.stagedBlocks.values()) {
+      const stagedLoad = await loadProjectBlock(
+        stagedReader,
+        { blockId: stagedEntry.blockId, version: stagedEntry.version },
+        { officialBlockIds },
+      );
+      if (!stagedLoad.ok) {
+        rawDiagnostics.push(...stagedLoad.diagnostics);
+      }
+    }
+  }
 
   const overlaySnapshot = createBlockSourceSnapshot({
     ...baseSource.snapshot,
@@ -1068,8 +1349,6 @@ export async function validateProposalOverlay(
     collections: state.collections,
     resources: collected.resources,
   });
-
-  const rawDiagnostics: Diagnostic[] = [...baseSource.diagnostics, ...collected.diagnostics];
   for (const page of pagesToResolve) {
     const resolved = resolvePageBlocks(page, overlaySnapshot, {
       locale: state.project.site.sourceLocale,
@@ -1333,6 +1612,33 @@ export async function commitMemorySiteStateToDisk(
     if (state.touchedProject) {
       await writeProjectV2(root, state.project);
       touched.add(PROJECT_FILE_NAME);
+    }
+
+    for (const stagedEntry of state.stagedBlocks.values()) {
+      const writtenBlockPaths = await writeStagedBlockFilesToDisk(
+        root,
+        stagedEntry.blockId,
+        stagedEntry.version,
+        stagedEntry.files,
+      );
+      for (const rel of writtenBlockPaths) {
+        touched.add(rel);
+      }
+    }
+
+    for (const protoUpdate of state.stagedProtoUpdates.values()) {
+      const existingProto = await readPrototype(root, protoUpdate.protoId).catch(() => null);
+      if (existingProto !== null) {
+        await writePrototypeFiles(root, protoUpdate.protoId, {
+          manifest: {
+            ...existingProto.manifest,
+            status: 'promoted',
+            promotedBlockId: protoUpdate.blockId,
+            promotedVersion: protoUpdate.version,
+            updatedAt: nowIso,
+          },
+        });
+      }
     }
   } catch (error) {
     return { ok: false, failure: ioFailureOf(error) };

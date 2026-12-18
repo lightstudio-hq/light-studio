@@ -21,18 +21,25 @@ describe('parseHash', () => {
     expect(parseHash('#/')).toBe('project');
   });
 
-  it('九个主入口都能解析，且顺序符合工作台导航定义', () => {
+  it('十个主入口都能解析，且顺序符合工作台导航定义', () => {
     expect(ROUTE_ORDER).toEqual([
       'project',
       'pages',
       'templates',
       'ai',
+      'prototypes',
       'media',
       'collections',
       'import',
       'preview',
       'settings',
     ]);
+    expect(parseHash('#/prototypes')).toBe('prototypes');
+    expect(parseHashRoute('#/prototypes')).toEqual({
+      page: 'prototypes',
+      workId: null,
+      pageId: null,
+    });
     expect(parseHash('#/templates')).toBe('templates');
     expect(parseHashRoute('#/templates')).toEqual({
       page: 'templates',

@@ -85,6 +85,8 @@ import { getAiHubCopy } from '../features/ai-hub/ai-hub-copy.js';
 import { ImportPage } from '../features/import/ImportPage.js';
 import { PageEditorPage } from '../features/page-editor/PageEditorPage.js';
 import { ProposalsDrawer } from '../features/proposals/ProposalsDrawer.js';
+import { PrototypeLabPage } from '../features/prototype-lab/PrototypeLabPage.js';
+import { getPrototypeLabCopy } from '../features/prototype-lab/prototype-lab-copy.js';
 import { TemplateLibraryPage } from '../features/template-library/TemplateLibraryPage.js';
 import { TopbarPortal } from '../features/page-editor/TopbarPortal.js';
 import { SeriesEditorPage } from '../features/series-editor/SeriesEditorPage.js';
@@ -1667,6 +1669,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       onThemeChange={setTheme}
                       sidebarCollapsed={sidebarCollapsed}
                       onToggleSidebar={toggleSidebar}
+                      onOpenProposals={() => setProposalsDrawerOpen(true)}
                     />
                   }
                   drawerOpen={drawerOpen}
@@ -1709,6 +1712,7 @@ function NavList(props: {
 }): ReactElement {
   const uiLang = useUiLanguage();
   const aiNavLabel = getAiHubCopy(uiLang).navLabel;
+  const protoNavLabel = getPrototypeLabCopy(uiLang).navLabel;
   const showProposalSlot = (props.proposalCount ?? 0) > 0 || props.proposalsNavSlot != null;
   return (
     <ul aria-label={messages.app.navLabel} className="psb-nav">
@@ -1722,7 +1726,12 @@ function NavList(props: {
           <span className="psb-nav-caption psb-sr-only">{messages.navGroups[group.id]}</span>
           <ul className="psb-nav-group-list">
             {group.items.map((item) => {
-              const label = item.id === 'ai' ? aiNavLabel : messages.nav[item.id];
+              const label =
+                item.id === 'ai'
+                  ? aiNavLabel
+                  : item.id === 'prototypes'
+                    ? protoNavLabel
+                    : messages.nav[item.id];
               return (
                 <li key={item.id}>
                   <a
@@ -1776,6 +1785,7 @@ function MainArea(props: {
   onThemeChange: (next: ThemeName) => void;
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
+  onOpenProposals: () => void;
 }): ReactElement {
   const uiLang = useUiLanguage();
   if (props.snapshot.status === 'loading') {
@@ -1887,6 +1897,16 @@ function MainArea(props: {
               styleFamilyId: data.project.site.styleFamily?.id ?? null,
               locales: data.project.site.locales,
             }}
+          />
+        </>
+      );
+    case 'prototypes':
+      return (
+        <>
+          {banner}
+          <PrototypeLabPage
+            onOpenProposals={props.onOpenProposals}
+            onSnapshotChanged={props.onWorkSaved}
           />
         </>
       );

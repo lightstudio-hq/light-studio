@@ -325,8 +325,8 @@ export function parseImplCommands(argsText) {
   }
   const composedRoots = new Set(['session', 'content', 'link']);
   // 依 ADR-0103 / D-304：`psb mcp` 是长连接 stdio JSON-RPC 2.0 服务桥接子命令；
-  // `psb deploy-check` 是上线前/后只读体检伴随命令——两者均不改变冻结规格 §2.1 创作命令面。
-  const serviceBridgeCommands = new Set(['mcp', 'deploy-check']);
+  // `psb deploy-check` 是上线前/后只读体检伴随命令；`psb proto` 是同源交互原型沙盒与转正工厂子命令——均不改变冻结规格 §2.1 创作命令面。
+  const serviceBridgeCommands = new Set(['mcp', 'deploy-check', 'proto']);
   const names = new Set();
   for (const name of commandNames) {
     if (composedRoots.has(name) || serviceBridgeCommands.has(name)) {

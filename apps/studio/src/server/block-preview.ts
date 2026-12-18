@@ -345,6 +345,65 @@ interface LoadedPreviewBlock {
   readonly enhancement?: BlockRenderBundle['enhancement'];
 }
 
+interface StagedPreviewBlockFiles {
+  readonly blockId: string;
+  readonly version: string;
+  readonly blockJson: string;
+  readonly indexHtml: string;
+  readonly styleCss: string;
+  readonly scriptMjs?: string;
+}
+
+function createMemoryProjectBlockReader(staged: StagedPreviewBlockFiles) {
+  const encoder = new TextEncoder();
+  const prefix = `${staged.blockId}/${staged.version}`;
+  const files = new Map<string, Uint8Array>([
+    [`${prefix}/block.json`, encoder.encode(staged.blockJson)],
+    [`${prefix}/index.html`, encoder.encode(staged.indexHtml)],
+    [`${prefix}/style.css`, encoder.encode(staged.styleCss)],
+  ]);
+  const entries = ['block.json', 'index.html', 'style.css'];
+  if (staged.scriptMjs !== undefined) {
+    files.set(`${prefix}/script.mjs`, encoder.encode(staged.scriptMjs));
+    entries.push('script.mjs');
+  }
+  return {
+    rootPath(): Promise<string> {
+      return Promise.resolve('/__mem_block__');
+    },
+    readFile(relPath: string): Promise<Uint8Array | null> {
+      return Promise.resolve(files.get(relPath) ?? null);
+    },
+    statFile(relPath: string): Promise<'file' | 'directory' | 'other' | null> {
+      if (files.has(relPath)) return Promise.resolve('file');
+      const normalized = relPath.replace(/^\/+|\/+$/gu, '');
+      if (normalized === '' || normalized === staged.blockId || normalized === prefix) {
+        return Promise.resolve('directory');
+      }
+      return Promise.resolve(null);
+    },
+    listDir(relPath: string): Promise<string[] | null> {
+      const normalized = relPath.replace(/^\/+|\/+$/gu, '');
+      if (normalized === '') return Promise.resolve([staged.blockId]);
+      if (normalized === staged.blockId) return Promise.resolve([staged.version]);
+      if (normalized === prefix) return Promise.resolve([...entries].sort());
+      return Promise.resolve(null);
+    },
+    realpath(relPath: string): Promise<string | null> {
+      const normalized = relPath.replace(/^\/+|\/+$/gu, '');
+      if (
+        files.has(normalized) ||
+        normalized === '' ||
+        normalized === staged.blockId ||
+        normalized === prefix
+      ) {
+        return Promise.resolve(`/__mem_block__/${normalized}`);
+      }
+      return Promise.resolve(null);
+    },
+  };
+}
+
 async function loadTargetBlock(options: {
   readonly origin: 'official' | 'project';
   readonly familyId: string;
@@ -353,13 +412,18 @@ async function loadTargetBlock(options: {
   readonly variantId?: string;
   readonly productionStyleFamilyRoots: readonly string[];
   readonly projectRoot: string | null;
+  readonly stagedBlocks?: ReadonlyMap<string, StagedPreviewBlockFiles>;
 }): Promise<LoadedPreviewBlock | null> {
   if (options.origin === 'project') {
-    if (options.projectRoot === null) {
+    const staged = options.stagedBlocks?.get(`${options.blockId}@${options.version}`);
+    if (options.projectRoot === null && staged === undefined) {
       return null;
     }
     const officialBlockIds = await collectOfficialBlockIds(options.productionStyleFamilyRoots);
-    const reader = createProjectBlocksReader(options.projectRoot);
+    const reader =
+      staged !== undefined
+        ? createMemoryProjectBlockReader(staged)
+        : createProjectBlocksReader(options.projectRoot!);
     const resolvedVariant = await resolveManifestVariantId(
       () => reader.readFile(`${options.blockId}/${options.version}/block.json`),
       options.variantId,
@@ -1553,6 +1617,7 @@ async function renderSingleProposalStateHtml(options: {
   readonly assetStore: BlockPreviewAssetStore;
   readonly appVersion: string;
   readonly missingNotice: string;
+  readonly stagedBlocks?: ReadonlyMap<string, StagedPreviewBlockFiles>;
 }): Promise<string> {
   const page = options.state.pages.get(options.targetPageId);
   const works = [...options.state.works.values()];
@@ -1598,6 +1663,7 @@ async function renderSingleProposalStateHtml(options: {
       variantId: block.variantId,
       productionStyleFamilyRoots: options.productionStyleFamilyRoots,
       projectRoot: options.projectRoot,
+      ...(options.stagedBlocks === undefined ? {} : { stagedBlocks: options.stagedBlocks }),
     });
     if (loaded === null) {
       continue;
@@ -1788,14 +1854,50 @@ export async function renderProposalPreview(
         );
 
   const selectedItems = options.proposal.items.filter((item) => selectedSet.has(item.id));
+  const stagedBlocks = new Map<string, StagedPreviewBlockFiles>();
+  let promotedPageId: string | undefined;
   for (const item of selectedItems) {
     applyProposalItemToPreviewState(afterState, item);
+    if (item.operation === 'promote-block' && isPreviewRecord(item.patch)) {
+      const bId = typeof item.patch['blockId'] === 'string' ? item.patch['blockId'] : undefined;
+      const ver = typeof item.patch['version'] === 'string' ? item.patch['version'] : undefined;
+      const rawFiles = isPreviewRecord(item.patch['blockFiles'])
+        ? item.patch['blockFiles']
+        : undefined;
+      if (
+        bId !== undefined &&
+        ver !== undefined &&
+        rawFiles !== undefined &&
+        typeof rawFiles['block.json'] === 'string' &&
+        typeof rawFiles['index.html'] === 'string' &&
+        typeof rawFiles['style.css'] === 'string'
+      ) {
+        stagedBlocks.set(`${bId}@${ver}`, {
+          blockId: bId,
+          version: ver,
+          blockJson: rawFiles['block.json'],
+          indexHtml: rawFiles['index.html'],
+          styleCss: rawFiles['style.css'],
+          ...(typeof rawFiles['script.mjs'] === 'string'
+            ? { scriptMjs: rawFiles['script.mjs'] }
+            : {}),
+        });
+      }
+      if (
+        promotedPageId === undefined &&
+        isPreviewRecord(item.patch['page']) &&
+        typeof item.patch['page']['id'] === 'string'
+      ) {
+        promotedPageId = item.patch['page']['id'];
+      }
+    }
   }
 
   const candidatePageId =
     options.proposal.overlay?.previewPageIds?.find(
       (id) => beforeState.pages.has(id) || afterState.pages.has(id),
     ) ??
+    promotedPageId ??
     selectedItems.find((item) => item.targetKind === 'page')?.targetId ??
     options.proposal.items.find((item) => item.targetKind === 'page')?.targetId ??
     [...beforeState.pages.values()].find((p) => p.kind === 'home')?.id ??
@@ -1844,6 +1946,7 @@ export async function renderProposalPreview(
       assetStore: options.assetStore,
       appVersion: options.appVersion,
       missingNotice: '改后页面暂无板块或已被移入回收区',
+      ...(stagedBlocks.size > 0 ? { stagedBlocks } : {}),
     }),
   ]);
 

@@ -30,6 +30,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { id: 'pages', icon: 'pages' },
       { id: 'templates', icon: 'templates' },
       { id: 'ai', icon: 'ai' },
+      { id: 'prototypes', icon: 'prototypes' },
     ],
   },
   {
@@ -59,6 +60,7 @@ export const DEFAULT_DRAWER_OPEN: Readonly<Record<RouteId, boolean>> = {
   pages: false,
   templates: false,
   ai: false,
+  prototypes: false,
   media: false,
   collections: false,
   import: false,
@@ -72,6 +74,7 @@ export const DEFAULT_DRAWER_CLOSED: Readonly<Record<RouteId, boolean>> = {
   pages: false,
   templates: false,
   ai: false,
+  prototypes: false,
   media: false,
   collections: false,
   import: false,

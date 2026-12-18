@@ -21,6 +21,7 @@ import { runDeployCheck } from './commands/deploy-check.js';
 import { runExport } from './commands/export.js';
 import { runInit } from './commands/init.js';
 import { runLinkSet } from './commands/link.js';
+import { runProto } from './commands/proto.js';
 import { runPublish } from './commands/publish.js';
 import { runSession } from './commands/session.js';
 import { runMcpStdio } from './mcp/index.js';
@@ -60,6 +61,7 @@ export const HELP_TEXT = [
   '  link set --work|--collection|--nav|--page   挪成员 / 父子 / 导航槽 / 页面模块',
   '  export --out <file.zip>       打包既有 dist/（不联网）',
   '  deploy-check [--platform ...] [--url ...]   上线前本地包与上线后网址只读体检',
+  '  proto init|check|promote|clone-block       同源原型沙盒与四步转正工厂',
   '  mcp                           启动内置 stdio JSON-RPC 2.0 MCP 服务',
   '',
   '全局选项：',
@@ -170,6 +172,12 @@ async function dispatch(invocation: Invocation, ctx: CommandContext): Promise<Co
       // `mcp` 走专用 stdio JSON-RPC 通道，已由 main() 前置分流，不进入信封出口。
       return { kind: 'internal', failure: internalError('dispatch.mcp') };
     }
+    case 'proto': {
+      if (invocation.proto === undefined) {
+        return { kind: 'internal', failure: internalError('dispatch.proto') };
+      }
+      return runProto(ctx, { global, proto: invocation.proto });
+    }
   }
 }
 
@@ -208,7 +216,7 @@ export async function main(argv: string[], deps: KernelDeps): Promise<number> {
         usageError({
           arg: 'command',
           expected:
-            'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp',
+            'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp | proto',
           received: '',
         }),
       ),
