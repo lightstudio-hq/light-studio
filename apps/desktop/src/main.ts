@@ -66,12 +66,14 @@ import {
 } from './deploy-vault.js';
 import { isAllowedBackupFileName, restoreProjectArchive } from './restore-project.js';
 
+import { startOffscreenCaptureServer, type OffscreenCaptureServer } from './offscreen-capture.js';
 import {
   isInside,
   isProjectRootDir,
   killTree,
   pickFreePort,
   previewTokenFilterUrls,
+  removeDesktopCapturePointerSync,
   resolveImportPaths,
   shouldAttachPreviewToken,
   startApi,
@@ -79,6 +81,7 @@ import {
   startUi,
   startUiWithRetry,
   waitForUi,
+  writeDesktopCapturePointer,
 } from './services.js';
 import { addRecent, readRecentFile, writeRecentFile } from './session.js';
 import type { RecentEntry } from './session.js';
@@ -171,6 +174,9 @@ let tray: Tray | null = null;
 let launcherWindow: BrowserWindow | null = null;
 /** 最近一条通知的引用：持有到关闭，避免通知对象被回收后点击回调失效。 */
 let lastNotification: Notification | null = null;
+/** 离屏视觉截图环回服务（ADR-0110 §4）：随桌面壳启停，指针写至 desktop-capture.json。 */
+let captureServer: OffscreenCaptureServer | null = null;
+let captureServerPromise: Promise<OffscreenCaptureServer | null> | null = null;
 /** 当前桌面壳界面语言（启动前由 userData/ui-prefs.json 初始化）。 */
 let activeLocale: DesktopLocale = DEFAULT_DESKTOP_LOCALE;
 let activeLocaleLoaded = false;
@@ -332,6 +338,7 @@ if (!app.requestSingleInstanceLock()) {
 
   void app.whenReady().then(async () => {
     await initUiLocale();
+    await ensureOffscreenCaptureServer();
     await boot();
   });
 
@@ -365,7 +372,39 @@ app.on('before-quit', () => {
   tray?.destroy();
   tray = null;
   stopRunning();
+  removeDesktopCapturePointerSync(process.pid);
+  if (captureServer !== null) {
+    void captureServer.close().catch(() => undefined);
+    captureServer = null;
+  }
 });
+
+async function ensureOffscreenCaptureServer(): Promise<OffscreenCaptureServer | null> {
+  if (captureServer !== null) {
+    return captureServer;
+  }
+  if (captureServerPromise !== null) {
+    return captureServerPromise;
+  }
+  captureServerPromise = (async () => {
+    try {
+      const server = await startOffscreenCaptureServer();
+      captureServer = server;
+      await writeDesktopCapturePointer({
+        url: server.url,
+        token: server.token,
+        pid: process.pid,
+      }).catch(() => undefined);
+      return server;
+    } catch (error) {
+      console.warn('[psb-desktop] 离屏截图服务启动失败，将降级处理：', error);
+      return null;
+    } finally {
+      captureServerPromise = null;
+    }
+  })();
+  return captureServerPromise;
+}
 
 async function boot(): Promise<void> {
   const projectRoot = await resolveProjectRoot();
@@ -504,7 +543,14 @@ function failStartup(error: unknown): void {
 /** 开发路径（D-145）：serve.mjs + Vite dev，两棵子进程都看护。 */
 async function startDevSession(projectRoot: string): Promise<StartedSession> {
   const locale = getActiveLocale();
-  const { child: api, session: apiSession } = await startApi(projectRoot, START_TIMEOUT_MS, locale);
+  const bridge = await ensureOffscreenCaptureServer();
+  const captureEnv = bridge === null ? undefined : { url: bridge.url, token: bridge.token };
+  const { child: api, session: apiSession } = await startApi(
+    projectRoot,
+    START_TIMEOUT_MS,
+    locale,
+    captureEnv,
+  );
   watchForCrash(api, 'apiService');
   const ui = await startUiWithRetry(
     projectRoot,
@@ -529,11 +575,14 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
 /** 安装包路径（S4）：只起 resources/kernel，界面也由它提供，不再依赖 pnpm。 */
 async function startPackagedSession(projectRoot: string): Promise<StartedSession> {
   const locale = getActiveLocale();
+  const bridge = await ensureOffscreenCaptureServer();
+  const captureEnv = bridge === null ? undefined : { url: bridge.url, token: bridge.token };
   const { child: api, session: apiSession } = await startPackagedApi(
     projectRoot,
     process.resourcesPath,
     START_TIMEOUT_MS,
     locale,
+    captureEnv,
   );
   watchForCrash(api, 'kernelProcess');
   return {

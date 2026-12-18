@@ -18,7 +18,7 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { basename, dirname, join, posix, resolve } from 'node:path';
@@ -245,6 +245,21 @@ export async function waitForSession(
   }
 }
 
+export interface DesktopCaptureBridgeEnv {
+  readonly url: string;
+  readonly token: string;
+}
+
+export const DESKTOP_CAPTURE_POINTER_FILE = 'desktop-capture.json';
+
+export interface DesktopCapturePointerRecord {
+  readonly version: 1;
+  readonly url: string;
+  readonly token: string;
+  readonly pid: number;
+  readonly updatedAt: string;
+}
+
 /**
  * 起 API 子进程：Electron 自带 Node（`ELECTRON_RUN_AS_NODE=1`）直接跑
  * `serve.mjs`，参数只有 `--project`（端口由内核选，D-111 的入口不变）；
@@ -254,10 +269,22 @@ export async function startApi(
   projectRoot: string,
   timeoutMs: number,
   locale: DesktopLocale = DEFAULT_DESKTOP_LOCALE,
+  captureBridge?: DesktopCaptureBridgeEnv,
 ): Promise<{ child: ChildProcess; session: ApiSession }> {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    ELECTRON_RUN_AS_NODE: '1',
+    INIT_CWD: projectRoot,
+    ...(captureBridge === undefined
+      ? {}
+      : {
+          PSB_DESKTOP_CAPTURE_URL: captureBridge.url,
+          PSB_DESKTOP_CAPTURE_TOKEN: captureBridge.token,
+        }),
+  };
   const child = spawn(process.execPath, [SERVE_SCRIPT, '--project', projectRoot], {
     cwd: REPO_ROOT,
-    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', INIT_CWD: projectRoot },
+    env,
     stdio: ['ignore', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
@@ -278,6 +305,7 @@ export async function startPackagedApi(
   resourcesPath: string,
   timeoutMs: number,
   locale: DesktopLocale = DEFAULT_DESKTOP_LOCALE,
+  captureBridge?: DesktopCaptureBridgeEnv,
 ): Promise<{ child: ChildProcess; session: ApiSession }> {
   const layout = packagedLayout(resourcesPath);
   if (!existsSync(layout.kernelEntry)) {
@@ -289,6 +317,12 @@ export async function startPackagedApi(
     INIT_CWD: projectRoot,
     PSB_PRODUCTION_STYLE_FAMILIES: layout.styleFamiliesDir,
     PSB_RUNTIME_VENDORS: layout.runtimeVendorsDir,
+    ...(captureBridge === undefined
+      ? {}
+      : {
+          PSB_DESKTOP_CAPTURE_URL: captureBridge.url,
+          PSB_DESKTOP_CAPTURE_TOKEN: captureBridge.token,
+        }),
   };
   if (layout.gitExecutable.length > 0) {
     env['PSB_GIT_EXECUTABLE'] = layout.gitExecutable;
@@ -343,7 +377,11 @@ export function resolveDesktopUserPointerDir(
   return join(base, 'light-studio');
 }
 
-async function writePointerJsonAtomic(target: string, value: unknown): Promise<void> {
+async function writePointerJsonAtomic(
+  target: string,
+  value: unknown,
+  mode?: number,
+): Promise<void> {
   const dir = dirname(target);
   const temp = join(
     dir,
@@ -351,11 +389,87 @@ async function writePointerJsonAtomic(target: string, value: unknown): Promise<v
   );
   await mkdir(dir, { recursive: true });
   try {
-    await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+    await writeFile(temp, `${JSON.stringify(value, null, 2)}\n`, {
+      encoding: 'utf8',
+      ...(mode === undefined ? {} : { mode }),
+    });
+    if (mode !== undefined) {
+      await chmod(temp, mode).catch(() => undefined);
+    }
     await rename(temp, target);
   } catch (error) {
     await rm(temp, { force: true }).catch(() => undefined);
     throw error;
+  }
+}
+
+export async function writeDesktopCapturePointer(
+  input: { readonly url: string; readonly token: string; readonly pid?: number },
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly platform?: NodeJS.Platform;
+    readonly homeDir?: string;
+    readonly now?: () => Date;
+  },
+): Promise<DesktopCapturePointerRecord> {
+  const platform = options?.platform ?? process.platform;
+  const dir = resolveDesktopUserPointerDir(options?.env, platform, options?.homeDir);
+  const record: DesktopCapturePointerRecord = {
+    version: 1,
+    url: input.url,
+    token: input.token,
+    pid: input.pid ?? process.pid,
+    updatedAt: (options?.now ?? (() => new Date()))().toISOString(),
+  };
+  await writePointerJsonAtomic(join(dir, DESKTOP_CAPTURE_POINTER_FILE), record, 0o600);
+  return record;
+}
+
+export async function removeDesktopCapturePointer(
+  expectedPid: number = process.pid,
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly platform?: NodeJS.Platform;
+    readonly homeDir?: string;
+  },
+): Promise<boolean> {
+  const platform = options?.platform ?? process.platform;
+  const dir = resolveDesktopUserPointerDir(options?.env, platform, options?.homeDir);
+  const target = join(dir, DESKTOP_CAPTURE_POINTER_FILE);
+  try {
+    const raw = await readFile(target, 'utf8');
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as { pid?: unknown };
+    if (parsed?.pid !== expectedPid) {
+      return false;
+    }
+    await rm(target, { force: true });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function removeDesktopCapturePointerSync(
+  expectedPid: number = process.pid,
+  options?: {
+    readonly env?: Readonly<Record<string, string | undefined>>;
+    readonly platform?: NodeJS.Platform;
+    readonly homeDir?: string;
+  },
+): boolean {
+  const platform = options?.platform ?? process.platform;
+  const dir = resolveDesktopUserPointerDir(options?.env, platform, options?.homeDir);
+  const target = join(dir, DESKTOP_CAPTURE_POINTER_FILE);
+  try {
+    const raw = readFileSync(target, 'utf8');
+    const parsed = JSON.parse(raw.replace(/^\uFEFF/u, '')) as { pid?: unknown };
+    if (parsed?.pid !== expectedPid) {
+      return false;
+    }
+    rmSync(target, { force: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 

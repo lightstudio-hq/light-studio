@@ -1,0 +1,964 @@
+/**
+ * Electron 离屏视觉截图与 DOM/像素自审环回服务（Wave 2 / Track 2A / ADR-0110 §4）。
+ *
+ * 边界约束（F1）：
+ * - 本文件属于 `apps/desktop`，严禁导入任何 `@psb/*` 或 `packages/*`；
+ * - 仅监听 `127.0.0.1:0` 环回随机端口，强制校验 `x-psb-capture-token`（恒定时间比对）；
+ * - 每次截图创建隔离内存 partition 的隐藏离屏 `BrowserWindow`（`offscreen: true`、`sandbox: true`、
+ *   `contextIsolation: true`、`nodeIntegration: false`），并通过 `webRequest.onBeforeRequest`
+ *   拦截全部非环回外网请求；`finally` 中无条件销毁窗口与清理内存路由。
+ */
+
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import {
+  createServer as createHttpServer,
+  type IncomingMessage,
+  type Server as HttpServer,
+  type ServerResponse,
+} from 'node:http';
+
+import { BrowserWindow, app, session as electronSession } from 'electron';
+
+const MAX_CAPTURE_BODY_BYTES = 4 * 1024 * 1024;
+const MAX_VIEWPORTS_PER_REQUEST = 8;
+const MAX_FULL_PAGE_HEIGHT = 4096;
+const MAX_CONSOLE_ERRORS = 20;
+
+export interface OffscreenViewportRequest {
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+  readonly deviceScaleFactor?: number;
+  readonly fullPage?: boolean;
+  readonly tone?: 'dark' | 'light';
+}
+
+export interface ValidatedOffscreenCaptureRequest {
+  readonly target:
+    | { readonly kind: 'html'; readonly html: string; readonly baseUrl?: string }
+    | { readonly kind: 'url'; readonly url: string };
+  readonly viewports: readonly OffscreenViewportRequest[];
+  readonly format: 'webp' | 'png';
+  readonly quality: number;
+  readonly timeoutMs: number;
+  readonly waitForMs: number;
+  readonly reducedMotion: boolean;
+}
+
+export interface OffscreenPixelMetrics {
+  readonly width: number;
+  readonly height: number;
+  readonly lumaAvg: number;
+  readonly lumaMin: number;
+  readonly lumaMax: number;
+  readonly isBlankFrame: boolean;
+}
+
+export interface OffscreenDomMetrics {
+  readonly viewportWidth: number;
+  readonly viewportHeight: number;
+  readonly scrollWidth: number;
+  readonly scrollHeight: number;
+  readonly horizontalOverflowPx: number;
+  readonly brokenImageCount: number;
+  readonly totalImageCount: number;
+  readonly emptySectionCount: number;
+  readonly textLength: number;
+  readonly invisibleTextCount: number;
+  readonly consoleErrorCount: number;
+  readonly pageErrorCount: number;
+  readonly consoleErrors: readonly string[];
+  readonly contrastWarningCount: number;
+  readonly contrastWarnings: readonly unknown[];
+}
+
+export interface OffscreenViewportCaptureResult {
+  readonly viewport: OffscreenViewportRequest;
+  readonly ok: boolean;
+  readonly mimeType: 'image/webp' | 'image/png';
+  readonly base64: string;
+  readonly bytes: number;
+  readonly domMetrics?: OffscreenDomMetrics;
+  readonly pixelMetrics?: OffscreenPixelMetrics;
+  readonly error?: string;
+}
+
+export interface OffscreenCaptureResponse {
+  readonly available: boolean;
+  readonly backend: 'desktop-electron';
+  readonly viewports: readonly OffscreenViewportCaptureResult[];
+  readonly reason?: string;
+}
+
+export interface OffscreenCaptureServer {
+  readonly url: string;
+  readonly token: string;
+  readonly port: number;
+  close(): Promise<void>;
+}
+
+export function isLoopbackHttpUrl(rawUrl: string): boolean {
+  if (typeof rawUrl !== 'string' || rawUrl.trim().length === 0) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+  if (parsed.hostname !== '127.0.0.1') {
+    return false;
+  }
+  return parsed.username === '' && parsed.password === '';
+}
+
+export function isAllowedCaptureRequestUrl(rawUrl: string): boolean {
+  if (rawUrl === 'about:blank' || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) {
+    return true;
+  }
+  return isLoopbackHttpUrl(rawUrl);
+}
+
+export function verifyCaptureToken(
+  headerValue: string | string[] | undefined,
+  expectedToken: string,
+): boolean {
+  const actual = Array.isArray(headerValue) ? headerValue[0] : headerValue;
+  if (typeof actual !== 'string' || actual.length === 0 || expectedToken.length === 0) {
+    return false;
+  }
+  const actualBuf = Buffer.from(actual, 'utf8');
+  const expectedBuf = Buffer.from(expectedToken, 'utf8');
+  if (actualBuf.byteLength !== expectedBuf.byteLength) {
+    return false;
+  }
+  return timingSafeEqual(actualBuf, expectedBuf);
+}
+
+export function validateCapturePayload(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly value: ValidatedOffscreenCaptureRequest }
+  | { readonly ok: false; readonly error: string } {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return { ok: false, error: '请求体必须是 JSON 对象' };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawTarget = obj['target'];
+  if (typeof rawTarget !== 'object' || rawTarget === null || Array.isArray(rawTarget)) {
+    return { ok: false, error: '缺少 target 对象' };
+  }
+  const targetRec = rawTarget as Record<string, unknown>;
+  let target: ValidatedOffscreenCaptureRequest['target'];
+  if (targetRec['kind'] === 'html') {
+    if (typeof targetRec['html'] !== 'string' || targetRec['html'].length === 0) {
+      return { ok: false, error: 'target.html 必须为非空字符串' };
+    }
+    const baseUrl =
+      typeof targetRec['baseUrl'] === 'string' && targetRec['baseUrl'].trim().length > 0
+        ? targetRec['baseUrl'].trim()
+        : undefined;
+    if (baseUrl !== undefined && !isLoopbackHttpUrl(baseUrl)) {
+      return { ok: false, error: 'target.baseUrl 仅允许 127.0.0.1 环回地址' };
+    }
+    target = {
+      kind: 'html',
+      html: targetRec['html'],
+      ...(baseUrl === undefined ? {} : { baseUrl }),
+    };
+  } else if (targetRec['kind'] === 'url') {
+    if (typeof targetRec['url'] !== 'string' || !isLoopbackHttpUrl(targetRec['url'])) {
+      return { ok: false, error: 'target.url 仅允许 127.0.0.1 环回 http(s) 地址' };
+    }
+    target = { kind: 'url', url: targetRec['url'].trim() };
+  } else {
+    return { ok: false, error: 'target.kind 必须是 html 或 url' };
+  }
+
+  const rawViewports = obj['viewports'];
+  if (!Array.isArray(rawViewports) || rawViewports.length === 0) {
+    return { ok: false, error: 'viewports 必须是非空数组' };
+  }
+  if (rawViewports.length > MAX_VIEWPORTS_PER_REQUEST) {
+    return { ok: false, error: `viewports 最多支持 ${String(MAX_VIEWPORTS_PER_REQUEST)} 个视口` };
+  }
+
+  const viewports: OffscreenViewportRequest[] = [];
+  for (const item of rawViewports) {
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) {
+      return { ok: false, error: 'viewport 项必须是对象' };
+    }
+    const vp = item as Record<string, unknown>;
+    const name =
+      typeof vp['name'] === 'string' && vp['name'].trim().length > 0 ? vp['name'].trim() : 'custom';
+    const width = vp['width'];
+    const height = vp['height'];
+    if (
+      typeof width !== 'number' ||
+      !Number.isFinite(width) ||
+      width < 100 ||
+      width > 3840 ||
+      typeof height !== 'number' ||
+      !Number.isFinite(height) ||
+      height < 100 ||
+      height > 4096
+    ) {
+      return { ok: false, error: `viewport ${name} 尺寸超出允许范围（100..3840 × 100..4096）` };
+    }
+    const dprRaw = vp['deviceScaleFactor'];
+    const deviceScaleFactor =
+      typeof dprRaw === 'number' && Number.isFinite(dprRaw)
+        ? Math.max(1, Math.min(3, dprRaw))
+        : undefined;
+    const toneRaw = vp['tone'];
+    const tone = toneRaw === 'dark' || toneRaw === 'light' ? toneRaw : undefined;
+    viewports.push({
+      name,
+      width: Math.round(width),
+      height: Math.round(height),
+      ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
+      ...(typeof vp['fullPage'] === 'boolean' ? { fullPage: vp['fullPage'] } : {}),
+      ...(tone === undefined ? {} : { tone }),
+    });
+  }
+
+  const format: 'webp' | 'png' = obj['format'] === 'png' ? 'png' : 'webp';
+  const qualityRaw = obj['quality'];
+  const quality =
+    typeof qualityRaw === 'number' && Number.isFinite(qualityRaw)
+      ? Math.max(1, Math.min(100, Math.round(qualityRaw)))
+      : 82;
+  const timeoutRaw = obj['timeoutMs'];
+  const timeoutMs =
+    typeof timeoutRaw === 'number' && Number.isFinite(timeoutRaw)
+      ? Math.max(1000, Math.min(60_000, Math.round(timeoutRaw)))
+      : 15_000;
+  const waitRaw = obj['waitForMs'];
+  const waitForMs =
+    typeof waitRaw === 'number' && Number.isFinite(waitRaw)
+      ? Math.max(0, Math.min(5000, Math.round(waitRaw)))
+      : 120;
+
+  return {
+    ok: true,
+    value: {
+      target,
+      viewports,
+      format,
+      quality,
+      timeoutMs,
+      waitForMs,
+      reducedMotion: obj['reducedMotion'] === true,
+    },
+  };
+}
+
+export function computeOffscreenPixelMetrics(
+  bgraBitmap: Buffer,
+  width: number,
+  height: number,
+): OffscreenPixelMetrics {
+  if (width <= 0 || height <= 0 || bgraBitmap.byteLength < width * height * 4) {
+    return {
+      width: Math.max(0, width),
+      height: Math.max(0, height),
+      lumaAvg: 0,
+      lumaMin: 0,
+      lumaMax: 0,
+      isBlankFrame: true,
+    };
+  }
+  const totalPixels = width * height;
+  const stride = totalPixels > 120_000 ? Math.max(1, Math.floor(totalPixels / 120_000)) : 1;
+  let sum = 0;
+  let count = 0;
+  let min = 255;
+  let max = 0;
+  for (let px = 0; px < totalPixels; px += stride) {
+    const offset = px * 4;
+    const b = bgraBitmap[offset] ?? 0;
+    const g = bgraBitmap[offset + 1] ?? 0;
+    const r = bgraBitmap[offset + 2] ?? 0;
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    sum += luma;
+    count += 1;
+    if (luma < min) min = luma;
+    if (luma > max) max = luma;
+  }
+  const lumaAvg = count > 0 ? Math.round((sum / count) * 100) / 100 : 0;
+  const lumaMin = Math.round(min * 100) / 100;
+  const lumaMax = Math.round(max * 100) / 100;
+  return {
+    width,
+    height,
+    lumaAvg,
+    lumaMin,
+    lumaMax,
+    isBlankFrame: count === 0 || lumaMax - lumaMin < 4,
+  };
+}
+
+const OFFSCREEN_SETTLE_AND_PROBE_JS = `(async (waitForMs, expectedWidth, expectedHeight) => {
+  if (document.fonts && typeof document.fonts.ready?.then === 'function') {
+    await Promise.race([
+      document.fonts.ready,
+      new Promise((r) => setTimeout(r, 1500)),
+    ]);
+  }
+  const imgs = Array.from(document.querySelectorAll('img'));
+  await Promise.race([
+    Promise.all(
+      imgs.map((img) => {
+        if (img.complete) {
+          return typeof img.decode === 'function' ? img.decode().catch(() => {}) : undefined;
+        }
+        return new Promise((resolveImg) => {
+          img.addEventListener('load', () => resolveImg(undefined), { once: true });
+          img.addEventListener('error', () => resolveImg(undefined), { once: true });
+        });
+      }),
+    ),
+    new Promise((r) => setTimeout(r, 3000)),
+  ]);
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(undefined))));
+  if (waitForMs > 0) {
+    await new Promise((r) => setTimeout(r, waitForMs));
+  }
+
+  const docEl = document.documentElement;
+  const body = document.body;
+  const innerW = Math.max(0, window.innerWidth || docEl?.clientWidth || 0);
+  const innerH = Math.max(0, window.innerHeight || docEl?.clientHeight || 0);
+  const viewportWidth = typeof expectedWidth === 'number' && expectedWidth > 0 ? expectedWidth : innerW;
+  const viewportHeight = typeof expectedHeight === 'number' && expectedHeight > 0 ? expectedHeight : innerH;
+
+  let maxUnclippedRight = 0;
+  if (body) {
+    const allEls = body.querySelectorAll('*');
+    const limit = Math.min(allEls.length, 600);
+    for (let i = 0; i < limit; i += 1) {
+      const el = allEls[i];
+      if (!el) continue;
+      const cs = window.getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) continue;
+      let clipped = false;
+      let p = el.parentElement;
+      while (p && p !== docEl) {
+        const pcs = window.getComputedStyle(p);
+        const ox = pcs.overflowX;
+        if (ox === 'hidden' || ox === 'clip' || ox === 'auto' || ox === 'scroll') {
+          clipped = true;
+          break;
+        }
+        p = p.parentElement;
+      }
+      if (!clipped && rect.right > maxUnclippedRight) {
+        maxUnclippedRight = rect.right;
+      }
+    }
+  }
+
+  const scrollWidth = Math.max(
+    viewportWidth,
+    Math.round(docEl?.scrollWidth || 0),
+    Math.round(body?.scrollWidth || 0),
+    Math.round(maxUnclippedRight),
+  );
+  const scrollHeight = Math.max(0, Math.round(docEl?.scrollHeight || 0), Math.round(body?.scrollHeight || 0));
+  const horizontalOverflowPx = Math.max(0, scrollWidth - viewportWidth);
+
+  let brokenImageCount = 0;
+  for (const img of imgs) {
+    const style = window.getComputedStyle(img);
+    if (style.display === 'none') continue;
+    if (!img.complete || img.naturalWidth === 0) {
+      brokenImageCount += 1;
+    }
+  }
+
+  const sectionCandidates = Array.from(
+    document.querySelectorAll('section, main#psb-main, [data-block-instance]'),
+  );
+  let emptySectionCount = 0;
+  for (const sec of sectionCandidates) {
+    const style = window.getComputedStyle(sec);
+    if (style.display === 'none') continue;
+    const rect = sec.getBoundingClientRect();
+    if (rect.height < 2) {
+      emptySectionCount += 1;
+    }
+  }
+
+  const rawText = (body?.innerText || '').trim();
+  const textLength = rawText.length;
+
+  let invisibleTextCount = 0;
+  const contrastWarnings = [];
+  const parseRgba = (str) => {
+    const m = /^rgba?\\(\\s*([\\d.]+)\\s*[,\\s]\\s*([\\d.]+)\\s*[,\\s]\\s*([\\d.]+)(?:\\s*[,/]\\s*([\\d.]+))?\\s*\\)$/i.exec(String(str || ''));
+    if (!m) return null;
+    const a = m[4] === undefined ? 1 : Number(m[4]);
+    return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: Number.isFinite(a) ? a : 1 };
+  };
+  const lin = (c) => {
+    const s = c / 255;
+    return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  const lum = (c) => 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b);
+  const contrast = (c1, c2) => {
+    const l1 = lum(c1);
+    const l2 = lum(c2);
+    return Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+  };
+  const resolveEffectiveBg = (el) => {
+    let cur = el;
+    while (cur) {
+      const bg = parseRgba(window.getComputedStyle(cur).backgroundColor);
+      if (bg && bg.a > 0.05) return bg;
+      cur = cur.parentElement;
+    }
+    const htmlBg = docEl ? parseRgba(window.getComputedStyle(docEl).backgroundColor) : null;
+    if (htmlBg && htmlBg.a > 0.05) return htmlBg;
+    return { r: 255, g: 255, b: 255, a: 1 };
+  };
+
+  const textNodes = Array.from(document.querySelectorAll('h1,h2,h3,h4,p,a,button,figcaption,li,span'));
+  let checked = 0;
+  for (const el of textNodes) {
+    if (checked >= 80) break;
+    const directText = Array.from(el.childNodes)
+      .filter((n) => n.nodeType === 3)
+      .map((n) => (n.textContent || '').trim())
+      .join(' ')
+      .trim();
+    if (!directText) continue;
+    checked += 1;
+    const cs = window.getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') {
+      invisibleTextCount += 1;
+      continue;
+    }
+    const fg = parseRgba(cs.color);
+    if (Number(cs.opacity) === 0 || (fg && fg.a === 0)) {
+      invisibleTextCount += 1;
+      continue;
+    }
+    if (fg && contrastWarnings.length < 10) {
+      const bg = resolveEffectiveBg(el);
+      const ratio = contrast(fg, bg);
+      const fontSize = Number.parseFloat(cs.fontSize) || 16;
+      const fontWeight = Number.parseInt(cs.fontWeight, 10) || 400;
+      const isLarge = fontSize >= 24 || (fontSize >= 18.66 && fontWeight >= 700);
+      const minRatio = isLarge ? 3.0 : 4.5;
+      if (ratio < minRatio) {
+        contrastWarnings.push({
+          selector: el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.trim().split(/\\s+/).slice(0, 2).join('.') : ''),
+          ratio,
+          minimumRatio: minRatio,
+          foreground: cs.color,
+          background: 'rgb(' + bg.r + ', ' + bg.g + ', ' + bg.b + ')',
+          textSample: directText.slice(0, 40),
+        });
+      }
+    }
+  }
+
+  return {
+    viewportWidth,
+    viewportHeight,
+    scrollWidth,
+    scrollHeight,
+    horizontalOverflowPx,
+    brokenImageCount,
+    totalImageCount: imgs.length,
+    emptySectionCount,
+    textLength,
+    invisibleTextCount,
+    contrastWarningCount: contrastWarnings.length,
+    contrastWarnings,
+  };
+})`;
+
+async function encodePngToWebpInBrowser(
+  win: BrowserWindow,
+  pngBytes: Buffer,
+  quality: number,
+  maxWidth: number,
+): Promise<Buffer | null> {
+  try {
+    const b64 = pngBytes.toString('base64');
+    const q = Math.max(0.05, Math.min(1, quality / 100));
+    const webpB64 = (await win.webContents.executeJavaScript(
+      `(async (inputB64, qVal, maxW) => {
+        if (typeof OffscreenCanvas !== 'function' || typeof createImageBitmap !== 'function') {
+          return null;
+        }
+        const bin = atob(inputB64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+        const bmp = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+        const scale = maxW > 0 && bmp.width > maxW ? maxW / bmp.width : 1;
+        const w = Math.max(1, Math.round(bmp.width * scale));
+        const h = Math.max(1, Math.round(bmp.height * scale));
+        const canvas = new OffscreenCanvas(w, h);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) { bmp.close(); return null; }
+        ctx.drawImage(bmp, 0, 0, w, h);
+        bmp.close();
+        const blob = await canvas.convertToBlob({ type: 'image/webp', quality: qVal });
+        if (blob.type !== 'image/webp') return null;
+        const out = new Uint8Array(await blob.arrayBuffer());
+        let str = '';
+        const chunk = 0x8000;
+        for (let i = 0; i < out.length; i += chunk) {
+          str += String.fromCharCode(...out.subarray(i, i + chunk));
+        }
+        return btoa(str);
+      })(${JSON.stringify(b64)}, ${String(q)}, ${String(maxWidth)})`,
+      true,
+    )) as unknown;
+    if (typeof webpB64 === 'string' && webpB64.length > 0) {
+      return Buffer.from(webpB64, 'base64');
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function injectBaseTagIfLoopback(html: string, baseUrl: string | undefined): string {
+  if (baseUrl === undefined || !isLoopbackHttpUrl(baseUrl)) {
+    return html;
+  }
+  if (/<base\b/iu.test(html)) {
+    return html;
+  }
+  const safeBase = baseUrl
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;');
+  const baseTag = `<base href="${safeBase}">`;
+  if (/<head\b[^>]*>/iu.test(html)) {
+    return html.replace(/<head\b([^>]*)>/iu, `<head$1>${baseTag}`);
+  }
+  return `${baseTag}${html}`;
+}
+
+function readJsonBody(
+  req: IncomingMessage,
+  maxBytes: number,
+): Promise<
+  | { readonly ok: true; readonly body: unknown }
+  | { readonly ok: false; readonly status: 400 | 413; readonly error: string }
+> {
+  return new Promise((resolveBody) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let finished = false;
+    req.on('data', (chunk: Buffer) => {
+      if (finished) return;
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        finished = true;
+        resolveBody({ ok: false, status: 413, error: '请求体过大' });
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (finished) return;
+      finished = true;
+      try {
+        const text = Buffer.concat(chunks).toString('utf8');
+        resolveBody({ ok: true, body: JSON.parse(text) as unknown });
+      } catch {
+        resolveBody({ ok: false, status: 400, error: '无效的 JSON 请求体' });
+      }
+    });
+    req.on('error', () => {
+      if (finished) return;
+      finished = true;
+      resolveBody({ ok: false, status: 400, error: '读取请求失败' });
+    });
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  const bytes = Buffer.from(`${JSON.stringify(payload)}\n`, 'utf8');
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': String(bytes.byteLength),
+    'cache-control': 'no-store',
+  });
+  res.end(bytes);
+}
+
+/**
+ * 启动 Electron 主进程内置的离屏视觉截图环回服务（`127.0.0.1:0`）。
+ */
+export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureServer> {
+  const token = randomBytes(24).toString('hex');
+  const renderedHtmlRoutes = new Map<string, Buffer>();
+  let serverPort = 0;
+  let captureQueue: Promise<void> = Promise.resolve();
+
+  const runCaptureSerialized = async (
+    request: ValidatedOffscreenCaptureRequest,
+  ): Promise<OffscreenCaptureResponse> => {
+    let release!: () => void;
+    const next = new Promise<void>((res) => {
+      release = res;
+    });
+    const prev = captureQueue;
+    captureQueue = prev.then(
+      () => next,
+      () => next,
+    );
+    await prev;
+    try {
+      return await executeOffscreenCapture(request);
+    } finally {
+      release();
+    }
+  };
+
+  const executeOffscreenCapture = async (
+    request: ValidatedOffscreenCaptureRequest,
+  ): Promise<OffscreenCaptureResponse> => {
+    if (!app.isReady()) {
+      await app.whenReady();
+    }
+
+    const reqId = randomBytes(8).toString('hex');
+    const partitionName = `psb-offscreen-capture-${reqId}`;
+    const captureSession = electronSession.fromPartition(partitionName);
+    captureSession.setPermissionRequestHandler((_wc, _permission, callback) => {
+      callback(false);
+    });
+    captureSession.webRequest.onBeforeRequest((details, callback) => {
+      callback({ cancel: !isAllowedCaptureRequestUrl(details.url) });
+    });
+
+    const firstVp = request.viewports[0]!;
+    let routeKey: string | null = null;
+    let targetUrl: string;
+    if (request.target.kind === 'url') {
+      targetUrl = request.target.url;
+    } else {
+      routeKey = `/__render/${reqId}`;
+      renderedHtmlRoutes.set(
+        routeKey,
+        Buffer.from(injectBaseTagIfLoopback(request.target.html, request.target.baseUrl), 'utf8'),
+      );
+      targetUrl = `http://127.0.0.1:${String(serverPort)}${routeKey}`;
+    }
+
+    const win = new BrowserWindow({
+      show: false,
+      width: firstVp.width,
+      height: firstVp.height,
+      useContentSize: true,
+      backgroundColor: firstVp.tone === 'light' ? '#f7f5f0' : '#0b0c0e',
+      webPreferences: {
+        offscreen: true,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        session: captureSession,
+        backgroundThrottling: false,
+      },
+    });
+
+    const consoleErrors: string[] = [];
+    let pageErrorCount = 0;
+
+    win.webContents.on('console-message', (details, level, message) => {
+      const detailLevel = (details as unknown as { level?: unknown }).level;
+      const isError = detailLevel === 'error' || level >= 3;
+      if (isError && consoleErrors.length < MAX_CONSOLE_ERRORS) {
+        const detailMsg = (details as unknown as { message?: unknown }).message;
+        const text = typeof detailMsg === 'string' && detailMsg.length > 0 ? detailMsg : message;
+        consoleErrors.push(String(text || 'console.error').slice(0, 300));
+      }
+    });
+
+    win.webContents.on('window-open' as never, () => undefined);
+    win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+
+    let debuggerAttached = false;
+    try {
+      try {
+        win.webContents.debugger.attach('1.3');
+        debuggerAttached = true;
+      } catch {
+        debuggerAttached = false;
+      }
+
+      await Promise.race([
+        win.loadURL(targetUrl),
+        new Promise<never>((_, rejectTimeout) => {
+          setTimeout(
+            () => rejectTimeout(new Error('Offscreen loadURL timeout')),
+            request.timeoutMs,
+          );
+        }),
+      ]);
+
+      // 注入 window error 计数器（只读监听）
+      await win.webContents
+        .executeJavaScript(
+          `(() => {
+            if (!window.__psbErrInstalled) {
+              window.__psbErrInstalled = true;
+              window.__psbPageErrorCount = 0;
+              window.addEventListener('error', () => { window.__psbPageErrorCount += 1; });
+              window.addEventListener('unhandledrejection', () => { window.__psbPageErrorCount += 1; });
+            }
+          })()`,
+          true,
+        )
+        .catch(() => undefined);
+
+      const results: OffscreenViewportCaptureResult[] = [];
+      for (const vp of request.viewports) {
+        const defaultMime = request.format === 'png' ? 'image/png' : 'image/webp';
+        try {
+          const dpr = vp.deviceScaleFactor ?? 1;
+          win.setContentSize(vp.width, vp.height);
+          if (debuggerAttached) {
+            await win.webContents.debugger
+              .sendCommand('Emulation.setDeviceMetricsOverride', {
+                width: vp.width,
+                height: vp.height,
+                screenWidth: vp.width,
+                screenHeight: vp.height,
+                deviceScaleFactor: dpr,
+                mobile: false,
+              })
+              .catch(() => undefined);
+            await win.webContents.debugger
+              .sendCommand('Emulation.setEmulatedMedia', {
+                media: 'screen',
+                features: [
+                  {
+                    name: 'prefers-reduced-motion',
+                    value: request.reducedMotion ? 'reduce' : 'no-preference',
+                  },
+                  ...(vp.tone === undefined
+                    ? []
+                    : [{ name: 'prefers-color-scheme', value: vp.tone }]),
+                ],
+              })
+              .catch(() => undefined);
+          }
+
+          if (vp.fullPage === true) {
+            const measuredHeight = (await win.webContents
+              .executeJavaScript(
+                `Math.min(${String(MAX_FULL_PAGE_HEIGHT)}, Math.max(${String(vp.height)}, Math.ceil(document.documentElement?.scrollHeight || 0)))`,
+                true,
+              )
+              .catch(() => vp.height)) as unknown;
+            if (
+              typeof measuredHeight === 'number' &&
+              Number.isFinite(measuredHeight) &&
+              measuredHeight > vp.height
+            ) {
+              const targetH = Math.round(measuredHeight);
+              win.setContentSize(vp.width, targetH);
+              if (debuggerAttached) {
+                await win.webContents.debugger
+                  .sendCommand('Emulation.setDeviceMetricsOverride', {
+                    width: vp.width,
+                    height: targetH,
+                    screenWidth: vp.width,
+                    screenHeight: targetH,
+                    deviceScaleFactor: dpr,
+                    mobile: false,
+                  })
+                  .catch(() => undefined);
+              }
+            }
+          }
+
+          const rawProbe = (await win.webContents.executeJavaScript(
+            `${OFFSCREEN_SETTLE_AND_PROBE_JS}(${String(request.waitForMs)}, ${String(vp.width)}, ${String(vp.height)})`,
+            true,
+          )) as Record<string, unknown>;
+
+          const runtimeErrCount = (await win.webContents
+            .executeJavaScript('Number(window.__psbPageErrorCount || 0)', true)
+            .catch(() => 0)) as unknown;
+          if (typeof runtimeErrCount === 'number' && Number.isFinite(runtimeErrCount)) {
+            pageErrorCount = Math.max(pageErrorCount, runtimeErrCount);
+          }
+
+          const num = (key: string): number => {
+            const val = rawProbe?.[key];
+            return typeof val === 'number' && Number.isFinite(val) ? val : 0;
+          };
+          const contrastWarnings = Array.isArray(rawProbe?.['contrastWarnings'])
+            ? (rawProbe['contrastWarnings'] as unknown[])
+            : [];
+
+          const domMetrics: OffscreenDomMetrics = {
+            viewportWidth: num('viewportWidth'),
+            viewportHeight: num('viewportHeight'),
+            scrollWidth: num('scrollWidth'),
+            scrollHeight: num('scrollHeight'),
+            horizontalOverflowPx: num('horizontalOverflowPx'),
+            brokenImageCount: num('brokenImageCount'),
+            totalImageCount: num('totalImageCount'),
+            emptySectionCount: num('emptySectionCount'),
+            textLength: num('textLength'),
+            invisibleTextCount: num('invisibleTextCount'),
+            consoleErrorCount: consoleErrors.length,
+            pageErrorCount,
+            consoleErrors: [...consoleErrors],
+            contrastWarningCount: contrastWarnings.length,
+            contrastWarnings,
+          };
+
+          const nativeImg = await win.webContents.capturePage();
+          const imgSize = nativeImg.getSize(1);
+          const bitmap = nativeImg.toBitmap({ scaleFactor: 1 });
+          const pixelMetrics = computeOffscreenPixelMetrics(bitmap, imgSize.width, imgSize.height);
+          const pngBytes = nativeImg.toPNG();
+
+          let mimeType: 'image/webp' | 'image/png' = 'image/png';
+          let finalBytes = pngBytes;
+          if (request.format === 'webp') {
+            const maxWidth =
+              vp.name === 'thumb' ? 640 : Math.max(vp.width, Math.round(vp.width * dpr));
+            const webpBytes = await encodePngToWebpInBrowser(
+              win,
+              pngBytes,
+              request.quality,
+              maxWidth,
+            );
+            if (webpBytes !== null) {
+              mimeType = 'image/webp';
+              finalBytes = webpBytes;
+            }
+          }
+
+          results.push({
+            viewport: vp,
+            ok: true,
+            mimeType,
+            base64: finalBytes.toString('base64'),
+            bytes: finalBytes.byteLength,
+            domMetrics,
+            pixelMetrics,
+          });
+        } catch (error: unknown) {
+          results.push({
+            viewport: vp,
+            ok: false,
+            mimeType: defaultMime,
+            base64: '',
+            bytes: 0,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+
+      return {
+        available: true,
+        backend: 'desktop-electron',
+        viewports: results,
+      };
+    } catch (error: unknown) {
+      return {
+        available: false,
+        backend: 'desktop-electron',
+        viewports: [],
+        reason: error instanceof Error ? error.message : String(error),
+      };
+    } finally {
+      if (routeKey !== null) {
+        renderedHtmlRoutes.delete(routeKey);
+      }
+      if (debuggerAttached && !win.isDestroyed()) {
+        try {
+          win.webContents.debugger.detach();
+        } catch {
+          // ignore
+        }
+      }
+      if (!win.isDestroyed()) {
+        win.destroy();
+      }
+      captureSession.webRequest.onBeforeRequest(null);
+    }
+  };
+
+  const server: HttpServer = createHttpServer((req, res) => {
+    const pathname = (req.url ?? '/').split('?')[0] ?? '/';
+    if (req.method === 'GET' && pathname.startsWith('/__render/')) {
+      const htmlBytes = renderedHtmlRoutes.get(pathname);
+      if (htmlBytes === undefined) {
+        res.writeHead(404);
+        res.end('Not Found');
+        return;
+      }
+      res.writeHead(200, {
+        'content-type': 'text/html; charset=utf-8',
+        'content-length': String(htmlBytes.byteLength),
+        'cache-control': 'no-store',
+      });
+      res.end(htmlBytes);
+      return;
+    }
+
+    if (req.method !== 'POST' || pathname !== '/capture') {
+      sendJson(res, 404, { ok: false, error: 'Not Found' });
+      return;
+    }
+
+    if (!verifyCaptureToken(req.headers['x-psb-capture-token'], token)) {
+      sendJson(res, 401, { ok: false, error: 'Unauthorized' });
+      return;
+    }
+
+    void readJsonBody(req, MAX_CAPTURE_BODY_BYTES).then(async (bodyResult) => {
+      if (!bodyResult.ok) {
+        sendJson(res, bodyResult.status, { ok: false, error: bodyResult.error });
+        return;
+      }
+      const validated = validateCapturePayload(bodyResult.body);
+      if (!validated.ok) {
+        sendJson(res, 400, { ok: false, error: validated.error });
+        return;
+      }
+      const captureResult = await runCaptureSerialized(validated.value);
+      sendJson(res, 200, captureResult);
+    });
+  });
+
+  serverPort = await new Promise<number>((resolvePort, rejectPort) => {
+    server.once('error', rejectPort);
+    server.listen(0, '127.0.0.1', () => {
+      const addr = server.address();
+      resolvePort(typeof addr === 'object' && addr !== null ? addr.port : 0);
+    });
+  });
+
+  return {
+    url: `http://127.0.0.1:${String(serverPort)}`,
+    token,
+    port: serverPort,
+    close: () =>
+      new Promise<void>((resolveClose) => {
+        server.close(() => resolveClose());
+      }),
+  };
+}
