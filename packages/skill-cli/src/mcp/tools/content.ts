@@ -1,12 +1,22 @@
 /**
- * `psb mcp` 站点内容编辑域工具集（Track 1D 扩展）。
+ * `psb mcp` 站点内容编辑与领域意图工具集（Track 1D 扩展）。
+ *
+ * - 完整保留 5 个既有工具（`psb_list_pages_and_collections`、`psb_create_work`、
+ *   `psb_manage_collection`、`psb_update_page_blocks`、`psb_update_site_theme`）向后兼容；
+ * - 为全部写工具接入可选 `expectedRevision`（`If-Match`）与 `dryRun`，并联动 `proposal-engine.ts`
+ *   按安全档位（`auto` / `tiered` / `staging`）直写或暂存提案；
+ * - 补齐 5 个覆盖作品/合集、页面/导航、板块编排/换风格、多语文案与水印防盗的领域意图工具。
  */
 
-import { rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
   CollectionSchema,
+  LocaleSwitcherModeSchema,
+  MediaProtectionSettingsSchema,
+  NavigationItemSchema,
+  PageHeadingModeSchema,
+  PageKindSchema,
   PageV2Schema,
   ProjectV2Schema,
   SITE_BUTTON_KIT_IDS,
@@ -26,19 +36,36 @@ import {
   ID_PATTERN,
   canonicalJson,
   collectionsFilePath,
+  computeContentRevision,
+  readAiPolicy,
   readPageDocument,
+  readPageDocuments,
   readProjectDocument,
   writeFrontMatter,
   writeProjectV2,
   writeTextAtomic,
+  type ProposalItem,
+  type ProposalOperationKind,
 } from '@psb/project-io';
 
+import { ensureProjectProtectedVariants } from '../../commands/media-protection.js';
 import { commitChanges, ioFailureOf } from '../../commands/content-shared.js';
+import { preconditionError } from '../../errors.js';
 import { validateBlockPageDraft } from '../../page-draft.js';
 import { loadBlockContent } from '../../project.js';
+import {
+  checkExpectedRevision,
+  classifyWriteIntent,
+  commitMemorySiteStateToDisk,
+  shouldStageProposal,
+  stageProposal,
+  validateProposalOverlay,
+} from '../../proposal-engine.js';
 import type { KernelDeps } from '../../types.js';
 import { type CatalogBlockSummary, loadAllCatalogSummaries } from '../catalog.js';
+import { buildElicitationPayload, resolveElicitationSupport } from '../elicitation.js';
 import {
+  effectiveDeps,
   errorResult,
   isRecord,
   okResult,
@@ -51,6 +78,140 @@ import {
   type McpToolEntry,
 } from './shared.js';
 
+async function routeProposalItems(options: {
+  readonly ctx: McpRuntimeContext;
+  readonly root: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly operation: ProposalOperationKind | (string & {});
+  readonly entityCount: number;
+  readonly subOp?: string;
+  readonly mode?: string;
+  readonly items: readonly ProposalItem[];
+  readonly expectedRevision?: string;
+  readonly dryRun: boolean;
+  readonly noCommit: boolean;
+  readonly commitCommand: string;
+  readonly commitSummary: string;
+  readonly commitDetails?: Readonly<Record<string, string | number>>;
+  readonly afterDirectApply?: (deps: KernelDeps) => Promise<void>;
+}): Promise<McpToolCallResult> {
+  const deps = effectiveDeps(options.ctx.deps);
+
+  const preRev = await checkExpectedRevision(options.root, options.expectedRevision);
+  if (!preRev.ok) {
+    return errorResult('内容修订指纹冲突或项目不可读', preRev.failure);
+  }
+
+  const policyRes = await readAiPolicy(options.root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+  const intentSize = classifyWriteIntent(options.operation, options.entityCount, {
+    ...(options.subOp === undefined ? {} : { subOp: options.subOp }),
+    ...(options.mode === undefined ? {} : { mode: options.mode }),
+  });
+  const stage = shouldStageProposal(safetyTier, intentSize);
+
+  if (options.dryRun) {
+    const validated = await validateProposalOverlay(options.root, options.items, deps);
+    if (!validated.ok) {
+      return errorResult('试运行校验未通过', validated.failure);
+    }
+    return okResult({
+      dryRun: true,
+      staged: false,
+      wouldStage: stage,
+      safetyTier,
+      intentSize,
+      revision: preRev.currentRevision,
+      overlay: validated.overlay,
+      items: options.items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        operation: item.operation,
+        targetKind: item.targetKind,
+        targetId: item.targetId,
+        risk: item.risk,
+      })),
+    });
+  }
+
+  if (stage) {
+    const staged = await stageProposal(
+      options.root,
+      {
+        title: options.title,
+        summary: options.summary,
+        items: options.items,
+        safetyTier,
+        ...(options.expectedRevision === undefined
+          ? {}
+          : { expectedRevision: options.expectedRevision }),
+      },
+      deps,
+    );
+    if (!staged.ok) {
+      return errorResult('暂存提案未通过校验', staged.failure);
+    }
+    return okResult({
+      staged: true,
+      safetyTier,
+      intentSize,
+      proposalId: staged.value.proposal.id,
+      proposal: staged.value.proposal,
+      overlay: staged.value.overlay,
+      revision: staged.value.revision,
+      event: {
+        type: 'proposal.created',
+        proposalId: staged.value.proposal.id,
+        title: staged.value.proposal.title,
+        itemCount: staged.value.proposal.items.length,
+      },
+    });
+  }
+
+  return runWithV2WriteLock(options.ctx, options.root, async (lockedDeps) => {
+    const revInside = await checkExpectedRevision(options.root, options.expectedRevision);
+    if (!revInside.ok) {
+      return { ok: false, failure: revInside.failure };
+    }
+    const validated = await validateProposalOverlay(options.root, options.items, lockedDeps);
+    if (!validated.ok) {
+      return { ok: false, failure: validated.failure };
+    }
+    const written = await commitMemorySiteStateToDisk(options.root, validated.state, lockedDeps);
+    if (!written.ok) {
+      return written;
+    }
+    if (options.afterDirectApply !== undefined) {
+      await options.afterDirectApply(lockedDeps);
+    }
+    const committed = await commitChanges({
+      root: options.root,
+      command: options.commitCommand,
+      summary: options.commitSummary,
+      ...(options.commitDetails === undefined ? {} : { details: options.commitDetails }),
+      paths: written.touchedPaths,
+      noCommit: options.noCommit,
+    });
+    if (!committed.ok) {
+      return { ok: false, failure: committed.failure };
+    }
+    const nextRev = await computeContentRevision(options.root, lockedDeps.now);
+    return {
+      ok: true,
+      value: {
+        staged: false,
+        safetyTier,
+        intentSize,
+        touchedPaths: written.touchedPaths,
+        revision: nextRev.ok ? nextRev.value.revision : revInside.currentRevision,
+        overlay: validated.overlay,
+        ...(committed.commitId === null ? {} : { commit: committed.commitId }),
+      },
+    };
+  });
+}
+
 async function handleListPagesAndCollections(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
@@ -61,6 +222,7 @@ async function handleListPagesAndCollections(
     return errorResult('无法读取页面与合集结构', snap.failure);
   }
   const project = snap.project;
+  const rev = await computeContentRevision(root, ctx.deps.now);
 
   const pages = snap.pages.map((page) => ({
     id: page.id,
@@ -92,6 +254,7 @@ async function handleListPagesAndCollections(
 
   return okResult({
     root,
+    ...(rev.ok ? { currentRevision: rev.value.revision } : {}),
     navigation: project.navigation,
     addresses: project.addresses,
     pages,
@@ -124,6 +287,9 @@ async function handleCreateWork(
       : null;
   const body = typeof args['body'] === 'string' ? args['body'] : '';
   const noCommit = args['noCommit'] === true;
+  const dryRun = args['dryRun'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
 
   let textMap: Record<string, string> = {};
   if (args['text'] !== undefined) {
@@ -136,24 +302,42 @@ async function handleCreateWork(
     textMap = args['text'] as Record<string, string>;
   }
 
-  return runWithV2WriteLock(ctx, root, async (deps) => {
+  const deps = effectiveDeps(ctx.deps);
+  const preRev = await checkExpectedRevision(root, expectedRevision);
+  if (!preRev.ok) {
+    return errorResult('内容修订指纹冲突或项目不可读', preRev.failure);
+  }
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+  const shouldStage = shouldStageProposal(safetyTier, classifyWriteIntent('upsert-work', 1));
+
+  if (dryRun || shouldStage) {
     const loaded = await loadBlockContent(root, { includePages: false });
     if (!loaded.ok) {
-      return { ok: false, failure: loaded.failure };
+      return errorResult('无法加载项目内容', loaded.failure);
     }
     const knownAssets = new Set(loaded.value.assets.map((asset) => asset.id));
     const missingAssets = assetIds.filter((id) => !knownAssets.has(id));
     if (missingAssets.length > 0) {
-      return { ok: false, failure: { reason: 'assets-not-found', missingAssets } };
+      return errorResult('操作未通过校验，未写入任何文件', {
+        reason: 'assets-not-found',
+        missingAssets,
+      });
     }
     if (coverAssetId !== null && !assetIds.includes(coverAssetId)) {
-      return { ok: false, failure: { reason: 'cover-not-in-members', coverAssetId } };
+      return errorResult('操作未通过校验，未写入任何文件', {
+        reason: 'cover-not-in-members',
+        coverAssetId,
+      });
     }
     if (
       collectionId !== undefined &&
       !loaded.value.collections.some((c) => c.id === collectionId)
     ) {
-      return { ok: false, failure: { reason: 'collection-not-found', collectionId } };
+      return errorResult('操作未通过校验，未写入任何文件', {
+        reason: 'collection-not-found',
+        collectionId,
+      });
     }
 
     const id = deps.newId();
@@ -176,6 +360,95 @@ async function handleCreateWork(
             text: textMap,
             customFields: [],
             createdAt: deps.now().toISOString(),
+            withdrawn: false,
+            members: [...assetIds],
+            coverAssetId,
+            sceneNotes: {},
+          };
+
+    const parsed = WorkSchema.safeParse(candidate);
+    if (!parsed.success) {
+      return errorResult('作品校验失败', parsed.error.issues);
+    }
+
+    const item: ProposalItem = {
+      id: deps.newId(),
+      title: `创建作品 ${parsed.data.title}`,
+      meta: parsed.data.kind === 'series' ? '组照' : '单图',
+      operation: 'upsert-work',
+      targetKind: 'work',
+      targetId: id,
+      targetPath: `content/works/${id}.md`,
+      risk: 'low',
+      after: parsed.data,
+      patch: {
+        work: parsed.data,
+        body,
+        ...(collectionId === undefined ? {} : { collectionId }),
+      },
+      selectedByDefault: true,
+    };
+
+    return routeProposalItems({
+      ctx,
+      root,
+      title: `创建作品 ${parsed.data.title}`,
+      summary: `新增${parsed.data.kind === 'series' ? '组照' : '单图'}作品`,
+      operation: 'upsert-work',
+      entityCount: 1,
+      items: [item],
+      ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      dryRun,
+      noCommit,
+      commitCommand: 'content work create',
+      commitSummary: id,
+    });
+  }
+
+  return runWithV2WriteLock(ctx, root, async (lockedDeps) => {
+    const revInside = await checkExpectedRevision(root, expectedRevision);
+    if (!revInside.ok) {
+      return { ok: false, failure: revInside.failure };
+    }
+    const loaded = await loadBlockContent(root, { includePages: false });
+    if (!loaded.ok) {
+      return { ok: false, failure: loaded.failure };
+    }
+    const knownAssets = new Set(loaded.value.assets.map((asset) => asset.id));
+    const missingAssets = assetIds.filter((id) => !knownAssets.has(id));
+    if (missingAssets.length > 0) {
+      return { ok: false, failure: { reason: 'assets-not-found', missingAssets } };
+    }
+    if (coverAssetId !== null && !assetIds.includes(coverAssetId)) {
+      return { ok: false, failure: { reason: 'cover-not-in-members', coverAssetId } };
+    }
+    if (
+      collectionId !== undefined &&
+      !loaded.value.collections.some((c) => c.id === collectionId)
+    ) {
+      return { ok: false, failure: { reason: 'collection-not-found', collectionId } };
+    }
+
+    const id = lockedDeps.newId();
+    const candidate: Work =
+      assetIds.length === 1
+        ? {
+            id,
+            kind: 'single',
+            title,
+            text: textMap,
+            customFields: [],
+            createdAt: lockedDeps.now().toISOString(),
+            withdrawn: false,
+            assetId: assetIds[0]!,
+          }
+        : {
+            id,
+            kind: 'series',
+            title,
+            text: textMap,
+            customFields: [],
+            createdAt: lockedDeps.now().toISOString(),
             withdrawn: false,
             members: [...assetIds],
             coverAssetId,
@@ -209,6 +482,7 @@ async function handleCreateWork(
         await writeTextAtomic(collectionsFilePath(root), canonicalJson(nextCollections));
         touchedPaths.push('content/collections.json');
       } catch (error) {
+        const { rm } = await import('node:fs/promises');
         await rm(workPath, { force: true }).catch(() => undefined);
         return { ok: false, failure: ioFailureOf(error) };
       }
@@ -288,12 +562,133 @@ async function handleManageCollection(
     ? args['workIds'].filter((item): item is string => typeof item === 'string')
     : undefined;
   const noCommit = args['noCommit'] === true;
+  const dryRun = args['dryRun'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
 
   if (action !== 'create' && collectionId === undefined) {
     return errorResult(`${action} 操作必须提供 collectionId`);
   }
 
-  return runWithV2WriteLock(ctx, root, async (deps) => {
+  const deps = effectiveDeps(ctx.deps);
+  const preRev = await checkExpectedRevision(root, expectedRevision);
+  if (!preRev.ok) {
+    return errorResult('内容修订指纹冲突或项目不可读', preRev.failure);
+  }
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+  const shouldStage = shouldStageProposal(safetyTier, classifyWriteIntent('upsert-collection', 1));
+
+  if (dryRun || shouldStage) {
+    const loaded = await loadBlockContent(root, { includePages: false });
+    if (!loaded.ok) {
+      return errorResult('无法加载项目内容', loaded.failure);
+    }
+    const knownWorks = new Set(loaded.value.works.map((work) => work.id));
+    if (workIds !== undefined) {
+      const missingWorks = workIds.filter((id) => !knownWorks.has(id));
+      if (missingWorks.length > 0) {
+        return errorResult('操作未通过校验，未写入任何文件', {
+          reason: 'works-not-found',
+          missingWorks,
+        });
+      }
+    }
+
+    const current = [...loaded.value.collections];
+    let targetId = collectionId ?? '';
+    let nextCollection: Collection;
+
+    if (action === 'create') {
+      const resolvedParentId = parentId ?? null;
+      if (resolvedParentId !== null && !current.some((entry) => entry.id === resolvedParentId)) {
+        return errorResult('父合集不存在', {
+          reason: 'parent-not-found',
+          parentId: resolvedParentId,
+        });
+      }
+      const siblings = current.filter((entry) => entry.parentId === resolvedParentId);
+      const maxOrder = siblings.reduce((max, entry) => Math.max(max, entry.order), -1);
+      targetId = deps.newId();
+      nextCollection = {
+        id: targetId,
+        parentId: resolvedParentId,
+        name: name && name.length > 0 ? name : '未命名合集',
+        order: maxOrder + 1,
+        workIds: workIds ? [...new Set(workIds)] : [],
+        withdrawn: false,
+      };
+    } else {
+      const target = current.find((entry) => entry.id === collectionId);
+      if (target === undefined) {
+        return errorResult('合集不存在', { reason: 'collection-not-found', collectionId });
+      }
+      let updated: Collection = target;
+      if (action === 'rename') {
+        if (name === undefined || name.length === 0) {
+          return errorResult('合集名称不能为空', { reason: 'empty-name' });
+        }
+        updated = { ...updated, name };
+      } else if (action === 'set_works') {
+        updated = { ...updated, workIds: [...new Set(workIds ?? [])] };
+      } else if (action === 'add_works') {
+        const merged = [...updated.workIds];
+        for (const workId of workIds ?? []) {
+          if (!merged.includes(workId)) merged.push(workId);
+        }
+        updated = { ...updated, workIds: merged };
+      } else if (action === 'remove_works') {
+        const removeSet = new Set(workIds ?? []);
+        updated = { ...updated, workIds: updated.workIds.filter((id) => !removeSet.has(id)) };
+      }
+      if (parentId !== undefined) {
+        if (
+          (parentId !== null && !current.some((entry) => entry.id === parentId)) ||
+          wouldCreateCollectionCycle(current, target.id, parentId)
+        ) {
+          return errorResult('父合集设置不合法', { reason: 'invalid-parent', parentId });
+        }
+        updated = { ...updated, parentId };
+      }
+      nextCollection = updated;
+    }
+
+    const item: ProposalItem = {
+      id: deps.newId(),
+      title:
+        action === 'create' ? `创建合集 ${nextCollection.name}` : `更新合集 ${nextCollection.name}`,
+      meta: '合集管理',
+      operation: 'upsert-collection',
+      targetKind: 'collection',
+      targetId,
+      targetPath: 'content/collections.json',
+      risk: 'low',
+      after: nextCollection,
+      patch: { collection: nextCollection },
+      selectedByDefault: true,
+    };
+
+    return routeProposalItems({
+      ctx,
+      root,
+      title: item.title,
+      summary: `合集 ${action}`,
+      operation: 'upsert-collection',
+      entityCount: 1,
+      items: [item],
+      ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      dryRun,
+      noCommit,
+      commitCommand: action === 'create' ? 'content collection create' : 'link set',
+      commitSummary: targetId,
+    });
+  }
+
+  return runWithV2WriteLock(ctx, root, async (lockedDeps) => {
+    const revInside = await checkExpectedRevision(root, expectedRevision);
+    if (!revInside.ok) {
+      return { ok: false, failure: revInside.failure };
+    }
     const loaded = await loadBlockContent(root, { includePages: false });
     if (!loaded.ok) {
       return { ok: false, failure: loaded.failure };
@@ -317,7 +712,7 @@ async function handleManageCollection(
       }
       const siblings = current.filter((entry) => entry.parentId === resolvedParentId);
       const maxOrder = siblings.reduce((max, entry) => Math.max(max, entry.order), -1);
-      targetId = deps.newId();
+      targetId = lockedDeps.newId();
       const created: Collection = {
         id: targetId,
         parentId: resolvedParentId,
@@ -414,7 +809,6 @@ function resolveBlockInputItem(
     return { ok: false, reason: '板块项必须是对象' };
   }
 
-  // 若已接近完整 BlockInstance，补齐 instanceId 后交由 Zod 严格检查。
   if (raw['source'] === 'system') {
     return {
       ok: true,
@@ -491,6 +885,163 @@ function resolveBlockInputItem(
   return { ok: true, block: candidate as BlockInstance };
 }
 
+async function computeNextPageFromBlockOp(
+  root: string,
+  pageId: string,
+  operation: 'append' | 'replace_all' | 'replace_at' | 'reorder' | 'remove',
+  args: Record<string, unknown>,
+  deps: KernelDeps,
+): Promise<
+  | {
+      readonly ok: true;
+      readonly before: PageV2;
+      readonly after: PageV2;
+      readonly body: string;
+      readonly path: string;
+    }
+  | { readonly ok: false; readonly failure: unknown }
+> {
+  const projectDoc = await readProjectDocument(root);
+  if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
+    return { ok: false, failure: { reason: 'not-v2-project' } };
+  }
+  let pageDoc;
+  try {
+    pageDoc = await readPageDocument(root, pageId);
+  } catch {
+    return { ok: false, failure: { reason: 'page-not-found', pageId } };
+  }
+  if (pageDoc.kind !== 'v2') {
+    return { ok: false, failure: { reason: 'page-not-v2', pageId } };
+  }
+
+  const catalog = await loadAllCatalogSummaries({ root, deps });
+  const defaultFamily = projectDoc.value.value.site.styleFamily;
+  const currentBlocks = [...pageDoc.value.layout.blocks];
+
+  const resolveBatch = (rawList: unknown): BlockInstance[] | { readonly error: string } => {
+    if (!Array.isArray(rawList)) {
+      return { error: 'blocks 必须是数组' };
+    }
+    const out: BlockInstance[] = [];
+    for (const item of rawList) {
+      const resolved = resolveBlockInputItem(item, catalog.blocks, defaultFamily, deps);
+      if (!resolved.ok) {
+        return { error: resolved.reason };
+      }
+      out.push(resolved.block);
+    }
+    return out;
+  };
+
+  let nextBlocks: BlockInstance[];
+  if (operation === 'append') {
+    const resolved = resolveBatch(args['blocks']);
+    if (!Array.isArray(resolved)) {
+      return { ok: false, failure: { reason: resolved.error } };
+    }
+    nextBlocks = [...currentBlocks, ...resolved];
+  } else if (operation === 'replace_all') {
+    const resolved = resolveBatch(args['blocks']);
+    if (!Array.isArray(resolved)) {
+      return { ok: false, failure: { reason: resolved.error } };
+    }
+    nextBlocks = resolved;
+  } else if (operation === 'replace_at') {
+    const index = args['index'];
+    if (
+      typeof index !== 'number' ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= currentBlocks.length
+    ) {
+      return { ok: false, failure: { reason: 'invalid-index', index } };
+    }
+    const resolved = resolveBatch(args['blocks']);
+    if (!Array.isArray(resolved) || resolved.length !== 1) {
+      return { ok: false, failure: { reason: 'replace_at 需要 blocks 恰好包含 1 项' } };
+    }
+    nextBlocks = currentBlocks.map((item, idx) => (idx === index ? resolved[0]! : item));
+  } else if (operation === 'reorder') {
+    const ordered = args['orderedInstanceIds'];
+    if (!Array.isArray(ordered) || !ordered.every((item) => typeof item === 'string')) {
+      return { ok: false, failure: { reason: 'reorder 需要 orderedInstanceIds 数组' } };
+    }
+    const byId = new Map(currentBlocks.map((block) => [block.instanceId, block]));
+    if (ordered.length !== currentBlocks.length || new Set(ordered).size !== currentBlocks.length) {
+      return {
+        ok: false,
+        failure: { reason: 'orderedInstanceIds 必须与当前页面板块集合完全一致' },
+      };
+    }
+    const reordered: BlockInstance[] = [];
+    for (const id of ordered) {
+      const found = byId.get(id);
+      if (found === undefined) {
+        return { ok: false, failure: { reason: 'unknown-instance-id', instanceId: id } };
+      }
+      reordered.push(found);
+    }
+    nextBlocks = reordered;
+  } else {
+    const targetInstanceId =
+      typeof args['instanceId'] === 'string' ? args['instanceId'] : undefined;
+    const targetIndex =
+      typeof args['index'] === 'number' && Number.isInteger(args['index'])
+        ? args['index']
+        : undefined;
+    if (targetInstanceId !== undefined) {
+      nextBlocks = currentBlocks.filter((block) => block.instanceId !== targetInstanceId);
+      if (nextBlocks.length === currentBlocks.length) {
+        return {
+          ok: false,
+          failure: { reason: 'instance-not-found', instanceId: targetInstanceId },
+        };
+      }
+    } else if (
+      targetIndex !== undefined &&
+      targetIndex >= 0 &&
+      targetIndex < currentBlocks.length
+    ) {
+      nextBlocks = currentBlocks.filter((_, idx) => idx !== targetIndex);
+    } else {
+      return { ok: false, failure: { reason: 'remove 需要有效的 instanceId 或 index' } };
+    }
+  }
+
+  const pageHeading =
+    args['pageHeading'] === 'auto' ||
+    args['pageHeading'] === 'show' ||
+    args['pageHeading'] === 'hide'
+      ? args['pageHeading']
+      : pageDoc.value.layout.pageHeading;
+
+  const nextPage: PageV2 = {
+    ...pageDoc.value,
+    layout: {
+      ...pageDoc.value.layout,
+      blocks: nextBlocks,
+      ...(pageHeading === undefined ? {} : { pageHeading }),
+    },
+  };
+
+  const schemaCheck = PageV2Schema.safeParse(nextPage);
+  if (!schemaCheck.success) {
+    return {
+      ok: false,
+      failure: { reason: 'page-schema-invalid', issues: schemaCheck.error.issues },
+    };
+  }
+
+  return {
+    ok: true,
+    before: pageDoc.value,
+    after: schemaCheck.data,
+    body: pageDoc.body,
+    path: pageDoc.path,
+  };
+}
+
 async function handleUpdatePageBlocks(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
@@ -511,151 +1062,90 @@ async function handleUpdatePageBlocks(
     return errorResult('operation 必须是 append | replace_all | replace_at | reorder | remove');
   }
   const noCommit = args['noCommit'] === true;
+  const dryRun = args['dryRun'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
 
-  return runWithV2WriteLock(ctx, root, async (deps) => {
-    const projectDoc = await readProjectDocument(root);
-    if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
-      return { ok: false, failure: { reason: 'not-v2-project' } };
-    }
-    let pageDoc;
-    try {
-      pageDoc = await readPageDocument(root, pageId);
-    } catch {
-      return { ok: false, failure: { reason: 'page-not-found', pageId } };
-    }
-    if (pageDoc.kind !== 'v2') {
-      return { ok: false, failure: { reason: 'page-not-v2', pageId } };
-    }
+  const deps = effectiveDeps(ctx.deps);
+  const preRev = await checkExpectedRevision(root, expectedRevision);
+  if (!preRev.ok) {
+    return errorResult('内容修订指纹冲突或项目不可读', preRev.failure);
+  }
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+  const blockInputCount = Array.isArray(args['blocks']) ? args['blocks'].length : 1;
+  const shouldStage = shouldStageProposal(
+    safetyTier,
+    classifyWriteIntent('update-page-blocks', blockInputCount, { subOp: operation }),
+  );
 
-    const catalog = await loadAllCatalogSummaries({ root, deps });
-    const defaultFamily = projectDoc.value.value.site.styleFamily;
-    const currentBlocks = [...pageDoc.value.layout.blocks];
-
-    const resolveBatch = (rawList: unknown): BlockInstance[] | { readonly error: string } => {
-      if (!Array.isArray(rawList)) {
-        return { error: 'blocks 必须是数组' };
-      }
-      const out: BlockInstance[] = [];
-      for (const item of rawList) {
-        const resolved = resolveBlockInputItem(item, catalog.blocks, defaultFamily, deps);
-        if (!resolved.ok) {
-          return { error: resolved.reason };
-        }
-        out.push(resolved.block);
-      }
-      return out;
+  if (dryRun || shouldStage) {
+    const computed = await computeNextPageFromBlockOp(root, pageId, operation, args, deps);
+    if (!computed.ok) {
+      return errorResult('操作未通过校验，未写入任何文件', computed.failure);
+    }
+    const opLabels: Record<typeof operation, string> = {
+      append: '追加页面板块',
+      replace_all: '整页板块重排',
+      replace_at: '替换局部板块',
+      reorder: '重排板块顺序',
+      remove: '移除页面板块',
     };
-
-    let nextBlocks: BlockInstance[];
-    if (operation === 'append') {
-      const resolved = resolveBatch(args['blocks']);
-      if (!Array.isArray(resolved)) {
-        return { ok: false, failure: { reason: resolved.error } };
-      }
-      nextBlocks = [...currentBlocks, ...resolved];
-    } else if (operation === 'replace_all') {
-      const resolved = resolveBatch(args['blocks']);
-      if (!Array.isArray(resolved)) {
-        return { ok: false, failure: { reason: resolved.error } };
-      }
-      nextBlocks = resolved;
-    } else if (operation === 'replace_at') {
-      const index = args['index'];
-      if (
-        typeof index !== 'number' ||
-        !Number.isInteger(index) ||
-        index < 0 ||
-        index >= currentBlocks.length
-      ) {
-        return { ok: false, failure: { reason: 'invalid-index', index } };
-      }
-      const resolved = resolveBatch(args['blocks']);
-      if (!Array.isArray(resolved) || resolved.length !== 1) {
-        return { ok: false, failure: { reason: 'replace_at 需要 blocks 恰好包含 1 项' } };
-      }
-      nextBlocks = currentBlocks.map((item, idx) => (idx === index ? resolved[0]! : item));
-    } else if (operation === 'reorder') {
-      const ordered = args['orderedInstanceIds'];
-      if (!Array.isArray(ordered) || !ordered.every((item) => typeof item === 'string')) {
-        return { ok: false, failure: { reason: 'reorder 需要 orderedInstanceIds 数组' } };
-      }
-      const byId = new Map(currentBlocks.map((block) => [block.instanceId, block]));
-      if (
-        ordered.length !== currentBlocks.length ||
-        new Set(ordered).size !== currentBlocks.length
-      ) {
-        return {
-          ok: false,
-          failure: { reason: 'orderedInstanceIds 必须与当前页面板块集合完全一致' },
-        };
-      }
-      const reordered: BlockInstance[] = [];
-      for (const id of ordered) {
-        const found = byId.get(id);
-        if (found === undefined) {
-          return { ok: false, failure: { reason: 'unknown-instance-id', instanceId: id } };
-        }
-        reordered.push(found);
-      }
-      nextBlocks = reordered;
-    } else {
-      const targetInstanceId =
-        typeof args['instanceId'] === 'string' ? args['instanceId'] : undefined;
-      const targetIndex =
-        typeof args['index'] === 'number' && Number.isInteger(args['index'])
-          ? args['index']
-          : undefined;
-      if (targetInstanceId !== undefined) {
-        nextBlocks = currentBlocks.filter((block) => block.instanceId !== targetInstanceId);
-        if (nextBlocks.length === currentBlocks.length) {
-          return {
-            ok: false,
-            failure: { reason: 'instance-not-found', instanceId: targetInstanceId },
-          };
-        }
-      } else if (
-        targetIndex !== undefined &&
-        targetIndex >= 0 &&
-        targetIndex < currentBlocks.length
-      ) {
-        nextBlocks = currentBlocks.filter((_, idx) => idx !== targetIndex);
-      } else {
-        return { ok: false, failure: { reason: 'remove 需要有效的 instanceId 或 index' } };
-      }
-    }
-
-    const pageHeading =
-      args['pageHeading'] === 'auto' ||
-      args['pageHeading'] === 'show' ||
-      args['pageHeading'] === 'hide'
-        ? args['pageHeading']
-        : pageDoc.value.layout.pageHeading;
-
-    const nextPage: PageV2 = {
-      ...pageDoc.value,
-      layout: {
-        ...pageDoc.value.layout,
-        blocks: nextBlocks,
-        ...(pageHeading === undefined ? {} : { pageHeading }),
+    const item: ProposalItem = {
+      id: deps.newId(),
+      title: `${opLabels[operation]} · ${computed.after.title}`,
+      meta: computed.after.title,
+      operation: 'update-page-blocks',
+      targetKind: 'page',
+      targetId: pageId,
+      targetPath: `content/pages/${pageId}.md`,
+      risk: operation === 'replace_all' || operation === 'remove' ? 'medium' : 'low',
+      before: computed.before,
+      after: computed.after,
+      patch: {
+        blocks: computed.after.layout.blocks,
+        ...(computed.after.layout.pageHeading === undefined
+          ? {}
+          : { pageHeading: computed.after.layout.pageHeading }),
       },
+      selectedByDefault: true,
     };
 
-    const schemaCheck = PageV2Schema.safeParse(nextPage);
-    if (!schemaCheck.success) {
-      return {
-        ok: false,
-        failure: { reason: 'page-schema-invalid', issues: schemaCheck.error.issues },
-      };
+    return routeProposalItems({
+      ctx,
+      root,
+      title: `${computed.after.title}板块调整`,
+      summary: opLabels[operation],
+      operation: 'update-page-blocks',
+      entityCount: blockInputCount,
+      subOp: operation,
+      items: [item],
+      ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      dryRun,
+      noCommit,
+      commitCommand: 'link set',
+      commitSummary: pageId,
+    });
+  }
+
+  return runWithV2WriteLock(ctx, root, async (lockedDeps) => {
+    const revInside = await checkExpectedRevision(root, expectedRevision);
+    if (!revInside.ok) {
+      return { ok: false, failure: revInside.failure };
+    }
+    const computed = await computeNextPageFromBlockOp(root, pageId, operation, args, lockedDeps);
+    if (!computed.ok) {
+      return { ok: false, failure: computed.failure };
     }
 
-    const draftCheck = await validateBlockPageDraft(root, schemaCheck.data, {
-      toolVersion: deps.appVersion,
-      ...(deps.productionStyleFamilyRoots === undefined
+    const draftCheck = await validateBlockPageDraft(root, computed.after, {
+      toolVersion: lockedDeps.appVersion,
+      ...(lockedDeps.productionStyleFamilyRoots === undefined
         ? {}
-        : { productionStyleFamilyRoots: deps.productionStyleFamilyRoots }),
-      ...(deps.runtimeVendorRoots === undefined
+        : { productionStyleFamilyRoots: lockedDeps.productionStyleFamilyRoots }),
+      ...(lockedDeps.runtimeVendorRoots === undefined
         ? {}
-        : { runtimeVendorRoots: deps.runtimeVendorRoots }),
+        : { runtimeVendorRoots: lockedDeps.runtimeVendorRoots }),
     });
     if (!draftCheck.ok) {
       return { ok: false, failure: draftCheck.failure };
@@ -663,7 +1153,7 @@ async function handleUpdatePageBlocks(
 
     const relativePath = `content/pages/${pageId}.md`;
     try {
-      await writeTextAtomic(pageDoc.path, writeFrontMatter(schemaCheck.data, pageDoc.body));
+      await writeTextAtomic(computed.path, writeFrontMatter(computed.after, computed.body));
     } catch (error) {
       return { ok: false, failure: ioFailureOf(error) };
     }
@@ -672,7 +1162,7 @@ async function handleUpdatePageBlocks(
       root,
       command: 'link set',
       summary: pageId,
-      details: { page: pageId, operation, blocks: nextBlocks.length },
+      details: { page: pageId, operation, blocks: computed.after.layout.blocks.length },
       paths: [relativePath],
       noCommit,
     });
@@ -686,8 +1176,8 @@ async function handleUpdatePageBlocks(
         pageId,
         path: relativePath,
         operation,
-        blockCount: nextBlocks.length,
-        blocks: nextBlocks.map((block, index) => ({
+        blockCount: computed.after.layout.blocks.length,
+        blocks: computed.after.layout.blocks.map((block, index) => ({
           index,
           instanceId: block.instanceId,
           blockId: block.blockId,
@@ -706,6 +1196,9 @@ async function handleUpdateSiteTheme(
 ): Promise<McpToolCallResult> {
   const root = targetRootOf(ctx, args);
   const noCommit = args['noCommit'] === true;
+  const dryRun = args['dryRun'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
 
   const themePatch: Record<string, unknown> = {};
   for (const key of ['palette', 'fontPair', 'radiusTier', 'buttonKit', 'scalePreset'] as const) {
@@ -723,7 +1216,56 @@ async function handleUpdateSiteTheme(
     return errorResult('主题参数不合法', patchCheck.error.issues);
   }
 
+  const deps = effectiveDeps(ctx.deps);
+  const preRev = await checkExpectedRevision(root, expectedRevision);
+  if (!preRev.ok) {
+    return errorResult('内容修订指纹冲突或项目不可读', preRev.failure);
+  }
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+  const shouldStage = shouldStageProposal(safetyTier, classifyWriteIntent('update-site-theme', 1));
+
+  if (dryRun || shouldStage) {
+    const projectDoc = await readProjectDocument(root);
+    if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
+      return errorResult('仅支持 v2 站点', { reason: 'not-v2-project' });
+    }
+    const item: ProposalItem = {
+      id: deps.newId(),
+      title: '更新全站视觉主题',
+      meta: Object.keys(patchCheck.data).join(', '),
+      operation: 'update-site-theme',
+      targetKind: 'project',
+      targetId: 'project',
+      targetPath: 'project.json',
+      risk: 'low',
+      before: projectDoc.value.value.site.theme ?? {},
+      after: { ...(projectDoc.value.value.site.theme ?? {}), ...patchCheck.data },
+      patch: { theme: patchCheck.data },
+      selectedByDefault: true,
+    };
+
+    return routeProposalItems({
+      ctx,
+      root,
+      title: '更新全站视觉主题',
+      summary: '站点主题参数调整',
+      operation: 'update-site-theme',
+      entityCount: 1,
+      items: [item],
+      ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      dryRun,
+      noCommit,
+      commitCommand: 'link set',
+      commitSummary: 'site theme',
+    });
+  }
+
   return runWithV2WriteLock(ctx, root, async () => {
+    const revInside = await checkExpectedRevision(root, expectedRevision);
+    if (!revInside.ok) {
+      return { ok: false, failure: revInside.failure };
+    }
     const projectDoc = await readProjectDocument(root);
     if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
       return { ok: false, failure: { reason: 'not-v2-project' } };
@@ -772,12 +1314,891 @@ async function handleUpdateSiteTheme(
   });
 }
 
+// ===== Track 1D 领域意图工具（5 个合并意图入口）=====
+
+async function handleUpsertWorksAndCollections(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  const deps = effectiveDeps(ctx.deps);
+  const dryRun = args['dryRun'] === true;
+  const noCommit = args['noCommit'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
+
+  const loaded = await loadBlockContent(root, { includePages: false });
+  if (!loaded.ok) {
+    return errorResult('无法加载项目内容', loaded.failure);
+  }
+  const knownAssets = new Set(loaded.value.assets.map((a) => a.id));
+  const workMap = new Map(loaded.value.works.map((w) => [w.id, w]));
+  const workingCollections = [...loaded.value.collections];
+
+  const rawWorks = Array.isArray(args['works']) ? args['works'] : [];
+  const rawCollections = Array.isArray(args['collections']) ? args['collections'] : [];
+  const deleteWorkIds = Array.isArray(args['deleteWorkIds'])
+    ? args['deleteWorkIds'].filter((id): id is string => typeof id === 'string')
+    : [];
+  const deleteCollectionIds = Array.isArray(args['deleteCollectionIds'])
+    ? args['deleteCollectionIds'].filter((id): id is string => typeof id === 'string')
+    : [];
+
+  if (
+    rawWorks.length === 0 &&
+    rawCollections.length === 0 &&
+    deleteWorkIds.length === 0 &&
+    deleteCollectionIds.length === 0
+  ) {
+    return errorResult('请至少提供 works、collections、deleteWorkIds 或 deleteCollectionIds 之一');
+  }
+
+  const items: ProposalItem[] = [];
+
+  for (const raw of rawWorks) {
+    if (!isRecord(raw)) {
+      return errorResult('works 成员必须是对象');
+    }
+    const existingId = typeof raw['id'] === 'string' ? raw['id'] : undefined;
+    const existing = existingId !== undefined ? workMap.get(existingId) : undefined;
+    if (existingId !== undefined && existing === undefined) {
+      return errorResult(`找不到要更新的作品：${existingId}`);
+    }
+    const workId = existing?.id ?? deps.newId();
+    const assetIds = Array.isArray(raw['assetIds'])
+      ? raw['assetIds'].filter((id): id is string => typeof id === 'string')
+      : existing !== undefined
+        ? existing.kind === 'single'
+          ? [existing.assetId]
+          : existing.members
+        : [];
+    if (assetIds.length === 0) {
+      return errorResult('新建作品必须提供非空 assetIds');
+    }
+    const missingAsset = assetIds.find((id) => !knownAssets.has(id));
+    if (missingAsset !== undefined) {
+      return errorResult(`素材不存在：${missingAsset}`);
+    }
+    const title =
+      typeof raw['title'] === 'string' && raw['title'].trim() !== ''
+        ? raw['title'].trim()
+        : (existing?.title ?? '未命名作品');
+    const text = isRecord(raw['text'])
+      ? (raw['text'] as Record<string, string>)
+      : (existing?.text ?? {});
+    const withdrawn =
+      typeof raw['withdrawn'] === 'boolean' ? raw['withdrawn'] : (existing?.withdrawn ?? false);
+    const coverAssetId =
+      raw['coverAssetId'] === null || typeof raw['coverAssetId'] === 'string'
+        ? raw['coverAssetId']
+        : existing?.kind === 'series'
+          ? existing.coverAssetId
+          : null;
+
+    const nextWork: Work =
+      assetIds.length === 1
+        ? {
+            id: workId,
+            kind: 'single',
+            title,
+            text,
+            customFields: existing?.customFields ?? [],
+            createdAt: existing?.createdAt ?? deps.now().toISOString(),
+            withdrawn,
+            assetId: assetIds[0]!,
+          }
+        : {
+            id: workId,
+            kind: 'series',
+            title,
+            text,
+            customFields: existing?.customFields ?? [],
+            createdAt: existing?.createdAt ?? deps.now().toISOString(),
+            withdrawn,
+            members: [...assetIds],
+            coverAssetId,
+            sceneNotes: existing?.kind === 'series' ? existing.sceneNotes : {},
+          };
+
+    const parsed = WorkSchema.safeParse(nextWork);
+    if (!parsed.success) {
+      return errorResult('作品校验失败', parsed.error.issues);
+    }
+    workMap.set(workId, parsed.data);
+    const body = typeof raw['body'] === 'string' ? raw['body'] : undefined;
+    const collectionId = typeof raw['collectionId'] === 'string' ? raw['collectionId'] : undefined;
+
+    items.push({
+      id: deps.newId(),
+      title: `${existing ? '更新' : '创建'}作品 ${parsed.data.title}`,
+      meta: parsed.data.kind === 'series' ? '组照' : '单图',
+      operation: 'upsert-work',
+      targetKind: 'work',
+      targetId: workId,
+      targetPath: `content/works/${workId}.md`,
+      risk: 'low',
+      ...(existing === undefined ? {} : { before: existing }),
+      after: parsed.data,
+      patch: {
+        work: parsed.data,
+        ...(body === undefined ? {} : { body }),
+        ...(collectionId === undefined ? {} : { collectionId }),
+      },
+      selectedByDefault: true,
+    });
+  }
+
+  for (const raw of rawCollections) {
+    if (!isRecord(raw)) {
+      return errorResult('collections 成员必须是对象');
+    }
+    const existingId = typeof raw['id'] === 'string' ? raw['id'] : undefined;
+    const existingIdx =
+      existingId !== undefined ? workingCollections.findIndex((c) => c.id === existingId) : -1;
+    const existing = existingIdx >= 0 ? workingCollections[existingIdx] : undefined;
+    if (existingId !== undefined && existing === undefined) {
+      return errorResult(`找不到要更新的合集：${existingId}`);
+    }
+    const colId = existing?.id ?? deps.newId();
+    const parentId =
+      raw['parentId'] === null
+        ? null
+        : typeof raw['parentId'] === 'string'
+          ? raw['parentId']
+          : (existing?.parentId ?? null);
+    if (
+      parentId !== null &&
+      !workingCollections.some((c) => c.id === parentId) &&
+      parentId !== colId
+    ) {
+      return errorResult(`父合集不存在：${parentId}`);
+    }
+    if (existing !== undefined && wouldCreateCollectionCycle(workingCollections, colId, parentId)) {
+      return errorResult(`合集父级设置会形成环：${colId}`);
+    }
+    const nextWorkIds = Array.isArray(raw['workIds'])
+      ? [...new Set(raw['workIds'].filter((id): id is string => typeof id === 'string'))]
+      : (existing?.workIds ?? []);
+    const nextCol: Collection = {
+      id: colId,
+      parentId,
+      name:
+        typeof raw['name'] === 'string' && raw['name'].trim() !== ''
+          ? raw['name'].trim()
+          : (existing?.name ?? '未命名合集'),
+      order:
+        typeof raw['order'] === 'number' && Number.isInteger(raw['order'])
+          ? raw['order']
+          : (existing?.order ?? workingCollections.length),
+      workIds: nextWorkIds,
+      withdrawn:
+        typeof raw['withdrawn'] === 'boolean' ? raw['withdrawn'] : (existing?.withdrawn ?? false),
+    };
+    const parsedCol = CollectionSchema.safeParse(nextCol);
+    if (!parsedCol.success) {
+      return errorResult('合集校验失败', parsedCol.error.issues);
+    }
+    if (existingIdx >= 0) {
+      workingCollections[existingIdx] = parsedCol.data;
+    } else {
+      workingCollections.push(parsedCol.data);
+    }
+
+    items.push({
+      id: deps.newId(),
+      title: `${existing ? '更新' : '创建'}合集 ${parsedCol.data.name}`,
+      meta: '合集',
+      operation: 'upsert-collection',
+      targetKind: 'collection',
+      targetId: colId,
+      targetPath: 'content/collections.json',
+      risk: 'low',
+      ...(existing === undefined ? {} : { before: existing }),
+      after: parsedCol.data,
+      patch: { collection: parsedCol.data },
+      selectedByDefault: true,
+    });
+  }
+
+  for (const workId of deleteWorkIds) {
+    if (!ID_PATTERN.test(workId)) {
+      return errorResult(`非法的作品 ID：${workId}`);
+    }
+    const existing = workMap.get(workId);
+    items.push({
+      id: deps.newId(),
+      title: `删除作品 ${existing?.title ?? workId}`,
+      meta: '移入回收区',
+      operation: 'delete-work',
+      targetKind: 'work',
+      targetId: workId,
+      targetPath: `content/works/${workId}.md`,
+      risk: 'high',
+      ...(existing === undefined ? {} : { before: existing }),
+      selectedByDefault: true,
+    });
+  }
+
+  for (const colId of deleteCollectionIds) {
+    if (!ID_PATTERN.test(colId)) {
+      return errorResult(`非法的合集 ID：${colId}`);
+    }
+    const existing = workingCollections.find((c) => c.id === colId);
+    items.push({
+      id: deps.newId(),
+      title: `删除合集 ${existing?.name ?? colId}`,
+      meta: '移入回收区',
+      operation: 'delete-collection',
+      targetKind: 'collection',
+      targetId: colId,
+      targetPath: 'content/collections.json',
+      risk: 'high',
+      ...(existing === undefined ? {} : { before: existing }),
+      selectedByDefault: true,
+    });
+  }
+
+  const primaryOp: ProposalOperationKind =
+    deleteWorkIds.length > 0
+      ? 'delete-work'
+      : deleteCollectionIds.length > 0
+        ? 'delete-collection'
+        : rawWorks.length > 0
+          ? 'upsert-work'
+          : 'upsert-collection';
+
+  return routeProposalItems({
+    ctx,
+    root,
+    title: `作品与合集变更 ${items.length} 项`,
+    summary: '批量作品与合集维护',
+    operation: primaryOp,
+    entityCount: items.length,
+    items,
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    dryRun,
+    noCommit,
+    commitCommand: 'content upsert',
+    commitSummary: `${items.length}-items`,
+  });
+}
+
+async function handleManagePagesAndNav(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  const deps = effectiveDeps(ctx.deps);
+  const action = args['action'];
+  const dryRun = args['dryRun'] === true;
+  const noCommit = args['noCommit'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
+
+  const projectDoc = await readProjectDocument(root);
+  if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
+    return errorResult('仅支持 v2 站点', { reason: 'not-v2-project' });
+  }
+  const project = projectDoc.value.value;
+  const pageDocs = await readPageDocuments(root);
+  const v2Pages = new Map<string, { page: PageV2; body: string }>();
+  for (const doc of pageDocs) {
+    if (doc.kind === 'v2') {
+      v2Pages.set(doc.value.id, { page: doc.value, body: doc.body });
+    }
+  }
+
+  const items: ProposalItem[] = [];
+  let primaryOp: ProposalOperationKind = 'upsert-page';
+
+  if (action === 'create_page') {
+    const kindParsed = PageKindSchema.safeParse(args['kind'] ?? 'custom');
+    if (!kindParsed.success || kindParsed.data === 'home') {
+      return errorResult('新建页面 kind 必须是 about | gallery | custom | detail-preset');
+    }
+    const pageId = deps.newId();
+    const title =
+      typeof args['title'] === 'string' && args['title'].trim() !== ''
+        ? args['title'].trim()
+        : '新建页面';
+    const parentId = typeof args['parentId'] === 'string' ? args['parentId'] : null;
+    const order =
+      typeof args['order'] === 'number' && Number.isInteger(args['order'])
+        ? args['order']
+        : v2Pages.size;
+    const inNavigation = args['inNavigation'] === true;
+    const intro = isRecord(args['intro']) ? (args['intro'] as Record<string, string>) : {};
+    const body = typeof args['body'] === 'string' ? args['body'] : '';
+
+    const page: PageV2 = {
+      id: pageId,
+      kind: kindParsed.data,
+      parentId,
+      title,
+      intro,
+      inNavigation,
+      order,
+      withdrawn: false,
+      layout: {
+        mode: 'blocks',
+        blocks: [],
+        chrome: { navigation: 'auto', footer: 'auto' },
+      },
+    };
+    const slugInput = isRecord(args['addresses']) ? args['addresses'] : undefined;
+    const addressesPatch: Record<string, string> = {};
+    for (const locale of project.site.locales) {
+      const provided =
+        slugInput && typeof slugInput[locale] === 'string' ? slugInput[locale] : undefined;
+      addressesPatch[locale] = provided ?? `page-${pageId.slice(-6).toLowerCase()}`;
+    }
+    const nextNavigation = inNavigation
+      ? [
+          ...project.navigation,
+          {
+            pageId,
+            label: { [project.site.sourceLocale]: title },
+            order: project.navigation.length,
+          },
+        ]
+      : undefined;
+
+    items.push({
+      id: deps.newId(),
+      title: `新建页面 ${title}`,
+      meta: kindParsed.data,
+      operation: 'upsert-page',
+      targetKind: 'page',
+      targetId: pageId,
+      targetPath: `content/pages/${pageId}.md`,
+      risk: 'low',
+      after: page,
+      patch: {
+        page,
+        body,
+        addresses: addressesPatch,
+        ...(nextNavigation === undefined ? {} : { navigation: nextNavigation }),
+      },
+      selectedByDefault: true,
+    });
+  } else if (action === 'update_page' || action === 'update_address') {
+    const pageId = typeof args['pageId'] === 'string' ? args['pageId'] : '';
+    const existing = v2Pages.get(pageId);
+    if (existing === undefined) {
+      return errorResult(`找不到页面：${pageId}`);
+    }
+    const nextPage: PageV2 = {
+      ...existing.page,
+      ...(typeof args['title'] === 'string' && args['title'].trim() !== ''
+        ? { title: args['title'].trim() }
+        : {}),
+      ...(isRecord(args['intro']) ? { intro: args['intro'] as Record<string, string> } : {}),
+      ...(args['parentId'] === null || typeof args['parentId'] === 'string'
+        ? { parentId: args['parentId'] }
+        : {}),
+      ...(typeof args['order'] === 'number' && Number.isInteger(args['order'])
+        ? { order: args['order'] }
+        : {}),
+      ...(typeof args['withdrawn'] === 'boolean' ? { withdrawn: args['withdrawn'] } : {}),
+      ...(typeof args['inNavigation'] === 'boolean' ? { inNavigation: args['inNavigation'] } : {}),
+    };
+    const body = typeof args['body'] === 'string' ? args['body'] : existing.body;
+    const addressesPatch = isRecord(args['addresses']) ? args['addresses'] : undefined;
+    items.push({
+      id: deps.newId(),
+      title: `更新页面 ${nextPage.title}`,
+      meta: action === 'update_address' ? '地址调整' : '页面设置',
+      operation: 'upsert-page',
+      targetKind: 'page',
+      targetId: pageId,
+      targetPath: `content/pages/${pageId}.md`,
+      risk: 'low',
+      before: existing.page,
+      after: nextPage,
+      patch: {
+        page: nextPage,
+        body,
+        ...(addressesPatch === undefined ? {} : { addresses: addressesPatch }),
+      },
+      selectedByDefault: true,
+    });
+  } else if (action === 'delete_page') {
+    const pageId = typeof args['pageId'] === 'string' ? args['pageId'] : '';
+    const existing = v2Pages.get(pageId);
+    if (existing === undefined) {
+      return errorResult(`找不到页面：${pageId}`);
+    }
+    if (existing.page.kind === 'home') {
+      return errorResult(
+        '首页受保护，不允许删除',
+        preconditionError('invalid-state', `content/pages/${pageId}.md`),
+      );
+    }
+    primaryOp = 'delete-page';
+    items.push({
+      id: deps.newId(),
+      title: `删除页面 ${existing.page.title}`,
+      meta: '移入回收区',
+      operation: 'delete-page',
+      targetKind: 'page',
+      targetId: pageId,
+      targetPath: `content/pages/${pageId}.md`,
+      risk: 'high',
+      before: existing.page,
+      selectedByDefault: true,
+    });
+  } else if (action === 'set_navigation') {
+    const navParsed = NavigationItemSchema.array().safeParse(args['navigation']);
+    if (!navParsed.success) {
+      return errorResult('navigation 参数不合法', navParsed.error.issues);
+    }
+    const orders = navParsed.data.map((n) => n.order);
+    if (new Set(orders).size !== orders.length) {
+      return errorResult('导航槽位 order 不允许重复');
+    }
+    for (const nav of navParsed.data) {
+      if (!v2Pages.has(nav.pageId)) {
+        return errorResult(`导航指向的页面不存在：${nav.pageId}`);
+      }
+    }
+    primaryOp = 'update-copy-i18n';
+    items.push({
+      id: deps.newId(),
+      title: '更新顶部导航顺序与文案',
+      meta: `${navParsed.data.length} 项`,
+      operation: 'update-copy-i18n',
+      targetKind: 'project',
+      targetId: 'project',
+      targetPath: 'project.json',
+      risk: 'low',
+      before: project.navigation,
+      after: navParsed.data,
+      patch: { navigation: navParsed.data },
+      selectedByDefault: true,
+    });
+  } else {
+    return errorResult(
+      'action 必须是 create_page | update_page | delete_page | update_address | set_navigation',
+    );
+  }
+
+  return routeProposalItems({
+    ctx,
+    root,
+    title: items[0]?.title ?? '页面与导航更新',
+    summary: `页面与导航操作 ${String(action)}`,
+    operation: primaryOp,
+    entityCount: items.length,
+    items,
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    dryRun,
+    noCommit,
+    commitCommand: 'content page',
+    commitSummary: String(action),
+  });
+}
+
+async function handleComposePageBlocks(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  const deps = effectiveDeps(ctx.deps);
+  const operation = args['operation'];
+
+  if (operation === 'elicit_layout') {
+    const title =
+      typeof args['elicitationTitle'] === 'string' ? args['elicitationTitle'] : '选择页面版式';
+    const prompt =
+      typeof args['elicitationPrompt'] === 'string'
+        ? args['elicitationPrompt']
+        : '请确认期望的板块布局方案：';
+    const rawOpts = Array.isArray(args['elicitationOptions']) ? args['elicitationOptions'] : [];
+    const options = rawOpts.filter(isRecord).map((opt, idx) => ({
+      id: typeof opt['id'] === 'string' ? opt['id'] : `opt-${idx + 1}`,
+      label: typeof opt['label'] === 'string' ? opt['label'] : `方案 ${idx + 1}`,
+      ...(typeof opt['description'] === 'string' ? { description: opt['description'] } : {}),
+    }));
+    if (options.length === 0) {
+      return errorResult('elicit_layout 需要提供非空 elicitationOptions');
+    }
+    const payload = buildElicitationPayload(
+      {
+        title,
+        prompt,
+        fieldName: 'layoutChoice',
+        options,
+        ...(typeof args['defaultOptionId'] === 'string'
+          ? { defaultOptionId: args['defaultOptionId'] }
+          : {}),
+      },
+      resolveElicitationSupport(ctx),
+    );
+    return okResult(payload);
+  }
+
+  const dryRun = args['dryRun'] === true;
+  const noCommit = args['noCommit'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
+
+  if (operation === 'patch_params') {
+    const pageId = typeof args['pageId'] === 'string' ? args['pageId'] : '';
+    const instanceId = typeof args['instanceId'] === 'string' ? args['instanceId'] : '';
+    if (!ID_PATTERN.test(pageId) || !ID_PATTERN.test(instanceId)) {
+      return errorResult('patch_params 需要有效的 pageId 与 instanceId');
+    }
+    const pageDoc = await readPageDocument(root, pageId).catch(() => null);
+    if (pageDoc === null || pageDoc.kind !== 'v2') {
+      return errorResult(`找不到 v2 页面：${pageId}`);
+    }
+    const targetBlock = pageDoc.value.layout.blocks.find((b) => b.instanceId === instanceId);
+    if (targetBlock === undefined) {
+      return errorResult(`页面中找不到板块实例：${instanceId}`);
+    }
+    const paramsPatch = isRecord(args['params']) ? args['params'] : {};
+    const bindingsPatch = isRecord(args['bindings']) ? args['bindings'] : undefined;
+    const pageHeading = PageHeadingModeSchema.safeParse(args['pageHeading']);
+    const nextBlock: BlockInstance =
+      targetBlock.source === 'system'
+        ? targetBlock
+        : ({
+            ...targetBlock,
+            params: { ...targetBlock.params, ...paramsPatch },
+            ...(bindingsPatch === undefined
+              ? {}
+              : {
+                  bindings: {
+                    ...targetBlock.bindings,
+                    ...bindingsPatch,
+                  } as BlockInstance['bindings'],
+                }),
+            ...(args['surface'] !== undefined
+              ? { surface: args['surface'] as typeof targetBlock.surface }
+              : {}),
+            ...(args['clickAction'] !== undefined
+              ? { clickAction: args['clickAction'] as typeof targetBlock.clickAction }
+              : {}),
+            ...(args['blockLink'] !== undefined
+              ? { blockLink: args['blockLink'] as typeof targetBlock.blockLink }
+              : {}),
+          } as BlockInstance);
+    const nextPage: PageV2 = {
+      ...pageDoc.value,
+      layout: {
+        ...pageDoc.value.layout,
+        blocks: pageDoc.value.layout.blocks.map((b) =>
+          b.instanceId === instanceId ? nextBlock : b,
+        ),
+        ...(pageHeading.success ? { pageHeading: pageHeading.data } : {}),
+      },
+    };
+    const item: ProposalItem = {
+      id: deps.newId(),
+      title: `微调板块参数 · ${targetBlock.blockId}`,
+      meta: pageDoc.value.title,
+      operation: 'update-page-blocks',
+      targetKind: 'page',
+      targetId: pageId,
+      targetPath: `content/pages/${pageId}.md`,
+      risk: 'low',
+      before: targetBlock,
+      after: nextPage,
+      patch: {
+        blockInstanceId: instanceId,
+        params: paramsPatch,
+        ...(bindingsPatch === undefined ? {} : { bindings: bindingsPatch }),
+      },
+      selectedByDefault: true,
+    };
+
+    return routeProposalItems({
+      ctx,
+      root,
+      title: item.title,
+      summary: '局部参数微调',
+      operation: 'update-page-blocks',
+      entityCount: 1,
+      subOp: 'patch_params',
+      items: [item],
+      ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      dryRun,
+      noCommit,
+      commitCommand: 'link set',
+      commitSummary: pageId,
+    });
+  }
+
+  if (
+    operation === 'append' ||
+    operation === 'replace_all' ||
+    operation === 'replace_at' ||
+    operation === 'reorder' ||
+    operation === 'remove'
+  ) {
+    return handleUpdatePageBlocks(ctx, args);
+  }
+
+  return errorResult(
+    'operation 必须是 append | replace_all | replace_at | reorder | remove | patch_params | elicit_layout',
+  );
+}
+
+async function handleUpdateCopyAndI18n(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  const deps = effectiveDeps(ctx.deps);
+  const dryRun = args['dryRun'] === true;
+  const noCommit = args['noCommit'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
+
+  const rawUpdates = Array.isArray(args['updates']) ? args['updates'] : [];
+  if (rawUpdates.length === 0) {
+    return errorResult('updates 必须是非空数组');
+  }
+
+  const projectDoc = await readProjectDocument(root);
+  if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
+    return errorResult('仅支持 v2 站点', { reason: 'not-v2-project' });
+  }
+  const loaded = await loadBlockContent(root, { includePages: false });
+  if (!loaded.ok) {
+    return errorResult('读取站点内容失败', loaded.failure);
+  }
+  const pageDocs = await readPageDocuments(root);
+  const existingPageIds = new Set<string>();
+  for (const doc of pageDocs) {
+    if (doc.kind === 'v2') {
+      existingPageIds.add(doc.value.id);
+    }
+  }
+  const existingWorkIds = new Set(loaded.value.works.map((work) => work.id));
+  const existingCollectionIds = new Set(loaded.value.collections.map((col) => col.id));
+
+  const items: ProposalItem[] = [];
+  for (const raw of rawUpdates) {
+    if (!isRecord(raw)) {
+      return errorResult('updates 每一项必须是对象');
+    }
+    const targetKind = raw['targetKind'];
+    if (
+      targetKind !== 'project' &&
+      targetKind !== 'page' &&
+      targetKind !== 'work' &&
+      targetKind !== 'collection'
+    ) {
+      return errorResult('targetKind 必须是 project | page | work | collection');
+    }
+    const targetId =
+      targetKind === 'project'
+        ? 'project'
+        : typeof raw['targetId'] === 'string'
+          ? raw['targetId']
+          : '';
+    if (targetKind !== 'project' && !ID_PATTERN.test(targetId)) {
+      return errorResult(`${targetKind} 目标需要合法的 26 位 ULID targetId`);
+    }
+    if (targetKind === 'page' && !existingPageIds.has(targetId)) {
+      return errorResult(
+        `找不到目标页面：${targetId}`,
+        preconditionError('not-found', `content/pages/${targetId}.md`),
+      );
+    }
+    if (targetKind === 'work' && !existingWorkIds.has(targetId)) {
+      return errorResult(
+        `找不到目标作品：${targetId}`,
+        preconditionError('not-found', `content/works/${targetId}.md`),
+      );
+    }
+    if (targetKind === 'collection' && !existingCollectionIds.has(targetId)) {
+      return errorResult(
+        `找不到目标合集：${targetId}`,
+        preconditionError('not-found', 'content/collections.json'),
+      );
+    }
+    if (raw['localeSwitcher'] !== undefined) {
+      const modeCheck = LocaleSwitcherModeSchema.safeParse(raw['localeSwitcher']);
+      if (!modeCheck.success) {
+        return errorResult('非法的 localeSwitcher 模式');
+      }
+    }
+
+    const patch: Record<string, unknown> = {};
+    for (const key of [
+      'name',
+      'author',
+      'footer',
+      'title',
+      'intro',
+      'text',
+      'body',
+      'localeSwitcher',
+      'navigation',
+      'blockText',
+    ] as const) {
+      if (raw[key] !== undefined) {
+        patch[key] = raw[key];
+      }
+    }
+
+    items.push({
+      id: deps.newId(),
+      title: `更新多语文案 · ${targetKind}`,
+      meta: targetId === 'project' ? '站点全局' : targetId,
+      operation: 'update-copy-i18n',
+      targetKind,
+      targetId,
+      risk: 'low',
+      patch,
+      selectedByDefault: true,
+    });
+  }
+
+  return routeProposalItems({
+    ctx,
+    root,
+    title: `多语文案更新 ${items.length} 项`,
+    summary: '多语文案与标题调整',
+    operation: 'update-copy-i18n',
+    entityCount: items.length,
+    items,
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    dryRun,
+    noCommit,
+    commitCommand: 'content copy',
+    commitSummary: `${items.length}-updates`,
+  });
+}
+
+async function handleStyleAndProtection(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const root = targetRootOf(ctx, args);
+  const deps = effectiveDeps(ctx.deps);
+  const dryRun = args['dryRun'] === true;
+  const noCommit = args['noCommit'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
+  const reapplyProtection = args['reapplyProtection'] === true;
+
+  const projectDoc = await readProjectDocument(root);
+  if (!projectDoc.ok || projectDoc.value.kind !== 'v2') {
+    return errorResult('仅支持 v2 站点', { reason: 'not-v2-project' });
+  }
+  const currentProject = projectDoc.value.value;
+  const items: ProposalItem[] = [];
+
+  if (isRecord(args['theme'])) {
+    const themeCheck = SiteThemeSchema.safeParse(args['theme']);
+    if (!themeCheck.success) {
+      return errorResult('theme 参数不合法', themeCheck.error.issues);
+    }
+    items.push({
+      id: deps.newId(),
+      title: '更新全站主题配色',
+      meta: Object.keys(themeCheck.data).join(', '),
+      operation: 'update-site-theme',
+      targetKind: 'project',
+      targetId: 'project',
+      targetPath: 'project.json',
+      risk: 'low',
+      before: currentProject.site.theme ?? {},
+      after: { ...(currentProject.site.theme ?? {}), ...themeCheck.data },
+      patch: { theme: themeCheck.data },
+      selectedByDefault: true,
+    });
+  }
+
+  const protectionPatch: Record<string, unknown> = {};
+  if (isRecord(args['mediaProtection'])) {
+    const mpCheck = MediaProtectionSettingsSchema.safeParse(args['mediaProtection']);
+    if (!mpCheck.success) {
+      return errorResult('mediaProtection 参数不合法', mpCheck.error.issues);
+    }
+    protectionPatch['mediaProtection'] = mpCheck.data;
+  }
+  if (typeof args['defaultLightbox'] === 'boolean') {
+    protectionPatch['defaultLightbox'] = args['defaultLightbox'];
+  }
+  if (args['localeSwitcher'] !== undefined) {
+    const lsCheck = LocaleSwitcherModeSchema.safeParse(args['localeSwitcher']);
+    if (!lsCheck.success) {
+      return errorResult('localeSwitcher 参数不合法', lsCheck.error.issues);
+    }
+    protectionPatch['localeSwitcher'] = lsCheck.data;
+  }
+  if (typeof args['paramsEnabled'] === 'boolean') {
+    protectionPatch['params'] = { enabled: args['paramsEnabled'] };
+  }
+
+  if (Object.keys(protectionPatch).length > 0) {
+    items.push({
+      id: deps.newId(),
+      title: '更新版权水印与访客保护设置',
+      meta: Object.keys(protectionPatch).join(', '),
+      operation: 'update-media-protection',
+      targetKind: 'project',
+      targetId: 'project',
+      targetPath: 'project.json',
+      risk: 'medium',
+      before: currentProject.settings,
+      patch: protectionPatch,
+      selectedByDefault: true,
+    });
+  }
+
+  if (items.length === 0) {
+    return errorResult(
+      '请至少提供 theme、mediaProtection、defaultLightbox、localeSwitcher 或 paramsEnabled 之一',
+    );
+  }
+
+  const primaryOp: ProposalOperationKind =
+    'mediaProtection' in protectionPatch ? 'update-media-protection' : 'update-site-theme';
+
+  return routeProposalItems({
+    ctx,
+    root,
+    title: '视觉风格与版权保护调整',
+    summary: items.map((i) => i.title).join(' + '),
+    operation: primaryOp,
+    entityCount: items.length,
+    items,
+    ...(expectedRevision === undefined ? {} : { expectedRevision }),
+    dryRun,
+    noCommit,
+    commitCommand: 'link set',
+    commitSummary: 'style protection',
+    ...(reapplyProtection
+      ? {
+          afterDirectApply: async () => {
+            const refreshedDoc = await readProjectDocument(root);
+            const loaded = await loadBlockContent(root, { includePages: false });
+            if (refreshedDoc.ok && refreshedDoc.value.kind === 'v2' && loaded.ok) {
+              await ensureProjectProtectedVariants(
+                root,
+                refreshedDoc.value.value,
+                loaded.value.assets,
+                loaded.value.works,
+              );
+            }
+          },
+        }
+      : {}),
+  });
+}
+
 export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
   {
     definition: {
       name: 'psb_list_pages_and_collections',
       description:
         '只读列出站内全部页面（含 v2 页面已挂载的板块列表与各语言地址）、顶部导航顺序以及完整合集层级树。',
+      annotations: { readOnlyHint: true },
       inputSchema: {
         type: 'object',
         properties: {
@@ -792,7 +2213,7 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_create_work',
       description:
-        '从已导入的照片素材创建单图作品（1 张）或组照作品（多张），支持填写标题、多语文案、正文并可选归入指定合集，严格复用项目锁与 Git 提交。',
+        '从已导入的照片素材创建单图作品（1 张）或组照作品（多张），支持填写标题、多语文案、正文并可选归入指定合集，严格复用项目锁与安全把关策略。',
       inputSchema: {
         type: 'object',
         required: ['assetIds'],
@@ -817,6 +2238,8 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
             description: '可选：按语言键（如 zh-CN / en）填写的作品说明文案。',
           },
           body: { type: 'string', description: '可选：Markdown 正文。' },
+          expectedRevision: { type: 'string', description: '可选：If-Match 内容修订指纹。' },
+          dryRun: { type: 'boolean', default: false },
           noCommit: { type: 'boolean', default: false },
         },
         additionalProperties: false,
@@ -828,7 +2251,7 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_manage_collection',
       description:
-        '创建合集、重命名合集，或调整合集内的作品成员归属与顺序，严格校验树形无环与 schema 后原子落盘提交。',
+        '创建合集、重命名合集，或调整合集内的作品成员归属与顺序，严格校验树形无环与 schema 后按安全策略直写或暂存。',
       inputSchema: {
         type: 'object',
         required: ['action'],
@@ -851,6 +2274,8 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
             description:
               'set_works / add_works / remove_works 或 create 初始成员的作品 ULID 列表。',
           },
+          expectedRevision: { type: 'string', description: '可选：If-Match 内容修订指纹。' },
+          dryRun: { type: 'boolean', default: false },
           noCommit: { type: 'boolean', default: false },
         },
         additionalProperties: false,
@@ -862,7 +2287,7 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_update_page_blocks',
       description:
-        '向指定 v2 页面追加、整页替换、局部替换、重排或移除板块；支持传入简写 official blockId 自动补齐版本/变体/默认参数，落盘前必过 PageV2Schema 与板块草稿校验。',
+        '向指定 v2 页面追加、整页替换、局部替换、重排或移除板块；支持传入简写 official blockId 自动补齐版本/变体/默认参数，按安全策略直写或生成待审提案。',
       inputSchema: {
         type: 'object',
         required: ['pageId', 'operation'],
@@ -890,6 +2315,8 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
             description: 'reorder 时提供的完整 instanceId 新顺序。',
           },
           pageHeading: { type: 'string', enum: ['auto', 'show', 'hide'] },
+          expectedRevision: { type: 'string', description: '可选：If-Match 内容修订指纹。' },
+          dryRun: { type: 'boolean', default: false },
           noCommit: { type: 'boolean', default: false },
         },
         additionalProperties: false,
@@ -911,11 +2338,161 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
           radiusTier: { type: 'string', enum: [...SITE_RADIUS_TIER_IDS] },
           buttonKit: { type: 'string', enum: [...SITE_BUTTON_KIT_IDS] },
           scalePreset: { type: 'string', enum: [...SITE_SCALE_PRESET_IDS] },
+          expectedRevision: { type: 'string', description: '可选：If-Match 内容修订指纹。' },
+          dryRun: { type: 'boolean', default: false },
           noCommit: { type: 'boolean', default: false },
         },
         additionalProperties: false,
       },
     },
     handler: handleUpdateSiteTheme,
+  },
+  {
+    definition: {
+      name: 'psb_upsert_works_and_collections',
+      description:
+        '批量创建、更新或移入回收区管理作品与合集；支持 If-Match 修订指纹、dryRun 内存预检与安全档位自动分流。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          root: { type: 'string' },
+          works: { type: 'array', items: { type: 'object' } },
+          collections: { type: 'array', items: { type: 'object' } },
+          deleteWorkIds: { type: 'array', items: { type: 'string' } },
+          deleteCollectionIds: { type: 'array', items: { type: 'string' } },
+          expectedRevision: { type: 'string' },
+          dryRun: { type: 'boolean', default: false },
+          noCommit: { type: 'boolean', default: false },
+        },
+        additionalProperties: false,
+      },
+    },
+    handler: handleUpsertWorksAndCollections,
+  },
+  {
+    definition: {
+      name: 'psb_manage_pages_and_nav',
+      description:
+        '创建、更新、删除非首页页面，修改多语页面地址或调整顶部导航顺序，受安全把关与 If-Match 并发守卫保护。',
+      inputSchema: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          root: { type: 'string' },
+          action: {
+            type: 'string',
+            enum: ['create_page', 'update_page', 'delete_page', 'update_address', 'set_navigation'],
+          },
+          pageId: { type: 'string' },
+          kind: { type: 'string', enum: ['about', 'gallery', 'custom', 'detail-preset'] },
+          title: { type: 'string' },
+          intro: { type: 'object', additionalProperties: { type: 'string' } },
+          body: { type: 'string' },
+          parentId: { type: 'string', nullable: true },
+          order: { type: 'integer' },
+          withdrawn: { type: 'boolean' },
+          inNavigation: { type: 'boolean' },
+          addresses: { type: 'object', additionalProperties: { type: 'string' } },
+          navigation: { type: 'array', items: { type: 'object' } },
+          expectedRevision: { type: 'string' },
+          dryRun: { type: 'boolean', default: false },
+          noCommit: { type: 'boolean', default: false },
+        },
+        additionalProperties: false,
+      },
+    },
+    handler: handleManagePagesAndNav,
+  },
+  {
+    definition: {
+      name: 'psb_compose_page_blocks',
+      description:
+        '页面板块组合与局部微调意图工具：支持局部参数微调（patch_params）、板块编排（append/replace_all/replace_at/reorder/remove）以及发起结构化选项追问（elicit_layout）。',
+      inputSchema: {
+        type: 'object',
+        required: ['operation'],
+        properties: {
+          root: { type: 'string' },
+          pageId: { type: 'string' },
+          operation: {
+            type: 'string',
+            enum: [
+              'append',
+              'replace_all',
+              'replace_at',
+              'reorder',
+              'remove',
+              'patch_params',
+              'elicit_layout',
+            ],
+          },
+          blocks: { type: 'array', items: { type: 'object' } },
+          index: { type: 'integer', minimum: 0 },
+          instanceId: { type: 'string' },
+          orderedInstanceIds: { type: 'array', items: { type: 'string' } },
+          params: { type: 'object' },
+          bindings: { type: 'object' },
+          surface: { type: 'object' },
+          clickAction: { type: 'string' },
+          blockLink: { type: 'object' },
+          pageHeading: { type: 'string', enum: ['auto', 'show', 'hide'] },
+          elicitationTitle: { type: 'string' },
+          elicitationPrompt: { type: 'string' },
+          elicitationOptions: { type: 'array', items: { type: 'object' } },
+          defaultOptionId: { type: 'string' },
+          expectedRevision: { type: 'string' },
+          dryRun: { type: 'boolean', default: false },
+          noCommit: { type: 'boolean', default: false },
+        },
+        additionalProperties: false,
+      },
+    },
+    handler: handleComposePageBlocks,
+  },
+  {
+    definition: {
+      name: 'psb_update_copy_and_i18n',
+      description: '批量或单点更新站点、页面、作品、合集及板块的多语文案与语言切换器显示模式。',
+      inputSchema: {
+        type: 'object',
+        required: ['updates'],
+        properties: {
+          root: { type: 'string' },
+          updates: { type: 'array', items: { type: 'object' }, minItems: 1 },
+          expectedRevision: { type: 'string' },
+          dryRun: { type: 'boolean', default: false },
+          noCommit: { type: 'boolean', default: false },
+        },
+        additionalProperties: false,
+      },
+    },
+    handler: handleUpdateCopyAndI18n,
+  },
+  {
+    definition: {
+      name: 'psb_style_and_protection',
+      description:
+        '统一更新站点主题外观、全局灯箱、语言切换器以及无损水印/EXIF 底框/防盗保护配置。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          root: { type: 'string' },
+          theme: { type: 'object' },
+          mediaProtection: { type: 'object' },
+          defaultLightbox: { type: 'boolean' },
+          localeSwitcher: {
+            type: 'string',
+            enum: ['header-dropdown', 'header-inline', 'footer', 'hidden'],
+          },
+          paramsEnabled: { type: 'boolean' },
+          reapplyProtection: { type: 'boolean', default: false },
+          expectedRevision: { type: 'string' },
+          dryRun: { type: 'boolean', default: false },
+          noCommit: { type: 'boolean', default: false },
+        },
+        additionalProperties: false,
+      },
+    },
+    handler: handleStyleAndProtection,
   },
 ];
