@@ -17,29 +17,56 @@ import {
 import { runCheck } from '../../commands/check.js';
 import { toLockSnapshot } from '../../lock.js';
 import {
+  assertNoServerRootOverride,
   errorResult,
   extractCheckSummary,
   formatDiagnosticList,
   isRecord,
+  isServerMode,
   makeCommandContext,
   makeGlobalArgs,
   okResult,
   pageAddressesOf,
   readSiteSnapshot,
+  redactHostPath,
   targetRootOf,
   type McpRuntimeContext,
   type McpToolCallResult,
   type McpToolEntry,
 } from './shared.js';
 
+function redactServerValue(value: unknown, ctx: McpRuntimeContext): unknown {
+  if (!isServerMode(ctx) || value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return redactHostPath(value, ctx);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactServerValue(item, ctx));
+  }
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactServerValue(v, ctx);
+    }
+    return out;
+  }
+  return value;
+}
+
 async function handleSiteOverview(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   const snap = await readSiteSnapshot(root);
   if (!snap.ok) {
-    return errorResult('无法读取站点项目', snap.failure);
+    return errorResult('无法读取站点项目', redactServerValue(snap.failure, ctx));
   }
   const lockInfo = await readLockInfo(root);
   const cmdCtx = makeCommandContext(root, ctx.deps);
@@ -52,7 +79,7 @@ async function handleSiteOverview(
   const project = snap.project;
 
   return okResult({
-    root,
+    root: isServerMode(ctx) ? '.' : root,
     schemaVersion: project.schemaVersion,
     kind: snap.kind,
     site: project.site,
@@ -80,8 +107,8 @@ async function handleSiteOverview(
       withdrawn: col.withdrawn,
     })),
     lock: lockInfo.ok && lockInfo.value !== null ? toLockSnapshot(lockInfo.value) : null,
-    readIssues: snap.issues,
-    checkSummary,
+    readIssues: redactServerValue(snap.issues, ctx),
+    checkSummary: redactServerValue(checkSummary, ctx),
   });
 }
 
@@ -89,6 +116,10 @@ async function handleRunCheck(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   const level = args['level'] === 'publish' ? 'publish' : 'save';
   const locale = typeof args['locale'] === 'string' ? args['locale'] : 'zh-CN';
@@ -110,7 +141,7 @@ async function handleRunCheck(
       counts: outcome.value['counts'],
       writable: outcome.value['writable'],
       artifactPresent: outcome.value['artifactPresent'],
-      diagnostics: formatDiagnosticList(diagnostics, locale),
+      diagnostics: redactServerValue(formatDiagnosticList(diagnostics, locale), ctx),
     });
   }
 
@@ -122,14 +153,20 @@ async function handleRunCheck(
       counts: value?.['counts'] ?? null,
       writable: value?.['writable'] ?? null,
       artifactPresent: value?.['artifactPresent'] ?? null,
-      diagnostics: formatDiagnosticList(outcome.failure.diagnostics ?? [], locale),
+      diagnostics: redactServerValue(
+        formatDiagnosticList(outcome.failure.diagnostics ?? [], locale),
+        ctx,
+      ),
     });
   }
 
-  return errorResult('运行检查失败', outcome.failure);
+  return errorResult('运行检查失败', redactServerValue(outcome.failure, ctx));
 }
 
 async function handleListSites(ctx: McpRuntimeContext): Promise<McpToolCallResult> {
+  if (isServerMode(ctx)) {
+    return errorResult('服务端模式已禁用多站点枚举与切换');
+  }
   const pointerOpts = { env: ctx.deps.env, now: ctx.deps.now };
   const [pointer, store] = await Promise.all([
     readActiveSitePointer(pointerOpts),
@@ -152,6 +189,9 @@ async function handleSwitchSite(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  if (isServerMode(ctx)) {
+    return errorResult('服务端模式已禁用多站点枚举与切换');
+  }
   const rawRoot = args['root'];
   if (typeof rawRoot !== 'string' || rawRoot.trim().length === 0) {
     return errorResult('请提供有效的目标站点根目录路径 root');

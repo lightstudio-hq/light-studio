@@ -1,0 +1,997 @@
+/**
+ * Track 2C 验收测试：自托管远程 MCP 端点（`POST /api/mcp`）、独立 Bearer 令牌生命周期、
+ * `server` 模式零宿主路径泄露、`serverMode` 工具收紧与 `psb_publish_and_deploy` 离线差量规划（ADR-0108）。
+ */
+
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import type { IncomingMessage } from 'node:http';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { createStudioServer, type StudioServer } from '../../../apps/studio/src/server/index.js';
+import { buildMcpPresets, type McpConfigEnv } from '../../../apps/studio/src/server/mcp-config.js';
+import { McpTokenManager, extractBearerToken } from '../../../apps/studio/src/server/mcp-tokens.js';
+import { ServerAuthManager } from '../../../apps/studio/src/server/server-auth.js';
+import { mcpTokensFilePath } from '../../../packages/project-io/src/index.js';
+import {
+  collectDeployReadyBundle,
+  createMcpServer,
+  recordDeployLedgerEntry,
+  saveDeploySnapshot,
+  saveDeployTarget,
+  type CommandContext,
+  type DeployBundleFile,
+  type JsonRpcResponse,
+} from '../../../packages/skill-cli/src/index.js';
+import {
+  REPO_ROOT,
+  V2_LOCALE,
+  createV2Site,
+  makeDeps,
+  writeFormalDist,
+} from '../skill-cli/helpers.js';
+import { FIXED_NOW, TYPICAL_FIXTURE, freshDir } from './server/helpers.js';
+
+const STYLE_FAMILY_ROOTS = [
+  join(REPO_ROOT, 'apps', 'site-runtime', 'style-families', 'soft-minimal'),
+  join(REPO_ROOT, 'apps', 'site-runtime', 'style-families', 'swiss-editorial'),
+];
+const RUNTIME_VENDOR_ROOTS = [join(REPO_ROOT, 'apps', 'site-runtime', 'runtime-vendors')];
+
+const servers: StudioServer[] = [];
+const dirs: string[] = [];
+
+afterEach(async () => {
+  for (const s of servers.splice(0)) {
+    await s.close();
+  }
+  for (const d of dirs.splice(0)) {
+    await rm(d, { recursive: true, force: true }).catch(() => undefined);
+  }
+});
+
+function makeFakeReq(headers: Record<string, string | undefined>): IncomingMessage {
+  return {
+    headers,
+    socket: { remoteAddress: '127.0.0.1' },
+  } as unknown as IncomingMessage;
+}
+
+function extractSessionCookie(headers: Headers): string {
+  const raw = headers.get('set-cookie');
+  if (raw === null) {
+    throw new Error('响应缺少 Set-Cookie');
+  }
+  const semi = raw.indexOf(';');
+  return semi >= 0 ? raw.slice(0, semi) : raw;
+}
+
+async function copyTypicalInto(targetRoot: string): Promise<void> {
+  await mkdir(targetRoot, { recursive: true });
+  for (const entry of await readdir(TYPICAL_FIXTURE)) {
+    await cp(join(TYPICAL_FIXTURE, entry), join(targetRoot, entry), { recursive: true });
+  }
+}
+
+async function setupServerModeStudio(options: {
+  readonly name: string;
+  readonly kind: 'v2' | 'typical' | 'empty';
+  readonly adminOrigin?: string;
+  readonly mcpConfigEnv?: McpConfigEnv;
+}): Promise<{
+  readonly server: StudioServer;
+  readonly root: string;
+  readonly cookie: string;
+}> {
+  let root: string;
+  if (options.kind === 'v2') {
+    root = await createV2Site(options.name);
+    dirs.push(root);
+  } else if (options.kind === 'typical') {
+    root = await freshDir(options.name);
+    dirs.push(root);
+    await copyTypicalInto(root);
+  } else {
+    root = await freshDir(options.name);
+    dirs.push(root);
+  }
+
+  let seq = 0;
+  const server = await createStudioServer({
+    root,
+    appVersion: '0.0.0-test',
+    now: () => FIXED_NOW,
+    newId: () => {
+      seq += 1;
+      return `01JD8Q2W3X4Y5Z6A7B8C9DTC${String(seq).padStart(2, '0')}`.slice(0, 26);
+    },
+    runtimeMode: 'server',
+    authMode: 'server-session',
+    setupCode: 'setup-2c',
+    authFailDelaysMs: [],
+    productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+    runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    ...(options.adminOrigin === undefined ? {} : { adminOrigin: options.adminOrigin }),
+    ...(options.mcpConfigEnv === undefined ? {} : { mcpConfigEnv: options.mcpConfigEnv }),
+  });
+  servers.push(server);
+
+  const originHeaders: Record<string, string> =
+    options.adminOrigin === undefined
+      ? {}
+      : {
+          origin: options.adminOrigin,
+          ...(options.adminOrigin.startsWith('https://') ? { 'x-forwarded-proto': 'https' } : {}),
+        };
+
+  const setupRes = await fetch(`${server.url}/api/auth/setup`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      ...originHeaders,
+    },
+    body: JSON.stringify({ password: 'admin-password-2c', setupCode: 'setup-2c' }),
+  });
+  expect(setupRes.status).toBe(200);
+  const cookie = extractSessionCookie(setupRes.headers);
+  return { server, root, cookie };
+}
+
+function parseMcpToolPayload(rpc: JsonRpcResponse): {
+  readonly isError: boolean;
+  readonly data: Record<string, unknown>;
+} {
+  const result = (rpc as Extract<JsonRpcResponse, { result: unknown }>).result as {
+    readonly isError?: boolean;
+    readonly content: readonly { readonly type: string; readonly text: string }[];
+  };
+  return {
+    isError: result.isError === true,
+    data: JSON.parse(result.content[0]?.text ?? '{}') as Record<string, unknown>,
+  };
+}
+
+async function callMcpToolDirect(
+  server: ReturnType<typeof createMcpServer>,
+  id: number,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<{ readonly isError: boolean; readonly data: Record<string, unknown> }> {
+  const res = await server.handleRequest({
+    jsonrpc: '2.0',
+    id,
+    method: 'tools/call',
+    params: { name, arguments: args },
+  });
+  return parseMcpToolPayload(res!);
+}
+
+describe('McpTokenManager 独立 Bearer 令牌生命周期与存储安全', () => {
+  it('签发 psb_mcp_<32-hex> 令牌、明文仅返一次、列表脱敏、0600 落盘、恒定时间校验与吊销失效', async () => {
+    const root = await createV2Site('mcp-token-mgr');
+    dirs.push(root);
+
+    let tick = 0;
+    let idSeq = 0;
+    const manager = new McpTokenManager({
+      now: () => new Date(FIXED_NOW.getTime() + (tick += 1000)),
+      newId: () => `tok-${String((idSeq += 1))}`,
+    });
+
+    const badLabel = await manager.issueToken(root, '   ');
+    expect(badLabel).toMatchObject({ ok: false });
+    const newlineLabel = await manager.issueToken(root, 'bad\nlabel');
+    expect(newlineLabel).toMatchObject({ ok: false });
+
+    const issued = await manager.issueToken(root, '  Cursor Remote  ');
+    expect(issued.ok).toBe(true);
+    if (!issued.ok) {
+      return;
+    }
+
+    expect(issued.plaintextToken).toMatch(/^psb_mcp_[0-9a-f]{32}$/u);
+    expect(issued.token).toMatchObject({
+      tokenId: 'tok-1',
+      label: 'Cursor Remote',
+      prefix: issued.plaintextToken.slice(0, 12),
+      active: true,
+    });
+    expect('saltHex' in issued.token).toBe(false);
+    expect('hashHex' in issued.token).toBe(false);
+
+    const storePath = mcpTokensFilePath(root);
+    const rawStoreText = await readFile(storePath, 'utf8');
+    expect(rawStoreText).not.toContain(issued.plaintextToken);
+    const rawStore = JSON.parse(rawStoreText) as {
+      version: number;
+      tokens: Array<{ saltHex: string; hashHex: string }>;
+    };
+    expect(rawStore.version).toBe(1);
+    expect(rawStore.tokens).toHaveLength(1);
+    expect(rawStore.tokens[0]!.saltHex).toMatch(/^[0-9a-f]{32}$/u);
+    expect(rawStore.tokens[0]!.hashHex).toMatch(/^[0-9a-f]{64}$/u);
+    if (process.platform !== 'win32') {
+      const info = await stat(storePath);
+      expect(info.mode & 0o777).toBe(0o600);
+    }
+
+    const listBefore = await manager.listTokens(root);
+    expect(listBefore).toHaveLength(1);
+    expect(listBefore[0]).toMatchObject({
+      tokenId: 'tok-1',
+      label: 'Cursor Remote',
+      prefix: issued.plaintextToken.slice(0, 12),
+      active: true,
+    });
+    expect('saltHex' in listBefore[0]!).toBe(false);
+    expect('hashHex' in listBefore[0]!).toBe(false);
+    expect('plaintextToken' in listBefore[0]!).toBe(false);
+
+    expect(extractBearerToken(undefined)).toBeNull();
+    expect(extractBearerToken(`Basic ${issued.plaintextToken}`)).toBeNull();
+    expect(extractBearerToken('Bearer psb_mcp_1234')).toBeNull();
+    expect(extractBearerToken(`Bearer psb_mcp_${'z'.repeat(32)}`)).toBeNull();
+    expect(extractBearerToken(`Bearer ${issued.plaintextToken}`)).toBe(issued.plaintextToken);
+
+    expect(await manager.verifyBearerHeader(root, undefined)).toEqual({
+      ok: false,
+      reason: 'missing',
+    });
+    expect(await manager.verifyBearerHeader(root, 'Bearer invalid-format')).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+    const wrongSameLen = `psb_mcp_${'0'.repeat(32)}`;
+    expect(
+      await manager.verifyBearerHeader(
+        root,
+        `Bearer ${wrongSameLen === issued.plaintextToken ? `psb_mcp_${'1'.repeat(32)}` : wrongSameLen}`,
+      ),
+    ).toEqual({
+      ok: false,
+      reason: 'invalid',
+    });
+
+    const verified = await manager.verifyBearerHeader(root, `Bearer ${issued.plaintextToken}`);
+    expect(verified.ok).toBe(true);
+    if (verified.ok) {
+      expect(verified.token.tokenId).toBe('tok-1');
+      expect(verified.token.lastUsedAt).toBeDefined();
+    }
+
+    const missingRevoke = await manager.revokeToken(root, 'unknown-id');
+    expect(missingRevoke).toEqual({ ok: false, reason: 'not-found' });
+    const emptyRevoke = await manager.revokeToken(root, '   ');
+    expect(emptyRevoke).toEqual({ ok: false, reason: 'invalid-id' });
+
+    const revoked = await manager.revokeToken(root, 'tok-1');
+    expect(revoked).toEqual({ ok: true, revoked: true, tokenId: 'tok-1' });
+    const revokedAgain = await manager.revokeToken(root, 'tok-1');
+    expect(revokedAgain).toEqual({ ok: true, revoked: true, tokenId: 'tok-1' });
+
+    expect(await manager.verifyBearerHeader(root, `Bearer ${issued.plaintextToken}`)).toEqual({
+      ok: false,
+      reason: 'revoked',
+    });
+  });
+});
+
+describe('ServerAuthManager 与 routes.ts 远程 MCP 与令牌管理路由', () => {
+  it('ServerAuthManager 仅精确放行 POST /api/mcp（不放行 GET /api/mcp 或 /api/mcp/tokens*），且仍拦截跨站 Origin', async () => {
+    const root = await createV2Site('server-auth-mcp-exempt');
+    dirs.push(root);
+
+    const auth = new ServerAuthManager({
+      root,
+      now: () => FIXED_NOW,
+      adminOrigin: 'https://photos.example.com',
+      authFailDelaysMs: [],
+    });
+
+    // POST /api/mcp 无 Cookie 放行会话门（交由路由层校验 Bearer 令牌），但仍执行 checkOriginForServer
+    expect(await auth.checkRequestAuth(makeFakeReq({}), '/api/mcp', 'POST')).toBeNull();
+    expect(
+      await auth.checkRequestAuth(
+        makeFakeReq({ origin: 'https://photos.example.com' }),
+        '/api/mcp',
+        'POST',
+      ),
+    ).toBeNull();
+
+    const crossSite = await auth.checkRequestAuth(
+      makeFakeReq({ 'sec-fetch-site': 'cross-site' }),
+      '/api/mcp',
+      'POST',
+    );
+    expect(crossSite).toMatchObject({ status: 403, body: { reason: 'origin' } });
+
+    const foreignOrigin = await auth.checkRequestAuth(
+      makeFakeReq({ origin: 'https://evil.example' }),
+      '/api/mcp',
+      'POST',
+    );
+    expect(foreignOrigin).toMatchObject({ status: 403, body: { reason: 'origin' } });
+
+    // GET /api/mcp 与 /api/mcp/tokens* 绝不豁免 psb_session
+    expect(await auth.checkRequestAuth(makeFakeReq({}), '/api/mcp', 'GET')).toMatchObject({
+      status: 401,
+      body: { reason: 'session' },
+    });
+    expect(await auth.checkRequestAuth(makeFakeReq({}), '/api/mcp/tokens', 'GET')).toMatchObject({
+      status: 401,
+      body: { reason: 'session' },
+    });
+    expect(await auth.checkRequestAuth(makeFakeReq({}), '/api/mcp/tokens', 'POST')).toMatchObject({
+      status: 401,
+      body: { reason: 'session' },
+    });
+    expect(
+      await auth.checkRequestAuth(makeFakeReq({}), '/api/mcp/tokens/tok-1/revoke', 'POST'),
+    ).toMatchObject({
+      status: 401,
+      body: { reason: 'session' },
+    });
+  });
+
+  it('desktop 模式下 /api/mcp 与 /api/mcp/tokens* 一律返回 403 server-only', async () => {
+    const root = await createV2Site('desktop-mcp-server-only');
+    dirs.push(root);
+    const server = await createStudioServer({
+      root,
+      appVersion: '0.0.0-test',
+      now: () => FIXED_NOW,
+      runtimeMode: 'desktop',
+      authMode: 'desktop-token',
+    });
+    servers.push(server);
+
+    const mcpRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'x-psb-token': server.token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(mcpRes.status).toBe(403);
+    expect(await mcpRes.json()).toMatchObject({
+      ok: false,
+      errorKind: 'precondition',
+      reason: 'server-only',
+    });
+
+    const listRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      headers: { 'x-psb-token': server.token },
+    });
+    expect(listRes.status).toBe(403);
+    expect(await listRes.json()).toMatchObject({
+      ok: false,
+      errorKind: 'precondition',
+      reason: 'server-only',
+    });
+
+    const issueRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'x-psb-token': server.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ label: 'test' }),
+    });
+    expect(issueRes.status).toBe(403);
+
+    const revokeRes = await fetch(`${server.url}/api/mcp/tokens/tok-1/revoke`, {
+      method: 'POST',
+      headers: { 'x-psb-token': server.token, 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    expect(revokeRes.status).toBe(403);
+  });
+
+  it('server 模式下完整闭环：管理 Cookie 签发/列举/吊销、Bearer 隔离、无状态 JSON-RPC 2.0 与 403/401/405/409 门卫', async () => {
+    const { server, root, cookie } = await setupServerModeStudio({
+      name: 'server-mcp-full',
+      kind: 'v2',
+      adminOrigin: 'https://photos.example.com',
+    });
+
+    // 1. Token CRUD 路由严格要求管理 Cookie（Bearer 与匿名均 401）
+    expect((await fetch(`${server.url}/api/mcp/tokens`)).status).toBe(401);
+
+    const listEmpty = await fetch(`${server.url}/api/mcp/tokens`, {
+      headers: { cookie, origin: 'https://photos.example.com' },
+    });
+    expect(listEmpty.status).toBe(200);
+    expect(await listEmpty.json()).toEqual({ ok: true, value: { tokens: [] } });
+
+    const issueRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: {
+        cookie,
+        origin: 'https://photos.example.com',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ label: 'Remote Claude' }),
+    });
+    expect(issueRes.status).toBe(200);
+    const issuedJson = (await issueRes.json()) as {
+      ok: boolean;
+      value: {
+        token: { tokenId: string; label: string; prefix: string; active: boolean };
+        plaintextToken: string;
+      };
+    };
+    expect(issuedJson.ok).toBe(true);
+    const bearerToken = issuedJson.value.plaintextToken;
+    const tokenId = issuedJson.value.token.tokenId;
+    expect(bearerToken).toMatch(/^psb_mcp_[0-9a-f]{32}$/u);
+
+    // 2. Bearer 令牌绝不能访问管理端路由（/api/state、/api/save、/api/mcp/tokens*）
+    expect(
+      (
+        await fetch(`${server.url}/api/mcp/tokens`, {
+          headers: { authorization: `Bearer ${bearerToken}` },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(`${server.url}/api/mcp/tokens/${encodeURIComponent(tokenId)}/revoke`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${bearerToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(`${server.url}/api/state`, {
+          headers: { authorization: `Bearer ${bearerToken}` },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await fetch(`${server.url}/api/save`, {
+          method: 'POST',
+          headers: {
+            authorization: `Bearer ${bearerToken}`,
+            'content-type': 'application/json',
+          },
+          body: JSON.stringify({ kind: 'project', id: 'project.json', patch: {} }),
+        })
+      ).status,
+    ).toBe(401);
+
+    // 3. POST /api/mcp 绝不复用浏览器 psb_session Cookie（回 401 + WWW-Authenticate: Bearer）
+    const cookieOnlyMcp = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        cookie,
+        origin: 'https://photos.example.com',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(cookieOnlyMcp.status).toBe(401);
+    expect(cookieOnlyMcp.headers.get('www-authenticate')).toBe('Bearer');
+    expect(await cookieOnlyMcp.json()).toMatchObject({
+      ok: false,
+      errorKind: 'precondition',
+      reason: 'mcp-token',
+    });
+
+    // 4. GET /api/mcp：匿名 401，带管理 Cookie 返回 405 Allow: POST
+    expect((await fetch(`${server.url}/api/mcp`)).status).toBe(401);
+    const getWithCookie = await fetch(`${server.url}/api/mcp`, {
+      headers: { cookie, origin: 'https://photos.example.com' },
+    });
+    expect(getWithCookie.status).toBe(405);
+    expect(getWithCookie.headers.get('allow')).toBe('POST');
+
+    // 5. POST /api/mcp 跨站拦截 403
+    const crossSiteMcp = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${bearerToken}`,
+        'sec-fetch-site': 'cross-site',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(crossSiteMcp.status).toBe(403);
+
+    const foreignOriginMcp = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${bearerToken}`,
+        origin: 'https://evil.example',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(foreignOriginMcp.status).toBe(403);
+
+    // 6. 无状态 JSON-RPC 2.0：initialize、tools/list、直连 tools/call、notifications/initialized -> 202
+    const initRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${bearerToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-03-26',
+          clientInfo: { name: 'remote-test', version: '1' },
+        },
+      }),
+    });
+    expect(initRes.status).toBe(200);
+    const initRpc = (await initRes.json()) as { result: { serverInfo: { name: string } } };
+    expect(initRpc.result.serverInfo.name).toBe('light-studio-psb');
+
+    const notifyRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${bearerToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    expect(notifyRes.status).toBe(202);
+    expect(await notifyRes.text()).toBe('');
+
+    const toolsListRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${bearerToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 11, method: 'tools/list' }),
+    });
+    expect(toolsListRes.status).toBe(200);
+    const toolsRpc = (await toolsListRes.json()) as {
+      result: { tools: Array<{ name: string }> };
+    };
+    expect(toolsRpc.result.tools.map((t) => t.name)).toContain('psb_publish_and_deploy');
+
+    // 无预先 initialize 直接 tools/call（无状态 HTTP）
+    const overviewRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${bearerToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: { name: 'psb_site_overview', arguments: {} },
+      }),
+    });
+    expect(overviewRes.status).toBe(200);
+    const overviewParsed = parseMcpToolPayload((await overviewRes.json()) as JsonRpcResponse);
+    expect(overviewParsed.isError).toBe(false);
+    expect(overviewParsed.data['root']).toBe('.');
+    expect(JSON.stringify(overviewParsed.data)).not.toContain(root);
+
+    // 7. 吊销令牌后，listTokens 标为已吊销且 POST /api/mcp 立即返回 401
+    const revokeRes = await fetch(
+      `${server.url}/api/mcp/tokens/${encodeURIComponent(tokenId)}/revoke`,
+      {
+        method: 'POST',
+        headers: {
+          cookie,
+          origin: 'https://photos.example.com',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    expect(revokeRes.status).toBe(200);
+    expect(await revokeRes.json()).toEqual({ ok: true, value: { revoked: true, tokenId } });
+
+    const listAfterRevoke = await fetch(`${server.url}/api/mcp/tokens`, {
+      headers: { cookie, origin: 'https://photos.example.com' },
+    });
+    const listAfterJson = (await listAfterRevoke.json()) as {
+      ok: boolean;
+      value: { tokens: Array<{ tokenId: string; active: boolean; revokedAt?: string }> };
+    };
+    expect(listAfterJson.value.tokens[0]?.active).toBe(false);
+    expect(listAfterJson.value.tokens[0]?.revokedAt).toBeDefined();
+
+    const afterRevokeMcp = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${bearerToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 13, method: 'tools/list' }),
+    });
+    expect(afterRevokeMcp.status).toBe(401);
+    expect(afterRevokeMcp.headers.get('www-authenticate')).toBe('Bearer');
+  });
+
+  it('server 模式下项目尚未打开（root === null）时 POST /api/mcp 返回 409 no-project-open', async () => {
+    const { server, root } = await setupServerModeStudio({
+      name: 'server-no-project-open',
+      kind: 'empty',
+    });
+    const manager = new McpTokenManager({ now: () => FIXED_NOW, newId: () => 'tok-empty' });
+    const issued = await manager.issueToken(root, 'Bootstrap');
+    expect(issued.ok).toBe(true);
+    if (!issued.ok) {
+      return;
+    }
+
+    const res = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${issued.plaintextToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'no-project-open' },
+    });
+  });
+});
+
+describe('buildMcpPresets 与 GET /api/ai/prompt 服务端零宿主路径泄露', () => {
+  it('buildMcpPresets({ runtimeMode: "server" }) 彻底清空本机路径与 stdio 命令并产出远程 HTTP 片段', async () => {
+    const root = await createV2Site('presets-server-zero-leak');
+    dirs.push(root);
+
+    const presets = await buildMcpPresets({
+      runtimeMode: 'server',
+      projectRoot: root,
+      adminOrigin: 'https://studio.example.com/',
+      env: {
+        platform: 'win32',
+        homeDir: 'C:\\Users\\secret-host-user',
+        appDataDir: 'C:\\Users\\secret-host-user\\AppData\\Roaming',
+      },
+    });
+
+    expect(presets.runtimeMode).toBe('server');
+    expect(presets.canAutoApply).toBe(false);
+    expect(presets.projectRoot).toBeNull();
+    expect(presets.command).toBe('');
+    expect(presets.args).toEqual([]);
+    expect(presets.env).toEqual({});
+    expect(presets.cliCommand).toBe('');
+    expect(presets.remoteEndpointUrl).toBe('https://studio.example.com/api/mcp');
+    expect(presets.remoteTransport).toBe('streamable-http');
+    expect(presets.bearerHeaderName).toBe('Authorization');
+
+    const serialized = JSON.stringify(presets);
+    expect(serialized).not.toContain(root);
+    expect(serialized).not.toContain('secret-host-user');
+    expect(serialized).not.toContain('psb mcp --root .');
+    expect(serialized).not.toContain('--follow-active');
+
+    for (const client of presets.clients) {
+      expect(client.configPath).toBeNull();
+      expect(client.exists).toBeNull();
+      expect(client.canAutoApply).toBe(false);
+      expect(client.snippet).toContain('https://studio.example.com/api/mcp');
+      expect(client.snippet).toContain('Authorization');
+      expect(client.snippet).toContain('Bearer <MCP_TOKEN>');
+      expect(client.snippet).not.toContain('command');
+    }
+
+    const noOriginPresets = await buildMcpPresets({
+      runtimeMode: 'server',
+      projectRoot: null,
+    });
+    expect(noOriginPresets.remoteEndpointUrl).toBe('/api/mcp');
+    expect(noOriginPresets.cliCommand).toBe('');
+  });
+
+  it('GET /api/mcp/presets 与 GET /api/ai/prompt 在 server 模式下不泄露任何宿主硬盘路径', async () => {
+    const fakeHome = await freshDir('server-prompt-home');
+    dirs.push(fakeHome);
+    const { server, root, cookie } = await setupServerModeStudio({
+      name: 'server-prompt-zero-leak',
+      kind: 'v2',
+      adminOrigin: 'https://gallery.example.org',
+      mcpConfigEnv: { homeDir: fakeHome, appDataDir: fakeHome },
+    });
+
+    const presetsRes = await fetch(`${server.url}/api/mcp/presets`, {
+      headers: { cookie, origin: 'https://gallery.example.org' },
+    });
+    expect(presetsRes.status).toBe(200);
+    const presetsText = await presetsRes.text();
+    expect(presetsText).not.toContain(root);
+    expect(presetsText).not.toContain(fakeHome);
+    expect(presetsText).not.toContain('psb mcp --root .');
+
+    const promptRes = await fetch(`${server.url}/api/ai/prompt?safetyTier=tiered`, {
+      headers: { cookie, origin: 'https://gallery.example.org' },
+    });
+    expect(promptRes.status).toBe(200);
+    const promptJson = (await promptRes.json()) as {
+      ok: boolean;
+      value: {
+        prompt: string;
+        command: string;
+        args: string[];
+        cliCommand: string;
+        remoteEndpointUrl: string;
+      };
+    };
+    expect(promptJson.ok).toBe(true);
+    expect(promptJson.value.command).toBe('');
+    expect(promptJson.value.args).toEqual([]);
+    expect(promptJson.value.cliCommand).toBe('');
+    expect(promptJson.value.remoteEndpointUrl).toBe('https://gallery.example.org/api/mcp');
+    expect(promptJson.value.prompt).toContain('https://gallery.example.org/api/mcp');
+    expect(promptJson.value.prompt).toContain('Authorization: Bearer <MCP_TOKEN>');
+    expect(promptJson.value.prompt).not.toContain(root);
+    expect(promptJson.value.prompt).not.toContain(fakeHome);
+    expect(promptJson.value.prompt).not.toContain('psb mcp --root .');
+  });
+});
+
+describe('serverMode: true MCP 工具安全收紧', () => {
+  it('拒绝 psb_list_sites / psb_switch_site / args.root 覆盖 / 本地导入目录与 export，并脱敏返回根路径', async () => {
+    const root = await createV2Site('mcp-server-hardening');
+    const otherRoot = await createV2Site('mcp-server-other');
+    dirs.push(root, otherRoot);
+
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, serverMode: true, deps });
+
+    const listSites = await callMcpToolDirect(server, 1, 'psb_list_sites', {});
+    expect(listSites.isError).toBe(true);
+    expect(String(listSites.data['error'])).toContain('服务端模式');
+
+    const switchSite = await callMcpToolDirect(server, 2, 'psb_switch_site', { root: otherRoot });
+    expect(switchSite.isError).toBe(true);
+    expect(String(switchSite.data['error'])).toContain('服务端模式');
+
+    // assertNoServerRootOverride 拒绝非 '.' 的 args.root，允许省略或 '.'
+    for (const toolCall of [
+      { name: 'psb_site_overview', args: { root: otherRoot } },
+      { name: 'psb_run_check', args: { root: '../other' } },
+      { name: 'psb_list_assets_and_works', args: { root: otherRoot } },
+      { name: 'psb_build_or_publish', args: { root: otherRoot, mode: 'build' } },
+      { name: 'psb_publish_and_deploy', args: { root: otherRoot, action: 'plan' } },
+    ]) {
+      const blocked = await callMcpToolDirect(server, 3, toolCall.name, toolCall.args);
+      expect(blocked.isError, `${toolCall.name} 应拒绝 root 覆盖`).toBe(true);
+      expect(String(blocked.data['error'])).toContain('禁止传入 root 路径覆盖');
+    }
+
+    const overviewDot = await callMcpToolDirect(server, 4, 'psb_site_overview', { root: '.' });
+    expect(overviewDot.isError).toBe(false);
+    expect(overviewDot.data['root']).toBe('.');
+    expect(JSON.stringify(overviewDot.data)).not.toContain(root);
+
+    // psb_import_and_rescan 拒绝 directory 与 files，但允许 rescanExif: true
+    const importDirRejected = await callMcpToolDirect(server, 5, 'psb_import_and_rescan', {
+      directory: 'C:/photos',
+    });
+    expect(importDirRejected.isError).toBe(true);
+    expect(String(importDirRejected.data['error'])).toContain(
+      '服务端模式禁止指定服务器本地导入目录',
+    );
+
+    const importFilesRejected = await callMcpToolDirect(server, 6, 'psb_import_and_rescan', {
+      files: ['a.jpg'],
+      rescanExif: true,
+    });
+    expect(importFilesRejected.isError).toBe(true);
+
+    const rescanOk = await callMcpToolDirect(server, 7, 'psb_import_and_rescan', {
+      rescanExif: true,
+      noCommit: true,
+    });
+    expect(rescanOk.isError).toBe(false);
+    expect(rescanOk.data['root']).toBe('.');
+    expect(JSON.stringify(rescanOk.data)).not.toContain(root);
+
+    // psb_build_or_publish & psb_publish_and_deploy 在 serverMode 拒绝 export
+    const exportBuildRejected = await callMcpToolDirect(server, 8, 'psb_build_or_publish', {
+      mode: 'export',
+      outZipPath: join(otherRoot, 'out.zip'),
+    });
+    expect(exportBuildRejected.isError).toBe(true);
+    expect(String(exportBuildRejected.data['error'])).toContain('服务端模式禁止导出');
+
+    const exportDeployRejected = await callMcpToolDirect(server, 9, 'psb_publish_and_deploy', {
+      action: 'export',
+      outZipPath: join(otherRoot, 'out.zip'),
+    });
+    expect(exportDeployRejected.isError).toBe(true);
+    expect(String(exportDeployRejected.data['error'])).toContain('服务端模式禁止导出');
+  });
+});
+
+describe('psb_publish_and_deploy action=plan 离线无密钥差量规划', () => {
+  it('dist 缺失时零写盘零取锁干净返回 dist-missing', async () => {
+    const root = await createV2Site('deploy-plan-missing');
+    dirs.push(root);
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, serverMode: true, deps });
+
+    const res = await callMcpToolDirect(server, 20, 'psb_publish_and_deploy', {
+      action: 'plan',
+      platform: 'cloudflare-pages',
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data).toMatchObject({
+      ok: true,
+      action: 'plan',
+      built: false,
+      reason: 'dist-missing',
+      platform: 'cloudflare-pages',
+      managedManifestFound: false,
+      snapshotId: null,
+      diff: null,
+    });
+    expect(existsSync(join(root, '.lock'))).toBe(false);
+    expect(existsSync(join(root, 'dist'))).toBe(false);
+  });
+
+  it('dist 就绪且无历史快照时返回 managedManifestFound=false 且全量文件列在 diff.added', async () => {
+    const root = await createV2Site('deploy-plan-no-snap');
+    dirs.push(root);
+    await writeFormalDist(root, '0.0.0-test', V2_LOCALE);
+
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, serverMode: true, deps });
+
+    const res = await callMcpToolDirect(server, 21, 'psb_publish_and_deploy', {
+      action: 'plan',
+      platform: 'github-pages',
+    });
+    expect(res.isError).toBe(false);
+    expect(res.data['built']).toBe(true);
+    expect(res.data['managedManifestFound']).toBe(false);
+    expect(res.data['snapshotId']).toBeNull();
+    const diff = res.data['diff'] as {
+      added: string[];
+      updated: string[];
+      deleted: string[];
+      unchangedCount: number;
+    };
+    expect(diff.added.length).toBeGreaterThan(0);
+    expect(diff.added).toContain('index.html');
+    expect(diff.updated).toEqual([]);
+    expect(diff.deleted).toEqual([]);
+    expect(diff.unchangedCount).toBe(0);
+    expect(existsSync(join(root, '.lock'))).toBe(false);
+  });
+
+  it('存在历史快照时纯离线无密钥计算 computeManagedDiff（added / updated / deleted / unchangedCount）', async () => {
+    const root = await createV2Site('deploy-plan-with-snap');
+    dirs.push(root);
+    await writeFormalDist(root, '0.0.0-test', V2_LOCALE);
+
+    await saveDeployTarget(root, {
+      platform: 'alibaba-oss',
+      region: 'oss-cn-hongkong',
+      bucket: 'gallery-bucket',
+      prefix: 'photos',
+    });
+    await recordDeployLedgerEntry(
+      root,
+      {
+        platform: 'alibaba-oss',
+        url: 'https://photos.example.com/',
+        projectOrBucket: 'gallery-bucket',
+        verifyStatus: 'passed',
+      },
+      { now: () => FIXED_NOW },
+    );
+
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const cmdCtx: CommandContext = { cwd: root, deps, json: true };
+    const bundle = await collectDeployReadyBundle(root, cmdCtx);
+    expect(bundle.ok).toBe(true);
+    if (!bundle.ok) {
+      return;
+    }
+
+    // 基于当前 bundle 构造一份历史快照：保留首项不变、篡改 index.html 哈希（触发 updated）、
+    // 剔除最后一项（触发 added）、加入一个已失效历史文件（触发 deleted）。
+    const currentFiles = [...bundle.files];
+    const addedTarget = currentFiles[currentFiles.length - 1]!;
+    const snapshotFiles: DeployBundleFile[] = currentFiles
+      .filter((f) => f.path !== addedTarget.path)
+      .map((f) => {
+        if (f.path === 'index.html') {
+          const oldBytes = Buffer.from('<html>old</html>', 'utf8');
+          return {
+            ...f,
+            bytes: oldBytes,
+            sha256: createHash('sha256').update(oldBytes).digest('hex'),
+          };
+        }
+        return f;
+      });
+    const obsoleteBytes = Buffer.from('stale-asset', 'utf8');
+    snapshotFiles.push({
+      path: 'assets/obsolete-removed.webp',
+      bytes: obsoleteBytes,
+      sha256: createHash('sha256').update(obsoleteBytes).digest('hex'),
+      contentType: 'image/webp',
+      cacheControl: 'public, max-age=31536000, immutable',
+    });
+
+    await saveDeploySnapshot(root, {
+      snapshotId: 'snap-oss-prev',
+      platform: 'alibaba-oss',
+      targetKey: 'cn-hongkong:gallery-bucket',
+      files: snapshotFiles,
+      now: () => FIXED_NOW,
+    });
+
+    // 确保离线无网络、无任何凭据也可规划
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = () => {
+      throw new Error('plan 禁止发起任何网络请求');
+    };
+
+    try {
+      const server = createMcpServer({ root, quiet: true, serverMode: true, deps });
+      const res = await callMcpToolDirect(server, 22, 'psb_publish_and_deploy', {
+        action: 'plan',
+      });
+      expect(res.isError).toBe(false);
+      expect(res.data['platform']).toBe('alibaba-oss');
+      expect(res.data['managedManifestFound']).toBe(true);
+      expect(res.data['snapshotId']).toBe('snap-oss-prev');
+      expect(res.data['targetConfigured']).toMatchObject({
+        platform: 'alibaba-oss',
+        bucket: 'gallery-bucket',
+      });
+      expect(res.data['latestDeployment']).toMatchObject({
+        platform: 'alibaba-oss',
+        projectOrBucket: 'gallery-bucket',
+      });
+
+      const diff = res.data['diff'] as {
+        added: string[];
+        updated: string[];
+        deleted: string[];
+        unchangedCount: number;
+      };
+      expect(diff.added).toEqual([addedTarget.path]);
+      expect(diff.updated).toEqual(['index.html']);
+      expect(diff.deleted).toEqual(['assets/obsolete-removed.webp']);
+      expect(diff.unchangedCount).toBe(currentFiles.length - 2);
+      expect(existsSync(join(root, '.lock'))).toBe(false);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    // 额外确认：写入额外文件不影响只读约束
+    expect(existsSync(join(root, 'project.json'))).toBe(true);
+  });
+});

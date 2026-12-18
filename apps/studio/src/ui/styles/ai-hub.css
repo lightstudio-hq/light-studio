@@ -378,6 +378,90 @@
   min-width: 0;
 }
 
+.psb-ai-tokens {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.psb-ai-tokens .psb-ai-inline-field input {
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--surface-low);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 13px;
+}
+
+.psb-ai-tokens .psb-ai-inline-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.psb-ai-token-once {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid rgba(224, 169, 68, 0.48);
+  background: rgba(224, 169, 68, 0.1);
+  min-width: 0;
+}
+
+.psb-ai-token-once-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.psb-ai-token-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.psb-ai-token-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--surface-low);
+  min-width: 0;
+}
+
+.psb-ai-token-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.psb-ai-token-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.psb-ai-token-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .psb-ai-actions {
   display: flex;
   flex-wrap: wrap;
@@ -475,13 +559,17 @@
 :root[data-theme='light'] .psb-ai-client-chip,
 :root[data-theme='light'] .psb-ai-field select,
 :root[data-theme='light'] .psb-ai-field input,
+:root[data-theme='light'] .psb-ai-token-row,
+:root[data-theme='light'] .psb-ai-tokens .psb-ai-inline-field input,
 .psb-theme[data-theme='light'] .psb-ai-code-block,
 .psb-theme[data-theme='light'] .psb-ai-meta-row,
 .psb-theme[data-theme='light'] .psb-ai-tier-btn,
 .psb-theme[data-theme='light'] .psb-ai-seg-group,
 .psb-theme[data-theme='light'] .psb-ai-client-chip,
 .psb-theme[data-theme='light'] .psb-ai-field select,
-.psb-theme[data-theme='light'] .psb-ai-field input {
+.psb-theme[data-theme='light'] .psb-ai-field input,
+.psb-theme[data-theme='light'] .psb-ai-token-row,
+.psb-theme[data-theme='light'] .psb-ai-tokens .psb-ai-inline-field input {
   background: #f8fafc;
 }
 

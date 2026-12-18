@@ -39,7 +39,14 @@ describe('AiHub 四语词典与组件渲染', () => {
     for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja'] as const) {
       const copy = getAiHubCopy(locale);
       expect(copy.tiers.map((t) => t.id)).toEqual(['auto', 'tiered', 'staging']);
-      expect(Object.keys(copy.tabs)).toEqual(['prompt', 'desktop', 'cli', 'bundle']);
+      expect(Object.keys(copy.tabs)).toEqual([
+        'prompt',
+        'desktop',
+        'cli',
+        'bundle',
+        'remote',
+        'tokens',
+      ]);
       expect(Object.keys(copy.clientLabels)).toHaveLength(11);
 
       const wishes = copy.buildWishes(SITE_CTX);

@@ -43,7 +43,7 @@ export const AI_HUB_CLIENT_IDS: readonly AiHubClientId[] = [
   'jan',
 ];
 
-export type AiHubWizardTabId = 'prompt' | 'desktop' | 'cli' | 'bundle';
+export type AiHubWizardTabId = 'prompt' | 'desktop' | 'cli' | 'bundle' | 'remote' | 'tokens';
 export type AiHubClientTabId = AiHubClientId | 'generic';
 
 export interface AiHubWishCard {
@@ -85,6 +85,8 @@ export interface AiHubCopy {
   readonly desktopManualGuide: string;
   readonly cliGuide: string;
   readonly bundleGuide: string;
+  readonly remoteGuide: string;
+  readonly tokensGuide: string;
   readonly bundleSummary: string;
   readonly copyPromptBtn: string;
   readonly writeConfigBtn: string;
@@ -95,6 +97,23 @@ export interface AiHubCopy {
   readonly probingBtn: string;
   readonly downloadBundleBtn: string;
   readonly downloadingBundleBtn: string;
+  readonly remoteEndpointLabel: string;
+  readonly remoteAuthLabel: string;
+  readonly tokenLabelField: string;
+  readonly tokenLabelPlaceholder: string;
+  readonly issueTokenBtn: string;
+  readonly issuingTokenBtn: string;
+  readonly copyTokenBtn: string;
+  readonly revokeTokenBtn: string;
+  readonly revokingTokenBtn: string;
+  readonly tokenOnceNotice: string;
+  readonly tokenActiveBadge: string;
+  readonly tokenRevokedBadge: string;
+  readonly tokenEmptyHint: string;
+  readonly tokenLoadError: string;
+  readonly tokenIssueError: string;
+  readonly tokenRevokeError: string;
+  readonly tokenPrefixLabel: string;
   readonly retryBtn: string;
   readonly loadingPresets: string;
   readonly loadPresetsFailed: string;
@@ -158,12 +177,16 @@ const ZH_CN: AiHubCopy = {
     desktop: '桌面端',
     cli: '命令行',
     bundle: '扩展包',
+    remote: '远程接口',
+    tokens: '连接令牌',
   },
   promptGuide: '复制下方指令发给任意本地 AI，自动完成接入',
   desktopGuide: '自动跟随当前打开的站点，换站免重配',
   desktopManualGuide: '复制下方配置，粘贴进该客户端的工具设置里',
   cliGuide: '在站点目录内运行，挪文件夹不失效',
   bundleGuide: '下载扩展包并导入支持安装包的客户端',
+  remoteGuide: '复制下方远程配置，将令牌替换为你签发的独立连接令牌',
+  tokensGuide: '令牌仅在签发当次展示完整明文，失效后请直接吊销',
   bundleSummary: 'light-studio.mcpb\n├─ 站点读写接口\n├─ 摄影师技能规范\n└─ 动态跟随活跃站点',
   copyPromptBtn: '复制接入指令',
   writeConfigBtn: '写入配置',
@@ -174,10 +197,27 @@ const ZH_CN: AiHubCopy = {
   probingBtn: '正在检测',
   downloadBundleBtn: '下载扩展包',
   downloadingBundleBtn: '正在下载',
+  remoteEndpointLabel: '远程地址',
+  remoteAuthLabel: '鉴权请求头',
+  tokenLabelField: '令牌用途',
+  tokenLabelPlaceholder: '例如 Cursor 或 Claude',
+  issueTokenBtn: '签发令牌',
+  issuingTokenBtn: '正在签发',
+  copyTokenBtn: '复制令牌',
+  revokeTokenBtn: '吊销',
+  revokingTokenBtn: '正在吊销',
+  tokenOnceNotice: '仅展示这一次，请立即复制保存',
+  tokenActiveBadge: '有效',
+  tokenRevokedBadge: '已吊销',
+  tokenEmptyHint: '尚未签发连接令牌',
+  tokenLoadError: '暂时没读取到连接令牌列表',
+  tokenIssueError: '签发令牌失败，请填写有效用途名称',
+  tokenRevokeError: '吊销令牌失败，请稍后重试',
+  tokenPrefixLabel: '前缀',
   retryBtn: '重试',
   loadingPresets: '正在准备接入配置…',
   loadPresetsFailed: '暂时没读取到接入配置。',
-  serverModeHint: '当前为网页服务器模式，请复制配置并在自己电脑本地接入。',
+  serverModeHint: '当前为远程连接模式，请签发独立令牌后从外部客户端接入。',
   configPathLabel: '配置文件',
   configFoundBadge: '将先备份原配置',
   configNewBadge: '将新建配置文件',
@@ -278,12 +318,16 @@ const ZH_TW: AiHubCopy = {
     desktop: '桌面端',
     cli: '命令列',
     bundle: '擴充包',
+    remote: '遠端介面',
+    tokens: '連線權杖',
   },
   promptGuide: '複製下方指令發給任意本機 AI，自動完成接入',
   desktopGuide: '自動跟隨目前開啟的站點，換站免重設',
   desktopManualGuide: '複製下方設定，貼進該用戶端的工具設定裡',
   cliGuide: '在站點目錄內執行，搬移資料夾不失效',
   bundleGuide: '下載擴充包並匯入支援安裝包的用戶端',
+  remoteGuide: '複製下方遠端設定，將權杖替換為你簽發的獨立連線權杖',
+  tokensGuide: '權杖僅在簽發當次顯示完整明文，失效後請直接撤銷',
   bundleSummary: 'light-studio.mcpb\n├─ 站點讀寫介面\n├─ 攝影師技能規範\n└─ 動態跟隨活躍站點',
   copyPromptBtn: '複製接入指令',
   writeConfigBtn: '寫入設定',
@@ -294,10 +338,27 @@ const ZH_TW: AiHubCopy = {
   probingBtn: '正在檢測',
   downloadBundleBtn: '下載擴充包',
   downloadingBundleBtn: '正在下載',
+  remoteEndpointLabel: '遠端位址',
+  remoteAuthLabel: '驗證標頭',
+  tokenLabelField: '權杖用途',
+  tokenLabelPlaceholder: '例如 Cursor 或 Claude',
+  issueTokenBtn: '簽發權杖',
+  issuingTokenBtn: '正在簽發',
+  copyTokenBtn: '複製權杖',
+  revokeTokenBtn: '撤銷',
+  revokingTokenBtn: '正在撤銷',
+  tokenOnceNotice: '僅顯示這一次，請立即複製保存',
+  tokenActiveBadge: '有效',
+  tokenRevokedBadge: '已撤銷',
+  tokenEmptyHint: '尚未簽發連線權杖',
+  tokenLoadError: '暫時無法讀取連線權杖清單',
+  tokenIssueError: '簽發權杖失敗，請填寫有效用途名稱',
+  tokenRevokeError: '撤銷權杖失敗，請稍後重試',
+  tokenPrefixLabel: '前綴',
   retryBtn: '重試',
   loadingPresets: '正在準備接入設定…',
   loadPresetsFailed: '暫時無法讀取接入設定。',
-  serverModeHint: '目前為網頁伺服器模式，請複製設定並在自己電腦本機接入。',
+  serverModeHint: '目前為遠端連線模式，請簽發獨立權杖後從外部用戶端接入。',
   configPathLabel: '設定檔',
   configFoundBadge: '將先備份原設定',
   configNewBadge: '將新建設定檔',
@@ -398,12 +459,16 @@ const EN: AiHubCopy = {
     desktop: 'Desktop',
     cli: 'CLI',
     bundle: 'Bundle',
+    remote: 'Remote API',
+    tokens: 'Tokens',
   },
   promptGuide: 'Copy and send this prompt to your local AI app to connect automatically',
   desktopGuide: 'Follows your active site automatically across switches',
   desktopManualGuide: 'Copy the snippet below and paste it into your client MCP settings',
   cliGuide: 'Run inside your site folder without hardcoding paths',
   bundleGuide: 'Download the bundle and import it into a compatible AI client',
+  remoteGuide: 'Copy the remote config below and replace the placeholder with your issued token',
+  tokensGuide: 'Plaintext tokens appear once on creation and can be revoked anytime',
   bundleSummary:
     'light-studio.mcpb\n├─ Site read and write tools\n├─ Photography skill specs\n└─ Active site pointer',
   copyPromptBtn: 'Copy Prompt',
@@ -415,10 +480,27 @@ const EN: AiHubCopy = {
   probingBtn: 'Testing',
   downloadBundleBtn: 'Get Bundle',
   downloadingBundleBtn: 'Loading',
+  remoteEndpointLabel: 'Endpoint',
+  remoteAuthLabel: 'Auth header',
+  tokenLabelField: 'Token label',
+  tokenLabelPlaceholder: 'Cursor or Claude',
+  issueTokenBtn: 'Issue Token',
+  issuingTokenBtn: 'Issuing',
+  copyTokenBtn: 'Copy Token',
+  revokeTokenBtn: 'Revoke',
+  revokingTokenBtn: 'Revoking',
+  tokenOnceNotice: 'Shown once only, copy and store now',
+  tokenActiveBadge: 'Active',
+  tokenRevokedBadge: 'Revoked',
+  tokenEmptyHint: 'No connection tokens issued yet',
+  tokenLoadError: 'Could not load connection tokens',
+  tokenIssueError: 'Failed to issue token, enter a valid label',
+  tokenRevokeError: 'Failed to revoke token, try again',
+  tokenPrefixLabel: 'Prefix',
   retryBtn: 'Retry',
   loadingPresets: 'Loading setup presets…',
   loadPresetsFailed: 'Could not load setup presets.',
-  serverModeHint: 'Running in server mode. Copy the snippet to connect from your local machine.',
+  serverModeHint: 'Running in remote server mode. Issue a token to connect from external clients.',
   configPathLabel: 'Config file',
   configFoundBadge: 'Backs up existing file',
   configNewBadge: 'Creates new file',
@@ -520,12 +602,16 @@ const JA: AiHubCopy = {
     desktop: 'デスクトップ',
     cli: 'コマンドライン',
     bundle: '拡張パック',
+    remote: 'リモートAPI',
+    tokens: 'トークン',
   },
   promptGuide: '下の指示をローカル AI に送ると自動で接続設定を進めます',
   desktopGuide: '開いているサイトに自動追従し、切り替え時も再設定不要です',
   desktopManualGuide: '下の設定をコピーしてクライアントのツール設定へ貼り付けます',
   cliGuide: 'サイトフォルダー内で実行し、パス固定なしで動作します',
   bundleGuide: '拡張パックをダウンロードして対応クライアントに読み込みます',
+  remoteGuide: '下の設定をコピーし、発行したトークンに置き換えて接続します',
+  tokensGuide: 'トークン平文は発行時のみ表示され、不要時はすぐ失効できます',
   bundleSummary:
     'light-studio.mcpb\n├─ サイト読み書きツール\n├─ 写真スキル仕様\n└─ アクティブサイト追従',
   copyPromptBtn: '指示をコピー',
@@ -537,10 +623,27 @@ const JA: AiHubCopy = {
   probingBtn: '確認中',
   downloadBundleBtn: 'パック取得',
   downloadingBundleBtn: '取得中',
+  remoteEndpointLabel: '接続先',
+  remoteAuthLabel: '認証ヘッダー',
+  tokenLabelField: 'トークン用途',
+  tokenLabelPlaceholder: '例 Cursor または Claude',
+  issueTokenBtn: 'トークン発行',
+  issuingTokenBtn: '発行中',
+  copyTokenBtn: 'コピー',
+  revokeTokenBtn: '失効',
+  revokingTokenBtn: '失効中',
+  tokenOnceNotice: '今回のみ表示されます。今すぐコピーしてください',
+  tokenActiveBadge: '有効',
+  tokenRevokedBadge: '失効済',
+  tokenEmptyHint: '接続トークンはまだありません',
+  tokenLoadError: 'トークン一覧を読み込めませんでした',
+  tokenIssueError: 'トークンの発行に失敗しました',
+  tokenRevokeError: 'トークンの失効に失敗しました',
+  tokenPrefixLabel: '先頭',
   retryBtn: '再試行',
   loadingPresets: '接続設定を準備中…',
   loadPresetsFailed: '接続設定を読み込めませんでした。',
-  serverModeHint: 'サーバーモードで動作中です。設定をコピーしてローカル環境から接続してください。',
+  serverModeHint: 'サーバーモードで動作中です。トークンを発行して外部から接続してください。',
   configPathLabel: '設定ファイル',
   configFoundBadge: '書込前にバックアップ',
   configNewBadge: '新規作成',

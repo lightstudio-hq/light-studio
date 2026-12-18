@@ -197,6 +197,7 @@ describe('psb mcp 协议与传输层', () => {
       'psb_compose_page_blocks',
       'psb_update_copy_and_i18n',
       'psb_style_and_protection',
+      'psb_publish_and_deploy',
     ]);
 
     const resList = (await server.handleRequest({

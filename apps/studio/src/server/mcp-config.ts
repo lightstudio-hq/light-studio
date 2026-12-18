@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { readProjectDocument, writeTextAtomic } from '@psb/project-io';
 import { createZip, dosDateTimeOf } from '@psb/skill-cli';
 
+import { normalizeOrigin } from './auth.js';
 import type { StudioFailure, StudioRuntimeMode } from './types.js';
 
 export const MCP_CLIENT_IDS = [
@@ -95,6 +96,9 @@ export interface McpPresetsPayload {
   readonly cliCommand: string;
   readonly genericJson: string;
   readonly clients: readonly McpClientPresetItem[];
+  readonly remoteEndpointUrl?: string;
+  readonly remoteTransport?: 'streamable-http' | 'json-rpc-http';
+  readonly bearerHeaderName?: 'Authorization';
 }
 
 export interface McpApplyPayload {
@@ -309,12 +313,46 @@ function resolveDesktopCommand(env?: McpConfigEnv): ResolvedCommand {
   };
 }
 
-function resolveServerModeCommand(): ResolvedCommand {
-  return {
-    command: 'psb',
-    args: ['mcp', '--root', '.'],
-    env: {},
+function buildRemoteJsonSnippet(endpointUrl: string): string {
+  const entry = {
+    url: endpointUrl,
+    headers: {
+      Authorization: 'Bearer <MCP_TOKEN>',
+    },
   };
+  return `${JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: entry } }, null, 2)}\n`;
+}
+
+function buildRemoteVsCodeSnippet(endpointUrl: string): string {
+  const entry = {
+    type: 'http',
+    url: endpointUrl,
+    headers: {
+      Authorization: 'Bearer <MCP_TOKEN>',
+    },
+  };
+  return `${JSON.stringify({ servers: { [MCP_SERVER_NAME]: entry } }, null, 2)}\n`;
+}
+
+function buildRemoteCodexTomlSnippet(endpointUrl: string): string {
+  return [
+    `[mcp_servers."${MCP_SERVER_NAME}"]`,
+    `url = ${tomlQuote(endpointUrl)}`,
+    '',
+    `[mcp_servers."${MCP_SERVER_NAME}".http_headers]`,
+    `Authorization = ${tomlQuote('Bearer <MCP_TOKEN>')}`,
+    '',
+  ].join('\n');
+}
+
+function remoteSnippetForClient(clientId: McpClientId, endpointUrl: string): string {
+  if (clientId === 'codex') {
+    return buildRemoteCodexTomlSnippet(endpointUrl);
+  }
+  if (clientId === 'vscode') {
+    return buildRemoteVsCodeSnippet(endpointUrl);
+  }
+  return buildRemoteJsonSnippet(endpointUrl);
 }
 
 function buildJsonSnippet(spec: ResolvedCommand): string {
@@ -383,18 +421,52 @@ export async function buildMcpPresets(options: {
   readonly runtimeMode: StudioRuntimeMode;
   readonly projectRoot: string | null;
   readonly env?: McpConfigEnv;
+  readonly adminOrigin?: string;
 }): Promise<McpPresetsPayload> {
   const isServer = options.runtimeMode === 'server';
   const siteName = options.projectRoot !== null ? await readSiteName(options.projectRoot) : '';
 
-  const spec = isServer ? resolveServerModeCommand() : resolveDesktopCommand(options.env);
+  if (isServer) {
+    const normalizedAdminOrigin =
+      options.adminOrigin !== undefined ? normalizeOrigin(options.adminOrigin) : null;
+    const remoteEndpointUrl =
+      normalizedAdminOrigin !== null ? `${normalizedAdminOrigin}/api/mcp` : '/api/mcp';
+    const genericJson = buildRemoteJsonSnippet(remoteEndpointUrl);
+    const clients: McpClientPresetItem[] = MCP_CLIENT_IDS.map((id) => ({
+      id,
+      format: id === 'codex' ? 'toml' : 'json',
+      configPath: null,
+      exists: null,
+      snippet: remoteSnippetForClient(id, remoteEndpointUrl),
+      canAutoApply: false,
+    }));
+
+    return {
+      runtimeMode: options.runtimeMode,
+      canAutoApply: false,
+      projectRoot: null,
+      siteName,
+      serverName: MCP_SERVER_NAME,
+      command: '',
+      args: [],
+      env: {},
+      cliCommand: '',
+      genericJson,
+      clients,
+      remoteEndpointUrl,
+      remoteTransport: 'streamable-http',
+      bearerHeaderName: 'Authorization',
+    };
+  }
+
+  const spec = resolveDesktopCommand(options.env);
 
   const genericJson = buildJsonSnippet(spec);
-  const canAutoApply = !isServer && options.projectRoot !== null;
+  const canAutoApply = options.projectRoot !== null;
 
   const clients: McpClientPresetItem[] = MCP_CLIENT_IDS.map((id) => {
     const format: 'json' | 'toml' = id === 'codex' ? 'toml' : 'json';
-    const configPath = isServer ? null : resolveClientConfigPath(id, options.env);
+    const configPath = resolveClientConfigPath(id, options.env);
     const clientCanAutoApply = canAutoApply && canClientAutoApply(id) && configPath !== null;
     return {
       id,
@@ -409,7 +481,7 @@ export async function buildMcpPresets(options: {
   return {
     runtimeMode: options.runtimeMode,
     canAutoApply,
-    projectRoot: isServer ? null : options.projectRoot,
+    projectRoot: options.projectRoot,
     siteName,
     serverName: MCP_SERVER_NAME,
     command: spec.command,

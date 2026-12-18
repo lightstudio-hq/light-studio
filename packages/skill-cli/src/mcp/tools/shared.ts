@@ -168,10 +168,11 @@ export function isServerMode(ctx: McpRuntimeContext): boolean {
 }
 
 const WINDOWS_DRIVE_PATH_RE =
-  /(?<=^|[\s"'`(=:]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]]*/gu;
-const WINDOWS_UNC_PATH_RE = /(?<=^|[\s"'`(=:])\\\\[^\s"'`,;)}\]]+/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+const WINDOWS_UNC_PATH_RE =
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
 const POSIX_HOST_PATH_RE =
-  /(?<=^|[\s"'`(=:]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]]*)?/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -197,7 +198,7 @@ export function redactHostPath(value: string, ctx: McpRuntimeContext): string {
   const sortedVariants = [...rootVariants].sort((a, b) => b.length - a.length);
   for (const variant of sortedVariants) {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
-    const pattern = `(?<=^|[\\s"'\`(=:]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]])`;
+    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
     redacted = redacted.replace(new RegExp(pattern, flags), '.');
   }
 

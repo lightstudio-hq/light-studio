@@ -31,6 +31,33 @@ export interface AiOnboardingPromptView {
   readonly command: string;
   readonly args: readonly string[];
   readonly cliCommand: string;
+  readonly remoteEndpointUrl?: string;
+  readonly remoteTransport?: 'streamable-http' | 'json-rpc-http';
+  readonly bearerHeaderName?: 'Authorization';
+}
+
+export interface McpTokenSummaryView {
+  readonly tokenId: string;
+  readonly label: string;
+  readonly prefix: string;
+  readonly createdAt: string;
+  readonly lastUsedAt?: string;
+  readonly revokedAt?: string;
+  readonly active: boolean;
+}
+
+export interface McpTokensListPayload {
+  readonly tokens: readonly McpTokenSummaryView[];
+}
+
+export interface IssueMcpTokenPayload {
+  readonly token: McpTokenSummaryView;
+  readonly plaintextToken: string;
+}
+
+export interface RevokeMcpTokenPayload {
+  readonly revoked: boolean;
+  readonly tokenId: string;
 }
 
 export interface McpBundleDownloadView {
@@ -50,6 +77,9 @@ export interface OnboardingClient {
   getAiPrompt(safetyTier?: SafetyTierView): Promise<ApiResult<AiOnboardingPromptView>>;
   getAiPolicy(): Promise<ApiResult<AiPolicyConfigView>>;
   setAiPolicy(safetyTier: SafetyTierView): Promise<ApiResult<AiPolicyConfigView>>;
+  listMcpTokens(): Promise<ApiResult<McpTokensListPayload>>;
+  issueMcpToken(label: string): Promise<ApiResult<IssueMcpTokenPayload>>;
+  revokeMcpToken(tokenId: string): Promise<ApiResult<RevokeMcpTokenPayload>>;
 }
 
 const TOKEN_STORAGE_KEY = 'psb.studio.token';
@@ -197,6 +227,22 @@ export function createOnboardingClient(options: OnboardingClientOptions = {}): O
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ safetyTier }),
+      }),
+
+    listMcpTokens: () => requestJson<McpTokensListPayload>('/api/mcp/tokens'),
+
+    issueMcpToken: (label) =>
+      requestJson<IssueMcpTokenPayload>('/api/mcp/tokens', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ label }),
+      }),
+
+    revokeMcpToken: (tokenId) =>
+      requestJson<RevokeMcpTokenPayload>(`/api/mcp/tokens/${encodeURIComponent(tokenId)}/revoke`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({}),
       }),
   };
 }

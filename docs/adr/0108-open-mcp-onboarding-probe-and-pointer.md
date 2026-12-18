@@ -62,3 +62,21 @@ sources:
 
 - **为什么桌面壳不直接依赖 `@psb/project-io`**：遵循仓内依赖分层守卫，保持桌面主进程壳只依赖 Node 标准库，避免跨层循环或打包体积膨胀；两处对 `active-project.json` 与 `known-sites.json` 的 JSON 契约一致。
 - **回滚**：移除 `user-pointer.ts`、`onboarding-client.ts`、新增 MCP 工具与 `--follow-active`，还原 `mcp-config.ts`、`onboarding-routes.ts`、`AiHubPage.tsx`、`SettingsPage.tsx` 与 `link.ts`/`content.ts` 即可恢复原状。
+
+## 4. Track 2C 增补：自托管远程无状态 MCP、零宿主路径泄露与无密钥部署差量规划（ADR-0114 协同）
+
+1. **无状态远程 MCP 入口（`POST /api/mcp`）与独立 Bearer 令牌隔离（`apps/studio/src/server/mcp-tokens.ts`）**：
+   - 新增 `<root>/.studio/mcp-tokens.json`（`0600` 原子写入），签发格式为 `psb_mcp_<32-hex>` 的独立 Bearer 令牌，盘面仅持久化 16B 随机盐与 SHA-256 哈希并以 `timingSafeEqual` 校验，明文仅在签发当次返回。
+   - `server-auth.ts` 仅对精确匹配 `method === 'POST' && pathname === '/api/mcp'` 的请求豁免 `psb_session` 管理 Cookie 检查，同时继续对全部请求运行 `checkOriginForServer` 同源/反跨站拦截。
+   - `POST /api/mcp` 在 `desktop` 模式返回 `403 server-only`；在 `server` 模式严格校验 `Authorization: Bearer <token>`（绝不复用 `psb_session` Cookie，缺失/失效/已吊销返回 `401` 与 `WWW-Authenticate: Bearer`），在无打开站点时返回 `409 no-project-open`，随后以 `createMcpServer({ root, quiet: true, serverMode: true, deps }).handleRequest(...)` 无状态执行 JSON-RPC 2.0（直接支持 `tools/call` / `resources/read` / `initialize` / `tools/list` 等，`notifications/*` 返回 `202`）。
+   - `GET /api/mcp/tokens`、`POST /api/mcp/tokens` 与 `POST /api/mcp/tokens/:id/revoke` 仅允许 `server` 模式下通过浏览器 `server-session` 管理 Cookie 访问（桌面端返回 `403 server-only`），Bearer 令牌绝不授予工作台写路由、认证路由或令牌管理路由权限。
+
+2. **服务器模式零宿主路径泄露（`mcp-config.ts`、`onboarding-routes.ts`、`AiHubPage.tsx` 与 MCP 工具加固）**：
+   - `buildMcpPresets({ runtimeMode: 'server', ... })` 与 `GET /api/ai/prompt` 在服务器模式下严禁返回服务器文件系统绝对路径、`configPath` 或本机 `psb mcp --root .` 命令，统一返回 `projectRoot: null`、`command: ''`、`args: []`、`cliCommand: ''`，并生成指向 `remoteEndpointUrl`（`/api/mcp` 或 `${adminOrigin}/api/mcp`）与 `Authorization: Bearer <MCP_TOKEN>` 的远程 JSON/TOML 接入片段。
+   - `#/ai` 在 `runtimeMode === 'server'` 下隐藏桌面专属的「桌面端 / 命令行 / 扩展包」页签，改显「AI 指令 / 远程接口 / 连接令牌」三页签及令牌签发、一次展示复制与吊销面板。
+   - `sites.ts`、`media.ts`、`deploy.ts` 在 `serverMode: true` 下统一执行 `assertNoServerRootOverride` 与 `redactHostPath`，禁用 `psb_list_sites`、`psb_switch_site`、本地目录导入（`directory` / `files`）与本地文件导出（`export`）。
+
+3. **无密钥发布与部署差量规划工具（`psb_publish_and_deploy`）**：
+   - 在 `packages/skill-cli/src/mcp/tools/deploy.ts` 新增 `psb_publish_and_deploy`，支持 `action: 'plan' | 'publish' | 'export'`：
+     - `plan`：全程离线、无密钥、不取锁不写盘；`dist/` 未构建时稳定返回 `built: false, reason: 'dist-missing'`；产物就绪时结合 `collectDeployReadyBundle`、`runDeployCheck`、`.studio/deployments.json` 与 `.studio/deploy-snapshots/` 计算 `computeManagedDiff` 增删改预览（无历史快照时返回 `managedManifestFound: false` 且全量文件列为 `added`），绝不触碰 `apps/desktop/src/deploy-vault.ts` 或远端凭据 API。
+     - `publish`：复用 `runPublish` 锁与新鲜度校验链并回传最新差量摘要；`export` 仅桌面/本地 CLI 可用，`serverMode` 显式拒绝。
