@@ -1,7 +1,7 @@
 ---
 name: psb-site
-description: "Ground rules for every PSB site task: read first on entry for red lines, session begin/end, locking, handoff, and the skill routing table."
-version: 3
+description: "Ground rules for every PSB site task: conflict-guard locking, three safety tiers, routing across 18 task cards, and v2 site invariants."
+version: 4
 ---
 **What** — the one page every task reads first.
 **When** — before any change to this site project.
@@ -14,62 +14,66 @@ version: 3
 
 1. Read this page first, then read one task card; do not touch any file until both are read.
 2. Until the user says "start editing", only discuss and propose options—change zero files; the user decides how long to discuss.
-3. Run `psb session begin` before editing; hand back control by default so the user clicks "End & Save" in Studio. Only run `session end` once on the user's behalf when they explicitly say "end / wrap up".
+3. Acquire the conflict-guard lock before editing: prefer MCP `psb_session_control` (`action: "begin"`) or CLI `psb session begin` (Studio automatically enters read-only lock mode and blocks manual writes); once edits pass checks, run `psb_session_control` (`action: "end"`) or `psb session end` to verify, commit, and release `.lock`.
 
 ## 2. Red Lines (Non-Negotiable)
 
-- Never call `session end` on your own initiative (only once after the user explicitly says "end / wrap up"); never run `force-unlock` without explicit user instruction.
-- Check lock status before any write operation; if locked, stop immediately—do not retry or wait.
-- Never fabricate facts: keep photographer, location, camera settings, and dates strictly factual; ask if unknown.
+- Never run concurrent writes: inspect lock status before any write; if occupied by another session or unrecovered process, stop immediately—never run `force-unlock` on your own (crashed sessions are recovered by the user in Studio via "Restore Clean State" or explicit `psb session force-unlock --ack-i-checked`).
+- Never modify, overwrite, or delete any bytes under `assets/originals/`; watermarks, EXIF frames, rotation, and focal points apply only to derived images and metadata.
+- Never fabricate facts: keep photographer, location, camera settings, and dates factual; ask if unknown. Never read or output EXIF GPS coordinates, and never write API keys, tokens, or passwords into site files, `.studio/`, or chat.
 - Never memorize or duplicate parameter tables, schema tables, diagnostic codes, or exit codes; run `psb --help` when needed.
-- For v2 official content, prefer official bundled blocks from the current approved style family; if custom styling or lightweight interaction is needed, follow `psb-custom-block` and place it under `blocks/<block-id>/<version>/`. Never collide with official block names, never alter official bundled originals, never build global skin overrides, and never invent undeclared capabilities. Treat v1 projects as read-only compatible; never silently upgrade them.
-- Always confirm before deleting, and check whether any page references the target first.
-- One invocation = one intent = one commit; do not bundle unrelated small edits.
+- For v2 official content, prefer approved bundled blocks from the active style family (`swiss-editorial` / `soft-minimal`); for exploratory interactive layouts start with `psb-prototype`, and place finalized private blocks under `blocks/<block-id>/<version>/` (`psb-custom-block`). Never collide with official block names or modify bundled originals. Keep v1 projects read-only compatible; never silently upgrade them.
+- Always confirm before deleting, and check whether any page references the target first; one invocation equals one intent and one commit.
 - Never edit frozen spec files in place; rules emit `{ code, severity, params, target }` only.
 
-## 3. Outside the Red Lines, Everything Is Advice
+## 3. Three Safety Tiers & Advice Boundary
 
-- Beyond the 8 rules above, everything in a task card means "default approach"; a single sentence from the user overrides it.
-- Each task card defines at most 2 hard rules, and every hard rule must explain what breaks if ignored.
+- `.studio/ai-policy.json` (configurable in Studio `#/ai`) governs how AI writes take effect:
+  1. **Direct (`auto`)**: valid writes apply and commit immediately after checks pass.
+  2. **Tiered (`tiered`, default)**: focused single-entity copy updates, curation metadata, and minor parameter tweaks apply directly; high-impact changes (full page recompose, batch >= 5 entities, cross-family `style-swap`, deletions, enabling custom blocks, deploy) stage as proposals in `.studio/ai-proposals/` for visual diff review (`Apply` / `Discard`).
+  3. **Staging (`staging`)**: all write intents stage as proposals for human review before touching formal files.
+- Outside the red lines above, everything in a task card means "default approach"; a single sentence from the user overrides it. Each task card defines at most 2 hard rules.
 
-## 4. Routing Table
+## 4. Routing Table (18 Task Cards)
 
 - Don't know where to start / target audience / section structure → `psb-plan`
-- Too many photos / selecting / grouping / ordering / naming → `psb-curate`
-- Initialize site / create work or series / create collection → `psb-new`
-- Move position / reorder / reparent / mount in nav / delete → `psb-organize`
+- Too many photos / culling & ratings / grouping / ordering / rotation & focal point / naming → `psb-curate`
+- Initialize site / create single work or series / create collection → `psb-new`
+- Move position / reorder / reparent / mount in nav / delete to trash → `psb-organize`
 - Which blocks go on a normal page / install or save compositions / page looks cluttered → `psb-compose`
-- Edit titles / body copy / intros / alt text / collection names / nav labels → `psb-copy`
+- Edit titles / body copy / captions / manual location / multilingual copy / nav labels → `psb-copy`
 - Homepage opener / featured works on homepage / homepage block order → `psb-home`
-- Opening a photo / lightbox / prev-next navigation / camera parameters → `psb-detail`
+- Opening a photo / lightbox / prev-next navigation / camera EXIF & parameters → `psb-detail`
 - Looks broken on mobile / text too large / buttons untappable → `psb-mobile`
-- Blocks & styles / inspect active style family / font requirements → `psb-skin`
-- Author or customize site-private blocks and lightweight interactions (e.g. FAQ accordion, local toggle) → `psb-custom-block`
-- Watermarks / theft protection / authorship proof → `psb-protect`
-- Nav placement / footer / about page / credits page → `psb-frame`
+- Theme palette & fonts / progressive `style-swap` / block style exploration → `psb-skin`
+- Draft interactive prototype sketches (tokens, static fallback, safe `script.mjs`) → `psb-prototype`
+- Author or maintain site-private custom blocks (`blocks/<id>/<version>/`) → `psb-custom-block`
+- Watermarks / EXIF gallery frame / anti-theft / authorship proof → `psb-protect`
+- Nav placement / 4-mode locale switcher / footer / about & credits pages → `psb-frame`
 - Audit my site / verify edits / exported-site acceptance / post-launch spot check → `psb-audit`
-- Check reported errors / publishing blocked → `psb-fix`
-- Publish / go live / post-publish check → `psb-publish`
+- Check reported errors / publishing blocked / custom block validation failed → `psb-fix`
+- Local verification, build, and formal publish (`dist/<locale>/`) → `psb-publish`
+- Deploy-ready ZIP export / platform preflight / Desktop sync / live probe & ledger → `psb-deploy`
 
 ## 5. Four Cross-Cutting Rules
 
-- **Start**: Run `psb session begin`, record the `sessionId`; do not run concurrent edit sessions.
-- **Wrap up**: Run `psb check --level save` (warnings allowed) before handing back control, including before running `session end` on request.
-- **Check**: Save-level checks are read-only, acquire no lock, and write zero bytes; if checks fail, hand off to `psb-fix`.
-- **Commit**: Write commands commit automatically; file edits are committed by Studio save or by `session end` as fallback.
+- **Start**: Check `.studio/TASTE.md` (taste profile) and `.studio/ai-focus.json` (Studio focus), then acquire `.lock` via `psb_session_control` (`begin`) or `psb session begin` and record `sessionId`; never run concurrent sessions.
+- **Wrap up**: Run `psb check --level save` (or appropriate check level, warnings allowed), then call `psb_session_control` (`end`) or `psb session end` to validate, commit, and release `.lock`; never leave an unclosed session lock behind.
+- **Check**: `psb check` (and `psb deploy-check`) are read-only, acquire no lock, and write zero bytes; if checks fail, hand off to `psb-fix`.
+- **Multi-site & context**: With MCP, use `psb_list_sites` / `psb_switch_site` to confirm the target project, and read `psb://site/overview` and `psb://studio/selection` before editing.
 
-## 6. Block Projects
+## 6. v2 Site & Block Baseline
 
-- Inspect the real schema version first; v2 pages persist `layout` only and never mix back legacy `modules`. Parameters and inputs belong to each block's manifest—do not invent separate parameter tables.
-- Official bundled personal-site blocks (openers, topic portals, work grids, work detail, artist statement, pricing & services, contact) are ready to use; site-private custom blocks live under `blocks/<block-id>/<version>/` with statically checked and runtime-isolated lightweight `script.mjs`.
-- Installed compositions become independent block instances; duplicating a page regenerates instance IDs and remaps same-page anchors only. External links allow safe protocols only; cross-page references keep their original targets.
-- Studio and CLI `check`/`build` share the exact same validation pipeline; never invent unimplemented install or skin-switching commands. Keep unapproved review assets quarantined and out of production sites.
+- Inspect the real `schemaVersion` first; v2 pages persist `layout` (`blocks[]`, `chrome`, `surface`) only—never mix back legacy `modules`, and never use legacy `psb link set --page --modules` on v2 pages.
+- Official bundled style families (`swiss-editorial` and `soft-minimal`, 597 blocks) and `compositions` support 3-tier `style-swap` (`theme-only`, `remap-blocks`, `rebuild-starter` with atomic snapshot restore).
+- Built-in v2 capabilities include non-destructive C2 media protection (watermark, EXIF frame, anti-theft), D1–D2 auto-EXIF extraction (GPS stripped), lossless 90° rotation, normalized `focalPoint`, `ambientColors`, dual-format `AVIF + WebP`, fullscreen lightbox, and 4-mode `localeSwitcher`.
+- Site-private extensions follow `psb-prototype` (sketch spec) and `psb-custom-block` (`blocks/<id>/<version>/` validation).
 
 ## 7. Reading Output
 
-- `stdout` emits exactly one JSON object: inspect `value` on success, `errorKind` on failure, and run `--help` for exit codes; keep human-readable explanations in chat, never mixed into `stdout`.
+- CLI `stdout` emits exactly one JSON object: inspect `value` on success, `errorKind` on failure, and run `psb --help` for exit codes; keep human-readable explanations in chat, never mixed into `stdout`.
 
 ## 8. Fallback
 
-- Ambiguous between two cards: follow "Plan → Skeleton → Pages → Appearance → Wrap-up" and pick the earliest stage.
-- Ambiguous across everything: run read-only `list`/`show` and ask the user to choose between two options; if the user names a card, follow the user.
+- Ambiguous between two cards: follow "Plan → Skeleton → Pages → Appearance → Wrap-up → Deploy" and pick the earliest stage.
+- Ambiguous across everything: run read-only `psb content list` / `psb content show` and ask the user to choose between two options; if the user names a card, follow the user.

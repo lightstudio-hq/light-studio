@@ -1,37 +1,43 @@
 ---
 name: psb-protect
-description: "Explain current authorship protection options honestly without inventing watermark commands or modifying original photo files."
-version: 2
+description: "Configure built-in non-destructive watermarks, EXIF gallery frames, and anti-theft protection while keeping assets/originals/ strictly read-only."
+version: 4
 ---
-**What** — honest guidance on protecting photos and proving authorship.
-**When** — photos were copied, or the user asks about watermarks or proving authorship.
-**Stop at** — inventing non-existent watermark commands or editing original files.
-**Hands to** — `psb-copy` for copyright notices, `psb-publish` after updates.
+**What** — built-in non-destructive image protection (watermark, EXIF frame, anti-theft) and authorship proof.
+**When** — photos need watermarks, EXIF gallery frames, right-click/drag protection, or copyright/authorship guidance.
+**Stop at** — editing `assets/originals/`, fabricating invisible forensic watermarking, or server-side hotlink configs.
+**Hands to** — `psb-copy` for copyright copy, `psb-frame` for footer/about notices, `psb-publish` / `psb-deploy` after updates.
 
-# Photo Protection & Authorship
+# Photo Protection & Watermarking
 
 ## When to Use Me
 
-- "Someone stole my photos."
-- "Add a watermark to my images."
-- "How do I prove I took these photos?"
+- "Add a corner text or PNG logo watermark to my photos."
+- "Add a camera EXIF frame below my gallery photos."
+- "Block right-click or drag-saving on my portfolio images."
+- "Someone copied my photos—how do I protect and prove authorship?"
 
 ## How I Work
 
-1. **State capability boundaries honestly**: The current version has no built-in visible or invisible watermarking and no watermark/forensics CLI command—never invent non-existent commands or flags.
-2. Provide practical alternatives available right away:
-   - For visible watermarks: export signed images with a local photo editor/batch tool before importing into the site (original files in `assets/originals/` never enter published `dist/` output, which serves derived WebP files only);
-   - Add a copyright and licensing notice in the site's contact or about section (hand copy edits to `psb-copy` / `psb-frame`);
-   - Keep local camera negatives, RAW originals, and the site's Git commit history as timestamped authorship evidence.
-3. If the user only wants to add a copyright statement to page text, hand off to `psb-copy` and verify.
+1. **Inspect current settings first**: Check `psb://site/overview` or `psb content list` to confirm project version and assets; v2 sites support the built-in `settings.mediaProtection` suite (all toggles default off).
+2. **Three built-in non-destructive protections (`assets/originals/` remains 100% read-only)**:
+   - **Visible watermark (`watermark`)**: text watermark or transparent PNG logo with 5 corner/center positions, opacity, scale, and safe margin.
+   - **Camera EXIF gallery frame (`exifFrame`)**: paper-white or darkroom-ink bottom strip with configurable scale and camera/lens/exposure/year/title/author checkboxes; **strictly excludes GPS coordinates**.
+   - **Visitor anti-theft (`antiTheft`)**: emits external `script-src 'self'` compliant `.css`/`.mjs` (zero inline scripts) only when enabled, blocking context-menu and drag on showcase images with an optional notice without breaking navigation or lightbox controls.
+3. **Execution & rendering order**:
+   - Settings persist in `project.json` under `settings.mediaProtection` (editable in Studio Settings "Image Protection & Watermark" with live preview, or via MCP `psb_style_and_protection`).
+   - Rendering runs strictly on derived `assets/public/<sha256>/` and `dist/` outputs in the order: lossless `rotation` first → corner watermark → downward EXIF frame extension, automatically invalidating caches via `.psb-digest` sidecars without touching `assets/originals/`.
+4. **State boundaries honestly**:
+   - Built-in protection covers visible watermarks, EXIF frames, and browser right-click/drag deterrence; it does **not** embed invisible forensic watermarks or configure CDN hotlink rules.
+   - Authorship evidence still relies on keeping local camera RAW/negatives, `assets/originals/`, and site Git commit history (hand copyright copy to `psb-copy` / `psb-frame`).
 
 ## What I Do Not Do
 
-- Never invent "auto batch watermark" or "invisible forensic watermark" commands; never overwrite or alter original photo files.
-- Do not configure hotlink blocking or server headers (the tool exports pure static sites with no managed hosting server).
-- Work copy belongs to `psb-copy`; page layout belongs to `psb-compose`.
+- Never modify, overwrite, or re-encode original files in `assets/originals/`.
+- Never invent invisible forensic watermark commands or server hotlink rules; never place GPS coordinates into EXIF frames or pages.
+- Never fabricate copyright statements or dates (→ `psb-copy`).
 
 ## Before Wrapping Up
 
-- If site files changed, run `psb check --level save` and verify display in preview.
-- Close honestly: note that built-in auto-watermarking is not supported in this version and summarize the practical alternatives provided (or confirm copyright copy updates if applied).
+- Confirm `psb check` passes and visually verify derived protected images in Studio preview or `psb build --preview` (including rotated images, watermark placement, and legible EXIF frames).
+- Close with one plain-language line: "Image protection updated on derived images only (originals untouched); watermarks and frames look clean in preview."

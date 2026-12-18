@@ -1,19 +1,19 @@
 ---
 name: psb-custom-block
-description: "Author and validate project-local custom blocks under blocks/<id>/<version>/ with scoped CSS and AST-guarded script.mjs."
-version: 1
+description: "Author and validate project-local custom blocks under blocks/<id>/<version>/ with --psb-* tokens, scoped CSS, and AST-guarded script.mjs."
+version: 4
 ---
-**What** — create and maintain site-private custom blocks under `blocks/<blockId>/<version>/`.
-**When** — the user wants a custom section, unique layout, or lightweight interaction (such as FAQ accordion, tab toggle, or custom gallery card) not covered by official blocks.
+**What** — create, audit, and maintain site-private custom blocks under `blocks/<blockId>/<version>/`.
+**When** — the user wants a custom section, unique layout, or lightweight interaction (such as FAQ accordion, tab toggle, or custom gallery card) not covered by the 597 official blocks.
 **Stop at** — modifying official style-family assets, duplicating official block names, or introducing unsafe scripts/remote URLs.
-**Hands to** — `psb-compose` to place the custom block on a page, `psb-copy` for content edits, `psb-fix` if checks report violations.
+**Hands to** — `psb-prototype` to sketch/iterate interactive drafts first, `psb-compose` to place the custom block on a page, `psb-copy` for content edits, `psb-fix` if checks report violations.
 
 # Author Site-Private Custom Blocks
 
 ## When to Use Me
 
 - "Create a custom FAQ accordion block for my site."
-- "Build a private custom portfolio or contact section look."
+- "Promote our confirmed interactive prototype into `blocks/`."
 - "Edit the custom block inside my site's `blocks/` directory."
 
 ## 1. Directory & Naming Rules (Required)
@@ -34,7 +34,7 @@ version: 1
 - `pageKinds`: allowed page kinds, e.g. `["home", "about", "custom"]` (`"detail-preset"` for work detail pages).
 - `inputs`: declare binding slots exposed in the Studio inspector (`text`, `links`, `works`, `collection`, `assets`, `context`), e.g.:
   `{ "name": "heading", "type": "text", "required": false, "role": "content", "localizable": true }`
-- `fonts`: must be an empty array `[]` (custom blocks cannot bundle or fetch remote fonts; use system font stacks).
+- `fonts`: must be an empty array `[]` (custom blocks cannot bundle or fetch remote fonts; use `--psb-font-*` tokens or system font stacks).
 - `variants`: declare at least one variant pointing to `files.html`, `files.css`, and optional `files.script` (relative filenames within the version directory, e.g. `"index.html"`, `"style.css"`, `"script.mjs"`). If `bytes`, `sha256`, or manifest `digest` are specified, they must match disk bytes exactly; if omitted, the loader verifies actual files automatically.
 
 ## 3. HTML & Marker Syntax (`index.html`)
@@ -51,9 +51,10 @@ version: 1
 ## 4. Scoped CSS Rules (`style.css`)
 
 - During build and preview, selectors are automatically AST-scoped to the current block instance container so they cannot leak into other blocks, navigation, or footer.
+- Consume site theme tokens (`--psb-bg`, `--psb-bg-alt`, `--psb-ink`, `--psb-muted`, `--psb-accent`, `--psb-line`, `--psb-font-body`, `--psb-font-display`, etc.; see `psb-prototype` for full interactive sketch guidelines).
 - **Strictly forbidden**:
   - Any `@import` rules;
-  - Any `@font-face` or remote font URLs (use system font stacks such as `system-ui, sans-serif`);
+  - Any `@font-face` or remote font URLs (use `--psb-font-*` or `system-ui, sans-serif`);
   - Any external `url(https://...)` / `url(http://...)` / `data:` references (fragment `#id` references only);
   - `position: fixed` or rules mutating global `html` / `body` root font sizing.
 
@@ -64,7 +65,7 @@ version: 1
 - **Size & encoding**: Valid UTF-8 single-file standard ESM module, at most 32 KB.
 - **Single export**: Must export only `init({ root, inputs, params, signal, reducedMotion })` (optionally `async`), returning an optional cleanup function; attach all listeners with `{ signal }` and respect `reducedMotion === true` by staying static.
 - **Complete static HTML first**: Scripts are progressive enhancement only (e.g. click expand/collapse); if scripts are skipped or throw, the runtime restores the full static SSR content with a neutral notice—never a blank page.
-- **Strictly blocked (rejected at load and check time)**:
+- **Strictly blocked (rejected with line/column diagnostics at load and check time)**:
   - External imports or dynamic loading: `import ...`, `export ... from`, `import(...)`, `import.meta`, `require(...)`;
   - Networking APIs: `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `navigator.sendBeacon`, `Worker`, `BroadcastChannel`, etc.;
   - Dynamic execution or prototype escapes: `eval`, `Function`, `setTimeout("...")`, `setInterval("...")`, `.constructor`, `__proto__`;
@@ -72,9 +73,9 @@ version: 1
   - Dangerous DOM / cross-page APIs: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `document.writeln`, `window.open`, bare `open()`, `location`, `createElement('script'|'iframe'|...)`, `setAttribute('on...')`;
   - Computed/aliased bypasses such as `window['fetch']`, `globalThis['eval']`, destructuring aliases, or dynamic bracket access on globals.
 
-## 6. Required Verification After Editing
+## 6. Required Verification & Safety Gate
 
-1. Run `psb check --level save` to verify config and structure.
-2. Run `psb check` (includes `source`-level scanning) to confirm every custom block's name, HTML, CSS, and `script.mjs` under `blocks/` passes security validation.
-3. Run `psb build --preview` or add the "Site Custom" block in the Studio page editor, save, build preview, and verify interaction and CSS isolation at desktop and mobile widths.
-4. Fix any reported issues and re-run checks (or hand off to `psb-fix`).
+1. Use MCP `psb_custom_block_studio` first to audit CSS scoping and `script.mjs` with exact line/column diagnostics.
+2. Run `psb check --level save` to verify config and structure.
+3. Run `psb check` (includes `source`-level scanning) to confirm every custom block's name, HTML, CSS, and `script.mjs` under `blocks/` passes security validation.
+4. Under default `tiered` policy, enabling a custom block on a page stages a proposal for visual diff approval in Studio; run `psb build --preview` and test interaction and CSS isolation at desktop and mobile widths.

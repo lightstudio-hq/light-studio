@@ -1,35 +1,39 @@
 ---
 name: psb-detail
-description: "Configure how a single work looks when opened and honestly note EXIF boundaries without fabricating automatic EXIF extraction."
-version: 3
+description: "Configure work detail pages, fullscreen lightbox, dual-format AVIF+WebP viewing, and automatic EXIF plus manual camera parameter display."
+version: 4
 ---
-**What** — the page you get after clicking one work.
-**When** — the opened photo is too small, cannot be flipped, or shows the wrong fields.
-**Stop at** — list pages, normal pages, watermarking, or claiming automatic EXIF extraction.
-**Hands to** — `psb-copy` for text, `psb-custom-block` for custom detail layouts, `psb-protect` for protection advice.
+**What** — how a single photo or series looks when opened, including detail preset blocks, lightbox, and EXIF/parameter display.
+**When** — opened photos are too small, missing prev/next navigation, missing camera settings, or needing fullscreen lightbox behavior.
+**Stop at** — list pages, normal pages, watermarking (`psb-protect`), or fabricating missing EXIF values.
+**Hands to** — `psb-copy` for work copy, `psb-custom-block` for custom detail layouts, `psb-protect` for EXIF frames/watermarks.
 
-# Work Detail Page
+# Work Detail Page & Camera EXIF
 
 ## When to Use Me
 
-- "The photo opens too small."
-- "There's no next/previous when I open a photo."
-- "Show camera settings (camera / lens / shutter / aperture)."
+- "The photo opens too small, or I want fullscreen lightbox viewing."
+- "There's no next/previous navigation when viewing a series."
+- "Show camera settings (camera / lens / focal length / aperture / shutter / ISO)."
 
 ## How I Work
 
-1. Read a sample first with `psb content show` to see which fields the detail preset and work currently fill.
-2. Separate two concerns: what is shown (work title, text, custom camera-parameter fields) vs. how it is viewed/navigated (blocks and parameters on the `detail-preset` page).
-3. **State EXIF limits honestly**: This version does not automatically read camera EXIF settings from photo files into detail views. If the user wants focal length, aperture, shutter speed, or film stock shown on the detail page, guide them to fill the "Custom Fields" in Studio's work editor and enable parameter display in the detail preset—never claim EXIF was auto-extracted.
-4. For v2, only adjust official block parameters and input bindings on the `detail-preset` page (or use `psb-custom-block` for a custom detail block with detail context binding); preserve context resolution and never modify official bundled blocks. Treat v1 as read-only compatible; inspect the explicit upgrade plan in Studio.
-5. Run `psb check --level save`, then open both a single-photo work and a series work in preview to verify.
+1. **Inspect a real sample first**: Run `psb content show` or MCP `psb_list_pages_and_collections` to inspect the `detail-preset` page and sample work's `exif`, `params`, `locationName`, `rotation`, and `focalPoint`.
+2. **Use automatic EXIF + manual parameters honestly**:
+   - On import or EXIF rescan (Studio import, `psb_import_and_rescan`), the system automatically extracts `Asset.exif` (capturedAt, camera, lens, focalLength, aperture, shutter, ISO) across standard images, HEIC, and 8 camera RAW formats (DNG/CR2/CR3/NEF/ARW/RAF/ORF/RW2) and folds empty fields cleanly without dangling separators.
+   - **Privacy red line**: GPS latitude/longitude is strictly stripped and never displayed; when showing place names, use author-entered `locationName` only (hand text edits to `psb-copy`).
+   - For film scans or exports without EXIF (`readOk: false`), report the gap honestly and guide the user to add manual `params` (`source: "manual"`, e.g. film stock) in Studio—never fabricate settings.
+3. **Detail blocks & lightbox behavior**:
+   - For v2, configure declared block parameters and bindings on `detail-preset` (`clickAction: "lightbox" | "work-detail" | "link" | "none"`, or site-wide `settings.defaultLightbox`); builds automatically serve dual-format `AVIF + WebP` responsive images and soft `ambientColors` gradients.
+   - For bespoke detail layouts, hand off to `psb-custom-block` using `context` input bindings; never edit official bundled originals. Keep v1 read-only compatible.
+4. **Verify**: Run `psb check --level save`, then open both a single-photo work and a multi-photo series (testing prev/next and lightbox) in preview.
 
 ## What I Do Not Do
 
-- Never fabricate automatic EXIF extraction or guess unrecorded camera settings.
-- Do not handle list/regular pages (→ `psb-compose`), writing work copy (→ `psb-copy`), or watermark/protection advice (→ `psb-protect`).
+- Never fabricate unrecorded camera/film parameters; never read or expose GPS coordinates.
+- Do not manage list/regular pages (→ `psb-compose`), copywriting (→ `psb-copy`), or watermark/EXIF-frame rendering (→ `psb-protect`).
 
 ## Before Wrapping Up
 
-- Open both a single work and a series work in preview to confirm crisp image rendering and accurate custom fields (if enabled).
-- Report the exact outcome honestly (including manual entry notes if camera settings are involved).
+- Open both a single work and a series in preview to confirm crisp high-res images, working prev/next/lightbox controls, and clean parameter formatting.
+- Close with one plain-language line: "Work detail and lightbox are set up; auto-extracted EXIF displays cleanly (and missing film-scan fields are flagged for manual entry)."

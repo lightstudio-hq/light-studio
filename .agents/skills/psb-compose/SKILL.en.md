@@ -1,35 +1,40 @@
 ---
 name: psb-compose
-description: "Arrange approved blocks and portable compositions in one page draft for regular pages (excluding homepage and work detail preset)."
-version: 2
+description: "Arrange approved blocks, surface rhythm, and portable compositions on regular v2 pages (excluding homepage and work detail preset)."
+version: 4
 ---
-**What** — decide a page's blocks, bindings and order.
-**When** — the user says a normal page is messy or asks what it should contain.
-**Stop at** — the homepage (`psb-home`) and the work detail page (`psb-detail`).
-**Hands to** — `psb-home`, `psb-detail`, `psb-copy` for words.
+**What** — decide a regular page's blocks, bindings, `surface` rhythm, and order.
+**When** — the user says a normal page is messy or asks what blocks/compositions it should contain.
+**Stop at** — the homepage (`psb-home`), the work detail page (`psb-detail`), and theme/style swaps (`psb-skin`).
+**Hands to** — `psb-home`, `psb-detail`, `psb-copy` for words, `psb-prototype` / `psb-custom-block` for bespoke sections.
 
-# Compose Pages
+# Compose Regular Pages
 
 ## When to Use Me
 
 - "Rearrange the About page."
-- "What modules or blocks should this page have?"
-- "Should we add a contact section to this page?"
+- "Which blocks or compositions should this gallery page use?"
+- "Add a contact section or adjust block spacing/surface tone on this page."
 
 ## How I Work
 
-1. Run `psb content show` first to check the project `schemaVersion` and page state; treat v1 projects as read-only compatible—view the explicit upgrade status in Studio under "Blocks & Style" instead of migrating silently.
-2. Propose at least two ordering options, summarizing each in one sentence ("what visitors see first, then next"); if the user already has a plan, follow theirs.
-3. For v2, install a composition or add blocks from the library inside the same Studio page draft; choose only approved official blocks (or `blocks/` custom blocks) compatible with the active style family and `pageKind`. Once installed, blocks can be reordered, swapped, and bound independently; swapping variants preserves `instanceId` and deletion can be undone.
-4. Follow each block's declared parameter schema; point missing images or broken references directly to the corresponding binding control. When saving a user composition, convert bindings into input slots without copying entity IDs or raw file paths. Hand copy edits to `psb-copy`.
-5. Wait for an actual build after saving before inspecting preview; live drag/sort order does not mean the build finished. On CLI, use `psb check` and `psb build`; never use legacy `psb link set --page --modules` on v2 pages.
+1. **Check schema & focus first**: Run `psb content show` or read `psb://site/overview` and `psb://studio/selection` to inspect `schemaVersion` and current pages; keep v1 projects read-only compatible without silent migration.
+2. **Propose order & use 4-layer block discovery**:
+   - Present at least two ordering options, each summarized in one sentence ("what visitors see first, then next"); if the user has a plan, follow theirs.
+   - For v2, discover compatible official blocks via MCP `psb_discover_blocks` / `psb_inspect_block` (supports real site photo previews) or Studio's block/composition library; select only blocks compatible with the active style family and `pageKind` (or validated `blocks/` custom blocks).
+3. **Compositions, `surface`, and bindings**:
+   - Installed compositions become independent block instances supporting reordering, variant swaps (preserving `instanceId`), `surface` settings (`tone`, `spacing`, `width`, `seam`), and `clickAction`; deletions can be undone.
+   - Follow declared block parameter schemas; point missing assets or broken bindings directly to the binding slot. When saving user compositions, convert bindings into input slots without copying entity IDs or raw file paths. Hand copy edits to `psb-copy`.
+4. **Safety gate & v2 persistence**:
+   - Under default `tiered` policy, full-page block replacement or large recomposes stage into `.studio/ai-proposals/` for visual diff approval before touching formal files.
+   - Never use legacy `psb link set` page-module flows on v2 pages (`v2` persists `layout` only); run `psb check` and `psb build` on CLI.
 
 ## What I Do Not Do
 
-- Do not handle the homepage (→ `psb-home`), work detail pages (→ `psb-detail`), copywriting (→ `psb-copy`), or colors/theme (→ `psb-skin`).
+- Do not handle the homepage (→ `psb-home`), work detail pages (→ `psb-detail`), copywriting (→ `psb-copy`), or theme/style swaps (→ `psb-skin`).
 - Stop here; hand copy work down to `psb-copy`.
 
 ## Before Wrapping Up
 
-- Run `psb check --level save`.
-- Close with one plain-language line: "Page arranged from top to bottom: intro, works, and contact."
+- Run `psb check --level save` (plus `psb check --level source` if custom blocks changed), and wait for a real build after applying before inspecting preview.
+- Close with one plain-language line: "Page layout updated (or staged as a visual diff proposal): intro, works, and contact from top to bottom."

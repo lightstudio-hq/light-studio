@@ -1,35 +1,36 @@
 ---
 name: psb-publish
-description: "Run publish-level verification, build and publish the static site, and verify key pages afterward without modifying content."
-version: 1
+description: "Run publish-level verification, build and formally publish local dist/<locale>/ outputs, and verify key pages without modifying content."
+version: 4
 ---
-**What** — take a passing site to the deployed folder and check it.
-**When** — the user says publish, go live, or asks whether it broke.
-**Stop at** — content changes; those come back to other skills first.
-**Hands to** — `psb-fix` when the pre-publish check fails, `psb-audit` to inspect the exported site and spot-check after release.
+**What** — run `psb verify`, build, and formally publish `dist/<locale>/` outputs on disk.
+**When** — the user says publish, build formal output, or check that formal `dist/` artifacts didn't break.
+**Stop at** — content changes (other cards first), deploy ZIP / live platform sync (`psb-deploy`), or hosting credentials.
+**Hands to** — `psb-fix` if `psb verify` fails, `psb-deploy` for ZIP export / deploy-check / live sync, `psb-audit` for full acceptance.
 
-# Build & Publish Site
+# Build & Formally Publish
 
 ## When to Use Me
 
-- "Publish it."
-- "Put it online / prepare the live build."
+- "Run publish verification and build formal outputs."
+- "Publish the formal build locally."
 - "Check that nothing broke after publishing."
 
 ## How I Work
 
-1. Pre-flight: ensure `psb verify` (publish-level check) passes; if not, hand off to `psb-fix` first.
-2. Copy/image updates take the fast content path; newly added works require a full build.
-3. Publish: run `psb build` followed by `psb publish`; run `psb --help` for flags.
-4. Post-publish check: inspect the homepage, one work detail page, mobile width, and confirm images load properly.
-5. Hand back control.
+1. **Pre-flight verification**: Run `psb verify` (equivalent to `psb check --level publish`); if it fails, hand off to `psb-fix` first.
+2. **Build & publish**:
+   - Run `psb build` followed by `psb publish` on CLI (run `psb --help` for flags), or call MCP `psb_build_or_publish` (`mode: "build"` / `"publish"`).
+   - Incremental fingerprints reuse unchanged derived assets; new works, protection changes, or rotations automatically regenerate affected `AVIF + WebP` outputs.
+3. **Post-publish local check**: Spot-check formal `dist/<locale>/` homepage, one work detail page, mobile width, and image loading.
+4. **Hand off deployment**: Once formal outputs are ready, hand off to `psb-deploy` for deploy-ready ZIP export, `psb deploy-check`, Desktop sync guidance, or live URL verification.
 
 ## What I Do Not Do
 
-- Do not edit content (→ `psb-copy` / `psb-home`), fix errors (→ `psb-fix`), or manage domains/servers (outside product scope; state clearly).
-- Stop here; hand follow-up copy edits to `psb-copy`.
+- Do not edit content (→ `psb-copy` / `psb-home`) or fix errors (→ `psb-fix`).
+- Do not manage ZIP export, live URL probes, or deployment ledgers directly (→ `psb-deploy`), and never touch hosting credentials.
 
 ## Before Wrapping Up
 
-- Only say "published successfully" after the post-publish check passes.
-- Close with one plain-language line: "Published—homepage and work detail pages both load cleanly."
+- Only report "published" after post-publish checks pass; offer `psb-deploy` if the user is ready to export or deploy online.
+- Close with one plain-language line: "Published formal `dist/` outputs cleanly; homepage and work detail pages both verified—ready for `psb-deploy` when going live."

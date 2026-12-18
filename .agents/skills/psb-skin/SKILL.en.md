@@ -1,36 +1,44 @@
 ---
 name: psb-skin
-description: "Inspect available official style families and guide custom block creation via psb-custom-block when bespoke styling or interactions are needed."
-version: 3
+description: "Configure v2 theme options and 3-tier progressive style-swap across official style families, or hand off bespoke sections to psb-prototype and psb-custom-block."
+version: 4
 ---
-**What** — available official style families, personal-site blocks, and custom block handoff.
-**When** — the user wants a different look, a seasonal switch, or a custom section style.
-**Stop at** — writing custom block HTML/CSS/JS directly (hand to `psb-custom-block`) and page words.
-**Hands to** — `psb-custom-block` for custom site blocks, `psb-home` for per-page looks, `psb-copy` for words.
+**What** — site theme (`palette`, `fontPair`, `radiusTier`, `buttonKit`, `scalePreset`), 3-tier progressive `style-swap`, and custom block handoff.
+**When** — the user wants a different theme, warmer/darker palette, button style, style-family switch, or custom visual section.
+**Stop at** — writing prototype/custom block code directly (hand to `psb-prototype` or `psb-custom-block`) or changing page copy (`psb-copy`).
+**Hands to** — `psb-prototype` for interactive sketch design, `psb-custom-block` for formal custom blocks, `psb-home` / `psb-compose` for page layout, `psb-copy` for words.
 
-# Style Family & Visual Look
+# Style Family, Theme & Progressive Style Swap
 
 ## When to Use Me
 
-- "Give the whole site a different look—it's too bright/white right now."
-- "Make it warmer for autumn."
-- "Can we change the font or add a special showcase section?"
+- "Switch the whole site palette to Warm Paper or Darkroom."
+- "Change the site's button kit, radius tier, or typography scale."
+- "Switch style family from Soft Minimal to Swiss Editorial without losing my works."
+- "We need a bespoke visual section or interaction beyond the official blocks."
 
 ## How I Work
 
-1. Inspect the active style family in Studio under "Blocks & Style"; keep v1 projects read-only compatible—if upgrading, review the plan first and wait for explicit confirmation.
-2. Official bundled style families (`swiss-editorial` and `soft-minimal`) provide approved personal-site blocks (galleries, work showcases, artist statement, pricing & services, contact) using system fonts/bundled assets, local photos, and safe external links. Never invent unimplemented global skin toggles or draw from quarantined review assets.
-3. Adjust official visual appearance by selecting block variants and declared instance parameters (plus site-level 5-field `theme` in Studio); if the user needs bespoke layout or lightweight interaction beyond official blocks, hand off to `psb-custom-block` to author a "Site Custom" block under `blocks/<block-id>/<version>/`.
-4. Never fetch remote fonts over the network, never modify official bundled assets, and never write global CSS that leaks into other blocks.
-5. Save valid changes, wait for a real build, and preview homepage, work detail, and mobile widths.
+1. **Inspect active style & taste first**: Read `psb://site/overview`, `psb://site/theme-options`, `psb://site/theme-tokens`, and `.studio/TASTE.md`; keep v1 projects read-only compatible without silent upgrades.
+2. **Official style families & 5-field `SiteTheme`**:
+   - Two approved official style families (`swiss-editorial` and `soft-minimal`, 597 blocks total) plus 4 palettes (`darkroom`, `cinema`, `paper`, `pure`), system font pairs, radius tiers, 40 orthogonal `buttonKit` styles, and `scalePreset`.
+   - Adjust theme fields in Studio "Blocks & Style" or via MCP `psb_update_site_theme` / `psb_style_and_protection`.
+3. **3-Tier Progressive `style-swap` (with atomic snapshot restore)**:
+   - **Tier 1 · `theme-only`**: update the 5 `SiteTheme` fields without altering page blocks.
+   - **Tier 2 · `remap-blocks`**: deterministically remap official blocks to the target family by matching `pageKinds`, non-empty content bindings, and category affinity while preserving `instanceId`, `surface`, and `clickAction`; any block with no compatible equivalent is kept pinned to its source family and reported honestly in `keptBlocks`.
+   - **Tier 3 · `rebuild-starter`**: apply one of the 5 official starter templates while keeping all existing `works` and non-empty `collections` intact and safely archiving old pages (`withdrawn: true`).
+   - **Restore guarantee**: every swap captures `.studio/last-style-swap.json` for one-click atomic restore in Studio.
+   - **Safety tier note**: under default `tiered` policy, cross-family `remap-blocks` and `rebuild-starter` stage into `.studio/ai-proposals/` for visual diff approval before touching formal files.
+4. **Handoff for bespoke visuals/interactions**:
+   - Never download remote fonts, modify official bundled originals, or inject unscoped global CSS.
+   - When official 597 blocks cannot satisfy a bespoke design or interaction, hand off to `psb-prototype` first to design the sketch, then `psb-custom-block` to finalize under `blocks/<id>/<version>/`.
 
 ## What I Do Not Do
 
-- Do not author site-private custom block code directly (→ `psb-custom-block`).
-- Do not change page structure (→ `psb-compose`), copy (→ `psb-copy`), or single-page content curation (→ `psb-home` / `psb-detail`).
-- Stop here; hand custom blocks to `psb-custom-block` or homepage layout to `psb-home`.
+- Never author prototype or custom block files directly (→ `psb-prototype` / `psb-custom-block`).
+- Do not edit page copy (→ `psb-copy`) or curate single-page content (→ `psb-home` / `psb-compose`).
 
 ## Before Wrapping Up
 
-- Run `psb check --level save`.
-- Report honestly which official blocks or themes are in use, or what was handed off to `psb-custom-block`.
+- Run `psb check --level save` (plus `psb check --level source` if blocks changed), and verify desktop and mobile widths in preview.
+- Close with one plain-language line: "Site theme/style updated (or staged as a visual diff proposal for review); desktop and mobile previews verified."
