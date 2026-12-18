@@ -206,3 +206,16 @@ export { setCollectionWithdrawn, setPageWithdrawn, setWorkWithdrawn } from './wi
 // === Track 1D exports ===
 
 // === Track 1E exports ===
+export type { TasteProfileNormalizedInput, HeuristicTasteInput } from './taste-profile.js';
+export {
+  MAX_TASTE_FILE_BYTES,
+  TASTE_FILE_RELATIVE_PATH,
+  buildHeuristicTasteProfile,
+  parseTasteProfileMarkdown,
+  readTasteProfile,
+  readTasteProfileOutcome,
+  serializeTasteProfileMarkdown,
+  tasteProfileFilePath,
+  validateTasteProfileInput,
+  writeTasteProfile,
+} from './taste-profile.js';
