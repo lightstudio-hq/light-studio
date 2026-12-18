@@ -191,6 +191,7 @@ describe('psb mcp 协议与传输层', () => {
       'psb_discover_blocks',
       'psb_inspect_block',
       'psb_custom_block_studio',
+      'psb_preview_and_audit',
       'psb_manage_proposals',
       'psb_upsert_works_and_collections',
       'psb_manage_pages_and_nav',
@@ -201,6 +202,7 @@ describe('psb mcp 协议与传输层', () => {
       'psb_prototype_check',
       'psb_prototype_promote',
       'psb_prototype_clone_block',
+      'psb_publish_and_deploy',
     ]);
 
     const resList = (await server.handleRequest({

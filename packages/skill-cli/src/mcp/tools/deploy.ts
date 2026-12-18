@@ -18,27 +18,69 @@ import {
   recordDeployLedgerEntry,
   type RecordDeployEntryInput,
 } from '../../deploy-ledger.js';
+import {
+  SYNC_PLATFORMS,
+  collectDeployReadyBundle,
+  computeManagedDiff,
+  isSyncPlatform,
+  listDeploySnapshots,
+  readDeploySnapshot,
+  readDeployTargets,
+  type DeployDiffSummary,
+  type SyncPlatform,
+} from '../../deploy-sync/index.js';
 import { preconditionError } from '../../errors.js';
 import type { CommandOutcome } from '../../types.js';
 import {
+  assertNoServerRootOverride,
   errorResult,
+  isRecord,
+  isServerMode,
   makeCommandContext,
   makeGlobalArgs,
   okResult,
+  redactHostPath,
   targetRootOf,
   type McpRuntimeContext,
   type McpToolCallResult,
   type McpToolEntry,
 } from './shared.js';
 
+function redactServerValue(value: unknown, ctx: McpRuntimeContext): unknown {
+  if (!isServerMode(ctx) || value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return redactHostPath(value, ctx);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactServerValue(item, ctx));
+  }
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactServerValue(v, ctx);
+    }
+    return out;
+  }
+  return value;
+}
+
 async function handleBuildOrPublish(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   const mode = args['mode'];
   if (mode !== 'preview' && mode !== 'build' && mode !== 'publish' && mode !== 'export') {
     return errorResult('mode 必须是 preview | build | publish | export');
+  }
+  if (mode === 'export' && isServerMode(ctx)) {
+    return errorResult('服务端模式禁止导出到服务器本地文件系统路径');
   }
   const locales = Array.isArray(args['locales'])
     ? args['locales'].filter((item): item is string => typeof item === 'string')
@@ -78,11 +120,11 @@ async function handleBuildOrPublish(
   }
 
   if (outcome.failure !== undefined) {
-    return errorResult(`${mode} 执行未通过`, outcome.failure);
+    return errorResult(`${mode} 执行未通过`, redactServerValue(outcome.failure, ctx));
   }
   return okResult({
     mode,
-    result: outcome.value ?? {},
+    result: redactServerValue(outcome.value ?? {}, ctx),
   });
 }
 
@@ -90,6 +132,10 @@ async function handleDeployCheck(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   const platformRaw = typeof args['platform'] === 'string' ? args['platform'] : 'generic';
   if (!(DEPLOY_CHECK_PLATFORMS as readonly string[]).includes(platformRaw)) {
@@ -121,29 +167,33 @@ async function handleDeployCheck(
     },
   });
   if (outcome.failure !== undefined) {
-    return errorResult('上线体检未完成', outcome.failure);
+    return errorResult('上线体检未完成', redactServerValue(outcome.failure, ctx));
   }
-  return okResult(outcome.value ?? {});
+  return okResult(redactServerValue(outcome.value ?? {}, ctx));
 }
 
 async function handleGetDeployments(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   if (!(await isProjectRoot(root))) {
     return errorResult(
       '目标目录不是有效的 Light Studio 站点项目',
-      preconditionError('not-a-project', root),
+      redactServerValue(preconditionError('not-a-project', root), ctx),
     );
   }
   const res = await readDeployLedger(root);
   if (!res.ok) {
-    return errorResult(res.error);
+    return errorResult(redactHostPath(res.error, ctx));
   }
   return okResult({
     exists: res.exists,
-    path: res.path,
+    path: isServerMode(ctx) ? '.studio/deployments.json' : res.path,
     ledger: res.ledger,
   });
 }
@@ -152,11 +202,15 @@ async function handleRecordDeployment(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   if (!(await isProjectRoot(root))) {
     return errorResult(
       '目标目录不是有效的 Light Studio 站点项目',
-      preconditionError('not-a-project', root),
+      redactServerValue(preconditionError('not-a-project', root), ctx),
     );
   }
   const platform = args['platform'];
@@ -194,13 +248,237 @@ async function handleRecordDeployment(
 
   const res = await recordDeployLedgerEntry(root, input, { now: ctx.deps.now });
   if (!res.ok) {
-    return errorResult(res.error);
+    return errorResult(redactHostPath(res.error, ctx));
   }
   return okResult({
     ok: true,
-    path: res.path,
+    path: isServerMode(ctx) ? '.studio/deployments.json' : res.path,
     entry: res.entry,
     historyCount: res.ledger.history.length,
+  });
+}
+
+function resolveTargetSyncPlatform(
+  requested: unknown,
+  configuredTargets: Readonly<Partial<Record<SyncPlatform, unknown>>>,
+  latestPlatform: string | undefined,
+): SyncPlatform | null {
+  if (requested !== undefined) {
+    return isSyncPlatform(requested) ? requested : null;
+  }
+  if (latestPlatform !== undefined && isSyncPlatform(latestPlatform)) {
+    return latestPlatform;
+  }
+  for (const candidate of SYNC_PLATFORMS) {
+    if (configuredTargets[candidate] !== undefined) {
+      return candidate;
+    }
+  }
+  return 'cloudflare-pages';
+}
+
+async function computeOfflineDeployPlanPreview(
+  ctx: McpRuntimeContext,
+  root: string,
+  platform: SyncPlatform,
+): Promise<
+  | {
+      readonly ok: true;
+      readonly value: {
+        readonly built: boolean;
+        readonly reason?: string;
+        readonly platform: SyncPlatform;
+        readonly managedManifestFound: boolean;
+        readonly snapshotId: string | null;
+        readonly bundle: unknown;
+        readonly diff: DeployDiffSummary | null;
+        readonly deployCheck: unknown;
+        readonly targets: unknown;
+        readonly targetConfigured: unknown;
+        readonly latestDeployment: unknown;
+      };
+    }
+  | { readonly ok: false; readonly message: string; readonly failure: unknown }
+> {
+  const [targetsStore, ledgerRes, snapshotsSummary] = await Promise.all([
+    readDeployTargets(root),
+    readDeployLedger(root),
+    listDeploySnapshots(root),
+  ]);
+  const latestDeployment = ledgerRes.ok ? ledgerRes.ledger.latest : null;
+  const cmdCtx = makeCommandContext(root, ctx.deps);
+  const bundleResult = await collectDeployReadyBundle(root, cmdCtx);
+
+  if (!bundleResult.ok) {
+    const isMissing =
+      bundleResult.failure.errorKind === 'precondition' &&
+      bundleResult.failure.precondition?.reason === 'dist-missing';
+    if (isMissing) {
+      return {
+        ok: true,
+        value: {
+          built: false,
+          reason: 'dist-missing',
+          platform,
+          managedManifestFound: false,
+          snapshotId: null,
+          bundle: null,
+          diff: null,
+          deployCheck: null,
+          targets: targetsStore.targets,
+          targetConfigured: targetsStore.targets[platform] ?? null,
+          latestDeployment,
+        },
+      };
+    }
+    return {
+      ok: false,
+      message: '正式产物未就绪，请先重新执行 build 或 publish',
+      failure: redactServerValue(bundleResult.failure, ctx),
+    };
+  }
+
+  const deployCheckOutcome = await runDeployCheck(cmdCtx, {
+    global: makeGlobalArgs(root, true, false),
+    deployCheck: {
+      platform,
+      timeoutMs: DEFAULT_LIVE_PROBE_TIMEOUT_MS,
+    },
+  });
+
+  const priorMeta = snapshotsSummary.snapshots.find((entry) => entry.platform === platform);
+  const priorSnap =
+    priorMeta === undefined ? null : await readDeploySnapshot(root, priorMeta.snapshotId);
+
+  let managedManifestFound = false;
+  let diff: DeployDiffSummary;
+  if (priorSnap === null) {
+    diff = {
+      added: bundleResult.files.map((file) => file.path),
+      updated: [],
+      deleted: [],
+      unchangedCount: 0,
+    };
+  } else {
+    managedManifestFound = true;
+    const previousPaths = new Set(priorSnap.files.map((file) => file.path));
+    const remoteHashes = new Map(priorSnap.files.map((file) => [file.path, file.sha256]));
+    diff = computeManagedDiff(
+      bundleResult.files,
+      previousPaths,
+      remoteHashes,
+      (file) => file.sha256,
+    );
+  }
+
+  return {
+    ok: true,
+    value: {
+      built: true,
+      platform,
+      managedManifestFound,
+      snapshotId: priorSnap?.meta.snapshotId ?? null,
+      bundle: bundleResult.summary,
+      diff,
+      deployCheck: redactServerValue(deployCheckOutcome.value ?? null, ctx),
+      targets: targetsStore.targets,
+      targetConfigured: targetsStore.targets[platform] ?? null,
+      latestDeployment,
+    },
+  };
+}
+
+async function handlePublishAndDeploy(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
+  const root = targetRootOf(ctx, args);
+  const action = args['action'];
+  if (action !== 'plan' && action !== 'publish' && action !== 'export') {
+    return errorResult('action 必须是 plan | publish | export');
+  }
+  if (action === 'export' && isServerMode(ctx)) {
+    return errorResult('服务端模式禁止导出到服务器本地文件系统路径');
+  }
+  if (!(await isProjectRoot(root))) {
+    return errorResult(
+      '目标目录不是有效的 Light Studio 站点项目',
+      redactServerValue(preconditionError('not-a-project', root), ctx),
+    );
+  }
+
+  const [targetsStore, ledgerRes] = await Promise.all([
+    readDeployTargets(root),
+    readDeployLedger(root),
+  ]);
+  const latestPlatform = ledgerRes.ok ? ledgerRes.ledger.latest?.platform : undefined;
+  const platform = resolveTargetSyncPlatform(
+    args['platform'],
+    targetsStore.targets,
+    latestPlatform,
+  );
+  if (platform === null) {
+    return errorResult(`platform 必须是 ${SYNC_PLATFORMS.join(' | ')} 之一`);
+  }
+
+  if (action === 'plan') {
+    const preview = await computeOfflineDeployPlanPreview(ctx, root, platform);
+    if (!preview.ok) {
+      return errorResult(preview.message, preview.failure);
+    }
+    return okResult({
+      ok: true,
+      action: 'plan',
+      ...preview.value,
+    });
+  }
+
+  const cmdCtx = makeCommandContext(root, ctx.deps);
+  if (action === 'export') {
+    const outZipPath = typeof args['outZipPath'] === 'string' ? args['outZipPath'].trim() : '';
+    if (outZipPath === '') {
+      return errorResult('action=export 时必须提供 outZipPath（输出的 .zip 文件路径）');
+    }
+    const outcome = await runExport(cmdCtx, {
+      global: makeGlobalArgs(root, true, false),
+      exportArgs: { out: outZipPath },
+    });
+    if (outcome.failure !== undefined) {
+      return errorResult('export 执行未通过', outcome.failure);
+    }
+    return okResult({
+      ok: true,
+      action: 'export',
+      platform,
+      result: outcome.value ?? {},
+    });
+  }
+
+  const locales = Array.isArray(args['locales'])
+    ? args['locales'].filter((item): item is string => typeof item === 'string')
+    : [];
+  const noCommit = args['noCommit'] === true;
+  const publishOutcome = await runPublish(cmdCtx, {
+    global: makeGlobalArgs(root, true, noCommit),
+    publish: {
+      locales,
+      excludes: [],
+    },
+  });
+  if (publishOutcome.failure !== undefined) {
+    return errorResult('publish 执行未通过', redactServerValue(publishOutcome.failure, ctx));
+  }
+
+  const preview = await computeOfflineDeployPlanPreview(ctx, root, platform);
+  return okResult({
+    ok: true,
+    action: 'publish',
+    result: redactServerValue(publishOutcome.value ?? {}, ctx),
+    ...(preview.ok ? preview.value : { platform }),
   });
 }
 
@@ -344,5 +622,41 @@ export const DEPLOY_TOOL_ENTRIES: readonly McpToolEntry[] = [
       },
     },
     handler: handleRecordDeployment,
+  },
+  {
+    definition: {
+      name: 'psb_publish_and_deploy',
+      description:
+        '离线无密钥构建发布与部署差量规划工具：plan 只读预览 dist/ 产物就绪度与受管增删差量；publish 正式发布并更新差量摘要；export 导出本地静态压缩包（仅桌面端可用，绝不读取或传输部署密钥）。',
+      annotations: {
+        title: '发布与部署差量规划',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: false,
+        openWorldHint: false,
+      },
+      inputSchema: {
+        type: 'object',
+        required: ['action'],
+        properties: {
+          root: { type: 'string' },
+          action: { type: 'string', enum: ['plan', 'publish', 'export'] },
+          platform: {
+            type: 'string',
+            enum: [...SYNC_PLATFORMS],
+            description: '目标托管平台（cloudflare-pages / github-pages / alibaba-oss）。',
+          },
+          locales: { type: 'array', items: { type: 'string' } },
+          allowPartial: { type: 'boolean', default: false },
+          outZipPath: {
+            type: 'string',
+            description: 'action=export 时必填的输出 .zip 路径（服务端模式禁用）。',
+          },
+          noCommit: { type: 'boolean', default: false },
+        },
+        additionalProperties: false,
+      },
+    },
+    handler: handlePublishAndDeploy,
   },
 ];

@@ -14,6 +14,7 @@ import { join } from 'node:path';
 
 import type { KernelDeps } from './types.js';
 import { createUlid } from './ulid.js';
+import { resolveVisualCaptureProvider } from './visual-audit/capture.js';
 
 const require = createRequire(import.meta.url);
 const pkg = require('../package.json') as { version: string };
@@ -58,6 +59,10 @@ export function systemDeps(overrides: Partial<KernelDeps> = {}): KernelDeps {
     process.env[RUNTIME_VENDORS_ENV] ?? join(cwd, 'apps', 'site-runtime', 'runtime-vendors');
   const runtimeVendorRoots: string[] = existsSync(vendorDirectory) ? [vendorDirectory] : [];
 
+  const env = overrides.env ?? process.env;
+  const visualCaptureProvider =
+    overrides.visualCaptureProvider ?? resolveVisualCaptureProvider({ env });
+
   return {
     version: PSB_VERSION,
     appVersion: PSB_VERSION,
@@ -66,7 +71,7 @@ export function systemDeps(overrides: Partial<KernelDeps> = {}): KernelDeps {
     runtimeVendorRoots,
     now: () => new Date(),
     newId: () => createUlid(),
-    env: process.env,
+    env,
     cwd,
     stdout: (text: string) => {
       process.stdout.write(text);
@@ -75,5 +80,6 @@ export function systemDeps(overrides: Partial<KernelDeps> = {}): KernelDeps {
       process.stderr.write(text);
     },
     ...overrides,
+    visualCaptureProvider,
   };
 }

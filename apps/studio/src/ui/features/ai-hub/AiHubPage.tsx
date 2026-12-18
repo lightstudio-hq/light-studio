@@ -17,6 +17,7 @@ import type { StudioClient } from '../../data/client.js';
 import {
   createOnboardingClient,
   type McpProbeResultView,
+  type McpTokenSummaryView,
   type SafetyTierView,
 } from '../../data/onboarding-client.js';
 import { useRuntimeContext } from '../../data/runtime-context.js';
@@ -42,7 +43,8 @@ export interface AiHubPageProps {
   readonly siteContext: AiHubSiteContext;
 }
 
-const WIZARD_TABS: readonly AiHubWizardTabId[] = ['prompt', 'desktop', 'cli', 'bundle'];
+const DESKTOP_WIZARD_TABS: readonly AiHubWizardTabId[] = ['prompt', 'desktop', 'cli', 'bundle'];
+const SERVER_WIZARD_TABS: readonly AiHubWizardTabId[] = ['prompt', 'remote', 'tokens'];
 const TASTE_SPACING_OPTIONS: readonly TasteSpacingPreferenceView[] = ['airy', 'dense', 'spacious'];
 const TASTE_TONE_OPTIONS: readonly TasteTonePreferenceView[] = ['carbon', 'warm-slate', 'paper'];
 const TASTE_VOICE_OPTIONS: readonly TasteVoicePreferenceView[] = [
@@ -114,8 +116,20 @@ function buildFallbackPrompt(
   tier: SafetyTierView,
   copy: AiHubCopy,
   presets: McpPresetsPayload | null,
+  isServerMode: boolean,
 ): string {
   const tierMeta = copy.tiers.find((item) => item.id === tier) ?? copy.tiers[1]!;
+  if (isServerMode) {
+    const endpoint = presets?.remoteEndpointUrl ?? '/api/mcp';
+    return [
+      '请帮我把远程摄影工作台接入你的 MCP 工具环境，完成后告诉我检查结果：',
+      `1. 远程连接地址：${endpoint}`,
+      '2. 传输协议与鉴权：使用 Streamable HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
+      '3. 请勿使用本机命令行或宿主目录参数，直接通过远程地址读写当前站点',
+      `4. 当前安全把关档位：${tierMeta.title}`,
+      '5. 接入后先调用 tools/list 与 psb_site_overview 确认连通',
+    ].join('\n');
+  }
   const entryCmd =
     presets !== null && presets.command.length > 0
       ? `${presets.command} ${presets.args.join(' ')}`
@@ -238,6 +252,40 @@ function WizardTabIcon(props: { readonly tab: AiHubWizardTabId }): ReactElement 
           <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
         </svg>
       );
+    case 'remote':
+      return (
+        <svg
+          aria-hidden="true"
+          fill="none"
+          height="13"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          viewBox="0 0 24 24"
+          width="13"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <line x1="3.6" x2="20.4" y1="9" y2="9" />
+          <line x1="3.6" x2="20.4" y1="15" y2="15" />
+          <path d="M12 3a14 14 0 0 1 0 18" />
+          <path d="M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      );
+    case 'tokens':
+      return (
+        <svg
+          aria-hidden="true"
+          fill="none"
+          height="13"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          viewBox="0 0 24 24"
+          width="13"
+        >
+          <circle cx="7.5" cy="15.5" r="4.5" />
+          <path d="m21 2-9.6 9.6" />
+          <path d="m15.5 7.5 3 3L22 7l-3-3" />
+        </svg>
+      );
   }
 }
 
@@ -277,6 +325,16 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   >(undefined);
   const [tasteStatus, setTasteStatus] = useState<TasteFormStatus>('local');
   const [tasteErrorKind, setTasteErrorKind] = useState<'load' | 'save' | null>(null);
+  const [tokensState, setTokensState] = useState<
+    | Readonly<{ status: 'loading' }>
+    | Readonly<{ status: 'error' }>
+    | Readonly<{ status: 'ready'; tokens: readonly McpTokenSummaryView[] }>
+  >({ status: 'loading' });
+  const [tokenLabel, setTokenLabel] = useState('');
+  const [tokenBusy, setTokenBusy] = useState(false);
+  const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
+  const [issuedPlaintextToken, setIssuedPlaintextToken] = useState<string | null>(null);
+  const [tokenActionError, setTokenActionError] = useState<string | null>(null);
 
   const reloadPresets = useCallback((): void => {
     setPresetsState({ status: 'loading' });
@@ -420,6 +478,80 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     runtime.runtimeMode === 'server' ||
     (presetsState.status === 'ready' && presetsState.data.runtimeMode === 'server');
 
+  useEffect(() => {
+    if (!isServerMode) {
+      return undefined;
+    }
+    let alive = true;
+    void onboardingClient.listMcpTokens().then((result) => {
+      if (!alive) {
+        return;
+      }
+      if (result.ok) {
+        setTokensState({ status: 'ready', tokens: result.value.tokens });
+      } else {
+        setTokensState({ status: 'error' });
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [isServerMode, onboardingClient, props.siteContext.projectRoot]);
+
+  const handleIssueToken = useCallback(async (): Promise<void> => {
+    if (tokenBusy) {
+      return;
+    }
+    const trimmed = tokenLabel.trim();
+    if (trimmed.length === 0) {
+      setTokenActionError(copy.tokenIssueError);
+      return;
+    }
+    setTokenBusy(true);
+    setTokenActionError(null);
+    const result = await onboardingClient.issueMcpToken(trimmed);
+    setTokenBusy(false);
+    if (!result.ok) {
+      setTokenActionError(copy.tokenIssueError);
+      return;
+    }
+    setTokenLabel('');
+    setIssuedPlaintextToken(result.value.plaintextToken);
+    setTokensState((prev) =>
+      prev.status === 'ready'
+        ? { status: 'ready', tokens: [result.value.token, ...prev.tokens] }
+        : { status: 'ready', tokens: [result.value.token] },
+    );
+  }, [copy.tokenIssueError, onboardingClient, tokenBusy, tokenLabel]);
+
+  const handleRevokeToken = useCallback(
+    async (tokenId: string): Promise<void> => {
+      if (revokingTokenId !== null) {
+        return;
+      }
+      setRevokingTokenId(tokenId);
+      setTokenActionError(null);
+      const result = await onboardingClient.revokeMcpToken(tokenId);
+      setRevokingTokenId(null);
+      if (!result.ok) {
+        setTokenActionError(copy.tokenRevokeError);
+        return;
+      }
+      setTokensState((prev) => {
+        if (prev.status !== 'ready') {
+          return prev;
+        }
+        return {
+          status: 'ready',
+          tokens: prev.tokens.map((item) =>
+            item.tokenId === tokenId ? { ...item, active: false } : item,
+          ),
+        };
+      });
+    },
+    [copy.tokenRevokeError, onboardingClient, revokingTokenId],
+  );
+
   const handleProbe = useCallback(async (): Promise<void> => {
     if (isServerMode) {
       setProbeState({ kind: 'error', message: copy.probeServerOnly });
@@ -517,6 +649,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     tasteWatermark,
   ]);
 
+  const visibleTabs = isServerMode ? SERVER_WIZARD_TABS : DESKTOP_WIZARD_TABS;
+  const effectiveTab: AiHubWizardTabId = visibleTabs.includes(activeTab) ? activeTab : 'prompt';
+
   const presetsData = presetsState.status === 'ready' ? presetsState.data : null;
   const presetsClients = (presetsData?.clients ?? []) as readonly PresetClientItemLike[];
   const activeClientPreset = presetsClients.find((item) => item.id === activeClientId);
@@ -528,39 +663,43 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     activeClientPreset?.canAutoApply === true;
 
   const promptText = useMemo(
-    () => dynamicPrompt ?? buildFallbackPrompt(safetyTier, copy, presetsData),
-    [copy, dynamicPrompt, presetsData, safetyTier],
+    () => dynamicPrompt ?? buildFallbackPrompt(safetyTier, copy, presetsData, isServerMode),
+    [copy, dynamicPrompt, isServerMode, presetsData, safetyTier],
   );
 
   const presetsWithCli: (McpPresetsPayload & { readonly cliCommand?: string }) | null = presetsData;
-  const cliCommandText = presetsWithCli?.cliCommand ?? DEFAULT_FALLBACK_CLI;
+  const cliCommandText = isServerMode ? '' : (presetsWithCli?.cliCommand ?? DEFAULT_FALLBACK_CLI);
 
   const configSnippetText =
-    activeTab === 'cli'
+    effectiveTab === 'cli'
       ? cliCommandText
-      : activeTab === 'desktop'
+      : effectiveTab === 'desktop' || effectiveTab === 'remote'
         ? (activeClientPreset?.snippet ?? presetsData?.genericJson ?? '')
         : (presetsData?.genericJson ?? '');
 
   const wizardDisplayCode =
-    activeTab === 'prompt'
+    effectiveTab === 'prompt'
       ? promptText
-      : activeTab === 'cli'
+      : effectiveTab === 'cli'
         ? cliCommandText
-        : activeTab === 'bundle'
+        : effectiveTab === 'bundle'
           ? copy.bundleSummary
           : configSnippetText;
 
   const wizardGuideLine =
-    activeTab === 'prompt'
+    effectiveTab === 'prompt'
       ? copy.promptGuide
-      : activeTab === 'cli'
+      : effectiveTab === 'cli'
         ? copy.cliGuide
-        : activeTab === 'bundle'
+        : effectiveTab === 'bundle'
           ? copy.bundleGuide
-          : activeClientCanAutoApply
-            ? copy.desktopGuide
-            : copy.desktopManualGuide;
+          : effectiveTab === 'remote'
+            ? copy.remoteGuide
+            : effectiveTab === 'tokens'
+              ? copy.tokensGuide
+              : activeClientCanAutoApply
+                ? copy.desktopGuide
+                : copy.desktopManualGuide;
 
   const statsText = interpolate(copy.siteStatsTemplate, {
     siteName: props.siteContext.siteName,
@@ -640,8 +779,8 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         <div className="psb-ai-panel-head">
           <h2 className="psb-ai-section-title">{copy.wizardTitle}</h2>
           <div aria-label={copy.wizardTitle} className="psb-ai-seg-group" role="tablist">
-            {WIZARD_TABS.map((tabId) => {
-              const selected = activeTab === tabId;
+            {visibleTabs.map((tabId) => {
+              const selected = effectiveTab === tabId;
               return (
                 <button
                   aria-selected={selected}
@@ -668,7 +807,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           </div>
         ) : null}
 
-        {activeTab === 'desktop' ? (
+        {effectiveTab === 'desktop' || effectiveTab === 'remote' ? (
           <div className="psb-ai-clients" data-psb="ai-client-selector">
             {AI_HUB_CLIENT_IDS.map((clientId) => {
               const selected = activeClientId === clientId;
@@ -698,7 +837,8 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           {wizardGuideLine}
         </p>
 
-        {activeTab === 'desktop' &&
+        {effectiveTab === 'desktop' &&
+        !isServerMode &&
         presetsState.status === 'ready' &&
         activeClientPreset !== undefined ? (
           <div className="psb-ai-meta-row">
@@ -725,9 +865,126 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           </div>
         ) : null}
 
-        {presetsState.status === 'loading' && activeTab === 'desktop' ? (
+        {effectiveTab === 'remote' && presetsState.status === 'ready' ? (
+          <div className="psb-ai-meta-row" data-psb="ai-remote-meta">
+            <div className="psb-ai-meta-path">
+              <span className="psb-ai-meta-label">{copy.remoteEndpointLabel}</span>
+              <code className="psb-ai-path-code" data-psb="ai-remote-endpoint">
+                {presetsData?.remoteEndpointUrl ?? '/api/mcp'}
+              </code>
+            </div>
+            <span className="psb-ai-badge psb-ai-badge--ok">
+              {`${copy.remoteAuthLabel} ${presetsData?.bearerHeaderName ?? 'Authorization'}`}
+            </span>
+          </div>
+        ) : null}
+
+        {effectiveTab === 'tokens' ? (
+          <div className="psb-ai-tokens" data-psb="ai-tokens-panel">
+            <div className="psb-ai-inline-field">
+              <input
+                aria-label={copy.tokenLabelField}
+                data-psb="ai-token-label-input"
+                onChange={(event) => {
+                  setTokenLabel(event.target.value);
+                  setTokenActionError(null);
+                }}
+                placeholder={copy.tokenLabelPlaceholder}
+                type="text"
+                value={tokenLabel}
+              />
+              <button
+                className="btn btn-sm btn-primary"
+                data-psb="ai-issue-token-btn"
+                disabled={tokenBusy}
+                onClick={() => {
+                  void handleIssueToken();
+                }}
+                type="button"
+              >
+                {tokenBusy ? copy.issuingTokenBtn : copy.issueTokenBtn}
+              </button>
+            </div>
+
+            {tokenActionError !== null ? (
+              <div className="psb-ai-error-box" data-psb="ai-token-error" role="alert">
+                <span>{tokenActionError}</span>
+              </div>
+            ) : null}
+
+            {issuedPlaintextToken !== null ? (
+              <div className="psb-ai-token-once" data-psb="ai-token-once" role="status">
+                <div className="psb-ai-token-once-head">
+                  <span className="psb-ai-badge psb-ai-badge--warn">{copy.tokenOnceNotice}</span>
+                  <button
+                    className="btn btn-sm btn-secondary"
+                    data-psb="ai-copy-token-btn"
+                    onClick={() => {
+                      void handleCopy('token-once', issuedPlaintextToken);
+                    }}
+                    type="button"
+                  >
+                    {copiedId === 'token-once' ? copy.copiedBtn : copy.copyTokenBtn}
+                  </button>
+                </div>
+                <code className="psb-ai-path-code" data-psb="ai-token-plaintext">
+                  {issuedPlaintextToken}
+                </code>
+              </div>
+            ) : null}
+
+            {tokensState.status === 'loading' ? (
+              <p className="psb-ai-loading">{copy.loadingPresets}</p>
+            ) : tokensState.status === 'error' ? (
+              <div className="psb-ai-error-box" role="alert">
+                <span>{copy.tokenLoadError}</span>
+              </div>
+            ) : tokensState.tokens.length === 0 ? (
+              <p className="psb-ai-loading" data-psb="ai-token-empty">
+                {copy.tokenEmptyHint}
+              </p>
+            ) : (
+              <ul className="psb-ai-token-list" data-psb="ai-token-list">
+                {tokensState.tokens.map((item) => (
+                  <li className="psb-ai-token-row" data-psb="ai-token-row" key={item.tokenId}>
+                    <div className="psb-ai-token-info">
+                      <span className="psb-ai-token-name">{item.label}</span>
+                      <code className="psb-ai-path-code">
+                        {`${copy.tokenPrefixLabel} ${item.prefix}`}
+                      </code>
+                    </div>
+                    <div className="psb-ai-token-actions">
+                      <span
+                        className={item.active ? 'psb-ai-badge psb-ai-badge--ok' : 'psb-ai-badge'}
+                      >
+                        {item.active ? copy.tokenActiveBadge : copy.tokenRevokedBadge}
+                      </span>
+                      {item.active ? (
+                        <button
+                          className="btn btn-sm btn-secondary"
+                          data-psb={`ai-revoke-token-${item.tokenId}`}
+                          disabled={revokingTokenId === item.tokenId}
+                          onClick={() => {
+                            void handleRevokeToken(item.tokenId);
+                          }}
+                          type="button"
+                        >
+                          {revokingTokenId === item.tokenId
+                            ? copy.revokingTokenBtn
+                            : copy.revokeTokenBtn}
+                        </button>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : presetsState.status === 'loading' &&
+          (effectiveTab === 'desktop' || effectiveTab === 'remote') ? (
           <p className="psb-ai-loading">{copy.loadingPresets}</p>
-        ) : presetsState.status === 'error' && activeTab === 'desktop' ? (
+        ) : presetsState.status === 'error' &&
+          (effectiveTab === 'desktop' || effectiveTab === 'remote') ? (
           <div className="psb-ai-error-box" role="alert">
             <span>{copy.loadPresetsFailed}</span>
             <button className="btn btn-sm" onClick={reloadPresets} type="button">
@@ -752,38 +1009,14 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           </pre>
         )}
 
-        <div className="psb-ai-actions">
-          <button
-            className="btn btn-primary"
-            data-psb="ai-copy-prompt-btn"
-            onClick={() => {
-              setActiveTab('prompt');
-              void handleCopy('prompt', promptText);
-            }}
-            type="button"
-          >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="14"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              viewBox="0 0 24 24"
-              width="14"
-            >
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-              <rect height="4" rx="1" ry="1" width="8" x="8" y="2" />
-            </svg>
-            <span>{copiedId === 'prompt' ? copy.copiedBtn : copy.copyPromptBtn}</span>
-          </button>
-
-          {activeTab === 'desktop' && activeClientCanAutoApply ? (
+        {effectiveTab !== 'tokens' ? (
+          <div className="psb-ai-actions">
             <button
-              className="btn btn-secondary"
-              data-psb="ai-auto-apply-btn"
-              disabled={applyState.kind === 'applying'}
+              className="btn btn-primary"
+              data-psb="ai-copy-prompt-btn"
               onClick={() => {
-                void handleApply(activeClientId);
+                setActiveTab('prompt');
+                void handleCopy('prompt', promptText);
               }}
               type="button"
             >
@@ -796,97 +1029,123 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 viewBox="0 0 24 24"
                 width="14"
               >
-                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                <polyline points="17 21 17 13 7 13 7 21" />
-                <polyline points="7 3 7 8 15 8" />
+                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                <rect height="4" rx="1" ry="1" width="8" x="8" y="2" />
+              </svg>
+              <span>{copiedId === 'prompt' ? copy.copiedBtn : copy.copyPromptBtn}</span>
+            </button>
+
+            {effectiveTab === 'desktop' && activeClientCanAutoApply ? (
+              <button
+                className="btn btn-secondary"
+                data-psb="ai-auto-apply-btn"
+                disabled={applyState.kind === 'applying'}
+                onClick={() => {
+                  void handleApply(activeClientId);
+                }}
+                type="button"
+              >
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  height="14"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  viewBox="0 0 24 24"
+                  width="14"
+                >
+                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                  <polyline points="17 21 17 13 7 13 7 21" />
+                  <polyline points="7 3 7 8 15 8" />
+                </svg>
+                <span>
+                  {applyState.kind === 'applying' && applyState.clientId === activeClientId
+                    ? copy.writingConfigBtn
+                    : copy.writeConfigBtn}
+                </span>
+              </button>
+            ) : null}
+
+            <button
+              className="btn btn-secondary"
+              data-psb="ai-copy-config-btn"
+              onClick={() => {
+                void handleCopy(`config:${effectiveTab}:${activeClientId}`, configSnippetText);
+              }}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="14"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                viewBox="0 0 24 24"
+                width="14"
+              >
+                <rect height="13" rx="2" width="13" x="9" y="9" />
+                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
               </svg>
               <span>
-                {applyState.kind === 'applying' && applyState.clientId === activeClientId
-                  ? copy.writingConfigBtn
-                  : copy.writeConfigBtn}
+                {copiedId === `config:${effectiveTab}:${activeClientId}`
+                  ? copy.copiedBtn
+                  : copy.copyConfigBtn}
               </span>
             </button>
-          ) : null}
 
-          <button
-            className="btn btn-secondary"
-            data-psb="ai-copy-config-btn"
-            onClick={() => {
-              void handleCopy(`config:${activeTab}:${activeClientId}`, configSnippetText);
-            }}
-            type="button"
-          >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="14"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              viewBox="0 0 24 24"
-              width="14"
-            >
-              <rect height="13" rx="2" width="13" x="9" y="9" />
-              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-            </svg>
-            <span>
-              {copiedId === `config:${activeTab}:${activeClientId}`
-                ? copy.copiedBtn
-                : copy.copyConfigBtn}
-            </span>
-          </button>
-
-          {activeTab === 'bundle' && !isServerMode ? (
-            <button
-              className="btn btn-secondary"
-              data-psb="ai-download-bundle-btn"
-              disabled={bundleBusy}
-              onClick={() => {
-                void handleDownloadBundle();
-              }}
-              type="button"
-            >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="14"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                viewBox="0 0 24 24"
-                width="14"
+            {effectiveTab === 'bundle' && !isServerMode ? (
+              <button
+                className="btn btn-secondary"
+                data-psb="ai-download-bundle-btn"
+                disabled={bundleBusy}
+                onClick={() => {
+                  void handleDownloadBundle();
+                }}
+                type="button"
               >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" x2="12" y1="15" y2="3" />
-              </svg>
-              <span>{bundleBusy ? copy.downloadingBundleBtn : copy.downloadBundleBtn}</span>
-            </button>
-          ) : null}
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  height="14"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  viewBox="0 0 24 24"
+                  width="14"
+                >
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="7 10 12 15 17 10" />
+                  <line x1="12" x2="12" y1="15" y2="3" />
+                </svg>
+                <span>{bundleBusy ? copy.downloadingBundleBtn : copy.downloadBundleBtn}</span>
+              </button>
+            ) : null}
 
-          {!isServerMode ? (
-            <button
-              className="btn btn-secondary"
-              data-psb="ai-probe-btn"
-              disabled={probeState.kind === 'probing'}
-              onClick={() => {
-                void handleProbe();
-              }}
-              type="button"
-            >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="14"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                viewBox="0 0 24 24"
-                width="14"
+            {!isServerMode ? (
+              <button
+                className="btn btn-secondary"
+                data-psb="ai-probe-btn"
+                disabled={probeState.kind === 'probing'}
+                onClick={() => {
+                  void handleProbe();
+                }}
+                type="button"
               >
-                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-              </svg>
-              <span>{probeState.kind === 'probing' ? copy.probingBtn : copy.probeBtn}</span>
-            </button>
-          ) : null}
-        </div>
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  height="14"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  viewBox="0 0 24 24"
+                  width="14"
+                >
+                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                </svg>
+                <span>{probeState.kind === 'probing' ? copy.probingBtn : copy.probeBtn}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
 
         {copyErrorId !== null ? (
           <p className="psb-ai-feedback psb-ai-feedback--warn" role="status">

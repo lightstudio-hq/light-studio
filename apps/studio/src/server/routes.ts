@@ -7,6 +7,9 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { resolve } from 'node:path';
+
+import { createMcpServer } from '@psb/skill-cli';
 
 import { checkAuth, checkBinaryChunkCsrf, isJsonWriteRequest, normalizeOrigin } from './auth.js';
 import { streamProjectBackupArchive } from './backup-archive.js';
@@ -113,6 +116,7 @@ import {
   isMcpClientId,
   type McpConfigEnv,
 } from './mcp-config.js';
+import { McpTokenManager } from './mcp-tokens.js';
 import { handleOnboardingRoutes } from './routes-ai/onboarding-routes.js';
 import { handleProposalRoutes } from './routes-ai/proposal-routes.js';
 import { handlePrototypeRoutes } from './routes-ai/prototype-routes.js';
@@ -242,6 +246,113 @@ export async function handleRequest(
         reason: 'desktop-only',
         precondition: { reason: 'desktop-only' },
       },
+    });
+    return;
+  }
+
+  if (pathname === '/api/mcp') {
+    await handleRemoteMcpRoute(req, res, method, runtimeMode, deps);
+    return;
+  }
+
+  if (pathname === '/api/mcp/tokens') {
+    if (runtimeMode === 'desktop') {
+      sendTransportFailure(res, serverOnlyFailure());
+      return;
+    }
+    const tokenManager = new McpTokenManager({
+      now: deps.service.importDeps.now,
+      newId: deps.service.importDeps.newId,
+    });
+    if (method === 'GET') {
+      await respondRead(res, method, pathname, async () => {
+        if (deps.service.root === null) {
+          sendEnvelope(res, notOpen());
+          return;
+        }
+        sendEnvelope(res, {
+          ok: true,
+          value: { tokens: await tokenManager.listTokens(deps.service.root) },
+        });
+      });
+      return;
+    }
+    await respondWrite(res, req, method, pathname, async (body) => {
+      if (deps.service.root === null) {
+        sendEnvelope(res, notOpen());
+        return;
+      }
+      if (!isRecord(body)) {
+        sendEnvelope(res, usageFailure('body', 'object', describeType(body)));
+        return;
+      }
+      const extra = Object.keys(body).filter((key) => key !== 'label');
+      if (extra.length > 0) {
+        sendEnvelope(res, usageFailure(extra[0]!, 'only label is allowed', 'unexpected-field'));
+        return;
+      }
+      const issued = await tokenManager.issueToken(deps.service.root, body['label']);
+      if (!issued.ok) {
+        sendEnvelope(res, usageFailure('label', issued.reason, describeType(body['label'])));
+        return;
+      }
+      sendEnvelope(res, {
+        ok: true,
+        value: {
+          token: issued.token,
+          plaintextToken: issued.plaintextToken,
+        },
+      });
+    });
+    return;
+  }
+
+  const mcpTokenRevokeMatch = /^\/api\/mcp\/tokens\/([^/]+)\/revoke$/u.exec(pathname);
+  if (mcpTokenRevokeMatch !== null) {
+    if (runtimeMode === 'desktop') {
+      sendTransportFailure(res, serverOnlyFailure());
+      return;
+    }
+    await respondWrite(res, req, method, pathname, async (body) => {
+      if (deps.service.root === null) {
+        sendEnvelope(res, notOpen());
+        return;
+      }
+      if (hasEncodedTraversal(rawPathname)) {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      if (body !== undefined && (!isRecord(body) || Object.keys(body).length > 0)) {
+        sendEnvelope(res, usageFailure('body', '{} 或省略', describeType(body)));
+        return;
+      }
+      let tokenId: string;
+      try {
+        tokenId = decodeURIComponent(mcpTokenRevokeMatch[1] ?? '');
+      } catch {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      const tokenManager = new McpTokenManager({
+        now: deps.service.importDeps.now,
+        newId: deps.service.importDeps.newId,
+      });
+      const revoked = await tokenManager.revokeToken(deps.service.root, tokenId);
+      if (!revoked.ok) {
+        sendEnvelope(res, {
+          ok: false,
+          errorKind: 'precondition',
+          precondition: { reason: 'not-found' },
+        });
+        return;
+      }
+      sendEnvelope(res, {
+        ok: true,
+        value: {
+          revoked: true,
+          tokenId: revoked.tokenId,
+        },
+      });
     });
     return;
   }
@@ -2327,6 +2438,7 @@ export async function handleRequest(
           runtimeMode,
           projectRoot: deps.service.root,
           env,
+          ...(deps.adminOrigin === undefined ? {} : { adminOrigin: deps.adminOrigin }),
         });
         sendEnvelope(res, { ok: true, value });
       });
@@ -2618,4 +2730,263 @@ function notOpen(): StudioEnvelope {
     errorKind: 'precondition',
     precondition: { reason: 'not-a-project' },
   };
+}
+
+function serverOnlyFailure() {
+  return {
+    status: 403 as const,
+    body: {
+      ok: false as const,
+      errorKind: 'precondition' as const,
+      reason: 'server-only',
+      precondition: { reason: 'server-only' },
+    },
+  };
+}
+
+const REMOTE_WINDOWS_DRIVE_RE =
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+const REMOTE_WINDOWS_UNC_RE =
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
+const REMOTE_POSIX_HOST_RE =
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
+
+function escapeRemoteRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+function redactRemoteHostString(value: string, serverRoot: string): string {
+  if (value === '') {
+    return value;
+  }
+  let redacted = value;
+  const variants = new Set<string>();
+  const resolvedRoot = resolve(serverRoot);
+  for (const candidate of [serverRoot, resolvedRoot]) {
+    const trimmed = candidate.replace(/[\\/]+$/u, '');
+    if (trimmed.length > 0 && !/^[A-Za-z]:$/u.test(trimmed)) {
+      variants.add(trimmed);
+      variants.add(trimmed.replaceAll('\\', '/'));
+      variants.add(trimmed.replaceAll('/', '\\'));
+    }
+  }
+  const sorted = [...variants].sort((a, b) => b.length - a.length);
+  for (const variant of sorted) {
+    const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
+    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’]|file:\\/\\/\\/?)${escapeRemoteRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
+    redacted = redacted.replace(new RegExp(pattern, flags), '.');
+  }
+  return redacted
+    .replace(REMOTE_WINDOWS_UNC_RE, '[redacted]')
+    .replace(REMOTE_WINDOWS_DRIVE_RE, '[redacted]')
+    .replace(REMOTE_POSIX_HOST_RE, '[redacted]');
+}
+
+function redactRemoteRpcValue(
+  value: unknown,
+  serverRoot: string,
+  parseJsonStrings = true,
+): unknown {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    if (parseJsonStrings) {
+      const trimmed = value.trim();
+      if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        try {
+          const parsed: unknown = JSON.parse(value);
+          if (typeof parsed === 'object' && parsed !== null) {
+            return JSON.stringify(redactRemoteRpcValue(parsed, serverRoot, false), null, 2);
+          }
+        } catch {
+          // Fall back to direct string redaction when string is not valid JSON.
+        }
+      }
+    }
+    return redactRemoteHostString(value, serverRoot);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactRemoteRpcValue(item, serverRoot, parseJsonStrings));
+  }
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (key === 'root' && typeof val === 'string') {
+        const redactedRoot = redactRemoteHostString(val, serverRoot);
+        out[key] = redactedRoot === val && val === serverRoot ? '.' : redactedRoot;
+      } else {
+        out[key] = redactRemoteRpcValue(val, serverRoot, parseJsonStrings);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function sendRawJson(
+  res: ServerResponse,
+  status: number,
+  body: unknown,
+  extraHeaders?: Readonly<Record<string, string>>,
+): void {
+  if (res.writableEnded) {
+    return;
+  }
+  const payload = JSON.stringify(body);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    'content-length': String(Buffer.byteLength(payload)),
+    ...(extraHeaders ?? {}),
+  });
+  res.end(payload);
+}
+
+async function handleRemoteMcpRoute(
+  req: IncomingMessage,
+  res: ServerResponse,
+  method: string,
+  runtimeMode: StudioRuntimeMode,
+  deps: RouterDeps,
+): Promise<void> {
+  if (runtimeMode === 'desktop') {
+    sendTransportFailure(res, serverOnlyFailure());
+    return;
+  }
+
+  if (method !== 'POST') {
+    sendRawJson(
+      res,
+      405,
+      {
+        ok: false,
+        errorKind: 'usage',
+        usage: { arg: 'method', expected: 'POST', received: method },
+      },
+      { allow: 'POST' },
+    );
+    return;
+  }
+
+  const tokenManager = new McpTokenManager({
+    now: deps.service.importDeps.now,
+    newId: deps.service.importDeps.newId,
+  });
+  const tokenRoot = deps.service.root ?? deps.pinnedProjectRoot;
+  const verified =
+    tokenRoot === undefined
+      ? { ok: false as const, reason: 'missing' as const }
+      : await tokenManager.verifyBearerHeader(tokenRoot, req.headers['authorization']);
+  if (!verified.ok) {
+    sendTransportFailure(res, {
+      status: 401,
+      body: {
+        ok: false,
+        errorKind: 'precondition',
+        reason: 'mcp-token',
+        precondition: { reason: 'mcp-token' },
+      },
+      headers: { 'www-authenticate': 'Bearer' },
+    });
+    return;
+  }
+
+  if (deps.service.root === null) {
+    sendRawJson(res, 409, {
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'no-project-open' },
+    });
+    return;
+  }
+
+  const contentType = req.headers['content-type'];
+  if (
+    typeof contentType !== 'string' ||
+    !contentType.toLowerCase().startsWith('application/json')
+  ) {
+    sendRawJson(res, 415, {
+      ok: false,
+      errorKind: 'usage',
+      usage: {
+        arg: 'content-type',
+        expected: 'application/json',
+        received: contentType ?? '(missing)',
+      },
+    });
+    return;
+  }
+
+  const body = await readJsonBody(req);
+  if (!body.ok) {
+    if (body.reason === 'too-large') {
+      sendRawJson(res, 413, {
+        jsonrpc: '2.0',
+        id: null,
+        error: { code: -32600, message: 'Request body exceeds 1 MiB limit' },
+      });
+      return;
+    }
+    sendRawJson(res, 400, {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32700, message: 'Parse error: invalid JSON' },
+    });
+    return;
+  }
+
+  const rawBody = body.value;
+  if (!isRecord(rawBody)) {
+    sendRawJson(res, 400, {
+      jsonrpc: '2.0',
+      id: null,
+      error: { code: -32600, message: 'Invalid Request: JSON-RPC message must be an object' },
+    });
+    return;
+  }
+
+  const hasId = Object.hasOwn(rawBody, 'id');
+  const rawId = rawBody['id'];
+  const validId =
+    !hasId ||
+    rawId === null ||
+    typeof rawId === 'string' ||
+    (typeof rawId === 'number' && Number.isFinite(rawId));
+  const id: string | number | null =
+    rawId === null || typeof rawId === 'string' || typeof rawId === 'number' ? rawId : null;
+  if (!validId || rawBody['jsonrpc'] !== '2.0' || typeof rawBody['method'] !== 'string') {
+    sendRawJson(res, 400, {
+      jsonrpc: '2.0',
+      id,
+      error: { code: -32600, message: 'Invalid Request: invalid JSON-RPC 2.0 envelope' },
+    });
+    return;
+  }
+
+  const mcpServer = createMcpServer({
+    root: deps.service.root,
+    quiet: true,
+    serverMode: true,
+    deps: deps.service.kernelDeps,
+  });
+  const rpcResponse = await mcpServer.handleRequest({
+    jsonrpc: '2.0',
+    ...(hasId ? { id } : {}),
+    method: rawBody['method'],
+    ...(Object.hasOwn(rawBody, 'params') ? { params: rawBody['params'] } : {}),
+  });
+
+  if (rpcResponse === null) {
+    if (!res.writableEnded) {
+      res.writeHead(202, {
+        'cache-control': 'no-store',
+        'content-length': '0',
+      });
+      res.end();
+    }
+    return;
+  }
+
+  sendRawJson(res, 200, redactRemoteRpcValue(rpcResponse, deps.service.root));
 }

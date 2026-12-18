@@ -329,6 +329,18 @@ export type {
   VisualPixelMetrics,
   VisualPreviewTone,
 } from './visual-audit/types.js';
+export { resolveVisualCaptureProvider } from './visual-audit/capture.js';
+export { buildThumbViewportSpec, evaluateVisualAudit } from './visual-audit/metrics.js';
+export type {
+  VisualAuditIssue,
+  VisualAuditSeverity,
+  VisualAuditSummary,
+  VisualAuditVerdict,
+  VisualContrastAlert,
+  VisualContrastWarning,
+  VisualExtendedDomMetrics,
+  VisualViewportAuditSummary,
+} from './visual-audit/metrics.js';
 export type {
   PrototypeAuditIssue,
   PrototypeAuditSeverity,

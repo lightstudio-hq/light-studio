@@ -419,7 +419,9 @@ export class ServerAuthManager {
 
   /**
    * `server-session` 请求总门卫（在路由分发前运行）。
-   * 豁免白名单仅：`GET /api/health`、`GET /api/auth/status`、`POST /api/auth/setup`、`POST /api/auth/login`。
+   * 豁免白名单仅：`GET /api/health`、`GET /api/auth/status`、`POST /api/auth/setup`、
+   * `POST /api/auth/login`，以及改用独立 Bearer 令牌鉴权的 `POST /api/mcp`（绝不含 `GET /api/mcp`
+   * 或 `/api/mcp/tokens*`）。豁免路径仍必须通过 `checkOriginForServer` 同源防跨站拦截。
    */
   async checkRequestAuth(
     req: IncomingMessage,
@@ -428,7 +430,10 @@ export class ServerAuthManager {
   ): Promise<TransportFailure | null> {
     const isExempt =
       (method === 'GET' && (pathname === '/api/health' || pathname === '/api/auth/status')) ||
-      (method === 'POST' && (pathname === '/api/auth/setup' || pathname === '/api/auth/login'));
+      (method === 'POST' &&
+        (pathname === '/api/auth/setup' ||
+          pathname === '/api/auth/login' ||
+          pathname === '/api/mcp'));
 
     if (isExempt) {
       return this.checkOriginForServer(req.headers);

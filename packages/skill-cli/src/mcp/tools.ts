@@ -13,8 +13,11 @@ import { PROPOSALS_TOOL_ENTRIES } from './tools/proposals.js';
 import { PROTOTYPE_TOOL_ENTRIES } from './tools/prototype.js';
 import { SESSION_TOOL_ENTRIES } from './tools/session.js';
 import {
+  assertNoServerRootOverride,
   errorResult,
   isRecord,
+  isServerMode,
+  redactHostPath,
   type McpRuntimeContext,
   type McpToolCallResult,
   type McpToolDefinition,
@@ -90,6 +93,67 @@ const HANDLER_BY_NAME = new Map<string, McpToolHandler>(
   ORDERED_ENTRIES.map((entry) => [entry.definition.name, entry.handler]),
 );
 
+function redactServerJsonValue(value: unknown, ctx: McpRuntimeContext): unknown {
+  if (value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return redactHostPath(value, ctx);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactServerJsonValue(item, ctx));
+  }
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value)) {
+      if (key === 'root' && typeof val === 'string') {
+        const redactedRoot = redactHostPath(val, ctx);
+        out[key] = redactedRoot === val && val === ctx.root ? '.' : redactedRoot;
+      } else {
+        out[key] = redactServerJsonValue(val, ctx);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
+function redactServerTextPayload(text: string, ctx: McpRuntimeContext): string {
+  const trimmed = text.trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsed: unknown = JSON.parse(text);
+      if (typeof parsed === 'object' && parsed !== null) {
+        return JSON.stringify(redactServerJsonValue(parsed, ctx), null, 2);
+      }
+    } catch {
+      // Fall back to direct string redaction when text is not valid JSON.
+    }
+  }
+  return redactHostPath(text, ctx);
+}
+
+function redactServerToolResult(
+  result: McpToolCallResult,
+  ctx: McpRuntimeContext,
+): McpToolCallResult {
+  return {
+    ...result,
+    content: result.content.map((item) => {
+      if (item.type === 'text' && typeof item.text === 'string') {
+        return {
+          ...item,
+          text: redactServerTextPayload(item.text, ctx),
+        };
+      }
+      return item;
+    }),
+    ...(result.structuredContent === undefined
+      ? {}
+      : { structuredContent: redactServerJsonValue(result.structuredContent, ctx) }),
+  };
+}
+
 export async function callMcpTool(
   ctx: McpRuntimeContext,
   name: string,
@@ -103,5 +167,12 @@ export async function callMcpTool(
   if (handler === undefined) {
     return errorResult(`未知工具：${name}`);
   }
-  return handler(ctx, args);
+  if (isServerMode(ctx)) {
+    const rootGuard = assertNoServerRootOverride(ctx, args);
+    if (rootGuard !== null) {
+      return redactServerToolResult(rootGuard, ctx);
+    }
+  }
+  const result = await handler(ctx, args);
+  return isServerMode(ctx) ? redactServerToolResult(result, ctx) : result;
 }

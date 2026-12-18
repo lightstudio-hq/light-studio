@@ -401,13 +401,24 @@ describe('Studio HTTP onboarding 路由与安全档位提示词', () => {
     expect(promptRes.status).toBe(200);
     const promptBody = (await promptRes.json()) as {
       ok: boolean;
-      value: { safetyTier: string; prompt: string; cliCommand: string };
+      value: {
+        safetyTier: string;
+        prompt: string;
+        cliCommand: string;
+        remoteEndpointUrl?: string;
+        remoteTransport?: string;
+        bearerHeaderName?: string;
+      };
     };
     expect(promptBody.ok).toBe(true);
     expect(promptBody.value.safetyTier).toBe('staging');
-    expect(promptBody.value.cliCommand).toBe('psb mcp --root .');
+    expect(promptBody.value.cliCommand).toBe('');
+    expect(promptBody.value.remoteEndpointUrl).toBe('https://photos.example.com/api/mcp');
+    expect(promptBody.value.remoteTransport).toBe('streamable-http');
+    expect(promptBody.value.bearerHeaderName).toBe('Authorization');
     expect(promptBody.value.prompt).toContain('全部暂存');
-    expect(promptBody.value.prompt).toContain('psb mcp --root .');
+    expect(promptBody.value.prompt).toContain('https://photos.example.com/api/mcp');
+    expect(promptBody.value.prompt).not.toContain('psb mcp --root .');
   });
 
   it('desktop 模式下 GET /api/mcp/bundle 返回 .mcpb ZIP，POST /api/mcp/test 真实探测，GET /api/ai/prompt 响应三档安全把关', async () => {

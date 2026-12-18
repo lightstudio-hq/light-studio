@@ -204,15 +204,16 @@ describe('createMcpServer({ serverMode: true }) 与 shared.ts 服务端模式守
       method: 'tools/call',
       params: { name: 'psb_site_overview', arguments: {} },
     })) as Extract<JsonRpcResponse, { result: unknown }>;
-    expect(parseToolJson(overviewBefore.result)['root']).toBe(siteA);
+    expect(parseToolJson(overviewBefore.result)['root']).toBe('.');
 
     // 即使尝试调用 psb_switch_site，ctx.root setter 在 serverMode 下也保持冻结
-    await server.handleRequest({
+    const switchRes = (await server.handleRequest({
       jsonrpc: '2.0',
       id: 3,
       method: 'tools/call',
       params: { name: 'psb_switch_site', arguments: { root: siteB } },
-    });
+    })) as Extract<JsonRpcResponse, { result: unknown }>;
+    expect(switchRes.result).toMatchObject({ isError: true });
 
     const overviewAfter = (await server.handleRequest({
       jsonrpc: '2.0',
@@ -220,7 +221,7 @@ describe('createMcpServer({ serverMode: true }) 与 shared.ts 服务端模式守
       method: 'tools/call',
       params: { name: 'psb_site_overview', arguments: {} },
     })) as Extract<JsonRpcResponse, { result: unknown }>;
-    expect(parseToolJson(overviewAfter.result)['root']).toBe(siteA);
+    expect(parseToolJson(overviewAfter.result)['root']).toBe('.');
   });
 
   it('targetRootOf、assertNoServerRootOverride 与 redactHostPath 在服务端模式下严防路径泄露与覆写', () => {

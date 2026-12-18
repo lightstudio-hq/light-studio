@@ -98,20 +98,34 @@ function buildDynamicAiPrompt(options: {
   readonly command: string;
   readonly args: readonly string[];
   readonly cliCommand: string;
+  readonly remoteEndpointUrl?: string;
 }): string {
   const tierName = safetyTierLabel(options.safetyTier);
   const siteLine =
     options.siteName.trim().length > 0
       ? `当前工作台活跃站点：${options.siteName.trim()}`
       : '当前工作台将自动跟随最近打开的摄影站点';
-  const entryLine =
-    options.runtimeMode === 'desktop'
-      ? `1. 全局连接入口：${options.command} ${options.args.join(' ')}`
-      : `1. 本地命令行入口：${options.cliCommand}`;
+
+  if (options.runtimeMode === 'server') {
+    const endpoint = options.remoteEndpointUrl ?? '/api/mcp';
+    const remoteSiteLine =
+      options.siteName.trim().length > 0
+        ? `当前远程站点：${options.siteName.trim()}`
+        : '当前远程摄影站点已就绪';
+    return [
+      '请帮我把远程摄影工作台接入你的 MCP 工具环境，完成后告诉我检查结果：',
+      remoteSiteLine,
+      `1. 远程连接地址：${endpoint}`,
+      '2. 传输协议与鉴权：使用 Streamable HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
+      '3. 请勿使用本机命令行或宿主目录参数，直接通过远程地址读写当前站点',
+      `4. 当前安全把关档位：${tierName}`,
+      '5. 接入后先调用 tools/list 与 psb_site_overview 确认连通',
+    ].join('\n');
+  }
+
+  const entryLine = `1. 全局连接入口：${options.command} ${options.args.join(' ')}`;
   const locationLine =
-    options.runtimeMode === 'desktop'
-      ? '2. 站点定位方式：默认自动跟随工作台当前打开的站点，支持多站点切换，无需写死站点路径'
-      : '2. 站点定位方式：请在本地站点文件夹根目录运行命令行接入';
+    '2. 站点定位方式：默认自动跟随工作台当前打开的站点，支持多站点切换，无需写死站点路径';
 
   return [
     '请帮我把本地摄影工作台接入你的工具环境，完成后告诉我检查结果：',
@@ -186,6 +200,7 @@ export async function handleOnboardingRoutes(ctx: AiRouteContext): Promise<boole
           runtimeMode: ctx.runtimeMode,
           projectRoot: ctx.deps.service.root,
           env,
+          ...(ctx.deps.adminOrigin === undefined ? {} : { adminOrigin: ctx.deps.adminOrigin }),
         }),
         readActiveSiteName(ctx.deps.service.root),
       ]);
@@ -197,6 +212,9 @@ export async function handleOnboardingRoutes(ctx: AiRouteContext): Promise<boole
         command: presets.command,
         args: presets.args,
         cliCommand: presets.cliCommand,
+        ...(presets.remoteEndpointUrl === undefined
+          ? {}
+          : { remoteEndpointUrl: presets.remoteEndpointUrl }),
       });
 
       sendEnvelope(ctx.res, {
@@ -207,6 +225,15 @@ export async function handleOnboardingRoutes(ctx: AiRouteContext): Promise<boole
           command: presets.command,
           args: presets.args,
           cliCommand: presets.cliCommand,
+          ...(presets.remoteEndpointUrl === undefined
+            ? {}
+            : { remoteEndpointUrl: presets.remoteEndpointUrl }),
+          ...(presets.remoteTransport === undefined
+            ? {}
+            : { remoteTransport: presets.remoteTransport }),
+          ...(presets.bearerHeaderName === undefined
+            ? {}
+            : { bearerHeaderName: presets.bearerHeaderName }),
         },
       });
     });

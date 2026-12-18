@@ -71,11 +71,9 @@ import {
 import { withWriteLock } from '../lock.js';
 import { stageProposal, writeStagedBlockFilesToDisk } from '../proposal-engine.js';
 import type { KernelDeps } from '../types.js';
-import {
-  STANDARD_AUDIT_VIEWPORTS,
-  type VisualCaptureProvider,
-  type VisualCaptureViewport,
-} from '../visual-audit/types.js';
+import { resolveVisualCaptureProvider } from '../visual-audit/capture.js';
+import { buildThumbViewportSpec, evaluateVisualAudit } from '../visual-audit/metrics.js';
+import { STANDARD_AUDIT_VIEWPORTS, type VisualCaptureProvider } from '../visual-audit/types.js';
 import type {
   PrototypeAuditIssue,
   PrototypeCheckReport,
@@ -568,74 +566,273 @@ function escapeHtml(text: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function buildStandalonePrototypeHtml(options: {
+const TONE_PALETTE_OVERRIDES: Record<'dark' | 'light', Readonly<Record<string, string>>> = {
+  dark: {
+    '--psb-bg': '#12151b',
+    '--psb-bg-alt': '#181c24',
+    '--psb-ink': '#f3f5f8',
+    '--psb-muted': '#98a2b3',
+    '--psb-line': 'rgba(255, 255, 255, 0.12)',
+    '--psb-accent': '#d9b97a',
+    '--psb-accent-ink': '#161411',
+  },
+  light: {
+    '--psb-bg': '#faf9f6',
+    '--psb-bg-alt': '#ffffff',
+    '--psb-ink': '#18181b',
+    '--psb-muted': '#52525b',
+    '--psb-line': 'rgba(24, 24, 27, 0.12)',
+    '--psb-accent': '#8b5e2b',
+    '--psb-accent-ink': '#faf8f4',
+  },
+};
+
+function buildSamplePhotoDataUri(index: number, tone: 'dark' | 'light'): string {
+  const palettes =
+    tone === 'light'
+      ? [
+          ['#d6cec0', '#9f9482', '#6b6152'],
+          ['#c9c2b6', '#8d867a', '#59534b'],
+          ['#dcd4c6', '#a89b86', '#726755'],
+        ]
+      : [
+          ['#262b36', '#465063', '#8c7a5b'],
+          ['#1f252e', '#3c4556', '#75664c'],
+          ['#2a2d34', '#4d5361', '#9c8662'],
+        ];
+  const [c1, c2, c3] = palettes[index % palettes.length]!;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="900" height="600" viewBox="0 0 900 600"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${c1}"/><stop offset="65%" stop-color="${c2}"/><stop offset="100%" stop-color="${c3}"/></linearGradient></defs><rect width="900" height="600" fill="url(#g)"/><circle cx="620" cy="210" r="95" fill="${c3}" fill-opacity="0.35"/><path d="M0 470 L280 310 L520 430 L740 280 L900 390 L900 600 L0 600 Z" fill="${c1}" fill-opacity="0.45"/></svg>`;
+  return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
+}
+
+function parseRenderDataJson(raw: string | undefined): {
+  readonly text: Record<string, string>;
+  readonly paragraphs: Record<string, readonly string[]>;
+  readonly link: Record<string, { readonly label: string; readonly url: string }>;
+  readonly items: readonly Record<string, unknown>[];
+  readonly params: Record<string, unknown>;
+} {
+  const empty = {
+    text: {} as Record<string, string>,
+    paragraphs: {} as Record<string, readonly string[]>,
+    link: {} as Record<string, { readonly label: string; readonly url: string }>,
+    items: [] as readonly Record<string, unknown>[],
+    params: {} as Record<string, unknown>,
+  };
+  if (raw === undefined || raw.trim() === '') {
+    return empty;
+  }
+  try {
+    const parsed = JSON.parse(stripBom(raw)) as unknown;
+    if (!isRecord(parsed)) return empty;
+    const text: Record<string, string> = {};
+    if (isRecord(parsed['text'])) {
+      for (const [k, v] of Object.entries(parsed['text'])) {
+        if (typeof v === 'string') {
+          text[k] = v;
+        } else if (isRecord(v)) {
+          const localized = v['zh-CN'] ?? v['en'] ?? Object.values(v)[0];
+          if (typeof localized === 'string') {
+            text[k] = localized;
+          }
+        }
+      }
+    }
+    const paragraphs: Record<string, readonly string[]> = {};
+    if (isRecord(parsed['paragraphs'])) {
+      for (const [k, v] of Object.entries(parsed['paragraphs'])) {
+        if (Array.isArray(v)) {
+          paragraphs[k] = v.filter((item): item is string => typeof item === 'string');
+        }
+      }
+    }
+    const link: Record<string, { readonly label: string; readonly url: string }> = {};
+    if (isRecord(parsed['link'])) {
+      for (const [k, v] of Object.entries(parsed['link'])) {
+        if (isRecord(v) && typeof v['label'] === 'string') {
+          link[k] = {
+            label: v['label'],
+            url: typeof v['url'] === 'string' ? v['url'] : '#',
+          };
+        }
+      }
+    }
+    const items = Array.isArray(parsed['items'])
+      ? parsed['items'].filter((item): item is Record<string, unknown> => isRecord(item))
+      : [];
+    const params = isRecord(parsed['params']) ? parsed['params'] : {};
+    return { text, paragraphs, link, items, params };
+  } catch {
+    return empty;
+  }
+}
+
+function isInlineOrLoopbackImageSrc(src: string): boolean {
+  const trimmed = src.trim();
+  return (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('http://127.0.0.1') ||
+    trimmed.startsWith('https://127.0.0.1')
+  );
+}
+
+/**
+ * 渲染独立自包含原型 HTML（注入 `--psb-*` 主题令牌、示例照片与受审交互脚本），
+ * 供 `checkPrototype` 双视口审计与 `promotePrototype` 640px 双底色缩略图截取共用。
+ */
+export function renderPrototypeThumbnailHtml(options: {
   readonly title: string;
   readonly html: string;
   readonly css: string;
+  readonly script?: string;
   readonly dataJson?: string;
   readonly tone: 'dark' | 'light';
   readonly themeVars: Readonly<Record<string, string>>;
+  readonly reducedMotion?: boolean;
 }): string {
-  const paletteOverrides =
-    options.tone === 'light'
-      ? {
-          '--psb-bg': '#faf9f6',
-          '--psb-bg-alt': '#ffffff',
-          '--psb-ink': '#18181b',
-          '--psb-muted': '#52525b',
-          '--psb-line': 'rgba(24, 24, 27, 0.12)',
-        }
-      : {
-          '--psb-bg': '#12151b',
-          '--psb-bg-alt': '#181c24',
-          '--psb-ink': '#f3f5f8',
-          '--psb-muted': '#98a2b3',
-          '--psb-line': 'rgba(255, 255, 255, 0.12)',
-        };
-  const mergedVars = { ...options.themeVars, ...paletteOverrides };
+  const mergedVars = { ...options.themeVars, ...TONE_PALETTE_OVERRIDES[options.tone] };
   const rootCssVars = Object.entries(mergedVars)
     .map(([k, v]) => `${k}: ${v};`)
     .join(' ');
 
-  let textValues: Record<string, string> = {};
-  if (options.dataJson !== undefined) {
-    try {
-      const parsed = JSON.parse(stripBom(options.dataJson)) as unknown;
-      if (isRecord(parsed) && isRecord(parsed['text'])) {
-        for (const [k, v] of Object.entries(parsed['text'])) {
-          if (typeof v === 'string') {
-            textValues[k] = v;
-          }
-        }
-      }
-    } catch {
-      textValues = {};
-    }
-  }
+  const data = parseRenderDataJson(options.dataJson);
+  const defaultItems: readonly Record<string, unknown>[] = [0, 1, 2].map((idx) => {
+    const uri = buildSamplePhotoDataUri(idx, options.tone);
+    return {
+      title: `${options.title} ${String(idx + 1)}`,
+      caption: `${options.title} · ${String(idx + 1)}`,
+      src: uri,
+      image: uri,
+      alt: `${options.title} ${String(idx + 1)}`,
+      url: '#preview',
+    };
+  });
+  const resolvedItems: readonly Record<string, unknown>[] =
+    data.items.length > 0
+      ? data.items.map((item, idx) => {
+          const fallbackUri = buildSamplePhotoDataUri(idx, options.tone);
+          const rawImage = typeof item['image'] === 'string' ? item['image'] : '';
+          const rawSrc = typeof item['src'] === 'string' ? item['src'] : '';
+          const image = isInlineOrLoopbackImageSrc(rawImage) ? rawImage : fallbackUri;
+          const src = isInlineOrLoopbackImageSrc(rawSrc) ? rawSrc : image;
+          return {
+            ...item,
+            image,
+            src,
+            alt:
+              typeof item['alt'] === 'string' ? item['alt'] : `${options.title} ${String(idx + 1)}`,
+            caption:
+              typeof item['caption'] === 'string'
+                ? item['caption']
+                : `${options.title} · ${String(idx + 1)}`,
+          };
+        })
+      : defaultItems;
 
-  let bodyHtml = options.html
-    .replace(/\{\{#items\}\}[\s\S]*?\{\{\/items\}\}/gu, '')
+  let bodyHtml = options.html;
+
+  bodyHtml = bodyHtml.replace(/\{\{#items\}\}([\s\S]*?)\{\{\/items\}\}/gu, (_m, inner: string) =>
+    resolvedItems
+      .map((item) =>
+        inner.replace(/\{\{([A-Za-z0-9_.-]+)\}\}/gu, (_m2, key: string) => {
+          const lookupKey = key.startsWith('item.') ? key.slice('item.'.length) : key;
+          const val = item[lookupKey] ?? item[key];
+          if (typeof val === 'string') {
+            return lookupKey === 'src' || lookupKey === 'image' || lookupKey === 'url'
+              ? escapeHtml(val)
+              : escapeHtml(val);
+          }
+          return '';
+        }),
+      )
+      .join('\n'),
+  );
+
+  bodyHtml = bodyHtml
     .replace(/\{\{#links\.[^}]+\}\}[\s\S]*?\{\{\/links\.[^}]+\}\}/gu, '')
     .replace(
-      /\{\{(?:text|paragraphs|richtext)\.([a-z0-9][a-z0-9_-]*)\}\}/gu,
-      (_match, key: string) => escapeHtml(textValues[key] ?? options.title),
+      /\{\{#paragraphs\.([A-Za-z0-9._-]+)\}\}([\s\S]*?)\{\{\/paragraphs\.\1\}\}/gu,
+      (_m, key: string, inner: string) => {
+        const list = data.paragraphs[key] ?? [`${options.title} 摄影叙事示例段落。`];
+        return list.map((text) => inner.replace(/\{\{\.\}\}/gu, escapeHtml(text))).join('\n');
+      },
     )
+    .replace(/\{\{(?:text|richtext)\.([a-z0-9][a-z0-9_-]*)\}\}/gu, (_match, key: string) =>
+      escapeHtml(data.text[key] ?? options.title),
+    )
+    .replace(/\{\{paragraphs\.([a-z0-9][a-z0-9_-]*)\}\}/gu, (_match, key: string) =>
+      escapeHtml(data.paragraphs[key]?.[0] ?? `${options.title} 摄影叙事示例。`),
+    )
+    .replace(/\{\{link\.([a-z0-9][a-z0-9_-]*)(?:\.href)?\}\}/gu, (full, key: string) => {
+      if (full.endsWith('.href}}')) {
+        return escapeHtml(data.link[key]?.url ?? '#preview');
+      }
+      return escapeHtml(data.link[key]?.label ?? options.title);
+    })
     .replace(/\{\{link\.[^}]+\}\}/gu, '#');
+
+  let imgCounter = 0;
+  bodyHtml = bodyHtml.replace(
+    /(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']*)\2/giu,
+    (_m, prefix: string, quote: string, srcVal: string) => {
+      const idx = imgCounter;
+      imgCounter += 1;
+      if (isInlineOrLoopbackImageSrc(srcVal)) {
+        return `${prefix}${quote}${srcVal}${quote}`;
+      }
+      const fallbackUri = buildSamplePhotoDataUri(idx, options.tone);
+      return `${prefix}${quote}${fallbackUri}${quote}`;
+    },
+  );
+
+  bodyHtml = bodyHtml.replace(/\{\{[^{}]+\}\}/gu, escapeHtml(options.title));
 
   if (bodyHtml.trim() === '') {
     bodyHtml = `<section data-slot="root"><h2>${escapeHtml(options.title)}</h2></section>`;
   }
 
+  const motion = options.reducedMotion === true ? 'reduced' : 'normal';
+  let runnerTag = '';
+  if (
+    options.script !== undefined &&
+    options.script.trim() !== '' &&
+    validateCustomBlockScript(options.script).ok
+  ) {
+    const scriptDataUri = `data:text/javascript;base64,${Buffer.from(options.script, 'utf8').toString('base64')}`;
+    const runnerBody = `const root = document.getElementById('psb-proto-root');
+if (root) {
+  const reducedMotion = root.dataset.motion === 'reduced';
+  let inputs = {};
+  let params = {};
+  try { inputs = JSON.parse(root.dataset.inputs || '{}'); } catch {}
+  try { params = JSON.parse(root.dataset.params || '{}'); } catch {}
+  const controller = new AbortController();
+  window.addEventListener('pagehide', () => controller.abort(), { once: true });
+  try {
+    const mod = await import(${JSON.stringify(scriptDataUri)});
+    if (typeof mod.init === 'function') {
+      await mod.init({ root, inputs, params, signal: controller.signal, reducedMotion });
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}`;
+    const runnerDataUri = `data:text/javascript;base64,${Buffer.from(runnerBody, 'utf8').toString('base64')}`;
+    runnerTag = `<script type="module" src="${runnerDataUri}"></script>`;
+  }
+
   return `<!DOCTYPE html>
-<html lang="zh-CN" data-tone="${options.tone}">
+<html lang="zh-CN" data-tone="${options.tone}" data-motion="${motion}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>${escapeHtml(options.title)}</title>
-  <style>:root { ${rootCssVars} } body { margin: 0; padding: 16px; background: var(--psb-bg); color: var(--psb-ink); font-family: var(--psb-font-body, system-ui, sans-serif); } ${options.css}</style>
+  <style>:root { ${rootCssVars} } *, *::before, *::after { box-sizing: border-box; } html, body { margin: 0; padding: 0; background: var(--psb-bg); color: var(--psb-ink); font-family: var(--psb-font-body, system-ui, sans-serif); } #psb-proto-root { padding: 16px; } ${motion === 'reduced' ? '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }' : ''} ${options.css}</style>
 </head>
 <body>
-  <div data-psb-instance="proto-preview" data-psb-root="proto-preview">${bodyHtml}</div>
+  <main id="psb-proto-root" class="psb-block-scope" data-psb-instance="proto-preview" data-psb-root="proto-preview" data-tone="${options.tone}" data-motion="${motion}" data-inputs="${escapeHtml(JSON.stringify(data.text))}" data-params="${escapeHtml(JSON.stringify(data.params))}">${bodyHtml}</main>
+  ${runnerTag}
 </body>
 </html>`;
 }
@@ -1072,26 +1269,32 @@ export async function checkPrototype(
   }
 
   // 5. 可选视觉拍图审计
-  const provider = options?.visualCaptureProvider ?? deps.visualCaptureProvider;
+  const provider =
+    options?.visualCaptureProvider ??
+    deps.visualCaptureProvider ??
+    resolveVisualCaptureProvider(deps);
   let visualAudit: PrototypeVisualAuditInfo = {
     skipped: true,
-    reason: 'provider-not-injected',
+    backend: provider.backend,
+    reason: provider.backend === 'unavailable' ? 'no-capture-backend' : 'missing-source-files',
   };
 
-  if (provider !== undefined && html !== undefined && css !== undefined) {
+  if (html !== undefined && css !== undefined) {
     const projectDoc = await readProjectDocument(root).catch(() => null);
     const theme =
       projectDoc !== null && projectDoc.ok && projectDoc.value.kind === 'v2'
         ? projectDoc.value.value.site.theme
         : undefined;
     const tokenSnapshot = buildThemeTokensSnapshot(theme);
-    const standaloneHtml = buildStandalonePrototypeHtml({
+    const standaloneHtml = renderPrototypeThumbnailHtml({
       title: workspace.manifest.title,
       html,
       css,
+      ...(script === undefined ? {} : { script }),
       ...(dataJson === undefined ? {} : { dataJson }),
       tone: workspace.manifest.tone ?? 'dark',
       themeVars: tokenSnapshot.cssVariables,
+      reducedMotion: false,
     });
     try {
       const capture = await provider.capture({
@@ -1100,48 +1303,27 @@ export async function checkPrototype(
         format: 'webp',
         reducedMotion: false,
       });
-      visualAudit = {
-        skipped: false,
-        backend: capture.backend,
-        capture,
-      };
-      if (capture.available) {
-        for (const vp of capture.viewports) {
-          if (vp.domMetrics !== undefined) {
-            if (vp.domMetrics.horizontalOverflowPx > 2) {
-              issues.push({
-                source: 'visual',
-                code: 'visual.horizontal_overflow',
-                severity: 'warning',
-                message: `${vp.viewport.name} 视口存在横向溢出 ${String(vp.domMetrics.horizontalOverflowPx)}px`,
-              });
-            }
-            if (vp.domMetrics.brokenImageCount > 0) {
-              issues.push({
-                source: 'visual',
-                code: 'visual.broken_image',
-                severity: 'warning',
-                message: `${vp.viewport.name} 视口检测到 ${String(vp.domMetrics.brokenImageCount)} 张裂图`,
-              });
-            }
-            if (vp.domMetrics.pageErrorCount > 0 || vp.domMetrics.consoleErrorCount > 0) {
-              issues.push({
-                source: 'visual',
-                code: 'visual.console_error',
-                severity: 'error',
-                message: `${vp.viewport.name} 视口存在运行时脚本报错`,
-              });
-            }
-          }
-          if (vp.pixelMetrics?.isBlankFrame === true) {
-            issues.push({
-              source: 'visual',
-              code: 'visual.blank_frame',
-              severity: 'warning',
-              message: `${vp.viewport.name} 视口渲染画面疑似空白`,
-            });
-          }
+      if (!capture.available) {
+        visualAudit = {
+          skipped: true,
+          backend: capture.backend,
+          reason: capture.reason ?? 'no-capture-backend',
+        };
+      } else {
+        const auditSummary = evaluateVisualAudit(capture);
+        for (const vIssue of auditSummary.issues) {
+          issues.push({
+            source: 'visual',
+            code: vIssue.code,
+            severity: vIssue.severity,
+            message: vIssue.message,
+          });
         }
+        visualAudit = {
+          skipped: false,
+          backend: capture.backend,
+          capture,
+        };
       }
     } catch {
       visualAudit = {
@@ -1297,6 +1479,7 @@ async function capturePromoteThumbnails(
     readonly title: string;
     readonly html: string;
     readonly css: string;
+    readonly script?: string;
     readonly dataJson?: string;
     readonly themeVars: Readonly<Record<string, string>>;
   },
@@ -1309,22 +1492,17 @@ async function capturePromoteThumbnails(
   let thumbLight: string | undefined;
 
   for (const tone of tones) {
-    const standalone = buildStandalonePrototypeHtml({
+    const standalone = renderPrototypeThumbnailHtml({
       title: options.title,
       html: options.html,
       css: options.css,
+      ...(options.script === undefined ? {} : { script: options.script }),
       ...(options.dataJson === undefined ? {} : { dataJson: options.dataJson }),
       tone,
       themeVars: options.themeVars,
+      reducedMotion: true,
     });
-    const viewport: VisualCaptureViewport = {
-      name: 'thumb',
-      width: 640,
-      height: 420,
-      deviceScaleFactor: 1,
-      fullPage: false,
-      tone,
-    };
+    const viewport = buildThumbViewportSpec(tone);
     try {
       const res = await provider.capture({
         target: { kind: 'html', html: standalone },
@@ -1332,8 +1510,11 @@ async function capturePromoteThumbnails(
         format: 'webp',
         reducedMotion: true,
       });
+      if (!res.available) {
+        break;
+      }
       const first = res.viewports[0];
-      if (res.available && first !== undefined && first.ok && first.base64 !== '') {
+      if (first !== undefined && first.ok && first.base64 !== '') {
         if (tone === 'dark') {
           thumbDark = first.base64;
         } else {
@@ -1512,16 +1693,18 @@ export async function promotePrototype(
   const themeSnapshot = buildThemeTokensSnapshot(theme);
 
   // Step 3: 可选 640px 双底色缩略图
-  const thumbs = await capturePromoteThumbnails(
-    options?.visualCaptureProvider ?? deps.visualCaptureProvider,
-    {
-      title: workspace.manifest.title,
-      html,
-      css,
-      ...(dataJson === undefined ? {} : { dataJson }),
-      themeVars: themeSnapshot.cssVariables,
-    },
-  );
+  const promoteProvider =
+    options?.visualCaptureProvider ??
+    deps.visualCaptureProvider ??
+    resolveVisualCaptureProvider(deps);
+  const thumbs = await capturePromoteThumbnails(promoteProvider, {
+    title: workspace.manifest.title,
+    html,
+    css,
+    ...(script === undefined ? {} : { script }),
+    ...(dataJson === undefined ? {} : { dataJson }),
+    themeVars: themeSnapshot.cssVariables,
+  });
 
   const previewMeta =
     thumbs.thumbDark !== undefined || thumbs.thumbLight !== undefined
@@ -1533,7 +1716,7 @@ export async function promotePrototype(
             : thumbs.thumbLight !== undefined
               ? { thumbnail: 'thumb-light.webp' }
               : {}),
-          sourceViewport: '640x420',
+          sourceViewport: '640x400',
         }
       : undefined;
 
@@ -1679,6 +1862,12 @@ export async function promotePrototype(
     'index.html': htmlSha,
     'style.css': cssSha,
     ...(scriptSha === undefined ? {} : { 'script.mjs': scriptSha }),
+    ...(thumbs.thumbDark === undefined
+      ? {}
+      : { 'thumb-dark.webp': computeFileSha256(Buffer.from(thumbs.thumbDark, 'base64')) }),
+    ...(thumbs.thumbLight === undefined
+      ? {}
+      : { 'thumb-light.webp': computeFileSha256(Buffer.from(thumbs.thumbLight, 'base64')) }),
   };
 
   if (input.dryRun === true) {

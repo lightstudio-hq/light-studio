@@ -44,10 +44,13 @@ import {
 } from '../../commands/media-protection.js';
 import { loadBlockContent } from '../../project.js';
 import {
+  assertNoServerRootOverride,
   errorResult,
   isRecord,
+  isServerMode,
   okResult,
   readSiteSnapshot,
+  redactHostPath,
   richOkResult,
   runWithV2WriteLock,
   stripAssetGps,
@@ -56,6 +59,41 @@ import {
   type McpToolCallResult,
   type McpToolEntry,
 } from './shared.js';
+
+function redactServerValue(value: unknown, ctx: McpRuntimeContext): unknown {
+  if (!isServerMode(ctx) || value === null || value === undefined) {
+    return value;
+  }
+  if (typeof value === 'string') {
+    return redactHostPath(value, ctx);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactServerValue(item, ctx));
+  }
+  if (isRecord(value)) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      out[k] = redactServerValue(v, ctx);
+    }
+    return out;
+  }
+  return value;
+}
+
+function redactToolResult(result: McpToolCallResult, ctx: McpRuntimeContext): McpToolCallResult {
+  if (!isServerMode(ctx)) {
+    return result;
+  }
+  return {
+    ...result,
+    content: result.content.map((item) =>
+      item.type === 'text' ? { ...item, text: redactHostPath(item.text, ctx) } : item,
+    ),
+    ...(result.structuredContent === undefined
+      ? {}
+      : { structuredContent: redactServerValue(result.structuredContent, ctx) }),
+  };
+}
 
 const IMPORTABLE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.jpg',
@@ -139,10 +177,14 @@ async function handleListAssetsAndWorks(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   const snap = await readSiteSnapshot(root);
   if (!snap.ok) {
-    return errorResult('无法读取站点素材与作品', snap.failure);
+    return errorResult('无法读取站点素材与作品', redactServerValue(snap.failure, ctx));
   }
 
   const kindFilter = typeof args['kind'] === 'string' ? args['kind'] : 'all';
@@ -210,7 +252,7 @@ async function handleListAssetsAndWorks(
     .slice(0, limit);
 
   return okResult({
-    root,
+    root: isServerMode(ctx) ? '.' : root,
     totalAssets: snap.assets.length,
     totalWorks: snap.works.length,
     assets: assetItems,
@@ -222,10 +264,14 @@ async function handleQueryLibrary(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   const snap = await readSiteSnapshot(root);
   if (!snap.ok) {
-    return errorResult('无法读取站点照片素材库', snap.failure);
+    return errorResult('无法读取站点照片素材库', redactServerValue(snap.failure, ctx));
   }
 
   const kindFilter = typeof args['kind'] === 'string' ? args['kind'] : 'all';
@@ -401,7 +447,7 @@ async function handleQueryLibrary(
       maxFrames: pageSize,
     });
     const payload = {
-      root,
+      root: isServerMode(ctx) ? '.' : root,
       totalAssets: snap.assets.length,
       totalMatched,
       page,
@@ -426,7 +472,7 @@ async function handleQueryLibrary(
   }
 
   return okResult({
-    root,
+    root: isServerMode(ctx) ? '.' : root,
     totalAssets: snap.assets.length,
     totalMatched,
     page,
@@ -581,6 +627,10 @@ async function handleCurateMedia(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
   const root = targetRootOf(ctx, args);
   const noCommit = args['noCommit'] === true;
 
@@ -614,117 +664,120 @@ async function handleCurateMedia(
     return errorResult('请传入 assetIds 数组或 updates 数组');
   }
 
-  return runWithV2WriteLock(ctx, root, async () => {
-    const loaded = await loadBlockContent(root, { includePages: false });
-    if (!loaded.ok) {
-      return { ok: false, failure: loaded.failure };
-    }
-    const nextAssets = [...loaded.value.assets];
-    const indexById = new Map(nextAssets.map((asset, index) => [asset.id, index]));
-
-    for (const patch of patches) {
-      if (!indexById.has(patch.assetId)) {
-        return {
-          ok: false,
-          failure: { reason: 'asset-not-found', assetId: patch.assetId },
-        };
+  return redactToolResult(
+    await runWithV2WriteLock(ctx, root, async () => {
+      const loaded = await loadBlockContent(root, { includePages: false });
+      if (!loaded.ok) {
+        return { ok: false, failure: loaded.failure };
       }
-    }
+      const nextAssets = [...loaded.value.assets];
+      const indexById = new Map(nextAssets.map((asset, index) => [asset.id, index]));
 
-    const updatedIds: string[] = [];
-    const rotatedIds = new Set<string>();
-
-    for (const patch of patches) {
-      const idx = indexById.get(patch.assetId)!;
-      const current = nextAssets[idx]!;
-      const prevRotation = current.rotation ?? 0;
-
-      const candidateRecord: Record<string, unknown> = {
-        ...current,
-        ...(patch.rating === undefined ? {} : { rating: patch.rating }),
-        ...(patch.pickFlag === undefined ? {} : { pickFlag: patch.pickFlag }),
-        ...(patch.rotation === undefined ? {} : { rotation: patch.rotation }),
-        ...(patch.focalPoint === undefined ? {} : { focalPoint: patch.focalPoint }),
-        ...(patch.title === undefined ? {} : { title: patch.title }),
-        ...(patch.text === undefined
-          ? {}
-          : { text: mergeLocalizedMap(current.text, patch.text, false) }),
-      };
-
-      if (patch.locationName !== undefined) {
-        const mergedLoc = mergeLocalizedMap(current.locationName, patch.locationName, true);
-        if (Object.keys(mergedLoc).length === 0) {
-          delete candidateRecord['locationName'];
-        } else {
-          candidateRecord['locationName'] = mergedLoc;
-        }
-      }
-
-      const validated = AssetSchema.safeParse(candidateRecord);
-      if (!validated.success) {
-        return { ok: false, failure: validated.error.issues };
-      }
-
-      if (canonicalJson(validated.data) !== canonicalJson(current)) {
-        nextAssets[idx] = validated.data;
-        if (!updatedIds.includes(validated.data.id)) {
-          updatedIds.push(validated.data.id);
-        }
-        if ((validated.data.rotation ?? 0) !== prevRotation) {
-          rotatedIds.add(validated.data.id);
-        }
-      }
-    }
-
-    if (updatedIds.length > 0) {
-      try {
-        await writeAssetsIndex(root, nextAssets);
-      } catch (error) {
-        return { ok: false, failure: ioFailureOf(error) };
-      }
-      for (const id of rotatedIds) {
-        const asset = nextAssets[indexById.get(id)!]!;
-        await renderSingleAssetPublicVariants(
-          root,
-          loaded.value.project,
-          asset,
-          nextAssets,
-          loaded.value.works,
-        ).catch(() => undefined);
-      }
-    }
-
-    const committed = await commitChanges({
-      root,
-      command: 'content',
-      summary: `curate ${updatedIds.length} assets`,
-      details: { updatedCount: updatedIds.length },
-      paths: ['content/assets.json'],
-      noCommit,
-    });
-    if (!committed.ok) {
-      return { ok: false, failure: committed.failure };
-    }
-
-    return {
-      ok: true,
-      value: {
-        updatedCount: updatedIds.length,
-        updatedIds,
-        assets: updatedIds.map((id) => {
-          const asset = nextAssets[indexById.get(id)!]!;
+      for (const patch of patches) {
+        if (!indexById.has(patch.assetId)) {
           return {
-            ...stripAssetGps(asset),
-            rating: asset.rating ?? 0,
-            pickFlag: asset.pickFlag ?? 'unflagged',
-            rotation: asset.rotation ?? 0,
-            focalPoint: asset.focalPoint ?? { x: 0.5, y: 0.5 },
+            ok: false,
+            failure: { reason: 'asset-not-found', assetId: patch.assetId },
           };
-        }),
-        ...(committed.commitId === null ? {} : { commit: committed.commitId }),
-      },
-    };
-  });
+        }
+      }
+
+      const updatedIds: string[] = [];
+      const rotatedIds = new Set<string>();
+
+      for (const patch of patches) {
+        const idx = indexById.get(patch.assetId)!;
+        const current = nextAssets[idx]!;
+        const prevRotation = current.rotation ?? 0;
+
+        const candidateRecord: Record<string, unknown> = {
+          ...current,
+          ...(patch.rating === undefined ? {} : { rating: patch.rating }),
+          ...(patch.pickFlag === undefined ? {} : { pickFlag: patch.pickFlag }),
+          ...(patch.rotation === undefined ? {} : { rotation: patch.rotation }),
+          ...(patch.focalPoint === undefined ? {} : { focalPoint: patch.focalPoint }),
+          ...(patch.title === undefined ? {} : { title: patch.title }),
+          ...(patch.text === undefined
+            ? {}
+            : { text: mergeLocalizedMap(current.text, patch.text, false) }),
+        };
+
+        if (patch.locationName !== undefined) {
+          const mergedLoc = mergeLocalizedMap(current.locationName, patch.locationName, true);
+          if (Object.keys(mergedLoc).length === 0) {
+            delete candidateRecord['locationName'];
+          } else {
+            candidateRecord['locationName'] = mergedLoc;
+          }
+        }
+
+        const validated = AssetSchema.safeParse(candidateRecord);
+        if (!validated.success) {
+          return { ok: false, failure: validated.error.issues };
+        }
+
+        if (canonicalJson(validated.data) !== canonicalJson(current)) {
+          nextAssets[idx] = validated.data;
+          if (!updatedIds.includes(validated.data.id)) {
+            updatedIds.push(validated.data.id);
+          }
+          if ((validated.data.rotation ?? 0) !== prevRotation) {
+            rotatedIds.add(validated.data.id);
+          }
+        }
+      }
+
+      if (updatedIds.length > 0) {
+        try {
+          await writeAssetsIndex(root, nextAssets);
+        } catch (error) {
+          return { ok: false, failure: ioFailureOf(error) };
+        }
+        for (const id of rotatedIds) {
+          const asset = nextAssets[indexById.get(id)!]!;
+          await renderSingleAssetPublicVariants(
+            root,
+            loaded.value.project,
+            asset,
+            nextAssets,
+            loaded.value.works,
+          ).catch(() => undefined);
+        }
+      }
+
+      const committed = await commitChanges({
+        root,
+        command: 'content',
+        summary: `curate ${updatedIds.length} assets`,
+        details: { updatedCount: updatedIds.length },
+        paths: ['content/assets.json'],
+        noCommit,
+      });
+      if (!committed.ok) {
+        return { ok: false, failure: committed.failure };
+      }
+
+      return {
+        ok: true,
+        value: {
+          updatedCount: updatedIds.length,
+          updatedIds,
+          assets: updatedIds.map((id) => {
+            const asset = nextAssets[indexById.get(id)!]!;
+            return {
+              ...stripAssetGps(asset),
+              rating: asset.rating ?? 0,
+              pickFlag: asset.pickFlag ?? 'unflagged',
+              rotation: asset.rotation ?? 0,
+              focalPoint: asset.focalPoint ?? { x: 0.5, y: 0.5 },
+            };
+          }),
+          ...(committed.commitId === null ? {} : { commit: committed.commitId }),
+        },
+      };
+    }),
+    ctx,
+  );
 }
 
 function titleFromFileName(filePath: string): string {
@@ -781,6 +834,20 @@ async function handleImportAndRescan(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
 ): Promise<McpToolCallResult> {
+  const rootGuard = assertNoServerRootOverride(ctx, args);
+  if (rootGuard !== null) {
+    return rootGuard;
+  }
+  if (isServerMode(ctx)) {
+    const hasDirectory =
+      args['directory'] !== undefined &&
+      args['directory'] !== null &&
+      (typeof args['directory'] !== 'string' || args['directory'].trim().length > 0);
+    const hasFiles = args['files'] !== undefined && args['files'] !== null;
+    if (hasDirectory || hasFiles) {
+      return errorResult('服务端模式禁止指定服务器本地导入目录，请通过工作台分片上传');
+    }
+  }
   const root = targetRootOf(ctx, args);
   const directory =
     typeof args['directory'] === 'string' && args['directory'].trim().length > 0
@@ -796,215 +863,218 @@ async function handleImportAndRescan(
     return errorResult('请传入 directory 导入目录，或设置 rescanExif: true 补扫相机 EXIF');
   }
 
-  return runWithV2WriteLock(ctx, root, async (deps) => {
-    const loaded = await loadBlockContent(root, { includePages: false });
-    if (!loaded.ok) {
-      return { ok: false, failure: loaded.failure };
-    }
+  return redactToolResult(
+    await runWithV2WriteLock(ctx, root, async (deps) => {
+      const loaded = await loadBlockContent(root, { includePages: false });
+      if (!loaded.ok) {
+        return { ok: false, failure: loaded.failure };
+      }
 
-    const nextAssets: Asset[] = [...loaded.value.assets];
-    const knownSha = new Set(nextAssets.map((a) => a.sha256));
-    const imported: Array<{
-      readonly assetId: string;
-      readonly sha256: string;
-      readonly originalPath: string;
-    }> = [];
-    const skipped: Array<{ readonly path: string; readonly reason: string }> = [];
+      const nextAssets: Asset[] = [...loaded.value.assets];
+      const knownSha = new Set(nextAssets.map((a) => a.sha256));
+      const imported: Array<{
+        readonly assetId: string;
+        readonly sha256: string;
+        readonly originalPath: string;
+      }> = [];
+      const skipped: Array<{ readonly path: string; readonly reason: string }> = [];
 
-    if (directory !== undefined) {
-      let candidatePaths: string[];
-      if (explicitFiles !== undefined) {
-        candidatePaths = explicitFiles.map((f) => resolve(directory, f));
-      } else {
-        let entries;
+      if (directory !== undefined) {
+        let candidatePaths: string[];
+        if (explicitFiles !== undefined) {
+          candidatePaths = explicitFiles.map((f) => resolve(directory, f));
+        } else {
+          let entries;
+          try {
+            entries = await readdir(directory, { withFileTypes: true });
+          } catch (error) {
+            return { ok: false, failure: ioFailureOf(error) };
+          }
+          candidatePaths = entries
+            .filter(
+              (entry) =>
+                entry.isFile() && IMPORTABLE_EXTENSIONS.has(extname(entry.name).toLowerCase()),
+            )
+            .map((entry) => join(directory, entry.name))
+            .sort();
+        }
+
+        const originalsDir = originalsDirPath(root);
+        const publicDir = publicDirPath(root);
+
+        for (const absSource of candidatePaths) {
+          const info = await stat(absSource).catch(() => null);
+          if (info === null || !info.isFile()) {
+            skipped.push({ path: absSource, reason: 'missing' });
+            continue;
+          }
+          const meta = await readImageMeta(absSource).catch(() => null);
+          if (meta === null) {
+            skipped.push({ path: absSource, reason: 'unsupported' });
+            continue;
+          }
+          const mime = FORMAT_MIME[meta.format];
+          const ext = FORMAT_EXTENSION[meta.format];
+          if (mime === undefined || ext === undefined) {
+            skipped.push({ path: absSource, reason: 'unsupported' });
+            continue;
+          }
+
+          const sha256 = await sha256File(absSource);
+          if (knownSha.has(sha256)) {
+            skipped.push({ path: absSource, reason: 'duplicate' });
+            continue;
+          }
+
+          const copied = await copyNewOriginalWriteProtected(originalsDir, sha256, ext, absSource);
+          if (!copied.ok) {
+            skipped.push({ path: absSource, reason: copied.reason });
+            continue;
+          }
+
+          // 严格剔除 GPS（extractImageExif 禁用 gps 并强制 location: null）
+          const extracted = await extractImageExif(copied.path);
+          const sanitizedExif = { ...extracted.exif, location: null };
+          const ambientColors = await extractAmbientColors(copied.path).catch(() => undefined);
+
+          const candidateAsset: Asset = {
+            id: deps.newId(),
+            sha256,
+            bytes: copied.bytes,
+            mime,
+            width: meta.width,
+            height: meta.height,
+            originalPath: toPosixPath(relative(root, copied.path)),
+            importedAt: deps.now().toISOString(),
+            title: titleFromFileName(absSource),
+            text: {},
+            exif: sanitizedExif,
+            params: [...extracted.params],
+            ...(ambientColors === undefined ? {} : { ambientColors }),
+          };
+
+          const parsed = AssetSchema.safeParse(candidateAsset);
+          if (!parsed.success) {
+            skipped.push({ path: absSource, reason: 'schema-invalid' });
+            continue;
+          }
+
+          // 为新导入资产生成至少首档 480px WebP 派生图，确保联系表可即时渲染
+          const plan = planVariants(meta);
+          const firstWidth = plan.widths[0];
+          if (firstWidth !== undefined) {
+            const protection = await resolveProjectAssetProtection(
+              root,
+              loaded.value.project,
+              parsed.data,
+              nextAssets,
+              loaded.value.works,
+            );
+            await renderVariants(
+              {
+                absPath: copied.path,
+                sha256,
+                outDir: join(publicDir, sha256),
+                naming: 'public',
+                ...(protection === undefined ? {} : { protection }),
+              },
+              { ...plan, widths: [firstWidth], formats: ['webp'] },
+            ).catch(() => undefined);
+          }
+
+          nextAssets.push(parsed.data);
+          knownSha.add(sha256);
+          imported.push({
+            assetId: parsed.data.id,
+            sha256,
+            originalPath: parsed.data.originalPath,
+          });
+        }
+      }
+
+      let scanned = 0;
+      const rescannedIds: string[] = [];
+
+      if (rescanExif) {
+        for (let i = 0; i < nextAssets.length; i += 1) {
+          const asset = nextAssets[i]!;
+          if (asset.exif !== null && asset.exif.readOk) {
+            continue;
+          }
+          scanned += 1;
+          const absOriginal = resolve(root, ...asset.originalPath.split('/'));
+          const relOriginal = relative(resolve(root), absOriginal);
+          if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
+            continue;
+          }
+          const origStat = await stat(absOriginal).catch(() => null);
+          if (origStat === null || !origStat.isFile()) {
+            continue;
+          }
+          const extracted = await extractImageExif(absOriginal);
+          const manualParams = asset.params.filter((p) => p.source === 'manual');
+          const manualKeys = new Set(manualParams.map((p) => p.key));
+          const nextExifParams: ParamItem[] = extracted.params
+            .filter((p) => !manualKeys.has(p.key))
+            .map((p) => ({ ...p }));
+          const candidate: Asset = {
+            ...asset,
+            exif: { ...extracted.exif, location: null },
+            params: [...nextExifParams, ...manualParams],
+          };
+          const parsed = AssetSchema.safeParse(candidate);
+          if (!parsed.success) {
+            continue;
+          }
+          if (canonicalJson(parsed.data) !== canonicalJson(asset)) {
+            nextAssets[i] = parsed.data;
+            rescannedIds.push(parsed.data.id);
+          }
+        }
+      }
+
+      const indexChanged = imported.length > 0 || rescannedIds.length > 0;
+      if (indexChanged) {
         try {
-          entries = await readdir(directory, { withFileTypes: true });
+          await writeAssetsIndex(root, nextAssets);
         } catch (error) {
           return { ok: false, failure: ioFailureOf(error) };
         }
-        candidatePaths = entries
-          .filter(
-            (entry) =>
-              entry.isFile() && IMPORTABLE_EXTENSIONS.has(extname(entry.name).toLowerCase()),
-          )
-          .map((entry) => join(directory, entry.name))
-          .sort();
       }
 
-      const originalsDir = originalsDirPath(root);
-      const publicDir = publicDirPath(root);
-
-      for (const absSource of candidatePaths) {
-        const info = await stat(absSource).catch(() => null);
-        if (info === null || !info.isFile()) {
-          skipped.push({ path: absSource, reason: 'missing' });
-          continue;
-        }
-        const meta = await readImageMeta(absSource).catch(() => null);
-        if (meta === null) {
-          skipped.push({ path: absSource, reason: 'unsupported' });
-          continue;
-        }
-        const mime = FORMAT_MIME[meta.format];
-        const ext = FORMAT_EXTENSION[meta.format];
-        if (mime === undefined || ext === undefined) {
-          skipped.push({ path: absSource, reason: 'unsupported' });
-          continue;
-        }
-
-        const sha256 = await sha256File(absSource);
-        if (knownSha.has(sha256)) {
-          skipped.push({ path: absSource, reason: 'duplicate' });
-          continue;
-        }
-
-        const copied = await copyNewOriginalWriteProtected(originalsDir, sha256, ext, absSource);
-        if (!copied.ok) {
-          skipped.push({ path: absSource, reason: copied.reason });
-          continue;
-        }
-
-        // 严格剔除 GPS（extractImageExif 禁用 gps 并强制 location: null）
-        const extracted = await extractImageExif(copied.path);
-        const sanitizedExif = { ...extracted.exif, location: null };
-        const ambientColors = await extractAmbientColors(copied.path).catch(() => undefined);
-
-        const candidateAsset: Asset = {
-          id: deps.newId(),
-          sha256,
-          bytes: copied.bytes,
-          mime,
-          width: meta.width,
-          height: meta.height,
-          originalPath: toPosixPath(relative(root, copied.path)),
-          importedAt: deps.now().toISOString(),
-          title: titleFromFileName(absSource),
-          text: {},
-          exif: sanitizedExif,
-          params: [...extracted.params],
-          ...(ambientColors === undefined ? {} : { ambientColors }),
-        };
-
-        const parsed = AssetSchema.safeParse(candidateAsset);
-        if (!parsed.success) {
-          skipped.push({ path: absSource, reason: 'schema-invalid' });
-          continue;
-        }
-
-        // 为新导入资产生成至少首档 480px WebP 派生图，确保联系表可即时渲染
-        const plan = planVariants(meta);
-        const firstWidth = plan.widths[0];
-        if (firstWidth !== undefined) {
-          const protection = await resolveProjectAssetProtection(
+      const committed = indexChanged
+        ? await commitChanges({
             root,
-            loaded.value.project,
-            parsed.data,
-            nextAssets,
-            loaded.value.works,
-          );
-          await renderVariants(
-            {
-              absPath: copied.path,
-              sha256,
-              outDir: join(publicDir, sha256),
-              naming: 'public',
-              ...(protection === undefined ? {} : { protection }),
-            },
-            { ...plan, widths: [firstWidth], formats: ['webp'] },
-          ).catch(() => undefined);
-        }
+            command: 'content',
+            summary: `import ${imported.length} rescan ${rescannedIds.length}`,
+            details: { imported: imported.length, rescanned: rescannedIds.length },
+            paths: ['content/assets.json'],
+            noCommit,
+          })
+        : { ok: true as const, commitId: null };
 
-        nextAssets.push(parsed.data);
-        knownSha.add(sha256);
-        imported.push({
-          assetId: parsed.data.id,
-          sha256,
-          originalPath: parsed.data.originalPath,
-        });
+      if (!committed.ok) {
+        return { ok: false, failure: committed.failure };
       }
-    }
 
-    let scanned = 0;
-    const rescannedIds: string[] = [];
-
-    if (rescanExif) {
-      for (let i = 0; i < nextAssets.length; i += 1) {
-        const asset = nextAssets[i]!;
-        if (asset.exif !== null && asset.exif.readOk) {
-          continue;
-        }
-        scanned += 1;
-        const absOriginal = resolve(root, ...asset.originalPath.split('/'));
-        const relOriginal = relative(resolve(root), absOriginal);
-        if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
-          continue;
-        }
-        const origStat = await stat(absOriginal).catch(() => null);
-        if (origStat === null || !origStat.isFile()) {
-          continue;
-        }
-        const extracted = await extractImageExif(absOriginal);
-        const manualParams = asset.params.filter((p) => p.source === 'manual');
-        const manualKeys = new Set(manualParams.map((p) => p.key));
-        const nextExifParams: ParamItem[] = extracted.params
-          .filter((p) => !manualKeys.has(p.key))
-          .map((p) => ({ ...p }));
-        const candidate: Asset = {
-          ...asset,
-          exif: { ...extracted.exif, location: null },
-          params: [...nextExifParams, ...manualParams],
-        };
-        const parsed = AssetSchema.safeParse(candidate);
-        if (!parsed.success) {
-          continue;
-        }
-        if (canonicalJson(parsed.data) !== canonicalJson(asset)) {
-          nextAssets[i] = parsed.data;
-          rescannedIds.push(parsed.data.id);
-        }
-      }
-    }
-
-    const indexChanged = imported.length > 0 || rescannedIds.length > 0;
-    if (indexChanged) {
-      try {
-        await writeAssetsIndex(root, nextAssets);
-      } catch (error) {
-        return { ok: false, failure: ioFailureOf(error) };
-      }
-    }
-
-    const committed = indexChanged
-      ? await commitChanges({
-          root,
-          command: 'content',
-          summary: `import ${imported.length} rescan ${rescannedIds.length}`,
-          details: { imported: imported.length, rescanned: rescannedIds.length },
-          paths: ['content/assets.json'],
-          noCommit,
-        })
-      : { ok: true as const, commitId: null };
-
-    if (!committed.ok) {
-      return { ok: false, failure: committed.failure };
-    }
-
-    return {
-      ok: true,
-      value: {
-        root,
-        imported,
-        skipped,
-        rescanned: {
-          scanned,
-          updated: rescannedIds.length,
-          updatedIds: rescannedIds,
+      return {
+        ok: true,
+        value: {
+          root: isServerMode(ctx) ? '.' : root,
+          imported,
+          skipped: redactServerValue(skipped, ctx),
+          rescanned: {
+            scanned,
+            updated: rescannedIds.length,
+            updatedIds: rescannedIds,
+          },
+          totalAssets: nextAssets.length,
+          ...(committed.commitId === null ? {} : { commit: committed.commitId }),
         },
-        totalAssets: nextAssets.length,
-        ...(committed.commitId === null ? {} : { commit: committed.commitId }),
-      },
-    };
-  });
+      };
+    }),
+    ctx,
+  );
 }
 
 export const MEDIA_TOOL_ENTRIES: readonly McpToolEntry[] = [
