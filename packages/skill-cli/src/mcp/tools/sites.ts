@@ -2,8 +2,17 @@
  * `psb mcp` 站点概览与检查域工具集（Track 1B 扩展）。
  */
 
+import { resolve } from 'node:path';
+
 import type { Diagnostic } from '@psb/core-schema';
-import { readLockInfo } from '@psb/project-io';
+import {
+  isProjectRoot,
+  readActiveSitePointer,
+  readKnownSites,
+  readLockInfo,
+  upsertKnownSite,
+  writeActiveSitePointer,
+} from '@psb/project-io';
 
 import { runCheck } from '../../commands/check.js';
 import { toLockSnapshot } from '../../lock.js';
@@ -120,6 +129,82 @@ async function handleRunCheck(
   return errorResult('运行检查失败', outcome.failure);
 }
 
+async function handleListSites(ctx: McpRuntimeContext): Promise<McpToolCallResult> {
+  const pointerOpts = { env: ctx.deps.env, now: ctx.deps.now };
+  const [pointer, store] = await Promise.all([
+    readActiveSitePointer(pointerOpts),
+    readKnownSites(pointerOpts),
+  ]);
+  const sites = await Promise.all(
+    store.sites.map(async (entry) => ({
+      ...entry,
+      exists: await isProjectRoot(entry.root),
+    })),
+  );
+  return okResult({
+    activeRoot: ctx.root,
+    pointer,
+    sites,
+  });
+}
+
+async function handleSwitchSite(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): Promise<McpToolCallResult> {
+  const rawRoot = args['root'];
+  if (typeof rawRoot !== 'string' || rawRoot.trim().length === 0) {
+    return errorResult('请提供有效的目标站点根目录路径 root');
+  }
+  const targetRoot = resolve(ctx.deps.cwd, rawRoot.trim());
+  if (!(await isProjectRoot(targetRoot))) {
+    return errorResult('目标目录不是有效的摄影站点项目（缺少 project.json）', {
+      root: targetRoot,
+    });
+  }
+  const snap = await readSiteSnapshot(targetRoot);
+  if (!snap.ok) {
+    return errorResult('无法读取目标站点项目', snap.failure);
+  }
+  try {
+    (ctx as { root: string }).root = targetRoot;
+  } catch {
+    // 若调用方传入了冻结上下文，仍同步更新用户级指针并返回目标摘要。
+  }
+  const pointerOpts = { env: ctx.deps.env, now: ctx.deps.now };
+  const pointer = await writeActiveSitePointer(
+    {
+      root: targetRoot,
+      siteName: snap.project.site.name,
+      updatedBy: 'mcp',
+      pid: process.pid,
+    },
+    pointerOpts,
+  );
+  await upsertKnownSite(
+    {
+      root: targetRoot,
+      siteName: snap.project.site.name,
+      schemaVersion: snap.project.schemaVersion,
+    },
+    pointerOpts,
+  );
+  return okResult({
+    switched: true,
+    root: targetRoot,
+    siteName: snap.project.site.name,
+    schemaVersion: snap.project.schemaVersion,
+    kind: snap.kind,
+    pointer,
+    counts: {
+      assets: snap.assets.length,
+      works: snap.works.length,
+      collections: snap.collections.length,
+      pages: snap.pages.length,
+    },
+  });
+}
+
 export const SITES_TOOL_ENTRIES: readonly McpToolEntry[] = [
   {
     definition: {
@@ -155,5 +240,43 @@ export const SITES_TOOL_ENTRIES: readonly McpToolEntry[] = [
       },
     },
     handler: handleRunCheck,
+  },
+  {
+    definition: {
+      name: 'psb_list_sites',
+      description: '只读列出本机已知摄影站点历史清单、当前活跃站点指针及有效状态。',
+      inputSchema: {
+        type: 'object',
+        properties: {},
+        additionalProperties: false,
+      },
+      annotations: {
+        title: '列出已知站点',
+        readOnlyHint: true,
+        idempotentHint: true,
+      },
+    },
+    handler: handleListSites,
+  },
+  {
+    definition: {
+      name: 'psb_switch_site',
+      description: '校验目标目录为合法摄影站点后，切换当前 MCP 会话活跃站点并同步用户级指针。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          root: { type: 'string', description: '目标摄影站点根目录绝对路径。' },
+        },
+        required: ['root'],
+        additionalProperties: false,
+      },
+      annotations: {
+        title: '切换活跃站点',
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+      },
+    },
+    handler: handleSwitchSite,
   },
 ];

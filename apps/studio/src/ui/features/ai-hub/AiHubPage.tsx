@@ -1,40 +1,64 @@
 /**
- * `#/ai`「AI 建站助手」页面（ADR-0103 / D-304）。
+ * `#/ai`「AI 助手」页（ADR-0103 / ADR-0108）。
  *
- * 面向普通摄影师的零门槛连接向导：
- * 1. 顶部实时站点摘要 + 三步简明指引；
- * 2. AI 客户端选择（Claude Desktop / Cursor / Windsurf / Codex CLI / 通用 JSON）、
- *    一键复制配置、及桌面端带 `.bak` 自动备份的安全一键写入；
- * 3. 6 张动态绑定当前站点数据的「点一下即复制」摄影师心愿卡片。
+ * 1:1 对齐 `_local/ai-collab-ui-prototype` `#view-ai`：
+ * 1. 顶部标题、站点状态胶囊与「去页面」跳转按钮；
+ * 2. 「安全把关」三档卡片（直接生效 / 分级把关 / 全部暂存）；
+ * 3. 「接入向导」四页签（AI 指令 / 桌面端 11 客户端 / 命令行相对 cwd / .mcpb 扩展包）与实时连通自检；
+ * 4. 底部预留 `data-psb="ai-hub-taste-slot"` 挂载位供 Wave 1-Merge 接入品味档案表单。
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { interpolate, useUiLanguage } from '../../app/messages.js';
+import { routeToHash } from '../../app/router.js';
 import type { StudioClient } from '../../data/client.js';
+import {
+  createOnboardingClient,
+  type McpProbeResultView,
+  type SafetyTierView,
+} from '../../data/onboarding-client.js';
 import { useRuntimeContext } from '../../data/runtime-context.js';
 import type { McpApplyPayload, McpClientId, McpPresetsPayload } from '../../data/types.js';
-import { getAiHubCopy, type AiHubClientTabId, type AiHubSiteContext } from './ai-hub-copy.js';
+import {
+  AI_HUB_CLIENT_IDS,
+  getAiHubCopy,
+  type AiHubClientId,
+  type AiHubCopy,
+  type AiHubSiteContext,
+  type AiHubWizardTabId,
+} from './ai-hub-copy.js';
 
 export interface AiHubPageProps {
   readonly client: StudioClient;
   readonly siteContext: AiHubSiteContext;
 }
 
-const CLIENT_TABS: readonly AiHubClientTabId[] = [
-  'claude-desktop',
-  'cursor',
-  'windsurf',
-  'codex',
-  'generic',
-];
+const WIZARD_TABS: readonly AiHubWizardTabId[] = ['prompt', 'desktop', 'cli', 'bundle'];
+
+const DEFAULT_FALLBACK_CLI = 'psb mcp --root .';
 
 type ApplyState =
   | Readonly<{ kind: 'idle' }>
-  | Readonly<{ kind: 'applying'; clientId: McpClientId }>
-  | Readonly<{ kind: 'success'; clientId: McpClientId; payload: McpApplyPayload }>
-  | Readonly<{ kind: 'error'; clientId: McpClientId; message: string }>;
+  | Readonly<{ kind: 'applying'; clientId: AiHubClientId }>
+  | Readonly<{ kind: 'success'; clientId: AiHubClientId; payload: McpApplyPayload }>
+  | Readonly<{ kind: 'error'; clientId: AiHubClientId; message: string }>;
+
+type ProbeState =
+  | Readonly<{ kind: 'idle' }>
+  | Readonly<{ kind: 'probing' }>
+  | Readonly<{ kind: 'done'; result: McpProbeResultView }>
+  | Readonly<{ kind: 'error'; message: string }>;
+
+interface PresetClientItemLike {
+  readonly id: string;
+  readonly format: 'json' | 'toml';
+  readonly configPath: string | null;
+  readonly exists: boolean | null;
+  readonly snippet: string;
+  readonly canAutoApply?: boolean;
+}
 
 async function copyTextSafe(text: string): Promise<boolean> {
   if (typeof navigator !== 'undefined' && typeof navigator.clipboard?.writeText === 'function') {
@@ -65,26 +89,184 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
+function buildFallbackPrompt(
+  tier: SafetyTierView,
+  copy: AiHubCopy,
+  presets: McpPresetsPayload | null,
+): string {
+  const tierMeta = copy.tiers.find((item) => item.id === tier) ?? copy.tiers[1]!;
+  const entryCmd =
+    presets !== null && presets.command.length > 0
+      ? `${presets.command} ${presets.args.join(' ')}`
+      : 'psb mcp --follow-active';
+  return [
+    '请帮我把本地摄影工作台接入你的工具环境，完成后告诉我检查结果：',
+    `1. 全局连接入口：${entryCmd}`,
+    '2. 站点定位方式：默认自动跟随工作台当前打开的站点，支持多站点切换，无需写死站点路径',
+    `3. 若使用命令行工具，请在目标站点目录内运行 ${DEFAULT_FALLBACK_CLI}`,
+    `4. 当前安全把关档位：${tierMeta.title}`,
+    '5. 请按你所在客户端的配置文件位置写入入口，写入前先备份原文件，接入后执行一次连通检查',
+  ].join('\n');
+}
+
+function TierIcon(props: { readonly tier: SafetyTierView }): ReactElement {
+  if (props.tier === 'auto') {
+    return (
+      <svg
+        aria-hidden="true"
+        fill="none"
+        height="16"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        viewBox="0 0 24 24"
+        width="16"
+      >
+        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+      </svg>
+    );
+  }
+  if (props.tier === 'tiered') {
+    return (
+      <svg
+        aria-hidden="true"
+        fill="none"
+        height="16"
+        stroke="currentColor"
+        strokeWidth="1.8"
+        viewBox="0 0 24 24"
+        width="16"
+      >
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      aria-hidden="true"
+      fill="none"
+      height="16"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      viewBox="0 0 24 24"
+      width="16"
+    >
+      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+      <polyline points="14 2 14 8 20 8" />
+    </svg>
+  );
+}
+
+function WizardTabIcon(props: { readonly tab: AiHubWizardTabId }): ReactElement {
+  switch (props.tab) {
+    case 'prompt':
+      return (
+        <svg
+          aria-hidden="true"
+          fill="none"
+          height="13"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          viewBox="0 0 24 24"
+          width="13"
+        >
+          <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z" />
+        </svg>
+      );
+    case 'desktop':
+      return (
+        <svg
+          aria-hidden="true"
+          fill="none"
+          height="13"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          viewBox="0 0 24 24"
+          width="13"
+        >
+          <rect height="14" rx="2" width="20" x="2" y="3" />
+          <line x1="8" x2="16" y1="21" y2="21" />
+          <line x1="12" x2="12" y1="17" y2="21" />
+        </svg>
+      );
+    case 'cli':
+      return (
+        <svg
+          aria-hidden="true"
+          fill="none"
+          height="13"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          viewBox="0 0 24 24"
+          width="13"
+        >
+          <polyline points="4 17 10 11 4 5" />
+          <line x1="12" x2="20" y1="19" y2="19" />
+        </svg>
+      );
+    case 'bundle':
+      return (
+        <svg
+          aria-hidden="true"
+          fill="none"
+          height="13"
+          stroke="currentColor"
+          strokeWidth="1.8"
+          viewBox="0 0 24 24"
+          width="13"
+        >
+          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+        </svg>
+      );
+  }
+}
+
 export function AiHubPage(props: AiHubPageProps): ReactElement {
   const uiLang = useUiLanguage();
   const copy = useMemo(() => getAiHubCopy(uiLang), [uiLang]);
   const runtime = useRuntimeContext();
+  const onboardingClient = useMemo(() => createOnboardingClient(), []);
 
-  const [activeTab, setActiveTab] = useState<AiHubClientTabId>('claude-desktop');
+  const [safetyTier, setSafetyTier] = useState<SafetyTierView>('tiered');
+  const [activeTab, setActiveTab] = useState<AiHubWizardTabId>('prompt');
+  const [activeClientId, setActiveClientId] = useState<AiHubClientId>('claude-desktop');
   const [presetsState, setPresetsState] = useState<
     | Readonly<{ status: 'loading' }>
     | Readonly<{ status: 'error' }>
     | Readonly<{ status: 'ready'; data: McpPresetsPayload }>
   >({ status: 'loading' });
+  const [dynamicPrompt, setDynamicPrompt] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [copyErrorId, setCopyErrorId] = useState<string | null>(null);
   const [applyState, setApplyState] = useState<ApplyState>({ kind: 'idle' });
+  const [probeState, setProbeState] = useState<ProbeState>({ kind: 'idle' });
+  const [bundleBusy, setBundleBusy] = useState(false);
+  const [bundleFeedback, setBundleFeedback] = useState<Readonly<{
+    kind: 'ok' | 'error';
+    message: string;
+  }> | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
 
   const reloadPresets = useCallback((): void => {
     setPresetsState({ status: 'loading' });
     setReloadSeq((seq) => seq + 1);
   }, []);
+
+  useEffect(() => {
+    let alive = true;
+    void onboardingClient.getAiPolicy().then((result) => {
+      if (!alive) {
+        return;
+      }
+      if (result.ok) {
+        setSafetyTier(result.value.safetyTier);
+      } else {
+        setSafetyTier('tiered');
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [onboardingClient, props.siteContext.projectRoot]);
 
   useEffect(() => {
     let alive = true;
@@ -104,6 +286,23 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   }, [props.client, props.siteContext.projectRoot, reloadSeq]);
 
   useEffect(() => {
+    let alive = true;
+    void onboardingClient.getAiPrompt(safetyTier).then((result) => {
+      if (!alive) {
+        return;
+      }
+      if (result.ok) {
+        setDynamicPrompt(result.value.prompt);
+      } else {
+        setDynamicPrompt(null);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [onboardingClient, props.siteContext.projectRoot, safetyTier]);
+
+  useEffect(() => {
     if (copiedId === null && copyErrorId === null) {
       return undefined;
     }
@@ -115,6 +314,14 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       clearTimeout(timer);
     };
   }, [copiedId, copyErrorId]);
+
+  const handleSelectTier = useCallback(
+    async (tier: SafetyTierView): Promise<void> => {
+      setSafetyTier(tier);
+      await onboardingClient.setAiPolicy(tier).catch(() => undefined);
+    },
+    [onboardingClient],
+  );
 
   const handleCopy = useCallback(async (id: string, text: string): Promise<void> => {
     const ok = await copyTextSafe(text);
@@ -128,9 +335,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   }, []);
 
   const handleApply = useCallback(
-    async (clientId: McpClientId): Promise<void> => {
+    async (clientId: AiHubClientId): Promise<void> => {
       setApplyState({ kind: 'applying', clientId });
-      const result = await props.client.mcpApply(clientId);
+      const result = await props.client.mcpApply(clientId as McpClientId);
       if (result.ok) {
         setApplyState({ kind: 'success', clientId, payload: result.value });
         setReloadSeq((seq) => seq + 1);
@@ -142,7 +349,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           ? copy.applyInvalidFileError
           : reason === 'desktop-only'
             ? copy.applyDesktopOnlyError
-            : copy.applyGenericError;
+            : reason === 'manual-config-only'
+              ? copy.applyManualOnlyError
+              : copy.applyGenericError;
       setApplyState({ kind: 'error', clientId, message });
     },
     [copy, props.client],
@@ -152,19 +361,99 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     runtime.runtimeMode === 'server' ||
     (presetsState.status === 'ready' && presetsState.data.runtimeMode === 'server');
 
-  const activeClientPreset =
-    presetsState.status === 'ready' && activeTab !== 'generic'
-      ? presetsState.data.clients.find((item) => item.id === activeTab)
-      : undefined;
+  const handleProbe = useCallback(async (): Promise<void> => {
+    if (isServerMode) {
+      setProbeState({ kind: 'error', message: copy.probeServerOnly });
+      return;
+    }
+    setProbeState({ kind: 'probing' });
+    const result = await onboardingClient.testMcpConnection();
+    if (result.ok) {
+      setProbeState({ kind: 'done', result: result.value });
+      return;
+    }
+    const reason = result.precondition?.reason ?? result.reason;
+    setProbeState({
+      kind: 'error',
+      message: reason === 'desktop-only' ? copy.probeServerOnly : copy.loadPresetsFailed,
+    });
+  }, [copy.loadPresetsFailed, copy.probeServerOnly, isServerMode, onboardingClient]);
 
-  const activeSnippet =
-    presetsState.status === 'ready'
-      ? activeTab === 'generic'
-        ? presetsState.data.genericJson
-        : (activeClientPreset?.snippet ?? presetsState.data.genericJson)
-      : '';
+  const handleDownloadBundle = useCallback(async (): Promise<void> => {
+    if (bundleBusy) {
+      return;
+    }
+    setBundleBusy(true);
+    setBundleFeedback(null);
+    const result = await onboardingClient.downloadMcpBundle();
+    setBundleBusy(false);
+    if (!result.ok) {
+      setBundleFeedback({ kind: 'error', message: copy.bundleFailed });
+      return;
+    }
+    if (
+      typeof document !== 'undefined' &&
+      typeof URL !== 'undefined' &&
+      typeof URL.createObjectURL === 'function'
+    ) {
+      const objectUrl = URL.createObjectURL(result.value.blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = result.value.fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      if (typeof URL.revokeObjectURL === 'function') {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+    setBundleFeedback({ kind: 'ok', message: copy.bundleDownloaded });
+  }, [bundleBusy, copy.bundleDownloaded, copy.bundleFailed, onboardingClient]);
 
-  const wishes = useMemo(() => copy.buildWishes(props.siteContext), [copy, props.siteContext]);
+  const presetsData = presetsState.status === 'ready' ? presetsState.data : null;
+  const presetsClients = (presetsData?.clients ?? []) as readonly PresetClientItemLike[];
+  const activeClientPreset = presetsClients.find((item) => item.id === activeClientId);
+
+  const activeClientCanAutoApply =
+    !isServerMode &&
+    presetsData !== null &&
+    presetsData.canAutoApply &&
+    activeClientPreset?.canAutoApply === true;
+
+  const promptText = useMemo(
+    () => dynamicPrompt ?? buildFallbackPrompt(safetyTier, copy, presetsData),
+    [copy, dynamicPrompt, presetsData, safetyTier],
+  );
+
+  const presetsWithCli: (McpPresetsPayload & { readonly cliCommand?: string }) | null = presetsData;
+  const cliCommandText = presetsWithCli?.cliCommand ?? DEFAULT_FALLBACK_CLI;
+
+  const configSnippetText =
+    activeTab === 'cli'
+      ? cliCommandText
+      : activeTab === 'desktop'
+        ? (activeClientPreset?.snippet ?? presetsData?.genericJson ?? '')
+        : (presetsData?.genericJson ?? '');
+
+  const wizardDisplayCode =
+    activeTab === 'prompt'
+      ? promptText
+      : activeTab === 'cli'
+        ? cliCommandText
+        : activeTab === 'bundle'
+          ? copy.bundleSummary
+          : configSnippetText;
+
+  const wizardGuideLine =
+    activeTab === 'prompt'
+      ? copy.promptGuide
+      : activeTab === 'cli'
+        ? copy.cliGuide
+        : activeTab === 'bundle'
+          ? copy.bundleGuide
+          : activeClientCanAutoApply
+            ? copy.desktopGuide
+            : copy.desktopManualGuide;
 
   const statsText = interpolate(copy.siteStatsTemplate, {
     siteName: props.siteContext.siteName,
@@ -178,265 +467,396 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       <header className="psb-ai-header">
         <div className="psb-ai-header-main">
           <h1 className="psb-ai-title">{copy.pageTitle}</h1>
-          <p className="psb-ai-subtitle">{copy.pageSubtitle}</p>
+          <div className="psb-ai-site-pill" data-psb="ai-hub-site-stats">
+            <span aria-hidden="true" className="status-dot" />
+            <span>{statsText}</span>
+          </div>
         </div>
-        <div className="psb-ai-site-pill" data-psb="ai-hub-site-stats">
-          <span className="status-dot" aria-hidden="true" />
-          <span>{statsText}</span>
-        </div>
+        <a
+          className="btn btn-sm btn-secondary"
+          data-psb="ai-jump-pages"
+          href={routeToHash('pages')}
+        >
+          <svg
+            aria-hidden="true"
+            fill="none"
+            height="14"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            viewBox="0 0 24 24"
+            width="14"
+          >
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+          <span>{copy.goPagesBtn}</span>
+        </a>
       </header>
 
-      <section aria-label={copy.stepsTitle} className="psb-ai-steps" data-psb="ai-hub-steps">
-        {copy.steps.map((step) => (
-          <article className="psb-ai-step-card" key={step.num}>
-            <span aria-hidden="true" className="psb-ai-step-num">
-              {step.num}
-            </span>
-            <div className="psb-ai-step-body">
-              <h2 className="psb-ai-step-title">{step.title}</h2>
-              <p className="psb-ai-step-desc">{step.desc}</p>
-            </div>
-          </article>
-        ))}
+      <section aria-label={copy.safetyTitle} className="psb-ai-panel" data-psb="ai-hub-safety">
+        <div className="psb-ai-panel-head">
+          <h2 className="psb-ai-section-title">{copy.safetyTitle}</h2>
+          <span className="psb-ai-badge psb-ai-badge--ok" data-psb="ai-safety-badge">
+            {copy.safetySavedBadge}
+          </span>
+        </div>
+
+        <div className="psb-ai-tier-grid" role="radiogroup" aria-label={copy.safetyTitle}>
+          {copy.tiers.map((tier) => {
+            const active = safetyTier === tier.id;
+            return (
+              <button
+                aria-checked={active}
+                className={active ? 'psb-ai-tier-btn psb-ai-tier-btn--active' : 'psb-ai-tier-btn'}
+                data-psb={`ai-tier-${tier.id}`}
+                data-tier={tier.id}
+                key={tier.id}
+                onClick={() => {
+                  void handleSelectTier(tier.id);
+                }}
+                role="radio"
+                type="button"
+              >
+                <span className="psb-ai-tier-icon">
+                  <TierIcon tier={tier.id} />
+                </span>
+                <span className="psb-ai-tier-body">
+                  <span className="psb-ai-tier-title">{tier.title}</span>
+                  <span className="psb-ai-tier-sub">{tier.sub}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
       </section>
 
-      <section className="psb-ai-section" data-psb="ai-hub-connect">
-        <div className="psb-ai-section-head">
-          <div>
-            <h2 className="psb-ai-section-title">{copy.connectTitle}</h2>
-            <p className="psb-ai-section-sub">{copy.connectSubtitle}</p>
+      <section aria-label={copy.wizardTitle} className="psb-ai-panel" data-psb="ai-hub-connect">
+        <div className="psb-ai-panel-head">
+          <h2 className="psb-ai-section-title">{copy.wizardTitle}</h2>
+          <div aria-label={copy.wizardTitle} className="psb-ai-seg-group" role="tablist">
+            {WIZARD_TABS.map((tabId) => {
+              const selected = activeTab === tabId;
+              return (
+                <button
+                  aria-selected={selected}
+                  className={selected ? 'psb-ai-seg-btn psb-ai-seg-btn--active' : 'psb-ai-seg-btn'}
+                  data-psb={`ai-wizard-tab-${tabId}`}
+                  key={tabId}
+                  onClick={() => {
+                    setActiveTab(tabId);
+                  }}
+                  role="tab"
+                  type="button"
+                >
+                  <WizardTabIcon tab={tabId} />
+                  <span>{copy.tabs[tabId]}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
         {isServerMode ? (
           <div className="psb-ai-notice" data-psb="ai-hub-server-notice" role="status">
-            <strong>{copy.serverModeNoticeTitle}</strong>
-            <p>{copy.serverModeNoticeBody}</p>
+            {copy.serverModeHint}
           </div>
         ) : null}
 
-        <div aria-label={copy.connectTitle} className="psb-ai-tabs" role="tablist">
-          {CLIENT_TABS.map((tabId) => {
-            const selected = activeTab === tabId;
-            return (
-              <button
-                aria-selected={selected}
-                className={selected ? 'psb-ai-tab psb-ai-tab--active' : 'psb-ai-tab'}
-                data-psb={`ai-tab-${tabId}`}
-                key={tabId}
-                onClick={() => {
-                  setActiveTab(tabId);
-                }}
-                role="tab"
-                type="button"
-              >
-                {copy.clientLabels[tabId]}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="psb-ai-panel" data-psb="ai-hub-client-panel" role="tabpanel">
-          <p className="psb-ai-client-note">{copy.clientNotes[activeTab]}</p>
-
-          {presetsState.status === 'loading' ? (
-            <p className="psb-ai-loading">{copy.loadingPresets}</p>
-          ) : presetsState.status === 'error' ? (
-            <div className="psb-ai-error-box" role="alert">
-              <span>{copy.loadPresetsFailed}</span>
-              <button className="btn btn-sm" onClick={reloadPresets} type="button">
-                {copy.retryBtn}
-              </button>
-            </div>
-          ) : (
-            <>
-              {activeTab !== 'generic' && activeClientPreset !== undefined ? (
-                <div className="psb-ai-meta-row">
-                  <div className="psb-ai-meta-path">
-                    <span className="psb-ai-meta-label">{copy.configPathLabel}</span>
-                    <code className="psb-ai-path-code" data-psb="ai-config-path">
-                      {activeClientPreset.configPath ?? '—'}
-                    </code>
-                  </div>
-                  <span
-                    className={
-                      activeClientPreset.exists === true
-                        ? 'psb-ai-badge psb-ai-badge--ok'
-                        : 'psb-ai-badge'
-                    }
-                    data-psb="ai-config-status"
-                  >
-                    {activeClientPreset.configPath === null
-                      ? copy.configStatusServer
-                      : activeClientPreset.exists === true
-                        ? copy.configStatusFound
-                        : copy.configStatusNew}
-                  </span>
-                </div>
-              ) : (
-                <p className="psb-ai-generic-hint">{copy.genericHint}</p>
-              )}
-
-              <div className="psb-ai-actions">
-                {activeTab !== 'generic' && !isServerMode && presetsState.data.canAutoApply ? (
-                  <button
-                    className="btn btn-primary"
-                    data-psb="ai-auto-apply-btn"
-                    disabled={applyState.kind === 'applying'}
-                    onClick={() => {
-                      void handleApply(activeTab);
-                    }}
-                    type="button"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      fill="none"
-                      height="14"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      viewBox="0 0 16 16"
-                      width="14"
-                    >
-                      <path d="M8 2.5v7M5 6.8 8 9.8l3-3M2.5 11.5v1.8a.7.7 0 0 0 .7.7h9.6a.7.7 0 0 0 .7-.7v-1.8" />
-                    </svg>
-                    <span>
-                      {applyState.kind === 'applying' && applyState.clientId === activeTab
-                        ? copy.autoApplyingBtn
-                        : copy.autoApplyBtn}
-                    </span>
-                  </button>
-                ) : null}
-
+        {activeTab === 'desktop' ? (
+          <div className="psb-ai-clients" data-psb="ai-client-selector">
+            {AI_HUB_CLIENT_IDS.map((clientId) => {
+              const selected = activeClientId === clientId;
+              return (
                 <button
-                  className="btn"
-                  data-psb="ai-copy-config-btn"
+                  aria-pressed={selected}
+                  className={
+                    selected
+                      ? 'psb-ai-client-chip psb-ai-client-chip--active'
+                      : 'psb-ai-client-chip'
+                  }
+                  data-psb={`ai-tab-${clientId}`}
+                  key={clientId}
                   onClick={() => {
-                    void handleCopy(`config:${activeTab}`, activeSnippet);
+                    setActiveClientId(clientId);
                   }}
                   type="button"
                 >
-                  <svg
-                    aria-hidden="true"
-                    fill="none"
-                    height="14"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    viewBox="0 0 16 16"
-                    width="14"
-                  >
-                    <rect x="5" y="5" width="8.5" height="8.5" rx="1.4" />
-                    <path d="M3 10.5H2.8A1.3 1.3 0 0 1 1.5 9.2V2.8A1.3 1.3 0 0 1 2.8 1.5h6.4a1.3 1.3 0 0 1 1.3 1.3V3" />
-                  </svg>
-                  <span>
-                    {copiedId === `config:${activeTab}` ? copy.copiedBtn : copy.copyConfigBtn}
-                  </span>
+                  {copy.clientLabels[clientId]}
                 </button>
-              </div>
-
-              {copyErrorId === `config:${activeTab}` ? (
-                <p className="psb-ai-feedback psb-ai-feedback--warn" role="status">
-                  {copy.copyFailedHint}
-                </p>
-              ) : null}
-
-              {applyState.kind === 'success' && applyState.clientId === activeTab ? (
-                <div
-                  className="psb-ai-feedback psb-ai-feedback--ok"
-                  data-psb="ai-apply-feedback"
-                  role="status"
-                >
-                  <p className="psb-ai-feedback-title">
-                    {applyState.payload.createdNew
-                      ? copy.applySuccessCreated
-                      : copy.applySuccessUpdated}
-                  </p>
-                  <p className="psb-ai-feedback-detail">{applyState.payload.configPath}</p>
-                  {applyState.payload.backupPath !== null ? (
-                    <p className="psb-ai-feedback-detail">
-                      {copy.applyBackupLabel} <code>{applyState.payload.backupPath}</code>
-                    </p>
-                  ) : null}
-                  <p className="psb-ai-feedback-tip">{copy.applyRestartTip}</p>
-                </div>
-              ) : null}
-
-              {applyState.kind === 'error' && applyState.clientId === activeTab ? (
-                <div
-                  className="psb-ai-feedback psb-ai-feedback--error"
-                  data-psb="ai-apply-error"
-                  role="alert"
-                >
-                  {applyState.message}
-                </div>
-              ) : null}
-
-              <pre className="psb-ai-code-block" data-psb="ai-config-snippet">
-                <code>{activeSnippet}</code>
-              </pre>
-            </>
-          )}
-        </div>
-      </section>
-
-      <section className="psb-ai-section" data-psb="ai-hub-wishes">
-        <div className="psb-ai-section-head">
-          <div>
-            <h2 className="psb-ai-section-title">{copy.wishesTitle}</h2>
-            <p className="psb-ai-section-sub">{copy.wishesSubtitle}</p>
+              );
+            })}
           </div>
+        ) : null}
+
+        <p className="psb-ai-guide-line" data-psb="ai-wizard-guide">
+          {wizardGuideLine}
+        </p>
+
+        {activeTab === 'desktop' &&
+        presetsState.status === 'ready' &&
+        activeClientPreset !== undefined ? (
+          <div className="psb-ai-meta-row">
+            <div className="psb-ai-meta-path">
+              <span className="psb-ai-meta-label">{copy.configPathLabel}</span>
+              <code className="psb-ai-path-code" data-psb="ai-config-path">
+                {activeClientPreset.configPath ?? '—'}
+              </code>
+            </div>
+            <span
+              className={
+                activeClientPreset.exists === true
+                  ? 'psb-ai-badge psb-ai-badge--ok'
+                  : 'psb-ai-badge'
+              }
+              data-psb="ai-config-status"
+            >
+              {activeClientPreset.configPath === null
+                ? copy.configManualBadge
+                : activeClientPreset.exists === true
+                  ? copy.configFoundBadge
+                  : copy.configNewBadge}
+            </span>
+          </div>
+        ) : null}
+
+        {presetsState.status === 'loading' && activeTab === 'desktop' ? (
+          <p className="psb-ai-loading">{copy.loadingPresets}</p>
+        ) : presetsState.status === 'error' && activeTab === 'desktop' ? (
+          <div className="psb-ai-error-box" role="alert">
+            <span>{copy.loadPresetsFailed}</span>
+            <button className="btn btn-sm" onClick={reloadPresets} type="button">
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="13"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                viewBox="0 0 24 24"
+                width="13"
+              >
+                <polyline points="23 4 23 10 17 10" />
+                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
+              </svg>
+              <span>{copy.retryBtn}</span>
+            </button>
+          </div>
+        ) : (
+          <pre className="psb-ai-code-block" data-psb="ai-config-snippet">
+            <code>{wizardDisplayCode}</code>
+          </pre>
+        )}
+
+        <div className="psb-ai-actions">
+          <button
+            className="btn btn-primary"
+            data-psb="ai-copy-prompt-btn"
+            onClick={() => {
+              setActiveTab('prompt');
+              void handleCopy('prompt', promptText);
+            }}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="14"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              viewBox="0 0 24 24"
+              width="14"
+            >
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+              <rect height="4" rx="1" ry="1" width="8" x="8" y="2" />
+            </svg>
+            <span>{copiedId === 'prompt' ? copy.copiedBtn : copy.copyPromptBtn}</span>
+          </button>
+
+          {activeTab === 'desktop' && activeClientCanAutoApply ? (
+            <button
+              className="btn btn-secondary"
+              data-psb="ai-auto-apply-btn"
+              disabled={applyState.kind === 'applying'}
+              onClick={() => {
+                void handleApply(activeClientId);
+              }}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="14"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                viewBox="0 0 24 24"
+                width="14"
+              >
+                <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+                <polyline points="17 21 17 13 7 13 7 21" />
+                <polyline points="7 3 7 8 15 8" />
+              </svg>
+              <span>
+                {applyState.kind === 'applying' && applyState.clientId === activeClientId
+                  ? copy.writingConfigBtn
+                  : copy.writeConfigBtn}
+              </span>
+            </button>
+          ) : null}
+
+          <button
+            className="btn btn-secondary"
+            data-psb="ai-copy-config-btn"
+            onClick={() => {
+              void handleCopy(`config:${activeTab}:${activeClientId}`, configSnippetText);
+            }}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="14"
+              stroke="currentColor"
+              strokeWidth="1.8"
+              viewBox="0 0 24 24"
+              width="14"
+            >
+              <rect height="13" rx="2" width="13" x="9" y="9" />
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+            </svg>
+            <span>
+              {copiedId === `config:${activeTab}:${activeClientId}`
+                ? copy.copiedBtn
+                : copy.copyConfigBtn}
+            </span>
+          </button>
+
+          {activeTab === 'bundle' && !isServerMode ? (
+            <button
+              className="btn btn-secondary"
+              data-psb="ai-download-bundle-btn"
+              disabled={bundleBusy}
+              onClick={() => {
+                void handleDownloadBundle();
+              }}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="14"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                viewBox="0 0 24 24"
+                width="14"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" x2="12" y1="15" y2="3" />
+              </svg>
+              <span>{bundleBusy ? copy.downloadingBundleBtn : copy.downloadBundleBtn}</span>
+            </button>
+          ) : null}
+
+          {!isServerMode ? (
+            <button
+              className="btn btn-secondary"
+              data-psb="ai-probe-btn"
+              disabled={probeState.kind === 'probing'}
+              onClick={() => {
+                void handleProbe();
+              }}
+              type="button"
+            >
+              <svg
+                aria-hidden="true"
+                fill="none"
+                height="14"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                viewBox="0 0 24 24"
+                width="14"
+              >
+                <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+              </svg>
+              <span>{probeState.kind === 'probing' ? copy.probingBtn : copy.probeBtn}</span>
+            </button>
+          ) : null}
         </div>
 
-        <div className="psb-ai-wishes-grid">
-          {wishes.map((wish) => {
-            const key = `wish:${wish.id}`;
-            const isCopied = copiedId === key;
-            return (
-              <article
-                className="psb-ai-wish-card"
-                data-psb={`ai-wish-card-${wish.id}`}
-                key={wish.id}
-              >
-                <div className="psb-ai-wish-head">
-                  <h3 className="psb-ai-wish-title">{wish.title}</h3>
-                  <p className="psb-ai-wish-summary">{wish.summary}</p>
-                </div>
-                <pre className="psb-ai-wish-prompt">
-                  <code>{wish.prompt}</code>
-                </pre>
-                <div className="psb-ai-wish-foot">
-                  <button
-                    className={isCopied ? 'btn btn-sm btn-primary' : 'btn btn-sm'}
-                    data-psb={`ai-wish-copy-${wish.id}`}
-                    onClick={() => {
-                      void handleCopy(key, wish.prompt);
-                    }}
-                    type="button"
-                  >
-                    <svg
-                      aria-hidden="true"
-                      fill="none"
-                      height="13"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      viewBox="0 0 16 16"
-                      width="13"
-                    >
-                      <rect x="5" y="5" width="8.5" height="8.5" rx="1.4" />
-                      <path d="M3 10.5H2.8A1.3 1.3 0 0 1 1.5 9.2V2.8A1.3 1.3 0 0 1 2.8 1.5h6.4a1.3 1.3 0 0 1 1.3 1.3V3" />
-                    </svg>
-                    <span>{isCopied ? copy.copiedBtn : copy.copyWishBtn}</span>
-                  </button>
-                  {copyErrorId === key ? (
-                    <span className="psb-ai-wish-copy-warn" role="status">
-                      {copy.copyFailedHint}
-                    </span>
-                  ) : null}
-                </div>
-              </article>
-            );
-          })}
-        </div>
+        {copyErrorId !== null ? (
+          <p className="psb-ai-feedback psb-ai-feedback--warn" role="status">
+            {copy.copyFailedHint}
+          </p>
+        ) : null}
+
+        {bundleFeedback !== null ? (
+          <div
+            className={
+              bundleFeedback.kind === 'ok'
+                ? 'psb-ai-probe-box'
+                : 'psb-ai-probe-box psb-ai-probe-box--error'
+            }
+            data-psb="ai-bundle-feedback"
+            role="status"
+          >
+            {bundleFeedback.message}
+          </div>
+        ) : null}
+
+        {applyState.kind === 'success' && applyState.clientId === activeClientId ? (
+          <div
+            className="psb-ai-feedback psb-ai-feedback--ok"
+            data-psb="ai-apply-feedback"
+            role="status"
+          >
+            <p className="psb-ai-feedback-title">
+              {applyState.payload.createdNew ? copy.applySuccessCreated : copy.applySuccessUpdated}
+            </p>
+            <p className="psb-ai-feedback-detail">{applyState.payload.configPath}</p>
+            {applyState.payload.backupPath !== null ? (
+              <p className="psb-ai-feedback-detail">
+                {copy.applyBackupLabel} <code>{applyState.payload.backupPath}</code>
+              </p>
+            ) : null}
+            <p className="psb-ai-feedback-tip">{copy.applyRestartTip}</p>
+          </div>
+        ) : null}
+
+        {applyState.kind === 'error' && applyState.clientId === activeClientId ? (
+          <div
+            className="psb-ai-feedback psb-ai-feedback--error"
+            data-psb="ai-apply-error"
+            role="alert"
+          >
+            {applyState.message}
+          </div>
+        ) : null}
+
+        {probeState.kind === 'done' ? (
+          <div
+            className={
+              probeState.result.ok ? 'psb-ai-probe-box' : 'psb-ai-probe-box psb-ai-probe-box--error'
+            }
+            data-psb="ai-probe-result"
+            role="status"
+          >
+            {probeState.result.ok
+              ? interpolate(copy.probeSuccessTemplate, {
+                  latencyMs: probeState.result.latencyMs,
+                  toolCount: probeState.result.toolCount,
+                })
+              : `${copy.probeFailPrefix}${probeState.result.error ?? ''}`}
+          </div>
+        ) : probeState.kind === 'error' ? (
+          <div
+            className="psb-ai-probe-box psb-ai-probe-box--error"
+            data-psb="ai-probe-result"
+            role="alert"
+          >
+            {probeState.message}
+          </div>
+        ) : null}
       </section>
+
+      <section className="psb-ai-section" data-psb="ai-hub-taste-slot" />
     </div>
   );
 }

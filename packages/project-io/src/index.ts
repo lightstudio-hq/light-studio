@@ -202,6 +202,21 @@ export { setCollectionWithdrawn, setPageWithdrawn, setWorkWithdrawn } from './wi
 // === Track 1A exports ===
 
 // === Track 1B exports ===
+export {
+  ACTIVE_PROJECT_FILE_NAME,
+  DESKTOP_USER_DATA_ENV,
+  KNOWN_SITES_FILE_NAME,
+  USER_POINTER_DIR_ENV,
+  USER_POINTER_DIR_NAME,
+  activeSitePointerPath,
+  knownSitesFilePath,
+  readActiveSitePointer,
+  readKnownSites,
+  resolveUserPointerDir,
+  upsertKnownSite,
+  writeActiveSitePointer,
+} from './user-pointer.js';
+export type { UserPointerOptions } from './user-pointer.js';
 
 // === Track 1D exports ===
 

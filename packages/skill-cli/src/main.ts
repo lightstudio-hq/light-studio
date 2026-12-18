@@ -220,6 +220,7 @@ export async function main(argv: string[], deps: KernelDeps): Promise<number> {
       return await runMcpStdio({
         root: invocation.global.root,
         quiet: invocation.global.quiet,
+        followActive: invocation.mcp?.followActive ?? false,
         deps,
       });
     } catch (error) {
