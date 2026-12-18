@@ -179,6 +179,7 @@ export function extractCommandTable(argsSource) {
   const sessionActions = extractLiterals(argsSource, 'SessionAction');
   const contentActions = extractLiterals(argsSource, 'ContentAction');
   const contentEntityActions = extractLiterals(argsSource, 'ContentEntityAction');
+  const protoActions = extractLiterals(argsSource, 'ProtoAction');
   const linkActions = extractLiterals(argsSource, 'LINK_ACTIONS');
   const globalStart = findBlockStart(argsSource, 'GLOBAL_OPTIONS');
   const globalOptions =
@@ -186,17 +187,20 @@ export function extractCommandTable(argsSource) {
   const commandOptions = extractOptionTable(argsSource, 'COMMAND_OPTIONS');
   const contentOptions = extractOptionTable(argsSource, 'CONTENT_OPTIONS');
   const sessionOptions = extractOptionTable(argsSource, 'SESSION_OPTIONS');
+  const protoOptions = extractOptionTable(argsSource, 'PROTO_OPTIONS');
 
   const missing = [
     ['CommandName', commandNames],
     ['SessionAction', sessionActions],
     ['ContentAction', contentActions],
     ['ContentEntityAction', contentEntityActions],
+    ['ProtoAction', protoActions],
     ['LINK_ACTIONS', linkActions],
     ['GLOBAL_OPTIONS', globalOptions],
     ['COMMAND_OPTIONS', commandOptions],
     ['CONTENT_OPTIONS', contentOptions],
     ['SESSION_OPTIONS', sessionOptions],
+    ['PROTO_OPTIONS', protoOptions],
   ]
     .filter(([, value]) => value === null || value.length === 0)
     .map(([name]) => name);
@@ -211,11 +215,13 @@ export function extractCommandTable(argsSource) {
       sessionActions,
       contentActions,
       contentEntityActions,
+      protoActions,
       linkActions,
       globalOptions,
       commandOptions,
       contentOptions,
       sessionOptions,
+      protoOptions,
     },
   };
 }
@@ -290,6 +296,19 @@ export function checkCommandTokens(tokens, table) {
     }
     pathLabel = `link ${action}`;
     subOptions = table.commandOptions[pathLabel] ?? table.commandOptions[first] ?? [];
+  } else if (first === 'proto') {
+    const action = nextWord();
+    if (action === undefined) {
+      return {
+        kind: '命令名不完整',
+        detail: 'proto 需要动作（init | check | promote | clone-block）',
+      };
+    }
+    if (!table.protoActions.includes(action)) {
+      return { kind: '命令名', detail: `proto ${action}` };
+    }
+    pathLabel = `proto ${action}`;
+    subOptions = table.protoOptions[action] ?? [];
   }
 
   const commandLevel = table.commandOptions[first] ?? [];

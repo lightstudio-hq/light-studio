@@ -99,7 +99,7 @@ test.describe('C3 AI 助手连接中心（#/ai）', () => {
     await openWorkbench(page);
 
     const nav = page.getByRole('list', { name: '工作台导航' });
-    await expect(nav.getByRole('link')).toHaveCount(9);
+    await expect(nav.getByRole('link')).toHaveCount(10);
 
     const aiNavLink = page.locator('.psb-nav-item[href="#/ai"]');
     await expect(aiNavLink).toContainText('AI 助手');

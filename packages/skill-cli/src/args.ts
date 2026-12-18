@@ -37,10 +37,14 @@ export type CommandName =
   | 'link'
   | 'export'
   | 'deploy-check'
-  | 'mcp';
+  | 'mcp'
+  | 'proto';
 
 /** `psb session` 的四个动作。 */
 export type SessionAction = 'begin' | 'status' | 'end' | 'force-unlock';
+
+/** `psb proto` 的四个动作（ADR-0113）。 */
+export type ProtoAction = 'init' | 'check' | 'promote' | 'clone-block';
 
 /** `psb content` 的第一级动作（ADR-0037 §2.3）。 */
 export type ContentAction = 'list' | 'show' | 'work' | 'collection' | 'hide' | 'restore';
@@ -90,6 +94,24 @@ export interface DeployCheckArgs {
 
 export interface McpArgs {
   readonly followActive: boolean;
+}
+
+export interface ProtoArgs {
+  readonly action: ProtoAction;
+  readonly id?: string;
+  readonly title?: string;
+  readonly pageKinds?: readonly string[];
+  readonly html?: string;
+  readonly css?: string;
+  readonly script?: string;
+  readonly autoFix?: boolean;
+  readonly visual?: boolean;
+  readonly blockId?: string;
+  readonly version?: string;
+  readonly addToPageId?: string;
+  readonly dryRun?: boolean;
+  readonly fromBlockId?: string;
+  readonly familyId?: string;
 }
 /** §3.1 的四级检查时机（与 `core-schema` 的 `DiagnosticCategory` 同值）。 */
 export const CHECK_LEVELS: readonly DiagnosticCategory[] = [
@@ -234,6 +256,7 @@ export interface Invocation {
   readonly export?: ExportArgs;
   readonly deployCheck?: DeployCheckArgs;
   readonly mcp?: McpArgs;
+  readonly proto?: ProtoArgs;
   /** 规范化后的命令名，用于信封的 `command` 字段（如 `session begin`）。 */
   readonly commandLabel: string;
 }
@@ -316,6 +339,7 @@ export const COMMAND_OPTIONS: Readonly<Record<CommandName, readonly OptionSpec[]
     { name: 'timeout', kind: 'value' },
   ],
   mcp: [{ name: 'follow-active', kind: 'flag' }],
+  proto: [],
 };
 
 /** `psb content` 各动作路径的专属选项（ADR-0037 §2.3 ①②③④⑤⑥⑪⑫）。 */
@@ -356,6 +380,36 @@ export const SESSION_OPTIONS: Readonly<Record<SessionAction, readonly OptionSpec
   ],
 };
 
+export const PROTO_OPTIONS: Readonly<Record<ProtoAction, readonly OptionSpec[]>> = {
+  init: [
+    { name: 'id', kind: 'value' },
+    { name: 'title', kind: 'value' },
+    { name: 'page-kind', kind: 'value' },
+    { name: 'html', kind: 'value' },
+    { name: 'css', kind: 'value' },
+    { name: 'script', kind: 'value' },
+  ],
+  check: [
+    { name: 'id', kind: 'value' },
+    { name: 'auto-fix', kind: 'flag' },
+    { name: 'visual', kind: 'flag' },
+  ],
+  promote: [
+    { name: 'id', kind: 'value' },
+    { name: 'block-id', kind: 'value' },
+    { name: 'version', kind: 'value' },
+    { name: 'add-to-page', kind: 'value' },
+    { name: 'dry-run', kind: 'flag' },
+  ],
+  'clone-block': [
+    { name: 'from', kind: 'value' },
+    { name: 'id', kind: 'value' },
+    { name: 'family', kind: 'value' },
+    { name: 'version', kind: 'value' },
+    { name: 'title', kind: 'value' },
+  ],
+};
+
 export const COMMAND_NAMES: readonly CommandName[] = [
   'init',
   'check',
@@ -368,9 +422,12 @@ export const COMMAND_NAMES: readonly CommandName[] = [
   'export',
   'deploy-check',
   'mcp',
+  'proto',
 ];
 
 export const SESSION_ACTIONS: readonly SessionAction[] = ['begin', 'status', 'end', 'force-unlock'];
+
+export const PROTO_ACTIONS: readonly ProtoAction[] = ['init', 'check', 'promote', 'clone-block'];
 
 export const CONTENT_ACTIONS: readonly ContentAction[] = [
   'list',
@@ -415,6 +472,10 @@ function isSessionAction(value: string): value is SessionAction {
   return (SESSION_ACTIONS as readonly string[]).includes(value);
 }
 
+function isProtoAction(value: string): value is ProtoAction {
+  return (PROTO_ACTIONS as readonly string[]).includes(value);
+}
+
 function isContentAction(value: string): value is ContentAction {
   return (CONTENT_ACTIONS as readonly string[]).includes(value);
 }
@@ -454,6 +515,11 @@ function tokenize(argv: readonly string[]): RawTokens | CliFailure {
     const found = sessionSpec?.find((option) => option.name === name);
     if (found !== undefined) {
       return found;
+    }
+    const protoSpec = command === 'proto' ? PROTO_OPTIONS[subcommand as ProtoAction] : undefined;
+    const protoFound = protoSpec?.find((option) => option.name === name);
+    if (protoFound !== undefined) {
+      return protoFound;
     }
     const contentSpec =
       command === 'content' && subcommand !== undefined
@@ -505,7 +571,7 @@ function tokenize(argv: readonly string[]): RawTokens | CliFailure {
         return usageError({
           arg: 'command',
           expected:
-            'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp',
+            'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp | proto',
           received: token,
         });
       }
@@ -542,6 +608,17 @@ function tokenize(argv: readonly string[]): RawTokens | CliFailure {
         subcommand = token;
         continue;
       }
+      if (command === 'proto') {
+        if (!isProtoAction(token)) {
+          return usageError({
+            arg: 'proto 的子命令',
+            expected: 'init | check | promote | clone-block',
+            received: token,
+          });
+        }
+        subcommand = token;
+        continue;
+      }
       return usageError({ arg: `多余的位置参数`, expected: '无', received: token });
     }
     if (command === 'content' && sub2 === undefined && isContentEntityActionWorthy(subcommand)) {
@@ -562,7 +639,14 @@ function tokenize(argv: readonly string[]): RawTokens | CliFailure {
     return usageError({
       arg: 'command',
       expected:
-        'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp',
+        'init | check | build | publish | verify | session | content | link | export | deploy-check | mcp | proto',
+      received: '',
+    });
+  }
+  if (command === 'proto' && subcommand === undefined) {
+    return usageError({
+      arg: 'proto 的子命令',
+      expected: 'init | check | promote | clone-block',
       received: '',
     });
   }
@@ -1217,6 +1301,76 @@ function parseDeployCheck(tokens: RawTokens): DeployCheckArgs | CliFailure {
   };
 }
 
+function parseProto(tokens: RawTokens, action: ProtoAction): ProtoArgs | CliFailure {
+  const id = single(tokens, 'id');
+  if (id === undefined || id.trim() === '') {
+    return usageError({ arg: '--id', expected: '非空原型 ID', received: id ?? '' });
+  }
+  switch (action) {
+    case 'init': {
+      const title = single(tokens, 'title');
+      const pageKindRaw = single(tokens, 'page-kind');
+      const pageKinds =
+        pageKindRaw !== undefined && pageKindRaw.trim() !== ''
+          ? pageKindRaw
+              .split(',')
+              .map((s) => s.trim())
+              .filter((s) => s !== '')
+          : undefined;
+      const html = single(tokens, 'html');
+      const css = single(tokens, 'css');
+      const script = single(tokens, 'script');
+      return {
+        action,
+        id: id.trim(),
+        ...(title === undefined ? {} : { title }),
+        ...(pageKinds === undefined ? {} : { pageKinds }),
+        ...(html === undefined ? {} : { html }),
+        ...(css === undefined ? {} : { css }),
+        ...(script === undefined ? {} : { script }),
+      };
+    }
+    case 'check': {
+      return {
+        action,
+        id: id.trim(),
+        autoFix: tokens.flags.has('auto-fix'),
+        visual: tokens.flags.has('visual'),
+      };
+    }
+    case 'promote': {
+      const blockId = single(tokens, 'block-id');
+      const version = single(tokens, 'version');
+      const addToPageId = single(tokens, 'add-to-page');
+      return {
+        action,
+        id: id.trim(),
+        ...(blockId === undefined ? {} : { blockId }),
+        ...(version === undefined ? {} : { version }),
+        ...(addToPageId === undefined ? {} : { addToPageId }),
+        dryRun: tokens.flags.has('dry-run'),
+      };
+    }
+    case 'clone-block': {
+      const fromBlockId = single(tokens, 'from');
+      if (fromBlockId === undefined || fromBlockId.trim() === '') {
+        return usageError({ arg: '--from', expected: '源板块 ID', received: fromBlockId ?? '' });
+      }
+      const familyId = single(tokens, 'family');
+      const version = single(tokens, 'version');
+      const title = single(tokens, 'title');
+      return {
+        action,
+        id: id.trim(),
+        fromBlockId: fromBlockId.trim(),
+        ...(familyId === undefined ? {} : { familyId }),
+        ...(version === undefined ? {} : { version }),
+        ...(title === undefined ? {} : { title }),
+      };
+    }
+  }
+}
+
 /**
  * `--no-commit` / `--wait` 只对写入类命令合法（§3.1；ADR-0037 §3 把 §7 的 Git 记录表
  * 扩到 10 条新写入命令，所以这些命令也接受 `--no-commit`）；多传是 `usage`，不是被忽略。
@@ -1225,6 +1379,7 @@ function isWriteCommand(
   command: CommandName,
   action: SessionAction | undefined,
   contentAction: string | undefined,
+  protoAction: ProtoAction | undefined,
 ): boolean {
   if (command === 'init' || command === 'build' || command === 'publish') {
     return true;
@@ -1238,6 +1393,9 @@ function isWriteCommand(
   if (command === 'link') {
     return true;
   }
+  if (command === 'proto') {
+    return protoAction !== undefined && protoAction !== 'check';
+  }
   return false;
 }
 
@@ -1246,14 +1404,16 @@ function rejectReadOnlyGlobalFlags(
   command: CommandName,
   action: SessionAction | undefined,
   contentAction: string | undefined,
+  protoAction: ProtoAction | undefined,
 ): CliFailure | null {
-  if (isWriteCommand(command, action, contentAction)) {
+  if (isWriteCommand(command, action, contentAction, protoAction)) {
     return null;
   }
   const label =
     command +
     (action === undefined ? '' : ` ${action}`) +
-    (contentAction === undefined ? '' : ` ${contentAction}`);
+    (contentAction === undefined ? '' : ` ${contentAction}`) +
+    (protoAction === undefined ? '' : ` ${protoAction}`);
   if (tokens.flags.has('no-commit')) {
     return usageError({
       arg: '--no-commit',
@@ -1308,13 +1468,16 @@ export function parseInvocation(
   }
 
   const command = tokens.command as CommandName;
-  const action = tokens.subcommand as SessionAction | undefined;
+  const action =
+    command === 'session' ? (tokens.subcommand as SessionAction | undefined) : undefined;
+  const protoAction =
+    command === 'proto' ? (tokens.subcommand as ProtoAction | undefined) : undefined;
   const contentAction =
     command === 'content' && tokens.subcommand !== undefined
       ? contentActionPathOf(tokens.subcommand, tokens.sub2)
       : undefined;
 
-  const rejected = rejectReadOnlyGlobalFlags(tokens, command, action, contentAction);
+  const rejected = rejectReadOnlyGlobalFlags(tokens, command, action, contentAction, protoAction);
   if (rejected !== null) {
     return rejected;
   }
@@ -1437,6 +1600,29 @@ export function parseInvocation(
           global,
           mcp: { followActive: tokens.flags.has('follow-active') },
           commandLabel: 'mcp',
+        },
+      };
+    }
+    case 'proto': {
+      if (protoAction === undefined) {
+        return usageError({
+          arg: 'proto 的子命令',
+          expected: 'init | check | promote | clone-block',
+          received: '',
+        });
+      }
+      const proto = parseProto(tokens, protoAction);
+      if (isFailure(proto)) {
+        return proto;
+      }
+      return {
+        help: false,
+        version: false,
+        invocation: {
+          command,
+          global,
+          proto,
+          commandLabel: `proto ${protoAction}`,
         },
       };
     }

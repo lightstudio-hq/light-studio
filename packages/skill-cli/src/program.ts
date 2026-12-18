@@ -16,11 +16,14 @@ import {
   COMMAND_OPTIONS,
   CONTENT_OPTIONS,
   GLOBAL_OPTIONS,
+  PROTO_ACTIONS,
+  PROTO_OPTIONS,
   SESSION_ACTIONS,
   SESSION_OPTIONS,
   type CommandName,
   type ContentActionPath,
   type OptionSpec,
+  type ProtoAction,
   type SessionAction,
 } from './args.js';
 import { main } from './main.js';
@@ -28,7 +31,8 @@ import type { KernelDeps } from './types.js';
 
 /** 一条命令的公开描述：名字、一句话摘要、参数面、是否写盘、是否取锁（§2.1 的表）。 */
 export interface CommandSpec {
-  readonly name: CommandName | `${CommandName} ${SessionAction}` | `content ${string}`;
+  readonly name:
+    CommandName | `${CommandName} ${SessionAction}` | `content ${string}` | `proto ${ProtoAction}`;
   readonly summary: string;
   /** 本命令自己的选项（不含全局选项）。 */
   readonly options: readonly OptionSpec[];
@@ -52,6 +56,14 @@ const COMMAND_SUMMARY: Readonly<Record<CommandName, string>> = {
   export: '打包既有 dist/ 为 zip（不联网、不产生「已上线」）',
   'deploy-check': '上线前本地包与上线后公网网址只读体检（不写盘、不取锁）',
   mcp: '启动标准输入/输出 JSON-RPC 2.0 MCP 服务（供外部 AI 客户端连接）',
+  proto: '同源原型沙盒与四步转正工厂：init / check / promote / clone-block',
+};
+
+const PROTO_SUMMARY: Readonly<Record<ProtoAction, string>> = {
+  init: '在 .studio/ai-prototypes/<id>/ 创建原型工作区骨架',
+  check: '四维静态与可选视觉审计（支持 --auto-fix 确定性修复）',
+  promote: '四步转正工厂：审计 -> block.json -> 双底色缩略图 -> 暂存或落盘提交',
+  'clone-block': '从官方或项目已有板块复制一份到原型沙盒用于二次定制',
 };
 
 const SESSION_SUMMARY: Readonly<Record<SessionAction, string>> = {
@@ -104,6 +116,16 @@ function specFor(name: CommandName): readonly CommandSpec[] {
       writes: !CONTENT_READ_ACTIONS.has(action),
       takesLock: !CONTENT_READ_ACTIONS.has(action),
       implemented: !NOT_IMPLEMENTED.has(`content ${action}`),
+    }));
+  }
+  if (name === 'proto') {
+    return PROTO_ACTIONS.map((action) => ({
+      name: `proto ${action}` as const,
+      summary: PROTO_SUMMARY[action],
+      options: PROTO_OPTIONS[action],
+      writes: action !== 'check',
+      takesLock: action === 'promote',
+      implemented: !NOT_IMPLEMENTED.has(`proto ${action}`),
     }));
   }
   return [

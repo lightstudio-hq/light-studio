@@ -281,10 +281,10 @@ test.describe('v2 统一工作台核心主链路', () => {
     await injectToken(page);
     await page.goto('/');
 
-    // 壳：左侧导航 9 个主入口（router.ts ROUTE_ORDER）。
+    // 壳：左侧导航 10 个主入口（router.ts ROUTE_ORDER）。
     const nav = page.getByRole('list', { name: '工作台导航' });
     await expect(nav).toBeVisible();
-    await expect(nav.getByRole('link')).toHaveCount(9);
+    await expect(nav.getByRole('link')).toHaveCount(10);
 
     // 照片与作品统一工作台：夹具 typical 有 5 件（单图 3 + 组照 2，未展出原图 0）。
     await nav.getByRole('link', { name: '照片与作品', exact: true }).click();

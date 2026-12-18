@@ -399,10 +399,10 @@ test('F1–F3 模板库瀑布流、多设备双源预览、建页/加块与页�
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${server.url}/`);
 
-  // 1) 左侧导航 9 入口 -> 进入「模板库」(#/templates)
+  // 1) 左侧导航 10 入口 -> 进入「模板库」(#/templates)
   const nav = page.getByRole('list', { name: '工作台导航' });
   await expect(nav).toBeVisible();
-  await expect(nav.getByRole('link')).toHaveCount(9);
+  await expect(nav.getByRole('link')).toHaveCount(10);
 
   await nav.getByRole('link', { name: '模板库', exact: true }).click();
   await expect(page.locator('[data-psb="tpl-lib-page"]')).toBeVisible();

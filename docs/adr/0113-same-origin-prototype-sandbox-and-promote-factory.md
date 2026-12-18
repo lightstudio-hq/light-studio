@@ -1,6 +1,6 @@
 ---
 title: ADR-0113 同源交互原型沙盒与自定义板块升格工厂（Wave 2 规划）
-summary: 登记 D-314（proposed）：规划 Wave 2 同源交互原型沙盒（.studio/prototypes/）、/api/ai/prototype/* 与 Studio 同源 iframe + 工具栏、以及 psb_promote_prototype 升格工厂（脚本/样式审计 + 多语词条抽取 + 预览截图 + 写入或暂存提案）。
+summary: 登记 D-314（proposed）：规划 Wave 2 同源交互原型沙盒（.studio/ai-prototypes/<protoId>/fragment.html）、/api/ai/prototypes/* 与 Studio 同源 iframe + 工具栏、以及 psb_prototype_promote / psb proto promote 四步转正工厂（四维审计 + block.json 契约抽取 + 双底色预览图 + 按安全档位暂存提案或写锁落盘）。
 status: proposed
 updated: 2026-12-18
 sources:
@@ -21,12 +21,14 @@ sources:
 
 ## 2. 规划方案（Wave 2 Track 2B）
 
-1. **原型沙盒持久化与 HTTP 通道（`.studio/prototypes/<id>/`）**：
-   - 隔离存储于 `.studio/prototypes/`（被 `.gitignore` 忽略），仅允许严格白名单文件名，防止路径穿越。
-   - Studio 新增 `/api/ai/prototype/*`（列表、同源安全头渲染、版本对比与清理），严守 CSP 与 `sandbox="allow-scripts"` 同源安全边界。
-2. **升格工厂（`psb_promote_prototype` / `psb prototype promote`）**：
-   - 对已确认原型依次执行 `validateCustomBlockScript` 与 `inspectCssScope` 行号级安全审计；
-   - 抽取结构化参数 `paramsSchema` 与多语文案槽位，生成自定义板块包结构并生成深/浅双底色预览图；
-   - 严格服从 `.studio/ai-policy.json` 安全档位：在 `tiered` / `staging` 档位下默认路由为暂存提案进入「提案箱」等待摄影师预览采纳，在 `auto` 档位下受项目写锁保护落盘提交。
-3. **Wave 1 当前边界**：
-   - Wave 1 仅在工作台与技能卡体系预留原型能力入口与只读审计工具，本 ADR 保持 `proposed` 状态，待 Wave 2 实现后推进为 `accepted`。
+1. **原型沙盒持久化与 HTTP 通道（`.studio/ai-prototypes/<protoId>/`）**：
+   - 隔离存储于 `.studio/ai-prototypes/<protoId>/`（被 `.gitignore` 忽略，内含 `prototype.json`、`fragment.html`、`style.css`、可选 `script.mjs` 与 `data.json`），仅允许严格白名单文件名，防止路径穿越。
+   - Studio 新增 `/api/ai/prototypes/*`（列表、详情、初始化、保存、红黄绿灯检查、自动修复、转正、加入首页、同源安全头 `preview` 渲染、外链 `runner.mjs` / `assets/public/` 照片读取与删除），严守 `default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'` 与零内联脚本 CSP 边界。
+2. **四步转正工厂（`psb_prototype_promote` / `psb proto promote`）**：
+   - Step 1：对原型执行 HTML / CSS / `script.mjs`（`validateCustomBlockScript` + `inspectCssScope`）及可选视觉审计；
+   - Step 2：抽取结构化参数 `paramsSchema` 与 `inputs` 词条，生成正式自定义板块 `blocks/<blockId>/<version>/`（`block.json` + `index.html` + `style.css` + 可选 `script.mjs`）；
+   - Step 3：通过可选浏览器采样生成 `640x420` 深/浅双底色缩略图；
+   - Step 4：严格服从 `.studio/ai-policy.json` 安全档位：在 `tiered` / `staging` 档位下默认生成 `promote-block` 暂存提案进入「提案箱」等待摄影师预览采纳（仅采纳落盘时原型状态流转为 `promoted`），在 `auto` 档位下受项目写锁保护落盘提交。
+   - MCP Apps 关联：`psb_prototype_init` / `psb_prototype_check` 返回 `_meta['ui/resourceUri'] = 'ui://light-studio/prototype-lab'`。
+3. **当前阶段边界**：
+   - Track 2B 实现同源原型工坊、CLI 与 MCP 工具及四步转正工厂；本 ADR 按阶段约定暂保持 `proposed` 状态，待 Wave 2 全量验收通过后推进为 `accepted`。

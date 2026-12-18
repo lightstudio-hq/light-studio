@@ -197,6 +197,10 @@ describe('psb mcp 协议与传输层', () => {
       'psb_compose_page_blocks',
       'psb_update_copy_and_i18n',
       'psb_style_and_protection',
+      'psb_prototype_init',
+      'psb_prototype_check',
+      'psb_prototype_promote',
+      'psb_prototype_clone_block',
     ]);
 
     const resList = (await server.handleRequest({
@@ -213,6 +217,7 @@ describe('psb mcp 协议与传输层', () => {
       'psb://site/theme-tokens',
       'psb://site/taste-profile',
       'psb://studio/selection',
+      'ui://light-studio/prototype-lab',
     ]);
 
     const themeResource = (await server.handleRequest({

@@ -1,0 +1,2044 @@
+/**
+ * 同源交互原型沙盒与四步转正工厂（ADR-0113 / Track 2B）。
+ *
+ * 1. `initPrototype`：创建 `.studio/ai-prototypes/<protoId>/` 骨架并确保 `.gitignore` 包含 `.studio/`；
+ * 2. `checkPrototype`：四维静态与可选视觉审计（HTML / CSS / script.mjs / VisualCaptureProvider）生成红黄绿灯报告；
+ * 3. `autoFixPrototype`：仅执行确定性无损修复（去 BOM / 尾随空格 / 空注释 / 安全令牌兜底 / 元数据对齐）；
+ * 4. `promotePrototype`：四步转正工厂（审计 -> 抽契约建 `block.json` -> 双底色 640px 缩略图 -> 按安全档位入箱或落盘提交）；
+ * 5. `cloneBlockToPrototype`：从官方或项目已有板块复制 HTML/CSS/JS 与示例数据到原型沙盒用于二次定制。
+ */
+
+import { join } from 'node:path';
+
+import {
+  BlockSlugSchema,
+  ExactVersionSchema,
+  PageV2Schema,
+  isSafeExternalUrl,
+  type Binding,
+  type BlockInstance,
+  type Diagnostic,
+  type PageKind,
+  type PageV2,
+} from '@psb/core-schema';
+import {
+  deletePrototype,
+  isProjectRoot,
+  isValidPrototypeId,
+  listPrototypes,
+  readAiPolicy,
+  readPageDocument,
+  readPageDocuments,
+  readProjectDocument,
+  readPrototype,
+  writeFrontMatter,
+  writePrototypeFiles,
+  writeTextAtomic,
+  type PrototypeFileName,
+  type PrototypeManifest,
+  type PrototypeTargetPageKind,
+  type PrototypeWorkspace,
+} from '@psb/project-io';
+import {
+  buildThemeTokensSnapshot,
+  computeFileSha256,
+  computeManifestDigest,
+  inspectCssScope,
+  loadBlock,
+  loadProjectBlock,
+  loadStyleFamily,
+  validateCustomBlockScript,
+  type BlockInput,
+  type BlockManifest,
+  type ParamsNode,
+  type ResourceSource,
+} from '@psb/templates';
+
+import { collectOfficialBlockIds, createNodeResourceSource } from '../block-source.js';
+import {
+  cliSourceWriteGate,
+  commitChanges,
+  ioFailureOf,
+  pendingHistoryGate,
+} from '../commands/content-shared.js';
+import {
+  diagnosticsError,
+  preconditionError,
+  schemaError,
+  usageError,
+  type CliFailure,
+} from '../errors.js';
+import { withWriteLock } from '../lock.js';
+import { stageProposal, writeStagedBlockFilesToDisk } from '../proposal-engine.js';
+import type { KernelDeps } from '../types.js';
+import {
+  STANDARD_AUDIT_VIEWPORTS,
+  type VisualCaptureProvider,
+  type VisualCaptureViewport,
+} from '../visual-audit/types.js';
+import type {
+  PrototypeAuditIssue,
+  PrototypeCheckReport,
+  PrototypeCheckVerdict,
+  PrototypeCloneBlockInput,
+  PrototypeCloneBlockResult,
+  PrototypeInitInput,
+  PrototypePromoteInput,
+  PrototypePromoteResult,
+  PrototypeVisualAuditInfo,
+  StagedBlockFilesPayload,
+} from './types.js';
+
+const VALID_PAGE_KINDS = new Set<PrototypeTargetPageKind>([
+  'home',
+  'gallery',
+  'about',
+  'detail-preset',
+  'custom',
+]);
+
+const FORBIDDEN_HTML_TAGS = new Set([
+  'script',
+  'style',
+  'iframe',
+  'object',
+  'embed',
+  'base',
+  'link',
+  'meta',
+  'form',
+]);
+
+const FORBIDDEN_HTML_ATTRS = new Set(['srcdoc', 'srcset', 'action', 'formaction']);
+
+const COLOR_LITERAL_RE =
+  /(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgba?|hsla?)\s*\()/iu;
+
+const STARTER_FRAGMENT_HTML = `<section class="psb-proto-card" data-slot="root">
+  <header class="psb-proto-head">
+    <h2 class="psb-proto-title" data-slot="heading">{{text.heading}}</h2>
+    <p class="psb-proto-subtitle" data-slot="subtitle">{{text.subtitle}}</p>
+  </header>
+  <div class="psb-proto-grid" data-slot="gallery">
+    {{#items}}
+    <figure class="psb-proto-frame">
+      <img src="{{item.image}}" alt="{{item.alt}}" loading="lazy" />
+      <figcaption class="psb-proto-caption">{{item.caption}}</figcaption>
+    </figure>
+    {{/items}}
+  </div>
+</section>
+`;
+
+const STARTER_STYLE_CSS = `.psb-proto-card {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: clamp(1.5rem, 4vw, 3rem);
+  background: var(--psb-bg-alt, #181c24);
+  color: var(--psb-ink, #f3f5f8);
+  border: 1px solid var(--psb-line, rgba(255, 255, 255, 0.12));
+  border-radius: var(--psb-radius-card, 10px);
+  font-family: var(--psb-font-body, system-ui, sans-serif);
+}
+
+.psb-proto-head {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.psb-proto-title {
+  margin: 0;
+  font-family: var(--psb-font-display, system-ui, sans-serif);
+  font-size: calc(1.5rem * var(--psb-scale-mul, 1));
+  color: var(--psb-ink, #f3f5f8);
+}
+
+.psb-proto-subtitle {
+  margin: 0;
+  color: var(--psb-muted, #98a2b3);
+  font-size: 0.95rem;
+}
+
+.psb-proto-subtitle:empty,
+.psb-proto-caption:empty,
+.psb-proto-grid:empty {
+  display: none;
+}
+
+.psb-proto-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+}
+
+.psb-proto-frame {
+  margin: 0;
+  border-radius: var(--psb-radius-inner, 6px);
+  overflow: hidden;
+  border: 1px solid var(--psb-line, rgba(255, 255, 255, 0.12));
+  background: var(--psb-bg, #12151b);
+  transition: transform 0.25s var(--psb-ease-editorial, ease);
+}
+
+.psb-proto-frame:hover {
+  transform: translateY(-2px);
+}
+
+.psb-proto-frame img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 3 / 2;
+  object-fit: cover;
+}
+
+.psb-proto-caption {
+  padding: 0.6rem 0.8rem;
+  font-size: 0.85rem;
+  color: var(--psb-muted, #98a2b3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .psb-proto-frame {
+    transition: none;
+  }
+  .psb-proto-frame:hover {
+    transform: none;
+  }
+}
+`;
+
+const STARTER_SCRIPT_MJS = `export function init({ root, reducedMotion, signal }) {
+  if (!root || reducedMotion) {
+    if (root) {
+      root.dataset.motion = 'static';
+    }
+    return;
+  }
+  root.dataset.motion = 'interactive';
+  const cardItems = root.querySelectorAll('.psb-proto-frame');
+  for (const cardItem of cardItems) {
+    cardItem.addEventListener(
+      'pointerenter',
+      () => {
+        cardItem.dataset.active = 'true';
+      },
+      { signal },
+    );
+    cardItem.addEventListener(
+      'pointerleave',
+      () => {
+        delete cardItem.dataset.active;
+      },
+      { signal },
+    );
+  }
+}
+`;
+
+function buildStarterDataJson(title: string): string {
+  return `${JSON.stringify(
+    {
+      text: {
+        heading: title,
+        subtitle: 'Interactive gallery prototype',
+      },
+      params: {
+        columns: 3,
+      },
+    },
+    null,
+    2,
+  )}\n`;
+}
+
+export type PrototypeFactoryResult<T> =
+  { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: CliFailure };
+
+interface ScannedHtmlTag {
+  readonly tagName: string;
+  readonly attrs: readonly { readonly name: string; readonly value: string }[];
+  readonly line: number;
+}
+
+function scanHtmlTags(html: string): readonly ScannedHtmlTag[] {
+  const tags: ScannedHtmlTag[] = [];
+  const cleaned = html.replace(/<!--[\s\S]*?-->/gu, (comment) => comment.replace(/[^\n]/gu, ' '));
+  const tagRe = /<\s*([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^<>]*?)?)\s*\/?>/gu;
+  for (const match of cleaned.matchAll(tagRe)) {
+    const tagName = (match[1] ?? '').toLowerCase();
+    const attrText = match[2] ?? '';
+    const line = cleaned.slice(0, match.index ?? 0).split('\n').length;
+    const attrs: Array<{ readonly name: string; readonly value: string }> = [];
+    const attrRe =
+      /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu;
+    for (const attrMatch of attrText.matchAll(attrRe)) {
+      const name = attrMatch[1] ?? '';
+      const value = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
+      if (name !== '') {
+        attrs.push({ name, value });
+      }
+    }
+    tags.push({ tagName, attrs, line });
+  }
+  return tags;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stripBom(text: string): string {
+  return text.startsWith('\uFEFF') ? text.slice(1) : text;
+}
+
+function normalizeTextLines(text: string): string {
+  const withoutBom = stripBom(text).replace(/\r\n?/gu, '\n');
+  return withoutBom
+    .split('\n')
+    .map((line) => line.replace(/[ \t]+$/gu, ''))
+    .join('\n');
+}
+
+function stripControlAndWhitespace(value: string): string {
+  let out = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i]!;
+    const code = value.charCodeAt(i);
+    if (code > 0x1f && code !== 0x7f && !/\s/u.test(ch)) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function hasForbiddenHtmlUrl(raw: string, allowSafeExternal: boolean): boolean {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.startsWith('#') || /^\{\{[^}]+\}\}$/u.test(trimmed)) {
+    return false;
+  }
+  const compact = stripControlAndWhitespace(trimmed);
+  if (compact.startsWith('//')) {
+    return true;
+  }
+  const scheme = /^([a-zA-Z][a-zA-Z0-9+.-]*):/u.exec(compact);
+  if (scheme === null) {
+    return false;
+  }
+  if (allowSafeExternal && isSafeExternalUrl(trimmed)) {
+    return false;
+  }
+  return true;
+}
+
+function isAllowedCssUrlValue(raw: string): boolean {
+  const trimmed = raw.trim();
+  return trimmed === '' || trimmed.startsWith('#');
+}
+
+function hasExternalCssUrl(value: string): boolean {
+  const fnRe = /(?:url|image-set|-webkit-image-set|image|src)\s*\(([^)]*)\)/giu;
+  for (const match of value.matchAll(fnRe)) {
+    const inner = (match[1] ?? '').trim();
+    if (inner === '') continue;
+    const stripped = inner.replace(/^["']|["']$/gu, '').trim();
+    if (!isAllowedCssUrlValue(stripped)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function hasHardcodedColorOutsideTokenFallback(value: string): boolean {
+  if (!COLOR_LITERAL_RE.test(value)) {
+    return false;
+  }
+  // 去掉 var(--psb-*, fallback) 包裹后的剩余部分再检查字面色值
+  let remaining = value;
+  const varPsbRe = /var\(\s*--psb-[a-z0-9_-]+\s*(?:,[^()]+(?:\([^()]*\)[^()]*)?)?\)/giu;
+  while (varPsbRe.test(remaining)) {
+    remaining = remaining.replace(varPsbRe, '');
+  }
+  return COLOR_LITERAL_RE.test(remaining);
+}
+
+function scanCssDeclarations(css: string): readonly {
+  readonly prop: string;
+  readonly value: string;
+  readonly line: number;
+  readonly column: number;
+}[] {
+  const stripped = css.replace(/\/\*[\s\S]*?\*\//gu, (comment) => comment.replace(/[^\n]/gu, ' '));
+  const results: Array<{
+    readonly prop: string;
+    readonly value: string;
+    readonly line: number;
+    readonly column: number;
+  }> = [];
+  const declRe = /([a-zA-Z_-][a-zA-Z0-9_-]*)\s*:\s*([^;{}]+)(?:;|\})/gu;
+  for (const match of stripped.matchAll(declRe)) {
+    const prop = (match[1] ?? '').trim();
+    const value = (match[2] ?? '').trim();
+    const before = stripped.slice(0, match.index ?? 0);
+    const lines = before.split('\n');
+    const line = lines.length;
+    const column = (lines[lines.length - 1]?.length ?? 0) + 1;
+    if (prop !== '' && !prop.startsWith('http') && !prop.startsWith('https')) {
+      results.push({ prop, value, line, column });
+    }
+  }
+  return results;
+}
+
+function normalizeToBlockSlug(candidate: string): string {
+  const normalized = candidate
+    .trim()
+    .toLowerCase()
+    .replace(/_/gu, '-')
+    .replace(/[^a-z0-9-]+/gu, '-')
+    .replace(/-+/gu, '-')
+    .replace(/^-+|-+$/gu, '');
+  return normalized;
+}
+
+function localizedText(value: string): Record<string, string> {
+  return {
+    'zh-CN': value,
+    'zh-TW': value,
+    en: value,
+    ja: value,
+  };
+}
+
+function inferInputsAndParams(
+  html: string,
+  dataJsonText: string | undefined,
+): {
+  readonly inputs: BlockInput[];
+  readonly paramsSchema?: ParamsNode;
+  readonly defaultParams: Record<string, string | number | boolean | null>;
+  readonly sampleText: Record<string, string>;
+} {
+  const inputMap = new Map<string, BlockInput>();
+  const ensureInput = (input: BlockInput): void => {
+    if (!inputMap.has(input.name)) {
+      inputMap.set(input.name, input);
+    }
+  };
+
+  for (const match of html.matchAll(
+    /\{\{(text|paragraphs|richtext)\.([a-z0-9][a-z0-9_-]*)\}\}/gu,
+  )) {
+    const kind = match[1];
+    const name = match[2];
+    if (name !== undefined && BlockSlugSchema.safeParse(name).success) {
+      ensureInput({
+        name,
+        type: 'text',
+        required: false,
+        role: 'content',
+        localizable: true,
+        ...(kind === 'richtext' ? { richText: true } : {}),
+      });
+    }
+  }
+
+  for (const match of html.matchAll(/\{\{#links\.([a-z0-9][a-z0-9_-]*)\}\}/gu)) {
+    const name = match[1];
+    if (name !== undefined && BlockSlugSchema.safeParse(name).success) {
+      ensureInput({
+        name,
+        type: 'links',
+        required: false,
+        role: 'content',
+        localizable: true,
+      });
+    }
+  }
+
+  for (const match of html.matchAll(
+    /\{\{link\.([a-z0-9][a-z0-9_-]*)(?:\.(?:label|href|role))?\}\}/gu,
+  )) {
+    const name = match[1];
+    if (
+      name !== undefined &&
+      name !== 'label' &&
+      name !== 'href' &&
+      name !== 'role' &&
+      BlockSlugSchema.safeParse(name).success
+    ) {
+      ensureInput({
+        name,
+        type: 'links',
+        required: false,
+        role: 'content',
+        localizable: true,
+      });
+    }
+  }
+
+  if (html.includes('{{#items}}') || /\{\{item\.(?:\d+\.)?[a-zA-Z]+\}\}/u.test(html)) {
+    ensureInput({
+      name: 'items',
+      type: 'works',
+      required: false,
+      role: 'content',
+      localizable: true,
+      expand: 'cover',
+    });
+  }
+
+  const sampleText: Record<string, string> = {};
+  const defaultParams: Record<string, string | number | boolean | null> = {};
+  const paramProps: Record<string, ParamsNode> = {};
+
+  if (dataJsonText !== undefined && dataJsonText.trim() !== '') {
+    try {
+      const parsed = JSON.parse(stripBom(dataJsonText)) as unknown;
+      if (isRecord(parsed)) {
+        if (isRecord(parsed['text'])) {
+          for (const [k, v] of Object.entries(parsed['text'])) {
+            if (typeof v === 'string' && BlockSlugSchema.safeParse(k).success) {
+              sampleText[k] = v;
+              ensureInput({
+                name: k,
+                type: 'text',
+                required: false,
+                role: 'content',
+                localizable: true,
+              });
+            }
+          }
+        }
+        const rawParams = isRecord(parsed['params'])
+          ? parsed['params']
+          : isRecord(parsed['defaultParams'])
+            ? parsed['defaultParams']
+            : null;
+        if (rawParams !== null) {
+          for (const [key, val] of Object.entries(rawParams)) {
+            if (!BlockSlugSchema.safeParse(key).success) {
+              continue;
+            }
+            if (typeof val === 'boolean') {
+              defaultParams[key] = val;
+              paramProps[key] = { type: 'boolean', default: val };
+            } else if (typeof val === 'number' && Number.isFinite(val)) {
+              defaultParams[key] = val;
+              paramProps[key] = Number.isInteger(val)
+                ? { type: 'integer', default: val }
+                : { type: 'number', default: val };
+            } else if (typeof val === 'string') {
+              defaultParams[key] = val;
+              paramProps[key] = { type: 'string', default: val };
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore invalid optional data.json here; checkPrototype reports it.
+    }
+  }
+
+  const paramsSchema: ParamsNode | undefined =
+    Object.keys(paramProps).length > 0
+      ? {
+          type: 'object',
+          properties: paramProps,
+          additionalProperties: false,
+          default: defaultParams,
+        }
+      : undefined;
+
+  return {
+    inputs: [...inputMap.values()],
+    ...(paramsSchema === undefined ? {} : { paramsSchema }),
+    defaultParams,
+    sampleText,
+  };
+}
+
+function escapeHtml(text: string): string {
+  return text
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function buildStandalonePrototypeHtml(options: {
+  readonly title: string;
+  readonly html: string;
+  readonly css: string;
+  readonly dataJson?: string;
+  readonly tone: 'dark' | 'light';
+  readonly themeVars: Readonly<Record<string, string>>;
+}): string {
+  const paletteOverrides =
+    options.tone === 'light'
+      ? {
+          '--psb-bg': '#faf9f6',
+          '--psb-bg-alt': '#ffffff',
+          '--psb-ink': '#18181b',
+          '--psb-muted': '#52525b',
+          '--psb-line': 'rgba(24, 24, 27, 0.12)',
+        }
+      : {
+          '--psb-bg': '#12151b',
+          '--psb-bg-alt': '#181c24',
+          '--psb-ink': '#f3f5f8',
+          '--psb-muted': '#98a2b3',
+          '--psb-line': 'rgba(255, 255, 255, 0.12)',
+        };
+  const mergedVars = { ...options.themeVars, ...paletteOverrides };
+  const rootCssVars = Object.entries(mergedVars)
+    .map(([k, v]) => `${k}: ${v};`)
+    .join(' ');
+
+  let textValues: Record<string, string> = {};
+  if (options.dataJson !== undefined) {
+    try {
+      const parsed = JSON.parse(stripBom(options.dataJson)) as unknown;
+      if (isRecord(parsed) && isRecord(parsed['text'])) {
+        for (const [k, v] of Object.entries(parsed['text'])) {
+          if (typeof v === 'string') {
+            textValues[k] = v;
+          }
+        }
+      }
+    } catch {
+      textValues = {};
+    }
+  }
+
+  let bodyHtml = options.html
+    .replace(/\{\{#items\}\}[\s\S]*?\{\{\/items\}\}/gu, '')
+    .replace(/\{\{#links\.[^}]+\}\}[\s\S]*?\{\{\/links\.[^}]+\}\}/gu, '')
+    .replace(
+      /\{\{(?:text|paragraphs|richtext)\.([a-z0-9][a-z0-9_-]*)\}\}/gu,
+      (_match, key: string) => escapeHtml(textValues[key] ?? options.title),
+    )
+    .replace(/\{\{link\.[^}]+\}\}/gu, '#');
+
+  if (bodyHtml.trim() === '') {
+    bodyHtml = `<section data-slot="root"><h2>${escapeHtml(options.title)}</h2></section>`;
+  }
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN" data-tone="${options.tone}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${escapeHtml(options.title)}</title>
+  <style>:root { ${rootCssVars} } body { margin: 0; padding: 16px; background: var(--psb-bg); color: var(--psb-ink); font-family: var(--psb-font-body, system-ui, sans-serif); } ${options.css}</style>
+</head>
+<body>
+  <div data-psb-instance="proto-preview" data-psb-root="proto-preview">${bodyHtml}</div>
+</body>
+</html>`;
+}
+
+function createInMemoryBlockSource(
+  blockId: string,
+  version: string,
+  files: StagedBlockFilesPayload,
+): ResourceSource {
+  const prefix = `${blockId}/${version}`;
+  const table = new Map<string, Uint8Array>();
+  const enc = new TextEncoder();
+
+  table.set(`${prefix}/block.json`, enc.encode(files['block.json']));
+  table.set(`${prefix}/index.html`, enc.encode(files['index.html']));
+  table.set(`${prefix}/style.css`, enc.encode(files['style.css']));
+  if (files['script.mjs'] !== undefined) {
+    table.set(`${prefix}/script.mjs`, enc.encode(files['script.mjs']));
+  }
+  if (files['thumb-dark.webp'] !== undefined) {
+    table.set(
+      `${prefix}/thumb-dark.webp`,
+      new Uint8Array(Buffer.from(files['thumb-dark.webp'], 'base64')),
+    );
+  }
+  if (files['thumb-light.webp'] !== undefined) {
+    table.set(
+      `${prefix}/thumb-light.webp`,
+      new Uint8Array(Buffer.from(files['thumb-light.webp'], 'base64')),
+    );
+  }
+
+  return {
+    rootPath(): Promise<string> {
+      return Promise.resolve('/virtual-blocks');
+    },
+    readFile(relPath: string): Promise<Uint8Array | null> {
+      return Promise.resolve(table.get(relPath) ?? null);
+    },
+    statFile(relPath: string): Promise<'file' | 'directory' | 'other' | null> {
+      if (table.has(relPath)) {
+        return Promise.resolve('file');
+      }
+      if (relPath === '' || relPath === blockId || relPath === prefix) {
+        return Promise.resolve('directory');
+      }
+      return Promise.resolve(null);
+    },
+    listDir(relPath: string): Promise<string[] | null> {
+      if (relPath === '') {
+        return Promise.resolve([blockId]);
+      }
+      if (relPath === blockId) {
+        return Promise.resolve([version]);
+      }
+      if (relPath === prefix) {
+        return Promise.resolve([...table.keys()].map((k) => k.slice(prefix.length + 1)).sort());
+      }
+      return Promise.resolve(null);
+    },
+    realpath(relPath: string): Promise<string | null> {
+      return Promise.resolve(`/virtual-blocks/${relPath}`);
+    },
+  };
+}
+
+function diagnosticsToFailure(issues: readonly PrototypeAuditIssue[]): CliFailure {
+  const diagnostics: Diagnostic[] = issues
+    .filter((issue) => issue.severity === 'error')
+    .map((issue) => ({
+      code: 'block.resource_invalid',
+      severity: 'error',
+      params: {
+        blockId: issue.file ?? issue.source,
+        resource: issue.code,
+        reason: issue.message,
+      },
+      target: {
+        kind: 'artifact',
+        id: issue.file ?? issue.source,
+      },
+    }));
+  return diagnosticsError(diagnostics);
+}
+
+/** 初始化或重置 `.studio/ai-prototypes/<protoId>/` 交互原型草案。 */
+export async function initPrototype(
+  root: string,
+  input: PrototypeInitInput,
+  deps: KernelDeps,
+): Promise<PrototypeFactoryResult<PrototypeWorkspace>> {
+  if (!(await isProjectRoot(root))) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  if (!isValidPrototypeId(input.id)) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'id',
+        expected: '2..64 位小写字母/数字/连字符/下划线（非保留名）',
+        received: input.id,
+      }),
+    };
+  }
+  const title = input.title.trim();
+  if (title === '') {
+    return {
+      ok: false,
+      failure: usageError({ arg: 'title', expected: '非空标题', received: input.title }),
+    };
+  }
+
+  const rawKinds =
+    input.targetPageKinds !== undefined && input.targetPageKinds.length > 0
+      ? input.targetPageKinds
+      : (['custom'] as const);
+  for (const kind of rawKinds) {
+    if (!VALID_PAGE_KINDS.has(kind)) {
+      return {
+        ok: false,
+        failure: usageError({
+          arg: 'targetPageKinds',
+          expected: 'home | gallery | about | detail-preset | custom',
+          received: String(kind),
+        }),
+      };
+    }
+  }
+
+  const existing = await readPrototype(root, input.id).catch(() => null);
+  const nowIso = deps.now().toISOString();
+  const useDefaultStarter =
+    input.html === undefined && input.css === undefined && input.script === undefined;
+
+  const files: Partial<Record<PrototypeFileName, string>> = {};
+  files['fragment.html'] = input.html ?? existing?.files['fragment.html'] ?? STARTER_FRAGMENT_HTML;
+  files['style.css'] = input.css ?? existing?.files['style.css'] ?? STARTER_STYLE_CSS;
+  if (input.script !== undefined) {
+    files['script.mjs'] = input.script;
+  } else if (existing?.files['script.mjs'] !== undefined) {
+    files['script.mjs'] = existing.files['script.mjs'];
+  } else if (useDefaultStarter) {
+    files['script.mjs'] = STARTER_SCRIPT_MJS;
+  }
+  if (input.dataJson !== undefined) {
+    files['data.json'] = input.dataJson;
+  } else if (existing?.files['data.json'] !== undefined) {
+    files['data.json'] = existing.files['data.json'];
+  } else {
+    files['data.json'] = buildStarterDataJson(title);
+  }
+
+  const manifest: PrototypeManifest = {
+    version: 1,
+    id: input.id,
+    title,
+    ...(input.summary !== undefined
+      ? { summary: input.summary }
+      : existing?.manifest.summary !== undefined
+        ? { summary: existing.manifest.summary }
+        : {}),
+    status:
+      existing?.manifest.status === 'promoted' ? 'draft' : (existing?.manifest.status ?? 'draft'),
+    targetPageKinds: [...new Set(rawKinds)],
+    tone: input.tone ?? existing?.manifest.tone ?? 'dark',
+    createdAt: existing?.manifest.createdAt ?? nowIso,
+    updatedAt: nowIso,
+    ...(input.sourceSessionId !== undefined ? { sourceSessionId: input.sourceSessionId } : {}),
+  };
+
+  try {
+    const workspace = await writePrototypeFiles(root, input.id, { manifest, files });
+    return { ok: true, value: workspace };
+  } catch (error) {
+    return { ok: false, failure: ioFailureOf(error) };
+  }
+}
+
+/** 对原型草案执行 HTML + CSS + script.mjs + 可选视觉 4 项审计并产出红黄绿灯报告。 */
+export async function checkPrototype(
+  root: string,
+  protoId: string,
+  deps: KernelDeps,
+  options?: { readonly visualCaptureProvider?: VisualCaptureProvider },
+): Promise<PrototypeFactoryResult<PrototypeCheckReport>> {
+  if (!(await isProjectRoot(root))) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  if (!isValidPrototypeId(protoId)) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'id',
+        expected: '2..64 位合法原型 ID',
+        received: protoId,
+      }),
+    };
+  }
+
+  let workspace: PrototypeWorkspace | null;
+  try {
+    workspace = await readPrototype(root, protoId);
+  } catch (error) {
+    return {
+      ok: false,
+      failure: preconditionError(
+        'invalid-state',
+        `.studio/ai-prototypes/${protoId}: ${error instanceof Error ? error.message : String(error)}`,
+      ),
+    };
+  }
+  if (workspace === null) {
+    return {
+      ok: false,
+      failure: preconditionError('not-found', `.studio/ai-prototypes/${protoId}/prototype.json`),
+    };
+  }
+
+  const issues: PrototypeAuditIssue[] = [];
+  const html = workspace.files['fragment.html'];
+  const css = workspace.files['style.css'];
+  const script = workspace.files['script.mjs'];
+  const dataJson = workspace.files['data.json'];
+
+  const idMap = new Map<string, string>();
+
+  // 1. HTML 检查
+  if (html === undefined || html.trim() === '') {
+    issues.push({
+      source: 'html',
+      code: 'html.missing',
+      severity: 'error',
+      message: '缺少 fragment.html 或内容为空',
+      file: 'fragment.html',
+      line: 1,
+      column: 1,
+    });
+  } else {
+    const tags = scanHtmlTags(html);
+    for (const tag of tags) {
+      if (FORBIDDEN_HTML_TAGS.has(tag.tagName)) {
+        issues.push({
+          source: 'html',
+          code: 'html.forbidden_tag',
+          severity: 'error',
+          message: `禁用 HTML 标签 <${tag.tagName}>`,
+          file: 'fragment.html',
+          line: tag.line,
+        });
+      }
+      for (const attr of tag.attrs) {
+        const attrName = attr.name.toLowerCase();
+        if (/^on[a-z]+$/iu.test(attrName) || FORBIDDEN_HTML_ATTRS.has(attrName)) {
+          issues.push({
+            source: 'html',
+            code: 'html.forbidden_attr',
+            severity: 'error',
+            message: `禁用属性 ${attr.name}`,
+            file: 'fragment.html',
+            line: tag.line,
+          });
+        }
+        if (
+          (attrName === 'src' || attrName === 'poster') &&
+          hasForbiddenHtmlUrl(attr.value, false)
+        ) {
+          issues.push({
+            source: 'html',
+            code: 'html.unsafe_url',
+            severity: 'error',
+            message: `禁止外链或危险协议资源：${attr.value}`,
+            file: 'fragment.html',
+            line: tag.line,
+          });
+        }
+        if (
+          (attrName === 'href' || attrName === 'xlink:href') &&
+          hasForbiddenHtmlUrl(attr.value, true)
+        ) {
+          issues.push({
+            source: 'html',
+            code: 'html.unsafe_url',
+            severity: 'error',
+            message: `禁止危险链接协议：${attr.value}`,
+            file: 'fragment.html',
+            line: tag.line,
+          });
+        }
+        if (attrName === 'id' && attr.value !== '') {
+          idMap.set(attr.value, `psb-p-${attr.value}`);
+        }
+        if (attrName === 'style' && hasExternalCssUrl(attr.value)) {
+          issues.push({
+            source: 'html',
+            code: 'html.remote_style_url',
+            severity: 'error',
+            message: '行内 style 禁止外部 url() 资源',
+            file: 'fragment.html',
+            line: tag.line,
+          });
+        }
+      }
+    }
+
+    const hasSlotOrMarker =
+      /data-slot\s*=/iu.test(html) ||
+      /\{\{(?:text|paragraphs|richtext|link)\.[a-z0-9._-]+|\{\{#(?:items|links\.[a-z0-9._-]+)\}\}/u.test(
+        html,
+      );
+    if (!hasSlotOrMarker) {
+      issues.push({
+        source: 'html',
+        code: 'html.no_slots',
+        severity: 'warning',
+        message: '建议声明 {{text.*}} 或 data-slot 插槽以便转正复用',
+        file: 'fragment.html',
+      });
+    }
+  }
+
+  // 2. CSS 检查
+  if (css === undefined || css.trim() === '') {
+    issues.push({
+      source: 'css',
+      code: 'css.missing',
+      severity: 'error',
+      message: '缺少 style.css 或内容为空',
+      file: 'style.css',
+      line: 1,
+      column: 1,
+    });
+  } else {
+    const cssScope = inspectCssScope(css, { allowFontFace: false, idMap });
+    if (!cssScope.ok) {
+      for (const diag of cssScope.diagnostics) {
+        issues.push({
+          source: 'css',
+          code: `css.${diag.reason}`,
+          severity: 'error',
+          message: diag.detail,
+          file: 'style.css',
+          line: diag.line,
+          column: diag.column,
+        });
+      }
+    }
+
+    const decls = scanCssDeclarations(css);
+    let hasPsbToken = css.includes('--psb-');
+    for (const decl of decls) {
+      if (decl.value.includes('--psb-')) {
+        hasPsbToken = true;
+      }
+      if (hasExternalCssUrl(decl.value)) {
+        issues.push({
+          source: 'css',
+          code: 'css.remote_url',
+          severity: 'error',
+          message: `CSS 禁止外部 url()：${decl.prop}`,
+          file: 'style.css',
+          line: decl.line,
+          column: decl.column,
+        });
+      }
+      if (hasHardcodedColorOutsideTokenFallback(decl.value)) {
+        issues.push({
+          source: 'css',
+          code: 'css.hardcoded_color',
+          severity: 'warning',
+          message: `建议将 ${decl.prop}: ${decl.value} 替换为 --psb-* 主题变量`,
+          file: 'style.css',
+          line: decl.line,
+          column: decl.column,
+        });
+      }
+    }
+    if (!hasPsbToken) {
+      issues.push({
+        source: 'css',
+        code: 'css.missing_tokens',
+        severity: 'warning',
+        message: '建议引用 --psb-bg / --psb-ink / --psb-accent 等站点主题变量',
+        file: 'style.css',
+        line: 1,
+        column: 1,
+      });
+    }
+  }
+
+  // 3. Script 检查
+  if (script !== undefined) {
+    const scriptRes = validateCustomBlockScript(script);
+    if (!scriptRes.ok) {
+      for (const violation of scriptRes.violations) {
+        issues.push({
+          source: 'script',
+          code: `script.${violation.reason}`,
+          severity: 'error',
+          message: violation.detail,
+          file: 'script.mjs',
+          line: violation.line,
+          column: violation.column,
+        });
+      }
+    }
+  }
+
+  // 4. data.json 检查
+  if (dataJson !== undefined && dataJson.trim() !== '') {
+    try {
+      const parsed = JSON.parse(stripBom(dataJson)) as unknown;
+      if (!isRecord(parsed)) {
+        issues.push({
+          source: 'manifest',
+          code: 'data.invalid_shape',
+          severity: 'error',
+          message: 'data.json 必须是 JSON 对象',
+          file: 'data.json',
+          line: 1,
+          column: 1,
+        });
+      }
+    } catch (error) {
+      issues.push({
+        source: 'manifest',
+        code: 'data.invalid_json',
+        severity: 'error',
+        message: error instanceof Error ? error.message : 'data.json 解析失败',
+        file: 'data.json',
+        line: 1,
+        column: 1,
+      });
+    }
+  }
+
+  // 5. 可选视觉拍图审计
+  const provider = options?.visualCaptureProvider ?? deps.visualCaptureProvider;
+  let visualAudit: PrototypeVisualAuditInfo = {
+    skipped: true,
+    reason: 'provider-not-injected',
+  };
+
+  if (provider !== undefined && html !== undefined && css !== undefined) {
+    const projectDoc = await readProjectDocument(root).catch(() => null);
+    const theme =
+      projectDoc !== null && projectDoc.ok && projectDoc.value.kind === 'v2'
+        ? projectDoc.value.value.site.theme
+        : undefined;
+    const tokenSnapshot = buildThemeTokensSnapshot(theme);
+    const standaloneHtml = buildStandalonePrototypeHtml({
+      title: workspace.manifest.title,
+      html,
+      css,
+      ...(dataJson === undefined ? {} : { dataJson }),
+      tone: workspace.manifest.tone ?? 'dark',
+      themeVars: tokenSnapshot.cssVariables,
+    });
+    try {
+      const capture = await provider.capture({
+        target: { kind: 'html', html: standaloneHtml },
+        viewports: STANDARD_AUDIT_VIEWPORTS,
+        format: 'webp',
+        reducedMotion: false,
+      });
+      visualAudit = {
+        skipped: false,
+        backend: capture.backend,
+        capture,
+      };
+      if (capture.available) {
+        for (const vp of capture.viewports) {
+          if (vp.domMetrics !== undefined) {
+            if (vp.domMetrics.horizontalOverflowPx > 2) {
+              issues.push({
+                source: 'visual',
+                code: 'visual.horizontal_overflow',
+                severity: 'warning',
+                message: `${vp.viewport.name} 视口存在横向溢出 ${String(vp.domMetrics.horizontalOverflowPx)}px`,
+              });
+            }
+            if (vp.domMetrics.brokenImageCount > 0) {
+              issues.push({
+                source: 'visual',
+                code: 'visual.broken_image',
+                severity: 'warning',
+                message: `${vp.viewport.name} 视口检测到 ${String(vp.domMetrics.brokenImageCount)} 张裂图`,
+              });
+            }
+            if (vp.domMetrics.pageErrorCount > 0 || vp.domMetrics.consoleErrorCount > 0) {
+              issues.push({
+                source: 'visual',
+                code: 'visual.console_error',
+                severity: 'error',
+                message: `${vp.viewport.name} 视口存在运行时脚本报错`,
+              });
+            }
+          }
+          if (vp.pixelMetrics?.isBlankFrame === true) {
+            issues.push({
+              source: 'visual',
+              code: 'visual.blank_frame',
+              severity: 'warning',
+              message: `${vp.viewport.name} 视口渲染画面疑似空白`,
+            });
+          }
+        }
+      }
+    } catch {
+      visualAudit = {
+        skipped: true,
+        reason: 'capture-failed',
+      };
+    }
+  }
+
+  const errorCount = issues.filter((issue) => issue.severity === 'error').length;
+  const warningCount = issues.filter((issue) => issue.severity === 'warning').length;
+  const verdict: PrototypeCheckVerdict =
+    errorCount > 0 ? 'red' : warningCount > 0 ? 'yellow' : 'green';
+
+  return {
+    ok: true,
+    value: {
+      protoId,
+      passed: errorCount === 0,
+      verdict,
+      issues,
+      errorCount,
+      warningCount,
+      visualAudit,
+      checkedAt: deps.now().toISOString(),
+    },
+  };
+}
+
+/**
+ * 确定性安全自动修复：
+ * - 去 BOM 与行尾空格，统一 LF；
+ * - 清理无害空注释 `/* *\/`；
+ * - 若 CSS 缺少 `--psb-*` 引用且可安全解析，补齐安全容器令牌兜底规则；
+ * - 补全 `prototype.json` 合法默认值；
+ * - 绝不猜测或改写安全违例（`eval` / `fetch` / `@import` / `position: fixed` / `<script>`）。
+ */
+export async function autoFixPrototype(
+  root: string,
+  protoId: string,
+  deps: KernelDeps,
+  options?: { readonly visualCaptureProvider?: VisualCaptureProvider },
+): Promise<
+  PrototypeFactoryResult<{
+    readonly workspace: PrototypeWorkspace;
+    readonly report: PrototypeCheckReport;
+    readonly fixesApplied: readonly string[];
+  }>
+> {
+  if (!(await isProjectRoot(root))) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  if (!isValidPrototypeId(protoId)) {
+    return {
+      ok: false,
+      failure: usageError({ arg: 'id', expected: '2..64 位合法原型 ID', received: protoId }),
+    };
+  }
+  const existing = await readPrototype(root, protoId).catch(() => null);
+  if (existing === null) {
+    return {
+      ok: false,
+      failure: preconditionError('not-found', `.studio/ai-prototypes/${protoId}/prototype.json`),
+    };
+  }
+
+  const fixesApplied: string[] = [];
+  const nextFiles: Partial<Record<PrototypeFileName, string>> = {};
+
+  if (existing.files['fragment.html'] !== undefined) {
+    const cleaned = normalizeTextLines(existing.files['fragment.html']);
+    if (cleaned !== existing.files['fragment.html']) {
+      fixesApplied.push('html.whitespace');
+    }
+    nextFiles['fragment.html'] = cleaned;
+  }
+
+  if (existing.files['style.css'] !== undefined) {
+    let css = normalizeTextLines(existing.files['style.css']);
+    const withoutEmptyComments = css.replace(/\/\*\s*\*\//gu, '');
+    if (withoutEmptyComments !== css) {
+      css = withoutEmptyComments;
+      fixesApplied.push('css.empty_comments');
+    }
+    const cssScopeCheck = inspectCssScope(css, { allowFontFace: false });
+    const canParseCss =
+      cssScopeCheck.ok || cssScopeCheck.diagnostics.every((d) => d.reason !== 'css-parse');
+    if (canParseCss && !css.includes('--psb-')) {
+      const tokenFallbackRule =
+        ':where([data-slot="root"], .psb-proto-card) { color: var(--psb-ink, inherit); font-family: var(--psb-font-body, system-ui, sans-serif); }\n';
+      css = `${tokenFallbackRule}\n${css.trimStart()}`;
+      fixesApplied.push('css.token_fallback');
+    }
+    if (css !== existing.files['style.css']) {
+      fixesApplied.push('css.normalized');
+    }
+    nextFiles['style.css'] = css;
+  }
+
+  if (existing.files['script.mjs'] !== undefined) {
+    const cleaned = normalizeTextLines(existing.files['script.mjs']);
+    if (cleaned !== existing.files['script.mjs']) {
+      fixesApplied.push('script.whitespace');
+    }
+    nextFiles['script.mjs'] = cleaned;
+  }
+
+  if (existing.files['data.json'] !== undefined) {
+    const cleaned = normalizeTextLines(existing.files['data.json']);
+    if (cleaned !== existing.files['data.json']) {
+      fixesApplied.push('data.whitespace');
+    }
+    nextFiles['data.json'] = cleaned;
+  }
+
+  const nextManifest: PrototypeManifest = {
+    ...existing.manifest,
+    title: existing.manifest.title.trim() || existing.manifest.id,
+    targetPageKinds:
+      existing.manifest.targetPageKinds.length > 0 ? existing.manifest.targetPageKinds : ['custom'],
+    tone: existing.manifest.tone ?? 'dark',
+    updatedAt: deps.now().toISOString(),
+  };
+
+  let workspace: PrototypeWorkspace;
+  try {
+    workspace = await writePrototypeFiles(root, protoId, {
+      manifest: nextManifest,
+      files: nextFiles,
+    });
+  } catch (error) {
+    return { ok: false, failure: ioFailureOf(error) };
+  }
+
+  const checked = await checkPrototype(root, protoId, deps, options);
+  if (!checked.ok) {
+    return checked;
+  }
+
+  return {
+    ok: true,
+    value: {
+      workspace,
+      report: checked.value,
+      fixesApplied: [...new Set(fixesApplied)],
+    },
+  };
+}
+
+async function capturePromoteThumbnails(
+  provider: VisualCaptureProvider | undefined,
+  options: {
+    readonly title: string;
+    readonly html: string;
+    readonly css: string;
+    readonly dataJson?: string;
+    readonly themeVars: Readonly<Record<string, string>>;
+  },
+): Promise<{ readonly thumbDark?: string; readonly thumbLight?: string }> {
+  if (provider === undefined) {
+    return {};
+  }
+  const tones: readonly ('dark' | 'light')[] = ['dark', 'light'];
+  let thumbDark: string | undefined;
+  let thumbLight: string | undefined;
+
+  for (const tone of tones) {
+    const standalone = buildStandalonePrototypeHtml({
+      title: options.title,
+      html: options.html,
+      css: options.css,
+      ...(options.dataJson === undefined ? {} : { dataJson: options.dataJson }),
+      tone,
+      themeVars: options.themeVars,
+    });
+    const viewport: VisualCaptureViewport = {
+      name: 'thumb',
+      width: 640,
+      height: 420,
+      deviceScaleFactor: 1,
+      fullPage: false,
+      tone,
+    };
+    try {
+      const res = await provider.capture({
+        target: { kind: 'html', html: standalone },
+        viewports: [viewport],
+        format: 'webp',
+        reducedMotion: true,
+      });
+      const first = res.viewports[0];
+      if (res.available && first !== undefined && first.ok && first.base64 !== '') {
+        if (tone === 'dark') {
+          thumbDark = first.base64;
+        } else {
+          thumbLight = first.base64;
+        }
+      }
+    } catch {
+      // 忽略单张缩略图捕捉失败，回退无图模式
+    }
+  }
+  return {
+    ...(thumbDark === undefined ? {} : { thumbDark }),
+    ...(thumbLight === undefined ? {} : { thumbLight }),
+  };
+}
+
+function buildInitialBlockBindings(
+  inputs: readonly BlockInput[],
+  sampleText: Readonly<Record<string, string>>,
+  title: string,
+): Record<string, Binding> {
+  const bindings: Record<string, Binding> = {};
+  for (const input of inputs) {
+    if (input.type === 'text') {
+      const textValue = sampleText[input.name] ?? title;
+      bindings[input.name] = {
+        type: 'text',
+        value: {
+          'zh-CN': textValue,
+          'zh-TW': textValue,
+          en: textValue,
+          ja: textValue,
+        },
+      };
+    } else if (input.type === 'links') {
+      bindings[input.name] = {
+        type: 'links',
+        entries: [],
+      };
+    } else if (input.type === 'works') {
+      bindings[input.name] = {
+        type: 'works',
+        workIds: [],
+      };
+    } else if (input.type === 'assets') {
+      bindings[input.name] = {
+        type: 'assets',
+        assetIds: [],
+      };
+    }
+  }
+  return bindings;
+}
+
+/**
+ * 四步原型转正工厂：
+ * 1. 审计（HTML / CSS / script.mjs / 可选视觉）；
+ * 2. 契约提取与摘要计算（`block.json` + `index.html` + `style.css` + `script.mjs?`）；
+ * 3. 可选 640px 深/浅双底色缩略图；
+ * 4. `--dry-run` 零写盘返回计划，否则按 `.studio/ai-policy.json` 走暂存提案或取锁直写提交。
+ */
+export async function promotePrototype(
+  root: string,
+  input: PrototypePromoteInput,
+  deps: KernelDeps,
+  options?: { readonly visualCaptureProvider?: VisualCaptureProvider },
+): Promise<PrototypeFactoryResult<PrototypePromoteResult>> {
+  if (!(await isProjectRoot(root))) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  if (!isValidPrototypeId(input.protoId)) {
+    return {
+      ok: false,
+      failure: usageError({ arg: 'id', expected: '2..64 位合法原型 ID', received: input.protoId }),
+    };
+  }
+
+  const workspace = await readPrototype(root, input.protoId).catch(() => null);
+  if (workspace === null) {
+    return {
+      ok: false,
+      failure: preconditionError(
+        'not-found',
+        `.studio/ai-prototypes/${input.protoId}/prototype.json`,
+      ),
+    };
+  }
+
+  // Step 1: 审计
+  const checkRes = await checkPrototype(root, input.protoId, deps, options);
+  if (!checkRes.ok) {
+    return checkRes;
+  }
+  const checkReport = checkRes.value;
+  if (!checkReport.passed) {
+    return { ok: false, failure: diagnosticsToFailure(checkReport.issues) };
+  }
+
+  const html = workspace.files['fragment.html'] ?? '';
+  const css = workspace.files['style.css'] ?? '';
+  const script = workspace.files['script.mjs'];
+  const dataJson = workspace.files['data.json'];
+
+  const rawBlockId =
+    input.blockId ??
+    workspace.manifest.suggestedBlockId ??
+    normalizeToBlockSlug(workspace.manifest.id);
+  const blockSlugCheck = BlockSlugSchema.safeParse(rawBlockId);
+  if (!blockSlugCheck.success) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'blockId',
+        expected: '小写字母/数字/连字符 slug（如 my-custom-block）',
+        received: rawBlockId,
+      }),
+    };
+  }
+  const blockId = blockSlugCheck.data;
+
+  const rawVersion = input.version ?? workspace.manifest.suggestedVersion ?? '1.0.0';
+  const versionCheck = ExactVersionSchema.safeParse(rawVersion);
+  if (!versionCheck.success) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'version',
+        expected: 'x.y.z 精确版本号',
+        received: rawVersion,
+      }),
+    };
+  }
+  const version = versionCheck.data;
+
+  const officialBlockIds = await collectOfficialBlockIds(deps.productionStyleFamilyRoots ?? []);
+  const lowerBlockId = blockId.toLowerCase();
+  for (const official of officialBlockIds) {
+    if (official.toLowerCase() === lowerBlockId) {
+      return {
+        ok: false,
+        failure: diagnosticsError([
+          {
+            code: 'block.invalid_manifest',
+            severity: 'error',
+            params: { blockId, field: 'id', reason: 'official-name-conflict' },
+            target: { kind: 'artifact', id: `blocks/${blockId}/${version}/block.json` },
+          },
+        ]),
+      };
+    }
+  }
+
+  // Step 2: 抽取契约与文件摘要
+  const encoder = new TextEncoder();
+  const htmlBytes = encoder.encode(html);
+  const cssBytes = encoder.encode(css);
+  const scriptBytes = script === undefined ? undefined : encoder.encode(script);
+
+  const htmlSha = computeFileSha256(htmlBytes);
+  const cssSha = computeFileSha256(cssBytes);
+  const scriptSha = scriptBytes === undefined ? undefined : computeFileSha256(scriptBytes);
+
+  const extracted = inferInputsAndParams(html, dataJson);
+  const targetPageKinds: PageKind[] = [...workspace.manifest.targetPageKinds];
+  const blockName = localizedText(workspace.manifest.title);
+  const blockDesc =
+    workspace.manifest.summary !== undefined && workspace.manifest.summary.trim() !== ''
+      ? localizedText(workspace.manifest.summary.trim())
+      : undefined;
+
+  const projectDoc = await readProjectDocument(root).catch(() => null);
+  const theme =
+    projectDoc !== null && projectDoc.ok && projectDoc.value.kind === 'v2'
+      ? projectDoc.value.value.site.theme
+      : undefined;
+  const themeSnapshot = buildThemeTokensSnapshot(theme);
+
+  // Step 3: 可选 640px 双底色缩略图
+  const thumbs = await capturePromoteThumbnails(
+    options?.visualCaptureProvider ?? deps.visualCaptureProvider,
+    {
+      title: workspace.manifest.title,
+      html,
+      css,
+      ...(dataJson === undefined ? {} : { dataJson }),
+      themeVars: themeSnapshot.cssVariables,
+    },
+  );
+
+  const previewMeta =
+    thumbs.thumbDark !== undefined || thumbs.thumbLight !== undefined
+      ? {
+          ...(thumbs.thumbDark !== undefined ? { thumbnailDark: 'thumb-dark.webp' } : {}),
+          ...(thumbs.thumbLight !== undefined ? { thumbnailLight: 'thumb-light.webp' } : {}),
+          ...(thumbs.thumbDark !== undefined
+            ? { thumbnail: 'thumb-dark.webp' }
+            : thumbs.thumbLight !== undefined
+              ? { thumbnail: 'thumb-light.webp' }
+              : {}),
+          sourceViewport: '640x420',
+        }
+      : undefined;
+
+  const sourceSha256: Record<string, string> = {
+    'index.html': htmlSha,
+    'style.css': cssSha,
+    ...(scriptSha === undefined ? {} : { 'script.mjs': scriptSha }),
+  };
+
+  const manifestWithoutDigest = {
+    manifestVersion: 1 as const,
+    renderContractVersion: 3 as const,
+    id: blockId,
+    version,
+    styleFamilyId: 'project',
+    familyVersion: '1.0.0',
+    name: blockName,
+    ...(blockDesc === undefined ? {} : { description: blockDesc }),
+    category: 'custom',
+    provenance: {
+      status: 'approved' as const,
+      archiveBatch: 'prototype-factory',
+      archiveKey: `blocks/${blockId}/${version}`,
+      sourceSha256,
+    },
+    ...(previewMeta === undefined ? {} : { preview: previewMeta }),
+    pageKinds: targetPageKinds,
+    inputs: extracted.inputs,
+    fonts: [] as Array<{ id: string }>,
+    variants: [
+      {
+        id: 'default',
+        name: blockName,
+        ...(blockDesc === undefined ? {} : { description: blockDesc }),
+        files: {
+          html: { path: 'index.html', sha256: htmlSha, bytes: htmlBytes.byteLength },
+          css: { path: 'style.css', sha256: cssSha, bytes: cssBytes.byteLength },
+          ...(scriptBytes !== undefined && scriptSha !== undefined
+            ? { script: { path: 'script.mjs', sha256: scriptSha, bytes: scriptBytes.byteLength } }
+            : {}),
+        },
+        ...(extracted.paramsSchema === undefined ? {} : { paramsSchema: extracted.paramsSchema }),
+      },
+    ],
+  };
+
+  const manifestDigest = computeManifestDigest(manifestWithoutDigest);
+  const fullManifest: BlockManifest = {
+    ...manifestWithoutDigest,
+    digest: manifestDigest,
+  };
+  const blockJsonText = `${JSON.stringify(fullManifest, null, 2)}\n`;
+
+  const filesPayload: StagedBlockFilesPayload = {
+    'block.json': blockJsonText,
+    'index.html': html,
+    'style.css': css,
+    ...(script === undefined ? {} : { 'script.mjs': script }),
+    ...(thumbs.thumbDark === undefined ? {} : { 'thumb-dark.webp': thumbs.thumbDark }),
+    ...(thumbs.thumbLight === undefined ? {} : { 'thumb-light.webp': thumbs.thumbLight }),
+  };
+
+  // 内存干跑 loadProjectBlock 确保契约完全闭环
+  const memSource = createInMemoryBlockSource(blockId, version, filesPayload);
+  const memLoaded = await loadProjectBlock(
+    memSource,
+    { blockId, version, variantId: 'default' },
+    { officialBlockIds },
+  );
+  if (!memLoaded.ok) {
+    return { ok: false, failure: diagnosticsError(memLoaded.diagnostics) };
+  }
+
+  let targetPageUpdate: { readonly page: PageV2; readonly body: string } | undefined;
+  if (input.addToPageId !== undefined && input.addToPageId.trim() !== '') {
+    const requestedPageId = input.addToPageId.trim();
+    let pageDoc: Awaited<ReturnType<typeof readPageDocument>> | undefined;
+    try {
+      pageDoc = await readPageDocument(root, requestedPageId);
+    } catch {
+      if (requestedPageId === 'home') {
+        const allPages = await readPageDocuments(root).catch(() => []);
+        const homeEntry = allPages.find(
+          (entry) => entry.kind === 'v2' && entry.value.kind === 'home',
+        );
+        if (homeEntry !== undefined) {
+          pageDoc = homeEntry;
+        }
+      }
+    }
+    if (pageDoc === undefined) {
+      return {
+        ok: false,
+        failure: preconditionError('not-found', `content/pages/${requestedPageId}.md`),
+      };
+    }
+    if (pageDoc.kind !== 'v2') {
+      return {
+        ok: false,
+        failure: preconditionError('invalid-state', `content/pages/${pageDoc.value.id}.md`),
+      };
+    }
+    const newBlock: BlockInstance = {
+      source: 'project',
+      instanceId: deps.newId(),
+      blockId,
+      blockVersion: version,
+      variantId: 'default',
+      params: extracted.defaultParams,
+      bindings: buildInitialBlockBindings(
+        extracted.inputs,
+        extracted.sampleText,
+        workspace.manifest.title,
+      ),
+    };
+    const nextPageCandidate: PageV2 = {
+      ...pageDoc.value,
+      layout: {
+        ...pageDoc.value.layout,
+        blocks: [...pageDoc.value.layout.blocks, newBlock],
+      },
+    };
+    const parsedPage = PageV2Schema.safeParse(nextPageCandidate);
+    if (!parsedPage.success) {
+      return {
+        ok: false,
+        failure: schemaError(
+          parsedPage.error.issues.map((issue) => ({
+            path: issue.path.join('.'),
+            expected: 'valid PageV2',
+            received: issue.message,
+            sourceFile: `content/pages/${pageDoc.value.id}.md`,
+          })),
+        ),
+      };
+    }
+    targetPageUpdate = { page: parsedPage.data, body: pageDoc.body };
+  }
+
+  const targetDir = `blocks/${blockId}/${version}`;
+  const digests: Record<string, string> = {
+    'block.json': computeFileSha256(encoder.encode(blockJsonText)),
+    'index.html': htmlSha,
+    'style.css': cssSha,
+    ...(scriptSha === undefined ? {} : { 'script.mjs': scriptSha }),
+  };
+
+  if (input.dryRun === true) {
+    return {
+      ok: true,
+      value: {
+        dryRun: true,
+        mode: 'dry-run',
+        protoId: input.protoId,
+        blockId,
+        version,
+        targetDir,
+        files: filesPayload,
+        digests,
+        manifestDigest,
+        checkReport,
+        ...(targetPageUpdate === undefined ? {} : { addedToPageId: targetPageUpdate.page.id }),
+      },
+    };
+  }
+
+  // Step 4: 安全档位门控
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+
+  if (safetyTier !== 'auto') {
+    const patchPayload: Record<string, unknown> = {
+      protoId: input.protoId,
+      blockId,
+      version,
+      blockFiles: filesPayload,
+      ...(targetPageUpdate === undefined
+        ? {}
+        : { page: targetPageUpdate.page, body: targetPageUpdate.body }),
+    };
+
+    const staged = await stageProposal(
+      root,
+      {
+        title: `转正组件 ${workspace.manifest.title}`,
+        summary: `${targetDir}（来自原型 ${input.protoId}）`,
+        safetyTier,
+        items: [
+          {
+            id: `promote-${blockId}`,
+            title: `升格自定义板块 ${blockId}`,
+            meta: targetDir,
+            operation: 'promote-block',
+            targetKind: 'block',
+            targetId: blockId,
+            targetPath: `${targetDir}/block.json`,
+            risk: 'high',
+            patch: patchPayload,
+          },
+        ],
+      },
+      deps,
+    );
+    if (!staged.ok) {
+      return { ok: false, failure: staged.failure };
+    }
+
+    await writePrototypeFiles(root, input.protoId, {
+      manifest: {
+        ...workspace.manifest,
+        status: 'staged',
+        suggestedBlockId: blockId,
+        suggestedVersion: version,
+        promotedProposalId: staged.value.proposal.id,
+        updatedAt: deps.now().toISOString(),
+      },
+    });
+
+    return {
+      ok: true,
+      value: {
+        dryRun: false,
+        mode: 'staged',
+        protoId: input.protoId,
+        blockId,
+        version,
+        targetDir,
+        files: filesPayload,
+        digests,
+        manifestDigest,
+        checkReport,
+        proposalId: staged.value.proposal.id,
+        ...(targetPageUpdate === undefined ? {} : { addedToPageId: targetPageUpdate.page.id }),
+      },
+    };
+  }
+
+  // safetyTier === 'auto': 持写锁原子落盘 + 验证 + 提交 + 更新原型状态为 'promoted'
+  const locked = await withWriteLock(
+    root,
+    { appVersion: deps.appVersion },
+    { waitSeconds: 0, purpose: 'block-project' },
+    async (): Promise<PrototypeFactoryResult<{ readonly commitId: string | null }>> => {
+      const sourceGate = await cliSourceWriteGate(root);
+      if (sourceGate !== null) {
+        return { ok: false, failure: sourceGate };
+      }
+      const pendingGate = await pendingHistoryGate(root);
+      if (pendingGate !== null) {
+        return { ok: false, failure: pendingGate };
+      }
+
+      let touchedPaths: string[];
+      try {
+        touchedPaths = [
+          ...(await writeStagedBlockFilesToDisk(root, blockId, version, filesPayload)),
+        ];
+        if (targetPageUpdate !== undefined) {
+          const pageRel = `content/pages/${targetPageUpdate.page.id}.md`;
+          await writeTextAtomic(
+            join(root, pageRel),
+            writeFrontMatter(targetPageUpdate.page, targetPageUpdate.body),
+          );
+          touchedPaths.push(pageRel);
+        }
+      } catch (error) {
+        return { ok: false, failure: ioFailureOf(error) };
+      }
+
+      const committed = await commitChanges({
+        root,
+        command: 'proto promote',
+        summary: blockId,
+        details: {
+          proto: input.protoId,
+          block: blockId,
+          version,
+        },
+        paths: touchedPaths.sort(),
+        noCommit: input.noCommit === true,
+      });
+      if (!committed.ok) {
+        return { ok: false, failure: committed.failure };
+      }
+      return { ok: true, value: { commitId: committed.commitId } };
+    },
+  );
+
+  if (!locked.ok) {
+    return { ok: false, failure: locked.failure };
+  }
+  if (!locked.value.ok) {
+    return locked.value;
+  }
+
+  await writePrototypeFiles(root, input.protoId, {
+    manifest: {
+      ...workspace.manifest,
+      status: 'promoted',
+      suggestedBlockId: blockId,
+      suggestedVersion: version,
+      promotedBlockId: blockId,
+      promotedVersion: version,
+      updatedAt: deps.now().toISOString(),
+    },
+  });
+
+  return {
+    ok: true,
+    value: {
+      dryRun: false,
+      mode: 'promoted',
+      protoId: input.protoId,
+      blockId,
+      version,
+      targetDir,
+      files: filesPayload,
+      digests,
+      manifestDigest,
+      checkReport,
+      ...(targetPageUpdate === undefined ? {} : { addedToPageId: targetPageUpdate.page.id }),
+      ...(locked.value.value.commitId === null ? {} : { commitId: locked.value.value.commitId }),
+    },
+  };
+}
+
+/** 从官方风格族或站点私有 `blocks/` 复制一个已有板块到 `.studio/ai-prototypes/<newProtoId>/`。 */
+export async function cloneBlockToPrototype(
+  root: string,
+  input: PrototypeCloneBlockInput,
+  deps: KernelDeps,
+): Promise<PrototypeFactoryResult<PrototypeCloneBlockResult>> {
+  if (!(await isProjectRoot(root))) {
+    return { ok: false, failure: preconditionError('not-a-project', root) };
+  }
+  if (!BlockSlugSchema.safeParse(input.fromBlockId).success) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'fromBlock',
+        expected: '合法板块 slug',
+        received: input.fromBlockId,
+      }),
+    };
+  }
+  if (!isValidPrototypeId(input.newProtoId)) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: 'id',
+        expected: '2..64 位合法原型 ID',
+        received: input.newProtoId,
+      }),
+    };
+  }
+
+  let matchedHtml: string | undefined;
+  let matchedCss: string | undefined;
+  let matchedScript: string | undefined;
+  let matchedManifest: BlockManifest | undefined;
+  let matchedFamilyId: string | undefined;
+  let matchedVersion: string | undefined;
+
+  const familyRoots = deps.productionStyleFamilyRoots ?? [];
+  for (const familyRoot of familyRoots) {
+    const source = createNodeResourceSource(familyRoot);
+    const family = await loadStyleFamily(source);
+    if (!family.ok || family.value.provenance.status !== 'approved') {
+      continue;
+    }
+    if (input.familyId !== undefined && family.value.id !== input.familyId) {
+      continue;
+    }
+    const blockEntry = family.value.blocks.find(
+      (b) =>
+        b.id === input.fromBlockId && (input.version === undefined || b.version === input.version),
+    );
+    if (blockEntry === undefined) {
+      continue;
+    }
+    const rawBytes = await source.readFile(
+      `blocks/${blockEntry.id}/${blockEntry.version}/block.json`,
+    );
+    if (rawBytes === null) {
+      continue;
+    }
+    let firstVariantId: string | undefined;
+    try {
+      const parsed = JSON.parse(new TextDecoder().decode(rawBytes)) as {
+        variants?: Array<{ id?: string }>;
+      };
+      firstVariantId = parsed.variants?.[0]?.id;
+    } catch {
+      firstVariantId = undefined;
+    }
+    const loaded = await loadBlock(source, {
+      blockId: blockEntry.id,
+      version: blockEntry.version,
+      ...(firstVariantId === undefined ? {} : { variantId: firstVariantId }),
+    });
+    if (!loaded.ok) {
+      continue;
+    }
+    matchedHtml = loaded.value.html;
+    matchedCss = loaded.value.css;
+    matchedScript = loaded.value.script;
+    matchedManifest = loaded.value.manifest;
+    matchedFamilyId = family.value.id;
+    matchedVersion = blockEntry.version;
+    break;
+  }
+
+  if (matchedManifest === undefined && input.familyId === undefined) {
+    const { createProjectBlocksReader } = await import('@psb/project-io');
+    const reader = createProjectBlocksReader(root);
+    const versions = (await reader.listDir(input.fromBlockId)) ?? [];
+    const targetVer =
+      input.version !== undefined && versions.includes(input.version) ? input.version : versions[0];
+    if (targetVer !== undefined) {
+      const officialIds = await collectOfficialBlockIds(familyRoots);
+      const rawBytes = await reader.readFile(`${input.fromBlockId}/${targetVer}/block.json`);
+      let firstVariantId: string | undefined;
+      if (rawBytes !== null) {
+        try {
+          const parsed = JSON.parse(new TextDecoder().decode(rawBytes)) as {
+            variants?: Array<{ id?: string }>;
+          };
+          firstVariantId = parsed.variants?.[0]?.id;
+        } catch {
+          firstVariantId = undefined;
+        }
+      }
+      const loaded = await loadProjectBlock(
+        reader,
+        {
+          blockId: input.fromBlockId,
+          version: targetVer,
+          ...(firstVariantId === undefined ? {} : { variantId: firstVariantId }),
+        },
+        { officialBlockIds: officialIds },
+      );
+      if (loaded.ok) {
+        matchedHtml = loaded.value.bundle.html;
+        matchedCss = loaded.value.bundle.css;
+        matchedScript = loaded.value.bundle.script;
+        matchedManifest = loaded.value.bundle.manifest;
+        matchedVersion = targetVer;
+      }
+    }
+  }
+
+  if (
+    matchedManifest === undefined ||
+    matchedHtml === undefined ||
+    matchedCss === undefined ||
+    matchedVersion === undefined
+  ) {
+    return {
+      ok: false,
+      failure: preconditionError('not-found', `blocks/${input.fromBlockId}`),
+    };
+  }
+
+  const textSeed: Record<string, string> = {};
+  for (const inp of matchedManifest.inputs) {
+    if (inp.type === 'text') {
+      textSeed[inp.name] = matchedManifest.name['zh-CN'] ?? input.fromBlockId;
+    }
+  }
+  const dataJson = `${JSON.stringify({ text: textSeed, params: {} }, null, 2)}\n`;
+
+  const initRes = await initPrototype(
+    root,
+    {
+      id: input.newProtoId,
+      title: input.title ?? matchedManifest.name['zh-CN'] ?? input.fromBlockId,
+      targetPageKinds: matchedManifest.pageKinds,
+      html: matchedHtml,
+      css: matchedCss,
+      ...(matchedScript === undefined ? {} : { script: matchedScript }),
+      dataJson,
+    },
+    deps,
+  );
+  if (!initRes.ok) {
+    return initRes;
+  }
+
+  return {
+    ok: true,
+    value: {
+      protoId: input.newProtoId,
+      fromBlockId: input.fromBlockId,
+      ...(matchedFamilyId === undefined ? {} : { familyId: matchedFamilyId }),
+      version: matchedVersion,
+      path: initRes.value.path,
+      files: Object.keys(initRes.value.files).sort(),
+    },
+  };
+}
+
+export {
+  listPrototypes,
+  readPrototype,
+  deletePrototype,
+  writePrototypeFiles,
+  writeStagedBlockFilesToDisk,
+};
