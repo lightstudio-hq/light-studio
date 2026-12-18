@@ -27,6 +27,9 @@ export const ASSETS_DIR_NAME = 'assets';
 export const ORIGINALS_DIR_NAME = 'originals';
 export const PUBLIC_DIR_NAME = 'public';
 export const DRAFTS_DIR_NAME = '.drafts';
+export const STUDIO_DIR_NAME = '.studio';
+export const AI_FOCUS_FILE_NAME = 'ai-focus.json';
+export const AI_POLICY_FILE_NAME = 'ai-policy.json';
 export const TXN_DIR_NAME = '.txn';
 export const GIT_DIR_NAME = '.git';
 /** 删除回收区目录（`project-layout.md` §2、ADR-0038 §2.1）。 */
@@ -93,6 +96,21 @@ export function publicDirPath(root: string): string {
 /** `<root>/.drafts`。 */
 export function draftsDirPath(root: string): string {
   return join(root, DRAFTS_DIR_NAME);
+}
+
+/** `<root>/.studio`。 */
+export function studioDirPath(root: string): string {
+  return join(root, STUDIO_DIR_NAME);
+}
+
+/** `<root>/.studio/ai-focus.json`。 */
+export function aiFocusFilePath(root: string): string {
+  return join(root, STUDIO_DIR_NAME, AI_FOCUS_FILE_NAME);
+}
+
+/** `<root>/.studio/ai-policy.json`。 */
+export function aiPolicyFilePath(root: string): string {
+  return join(root, STUDIO_DIR_NAME, AI_POLICY_FILE_NAME);
 }
 
 /** `<root>/.txn`。 */

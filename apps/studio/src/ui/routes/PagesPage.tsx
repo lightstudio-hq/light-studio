@@ -43,6 +43,7 @@ import { boardText } from '../features/page-editor/board-messages.js';
 import { FlowWhiteboard } from '../features/navigation/FlowWhiteboard.js';
 import { PageCreateWizard } from '../features/page-create/PageCreateWizard.js';
 import type { StudioClient } from '../data/client.js';
+import { setCollabFocus } from '../data/collab-client.js';
 import type {
   ErrorKind,
   LockSnapshotView,
@@ -88,6 +89,8 @@ export interface PagesPageProps {
   readonly navigation?: ProjectView['navigation'];
   readonly works?: readonly WorkSummaryView[];
   readonly initialView?: 'tree' | 'board';
+  readonly readOnly?: boolean;
+  readonly isAiTakeoverLocked?: boolean;
   readonly onSaved?: () => void;
 }
 
@@ -133,6 +136,8 @@ interface WorkbenchText {
   readonly allPagesTableHeading: string;
   readonly incompatibleEntry: string;
   readonly semicolon: string;
+  readonly setFocus: string;
+  readonly focusUpdated: string;
 }
 
 const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
@@ -178,6 +183,8 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     allPagesTableHeading: '全部页面清单',
     incompatibleEntry: '「{title}」：{blocks}',
     semicolon: '；',
+    setFocus: '设为焦点',
+    focusUpdated: '已设为 AI 关注焦点',
   },
   'zh-TW': {
     viewSwitchLabel: '頁面編排檢視',
@@ -221,6 +228,8 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     allPagesTableHeading: '全部頁面清單',
     incompatibleEntry: '「{title}」：{blocks}',
     semicolon: '；',
+    setFocus: '設為焦點',
+    focusUpdated: '已設為 AI 關注焦點',
   },
   en: {
     viewSwitchLabel: 'Pages arrangement view',
@@ -264,6 +273,8 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     allPagesTableHeading: 'All pages',
     incompatibleEntry: '"{title}": {blocks}',
     semicolon: '; ',
+    setFocus: 'Focus',
+    focusUpdated: 'AI focus updated',
   },
   ja: {
     viewSwitchLabel: 'ページ構成ビュー',
@@ -307,6 +318,8 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     allPagesTableHeading: '全ページ一覧',
     incompatibleEntry: '「{title}」：{blocks}',
     semicolon: '；',
+    setFocus: '焦点設定',
+    focusUpdated: 'AI 焦点を設定しました',
   },
 };
 
@@ -374,6 +387,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
     Readonly<Record<string, readonly PageOutgoingLink[]>>
   >({});
   const [navBusy, setNavBusy] = useState(false);
+  const [focusBusy, setFocusBusy] = useState(false);
   const [addressDrafts, setAddressDrafts] = useState<Readonly<Record<string, string>>>({});
 
   const focusRequestRef = useRef<string | null>(null);
@@ -382,7 +396,8 @@ export function PagesPage(props: PagesPageProps): ReactElement {
   const activeNav = props.navigation ?? loadedNav;
   const activeAddresses = props.addresses ?? loadedAddresses ?? {};
   const activeWorks = props.works ?? loadedWorks ?? [];
-  const pagesReadOnly = loadedLock !== null;
+  const pagesReadOnly =
+    props.readOnly === true || props.isAiTakeoverLocked === true || loadedLock !== null;
 
   useEffect(() => {
     let alive = true;
@@ -449,8 +464,17 @@ export function PagesPage(props: PagesPageProps): ReactElement {
       setOutgoingByPageId(nextOutgoing);
     };
     void loadGraph();
+    const onStateChanged = (): void => {
+      void loadGraph();
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('psb:state-changed', onStateChanged);
+    }
     return () => {
       alive = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('psb:state-changed', onStateChanged);
+      }
     };
   }, [
     props.client,
@@ -984,6 +1008,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
           onSwitchToTree={() => setViewMode('tree')}
           pages={sortedPages}
           preloadedOutgoingByPageId={outgoingByPageId}
+          readOnly={pagesReadOnly}
           {...(props.schemaVersion === undefined ? {} : { schemaVersion: props.schemaVersion })}
           {...(loadedSite === undefined ? {} : { site: loadedSite })}
           sourceLocale={props.sourceLocale}
@@ -1171,12 +1196,40 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                           {activeAddresses[addressLocale]?.[selectedPage.id] ?? '—'}
                         </span>
                       </div>
-                      <a
-                        className="psb-button psb-button--primary psb-button--sm"
-                        href={pageEditorHash(selectedPage.id)}
-                      >
-                        {wb.editPageCta}
-                      </a>
+                      <div className="psb-board-topbar-actions">
+                        <button
+                          className="psb-button psb-button--secondary psb-button--sm"
+                          data-psb="set-ai-focus"
+                          disabled={pagesReadOnly || focusBusy}
+                          onClick={() => {
+                            if (pagesReadOnly || focusBusy) return;
+                            setFocusBusy(true);
+                            setQuickStatus(null);
+                            void setCollabFocus({
+                              targetKind: 'page',
+                              pageId: selectedPage.id,
+                              label: selectedPage.title,
+                            })
+                              .then((res) => {
+                                if (res.ok) {
+                                  setQuickStatus(wb.focusUpdated);
+                                }
+                              })
+                              .finally(() => {
+                                setFocusBusy(false);
+                              });
+                          }}
+                          type="button"
+                        >
+                          {wb.setFocus}
+                        </button>
+                        <a
+                          className="psb-button psb-button--primary psb-button--sm"
+                          href={pageEditorHash(selectedPage.id)}
+                        >
+                          {wb.editPageCta}
+                        </a>
+                      </div>
                     </div>
 
                     <div className="psb-pages-inspector-block">

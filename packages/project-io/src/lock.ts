@@ -24,6 +24,7 @@ import { readProjectDocument, readSchemaVersion } from './project-file.js';
 import type {
   Diagnostic,
   LockContext,
+  LockDescribeResult,
   LockDescription,
   LockInfo,
   LockMode,
@@ -102,6 +103,12 @@ function parseLockInfo(value: unknown): LockInfo | null {
     info.task = task;
   }
 
+  const clientName = raw['clientName'];
+  if (clientName !== undefined) {
+    if (typeof clientName !== 'string' || clientName === '') return null;
+    info.clientName = clientName;
+  }
+
   return info;
 }
 
@@ -148,6 +155,7 @@ function serializeLock(info: LockInfo): string {
   if (info.mode !== undefined) ordered['mode'] = info.mode;
   if (info.sessionId !== undefined) ordered['sessionId'] = info.sessionId;
   if (info.task !== undefined) ordered['task'] = info.task;
+  if (info.clientName !== undefined) ordered['clientName'] = info.clientName;
   return `${JSON.stringify(ordered, null, 2)}\n`;
 }
 
@@ -161,6 +169,7 @@ function buildLockRecord(context: LockContext, mode: LockMode): LockInfo {
   };
   if (context.sessionId !== undefined) record.sessionId = context.sessionId;
   if (context.task !== undefined) record.task = context.task;
+  if (context.clientName !== undefined) record.clientName = context.clientName;
   return record;
 }
 
@@ -255,6 +264,61 @@ export function describeLock(lock: LockInfo | null, sessionId?: string): LockDes
   }
   // session 模式：pid 不存活才允许人工解除；pid 存活时只给只读，解除按钮必须禁用。
   return { kind: 'session-other', pidAlive, safeToUnlock: !pidAlive };
+}
+
+/**
+ * 读取并完整描述当前项目 `.lock` 状态（供 Studio 与 MCP 只读展示及强制解锁门禁消费）。
+ *
+ * 严格只读：不自动清理、不延长租期、不改写磁盘上的 `.lock`。
+ * `safeToForceUnlock` 与 `describeLock` 严格同源：仅当 `.lock` 可读、`mode === 'session'`
+ * 且持有进程已不存活（`!pidAlive`）时可为 true；`unparsable` / `process` / 存活会话恒为 false。
+ */
+export async function describeLockState(
+  root: string,
+  sessionId?: string,
+): Promise<Result<LockDescribeResult>> {
+  const read = await readLockInfo(root);
+  if (!read.ok) {
+    return {
+      ok: true,
+      value: {
+        kind: 'unparsable',
+        pidAlive: false,
+        safeToUnlock: false,
+        safeToForceUnlock: false,
+        lock: null,
+        readable: false,
+      },
+    };
+  }
+
+  const lock = read.value;
+  if (lock === null) {
+    return {
+      ok: true,
+      value: {
+        kind: 'none',
+        pidAlive: false,
+        safeToUnlock: false,
+        safeToForceUnlock: false,
+        lock: null,
+        readable: true,
+      },
+    };
+  }
+
+  const desc = describeLock(lock, sessionId);
+  return {
+    ok: true,
+    value: {
+      kind: desc.kind,
+      pidAlive: desc.pidAlive,
+      safeToUnlock: desc.safeToUnlock,
+      safeToForceUnlock: desc.safeToUnlock,
+      lock,
+      readable: true,
+    },
+  };
 }
 
 /**

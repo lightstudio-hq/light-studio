@@ -25,7 +25,14 @@ import { AuthGate } from './AuthGate.js';
 import { DiagnosticsPanel, DiagnosticsTrigger } from './DiagnosticsPanel.js';
 import { neighborIdAfterDelete } from './focus-after-delete.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
-import { errorKindLabels, interpolate, messages, useUiLanguage } from './messages.js';
+import {
+  errorKindLabels,
+  interpolate,
+  messages,
+  pickText,
+  useUiLanguage,
+  type Locale,
+} from './messages.js';
 import { ServerOnboardingGate } from './ServerOnboardingGate.js';
 import {
   DEFAULT_DRAWER_CLOSED,
@@ -52,6 +59,11 @@ import {
 } from '../data/build-events.js';
 import type { BuildEvent, BuildViewState } from '../data/build-events.js';
 import type { StudioClient } from '../data/client.js';
+import {
+  fetchCollabStatus,
+  forceUnlockCollab,
+  type CollabStatusPayload,
+} from '../data/collab-client.js';
 import { StudioClientContext } from '../data/context.js';
 import { ImageStoreContext } from '../data/image-context.js';
 import { createImageStore } from '../data/images.js';
@@ -217,6 +229,50 @@ function wrapClientWithSessionGuard(
   });
 }
 
+interface CollabCopy {
+  readonly pillIdle: string;
+  readonly pillLocked: string;
+  readonly pillCrashed: string;
+  readonly bannerLocked: string;
+  readonly bannerCrashed: string;
+  readonly recoverBtn: string;
+}
+
+const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
+  'zh-CN': {
+    pillIdle: '可编辑',
+    pillLocked: 'AI 锁定中',
+    pillCrashed: '异常中断',
+    bannerLocked: 'AI 正在修改页面，已锁定手动编辑',
+    bannerCrashed: 'AI 意外中断，检测到未收尾草稿',
+    recoverBtn: '恢复干净状态',
+  },
+  'zh-TW': {
+    pillIdle: '可編輯',
+    pillLocked: 'AI 鎖定中',
+    pillCrashed: '異常中斷',
+    bannerLocked: 'AI 正在修改頁面，已鎖定手動編輯',
+    bannerCrashed: 'AI 意外中斷，偵測到未收尾草稿',
+    recoverBtn: '恢復乾淨狀態',
+  },
+  en: {
+    pillIdle: 'Editable',
+    pillLocked: 'AI locked',
+    pillCrashed: 'AI crashed',
+    bannerLocked: 'AI is editing pages, manual editing is locked',
+    bannerCrashed: 'AI interrupted unexpectedly with unfinished drafts',
+    recoverBtn: 'Recover',
+  },
+  ja: {
+    pillIdle: '編集可能',
+    pillLocked: 'AI ロック中',
+    pillCrashed: '異常終了',
+    bannerLocked: 'AI がページを編集中です、手動編集をロックしました',
+    bannerCrashed: 'AI が予期せず中断しました、未完了の下書きがあります',
+    recoverBtn: '状態復元',
+  },
+};
+
 export type CollabLockState = 'idle' | 'locked' | 'crashed';
 
 export interface CollabStatusView {
@@ -226,6 +282,51 @@ export interface CollabStatusView {
   readonly startedAt: string | null;
   readonly safeToForceUnlock: boolean;
   readonly focusBlockId: string | null;
+}
+
+function toCollabStatusView(payload: CollabStatusPayload): CollabStatusView {
+  const desc = payload.description;
+  const lock = desc.lock ?? payload.lock;
+  const focusBlockId = payload.focus?.blockInstanceId ?? null;
+
+  const state: CollabLockState =
+    !desc.readable || desc.kind === 'unparsable'
+      ? 'crashed'
+      : desc.kind === 'none'
+        ? 'idle'
+        : (lock?.mode ?? 'process') === 'session'
+          ? desc.pidAlive
+            ? 'locked'
+            : 'crashed'
+          : 'locked';
+
+  return {
+    state,
+    clientName: lock?.clientName ?? null,
+    sessionId: lock?.sessionId ?? null,
+    startedAt: lock?.startedAt ?? null,
+    safeToForceUnlock: desc.safeToForceUnlock,
+    focusBlockId,
+  };
+}
+
+function readFocusBlockParam(): string | null {
+  if (typeof window === 'undefined') {
+    return null;
+  }
+  const searchVal = new URLSearchParams(window.location.search).get('focusBlock');
+  if (searchVal !== null && searchVal.trim().length > 0) {
+    return searchVal.trim();
+  }
+  const hash = window.location.hash;
+  const qIdx = hash.indexOf('?');
+  if (qIdx >= 0) {
+    const hashVal = new URLSearchParams(hash.slice(qIdx + 1)).get('focusBlock');
+    if (hashVal !== null && hashVal.trim().length > 0) {
+      return hashVal.trim();
+    }
+  }
+  return null;
 }
 
 export interface StudioAppProps {
@@ -267,7 +368,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const drawerOpen = drawerByRoute[route.page];
   const [recentProjects, setRecentProjects] = useState<readonly RecentProjectView[]>([]);
   const [siteMenuDesktopOnly, setSiteMenuDesktopOnly] = useState(false);
-  const [collabStatus, _setCollabStatus] = useState<CollabStatusView>({
+  const [collabStatus, setCollabStatus] = useState<CollabStatusView>({
     state: 'idle',
     clientName: null,
     sessionId: null,
@@ -275,16 +376,10 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     safeToForceUnlock: false,
     focusBlockId: null,
   });
+  const [collabRecovering, setCollabRecovering] = useState(false);
+  const collabRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [proposalCount, _setProposalCount] = useState<number>(0);
   const [proposalsDrawerOpen, _setProposalsDrawerOpen] = useState<boolean>(false);
-
-  const handleCollabSseEvent = useCallback(
-    (_event: { readonly type: string; readonly path?: string }): void => {
-      // Reserved for Track 1A (1s debounced hot refresh + collabStatus sync)
-      // and Wave 1-Merge (proposalCount refresh).
-    },
-    [],
-  );
 
   const handleSessionExpired = useCallback((): void => {
     setAuthBoot((previous) => {
@@ -408,6 +503,16 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     (authBoot.authMode !== 'server-session' ||
       (authBoot.authenticated && authBoot.projectInitialized));
 
+  const refreshCollabStatus = useCallback((): void => {
+    void fetchCollabStatus()
+      .then((result) => {
+        if (result.ok) {
+          setCollabStatus(toCollabStatusView(result.value));
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
   const fetchSnapshot = useCallback((): void => {
     void client.state().then((result) => {
       setSnapshot(
@@ -421,7 +526,103 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         result.ok ? { status: 'ready', commits: result.value.commits } : { status: 'error' },
       );
     });
-  }, [client]);
+    refreshCollabStatus();
+  }, [client, refreshCollabStatus]);
+
+  const scheduleHotRefresh = useCallback(
+    (dispatchLockEvent: boolean): void => {
+      if (dispatchLockEvent && typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('psb:state-changed'));
+      }
+      if (collabRefreshTimerRef.current !== null) {
+        clearTimeout(collabRefreshTimerRef.current);
+      }
+      collabRefreshTimerRef.current = setTimeout(() => {
+        collabRefreshTimerRef.current = null;
+        fetchSnapshot();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('psb:state-changed'));
+        }
+      }, 250);
+    },
+    [fetchSnapshot],
+  );
+
+  useEffect(
+    () => () => {
+      if (collabRefreshTimerRef.current !== null) {
+        clearTimeout(collabRefreshTimerRef.current);
+        collabRefreshTimerRef.current = null;
+      }
+    },
+    [],
+  );
+
+  const handleCollabSseEvent = useCallback(
+    (event: {
+      readonly type: string;
+      readonly path?: string;
+      readonly sessionId?: string;
+      readonly clientName?: string;
+      readonly startedAt?: string;
+    }): void => {
+      if (event.type === 'session.locked') {
+        setCollabStatus((previous) => ({
+          ...previous,
+          state: 'locked',
+          clientName: event.clientName ?? previous.clientName,
+          sessionId: event.sessionId ?? previous.sessionId,
+          startedAt: event.startedAt ?? previous.startedAt,
+          safeToForceUnlock: false,
+        }));
+        scheduleHotRefresh(true);
+        return;
+      }
+      if (event.type === 'session.released') {
+        setCollabStatus((previous) => ({
+          ...previous,
+          state: 'idle',
+          clientName: null,
+          sessionId: null,
+          startedAt: null,
+          safeToForceUnlock: false,
+        }));
+        scheduleHotRefresh(true);
+        return;
+      }
+      if (event.type === 'file.changed') {
+        scheduleHotRefresh(false);
+      }
+    },
+    [scheduleHotRefresh],
+  );
+
+  const handleRecoverCollab = useCallback((): void => {
+    if (collabRecovering || !collabStatus.safeToForceUnlock) {
+      return;
+    }
+    setCollabRecovering(true);
+    void forceUnlockCollab()
+      .then((result) => {
+        if (result.ok) {
+          setCollabStatus((previous) => ({
+            ...previous,
+            state: 'idle',
+            clientName: null,
+            sessionId: null,
+            startedAt: null,
+            safeToForceUnlock: false,
+          }));
+          fetchSnapshot();
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new Event('psb:state-changed'));
+          }
+        }
+      })
+      .finally(() => {
+        setCollabRecovering(false);
+      });
+  }, [collabRecovering, collabStatus.safeToForceUnlock, fetchSnapshot]);
 
   const previewLocale =
     snapshot.status === 'ready' ? snapshot.data.project.site.sourceLocale : DEFAULT_PREVIEW_LOCALE;
@@ -503,6 +704,148 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       refreshPreview();
     }
   }, [canAccessWorkspace, route, refreshPreview]);
+
+  useEffect(() => {
+    if (!canAccessWorkspace || typeof document === 'undefined') {
+      return undefined;
+    }
+    const targetId =
+      readFocusBlockParam() ?? (route.page === 'pages' ? collabStatus.focusBlockId : null);
+    if (targetId === null || targetId.length === 0) {
+      return undefined;
+    }
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(targetId)
+        : targetId.replace(/"/g, '\\"');
+    const selector = `[data-block-instance="${escaped}"]`;
+
+    const findBlockElement = (): HTMLElement | null => {
+      const direct = document.querySelector<HTMLElement>(selector);
+      if (direct !== null) {
+        return direct;
+      }
+      for (const frame of document.querySelectorAll('iframe')) {
+        try {
+          const inner = frame.contentDocument?.querySelector<HTMLElement>(selector) ?? null;
+          if (inner !== null) {
+            return inner;
+          }
+        } catch {
+          // 跨域 frame 忽略
+        }
+      }
+      return null;
+    };
+
+    const applyHighlight = (el: HTMLElement): (() => void) => {
+      el.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      const prevOutline = el.style.outline;
+      const prevOutlineOffset = el.style.outlineOffset;
+      el.setAttribute('data-psb-focus-highlight', 'true');
+      el.style.outline = '2px solid var(--psb-accent, #5c9cff)';
+      el.style.outlineOffset = '2px';
+
+      let highlightRegistered = false;
+      const cssAny =
+        typeof CSS !== 'undefined'
+          ? (CSS as unknown as { highlights?: Map<string, unknown> })
+          : undefined;
+      if (
+        cssAny?.highlights !== undefined &&
+        typeof Highlight === 'function' &&
+        typeof Range === 'function'
+      ) {
+        try {
+          const range = el.ownerDocument.createRange();
+          range.selectNodeContents(el);
+          const hl = new Highlight(range);
+          cssAny.highlights.set('psb-focus-block', hl);
+          highlightRegistered = true;
+        } catch {
+          // 回落内联 CSSOM outline 高亮
+        }
+      }
+
+      const clearTimer = setTimeout(() => {
+        el.removeAttribute('data-psb-focus-highlight');
+        el.style.outline = prevOutline;
+        el.style.outlineOffset = prevOutlineOffset;
+        if (highlightRegistered) {
+          cssAny?.highlights?.delete('psb-focus-block');
+        }
+      }, 2200);
+
+      return () => {
+        clearTimeout(clearTimer);
+        el.removeAttribute('data-psb-focus-highlight');
+        el.style.outline = prevOutline;
+        el.style.outlineOffset = prevOutlineOffset;
+        if (highlightRegistered) {
+          cssAny?.highlights?.delete('psb-focus-block');
+        }
+      };
+    };
+
+    let disposed = false;
+    let cleanupHighlight: (() => void) | null = null;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+    const attachedFrames = new Set<HTMLIFrameElement>();
+
+    const stopSearching = (): void => {
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      for (const frame of attachedFrames) {
+        frame.removeEventListener('load', onFrameLoad);
+      }
+      attachedFrames.clear();
+    };
+
+    const tryFocus = (): boolean => {
+      if (disposed) {
+        return true;
+      }
+      const found = findBlockElement();
+      if (found === null) {
+        return false;
+      }
+      stopSearching();
+      cleanupHighlight = applyHighlight(found);
+      return true;
+    };
+
+    function onFrameLoad(): void {
+      void tryFocus();
+    }
+
+    const bindFrameListeners = (): void => {
+      for (const frame of document.querySelectorAll('iframe')) {
+        if (!attachedFrames.has(frame)) {
+          attachedFrames.add(frame);
+          frame.addEventListener('load', onFrameLoad);
+        }
+      }
+    };
+
+    if (!tryFocus()) {
+      bindFrameListeners();
+      const deadline = Date.now() + 3000;
+      pollTimer = setInterval(() => {
+        bindFrameListeners();
+        if (tryFocus() || Date.now() >= deadline) {
+          stopSearching();
+        }
+      }, 150);
+    }
+
+    return () => {
+      disposed = true;
+      stopSearching();
+      cleanupHighlight?.();
+    };
+  }, [canAccessWorkspace, route, snapshot, collabStatus.focusBlockId]);
 
   // 最近编辑页的标题从快照投影派生（快照刷新自动跟新）。
   const lastPageView = useMemo(() => {
@@ -818,7 +1161,30 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     authBoot.authMode === 'server-session' &&
     authBoot.authenticated &&
     !authBoot.projectInitialized;
-  const topbarCollabSlot: ReactElement | null = collabStatus.state === 'idle' ? null : null;
+  const collabCopy = pickText(COLLAB_TEXT, uiLang);
+  const collabPillTone =
+    collabStatus.state === 'crashed'
+      ? 'danger'
+      : collabStatus.state === 'locked'
+        ? 'warning'
+        : 'success';
+  const collabPillLabel =
+    collabStatus.state === 'crashed'
+      ? collabCopy.pillCrashed
+      : collabStatus.state === 'locked'
+        ? collabCopy.pillLocked
+        : collabCopy.pillIdle;
+  const topbarCollabSlot: ReactElement = (
+    <span
+      className="psb-topbar-check-pill"
+      data-psb="collab-pill"
+      data-state={collabStatus.state}
+      data-tone={collabPillTone}
+    >
+      <span aria-hidden="true" className="psb-topbar-check-dot" />
+      <span>{collabPillLabel}</span>
+    </span>
+  );
   const proposalsDrawerMount: ReactElement | null = proposalsDrawerOpen ? null : null;
 
   return (
@@ -1180,6 +1546,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       client={client}
                       snapshot={snapshot}
                       collabStatus={collabStatus}
+                      collabRecovering={collabRecovering}
+                      onRecoverCollab={handleRecoverCollab}
                       lastPageView={lastPageView}
                       timeline={timeline}
                       saveProject={saveProject}
@@ -1289,6 +1657,8 @@ function MainArea(props: {
   client: StudioClient;
   snapshot: SnapshotState;
   collabStatus: CollabStatusView;
+  collabRecovering: boolean;
+  onRecoverCollab: () => void;
   lastPageView: Readonly<{ id: string; title: string }> | null;
   timeline: TimelineBlock;
   saveProject: (patch: Readonly<Record<string, unknown>>) => Promise<SaveOutcome>;
@@ -1310,6 +1680,7 @@ function MainArea(props: {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
 }): ReactElement {
+  const uiLang = useUiLanguage();
   if (props.snapshot.status === 'loading') {
     return <p>{messages.app.loading}</p>;
   }
@@ -1322,9 +1693,62 @@ function MainArea(props: {
       </p>
     );
   }
+  const collabCopy = pickText(COLLAB_TEXT, uiLang);
   const data = props.snapshot.data;
   const isAiTakeoverLocked = data.lock !== null || props.collabStatus.state !== 'idle';
-  const banner = data.lock === null ? null : <ReadOnlyBanner reason={messages.app.readonly} />;
+  const collabBanner =
+    props.collabStatus.state === 'locked' ? (
+      <div
+        className="psb-collab-banner"
+        data-psb="collab-banner"
+        data-state="locked"
+        role="status"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          padding: '8px 16px',
+          background: 'rgba(245, 158, 11, 0.12)',
+          borderBottom: '1px solid rgba(245, 158, 11, 0.35)',
+        }}
+      >
+        <span>{collabCopy.bannerLocked}</span>
+      </div>
+    ) : props.collabStatus.state === 'crashed' ? (
+      <div
+        className="psb-collab-banner psb-collab-banner--danger"
+        data-psb="collab-banner"
+        data-state="crashed"
+        role="status"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '12px',
+          padding: '8px 16px',
+          background: 'rgba(248, 113, 113, 0.14)',
+          borderBottom: '1px solid rgba(248, 113, 113, 0.4)',
+        }}
+      >
+        <span>{collabCopy.bannerCrashed}</span>
+        <button
+          className="psb-button psb-button--primary psb-button--sm"
+          data-psb="collab-recover-btn"
+          disabled={!props.collabStatus.safeToForceUnlock || props.collabRecovering}
+          onClick={props.onRecoverCollab}
+          type="button"
+        >
+          {collabCopy.recoverBtn}
+        </button>
+      </div>
+    ) : null;
+  const banner =
+    collabBanner !== null ? (
+      collabBanner
+    ) : data.lock === null ? null : (
+      <ReadOnlyBanner reason={messages.app.readonly} />
+    );
   const problems = data.problems ?? [];
   const problemsBanner =
     problems.length === 0 ? null : (
@@ -1388,6 +1812,7 @@ function MainArea(props: {
               onImported={props.onImported}
               onOpenWork={props.onOpenWork}
               onTabChange={props.onMediaTabChange}
+              readOnly={isAiTakeoverLocked}
               totalWorks={data.counts.works}
               works={data.works ?? []}
             />

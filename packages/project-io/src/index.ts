@@ -200,6 +200,22 @@ export type { WithdrawnOutcome } from './withdrawn.js';
 export { setCollectionWithdrawn, setPageWithdrawn, setWorkWithdrawn } from './withdrawn.js';
 
 // === Track 1A exports ===
+export { describeLockState } from './lock.js';
+export {
+  AI_FOCUS_FILE_NAME,
+  AI_POLICY_FILE_NAME,
+  STUDIO_DIR_NAME,
+  aiFocusFilePath,
+  aiPolicyFilePath,
+  studioDirPath,
+} from './paths.js';
+export {
+  DEFAULT_AI_FOCUS_MAX_AGE_MS,
+  clearAiFocus,
+  isAiFocusStale,
+  readAiFocus,
+  writeAiFocus,
+} from './ai-focus.js';
 
 // === Track 1B exports ===
 

@@ -14,6 +14,7 @@ import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../
 import type { MediaTab } from '../app/router.js';
 import { routeToHash } from '../app/router.js';
 import type { StudioClient } from '../data/client.js';
+import { setCollabFocus } from '../data/collab-client.js';
 import { ImageStoreContext } from '../data/image-context.js';
 import { resolveEffectiveAssetDimensions } from '../data/mapping.js';
 import { useRuntimeContext } from '../data/runtime-context.js';
@@ -81,6 +82,8 @@ export interface MediaHostPageProps {
   readonly onOpenWork: (workId: string) => void;
   readonly onImported: () => void;
   readonly onTabChange: (tab: MediaTab) => void;
+  readonly readOnly?: boolean;
+  readonly isAiTakeoverLocked?: boolean;
 }
 
 interface NoticeBannerState {
@@ -158,6 +161,8 @@ interface MediaHostText {
   readonly batchAssignColPlaceholder: string;
   readonly batchPublishSelected: string;
   readonly batchHideSelected: string;
+  readonly setFocus: string;
+  readonly focusUpdated: string;
 }
 
 const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
@@ -221,6 +226,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchAssignColPlaceholder: '加入合集…',
     batchPublishSelected: '恢复公开',
     batchHideSelected: '设为暂不公开',
+    setFocus: '设为焦点',
+    focusUpdated: '已设为 AI 关注焦点',
   },
   'zh-TW': {
     createdSingleNotice: '已作為單圖作品展出。',
@@ -282,6 +289,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchAssignColPlaceholder: '加入合集…',
     batchPublishSelected: '恢復公開',
     batchHideSelected: '設為暫不公開',
+    setFocus: '設為焦點',
+    focusUpdated: '已設為 AI 關注焦點',
   },
   en: {
     createdSingleNotice: 'Exhibited as a single work.',
@@ -343,6 +352,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchAssignColPlaceholder: 'Add to collection…',
     batchPublishSelected: 'Publish selected',
     batchHideSelected: 'Hide selected',
+    setFocus: 'Focus',
+    focusUpdated: 'AI focus updated',
   },
   ja: {
     createdSingleNotice: '単写真作品として展示しました。',
@@ -404,13 +415,18 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchAssignColPlaceholder: 'コレクションに追加…',
     batchPublishSelected: '公開に戻す',
     batchHideSelected: '非公開にする',
+    setFocus: '焦点設定',
+    focusUpdated: 'AI 焦点を設定しました',
   },
 };
 
 export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const { client, focusWorkId, onFocused } = props;
   const imageStore = useContext(ImageStoreContext);
-  const { locked: readOnly } = useReadOnlyLock(client);
+  const { locked: readOnly } = useReadOnlyLock(
+    client,
+    props.readOnly === true || props.isAiTakeoverLocked === true,
+  );
   const { runtimeMode } = useRuntimeContext();
   const lang = useUiLanguage();
   const copy = u3Copy(lang);
@@ -467,6 +483,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
 
   // 操作与弹窗状态
   const [rescanBusy, setRescanBusy] = useState(false);
+  const [focusBusy, setFocusBusy] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
   const [notice, setNotice] = useState<NoticeBannerState | null>(null);
   const [batchMetaOpen, setBatchMetaOpen] = useState(false);
@@ -1420,6 +1437,63 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           >
             <IconCamera size={15} />
             <span>{rescanBusy ? copy.media.rescanning : copy.media.rescanExif}</span>
+          </button>
+
+          <button
+            className="btn btn-with-icon"
+            data-psb="set-ai-focus"
+            disabled={readOnly || activeItem === null || focusBusy}
+            onClick={() => {
+              if (readOnly || activeItem === null || focusBusy) {
+                return;
+              }
+              setFocusBusy(true);
+              const payload =
+                activeItem.work !== null
+                  ? {
+                      targetKind: 'work' as const,
+                      workId: activeItem.work.id,
+                      ...(activeItem.asset === null ? {} : { assetId: activeItem.asset.id }),
+                      label: activeItem.title,
+                    }
+                  : activeItem.asset !== null
+                    ? {
+                        targetKind: 'asset' as const,
+                        assetId: activeItem.asset.id,
+                        label: activeItem.title,
+                      }
+                    : null;
+              if (payload === null) {
+                setFocusBusy(false);
+                return;
+              }
+              void setCollabFocus(payload)
+                .then((res) => {
+                  if (res.ok) {
+                    setNotice({ tone: 'ok', text: text.focusUpdated });
+                  } else {
+                    setNotice({ tone: 'error', text: explainStudioFailure(res) });
+                  }
+                })
+                .finally(() => {
+                  setFocusBusy(false);
+                });
+            }}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="14"
+              stroke="currentColor"
+              strokeWidth="2"
+              viewBox="0 0 24 24"
+              width="14"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+            <span>{text.setFocus}</span>
           </button>
 
           <button

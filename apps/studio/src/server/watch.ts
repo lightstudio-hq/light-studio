@@ -23,7 +23,8 @@ import { dirname, join } from 'node:path';
 
 const IGNORED_ROOTS = ['dist', '.git', '.studio', 'node_modules'] as const;
 const IGNORED_FILES = new Set(['.lock']);
-const DEBOUNCE_MS = 300;
+export const WATCH_DEBOUNCE_MS = 300;
+const DEBOUNCE_MS = WATCH_DEBOUNCE_MS;
 /** 自己刚写过的路径，在这段时间内不再广播（毫秒）。 */
 const SELF_WRITE_WINDOW_MS = 1_500;
 
@@ -84,7 +85,7 @@ export class ProjectWatcher {
     if (filename === null || filename.length === 0) {
       return;
     }
-    const relative = filename.split('\\').join('/');
+    const relative = filename.split('\\').join('/').replace(/^\.\//u, '');
     if (isIgnored(relative)) {
       return;
     }

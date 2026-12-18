@@ -40,6 +40,7 @@ import {
 import type { LockSnapshot } from '../envelope.js';
 import { toLockSnapshot, waitForWritable } from '../lock.js';
 import { versionGate } from '../project.js';
+import { finishAiSession } from '../session-lifecycle.js';
 import { failed, succeeded, type CommandContext, type CommandOutcome } from '../types.js';
 
 /** 与 `main` 的调用处同形（args.ts 已经解析完）；抽成别名只为让四个动作不必重复这串内联类型。 */
@@ -192,7 +193,7 @@ async function runStatus(ctx: CommandContext, input: SessionInput): Promise<Comm
 }
 
 /**
- * `session end`：按 `sessionId` 释放锁（§4.3）。退出码 0（含本来就没锁）/ 2 / 3 / 4。
+ * `session end`：按 `sessionId` 跑完收尾校验并释放锁（ADR-0109 / §4.3）。退出码 0（含本来就没锁）/ 1 / 2 / 3 / 4。
  */
 async function runEnd(ctx: CommandContext, input: SessionInput): Promise<CommandOutcome> {
   const root = input.global.root;
@@ -203,33 +204,22 @@ async function runEnd(ctx: CommandContext, input: SessionInput): Promise<Command
     return failed(usageError({ arg: '--session', expected: '必填', received: '' }));
   }
 
-  const read = await readLockInfo(root);
-  if (!read.ok) {
-    // 读不出来就不知道这把锁是谁的（§4.2 第 4 步：按有锁处理，退出码 3）。载荷不给假快照：
-    // `lock: null` + `lockReadable: false`，文件一个字节都不动。
-    return failed(lockedError(null));
+  const outcome = await finishAiSession(root, { sessionId, deps: ctx.deps });
+  if (!outcome.ok) {
+    return failed(outcome.failure);
   }
-
-  if (read.value === null) {
+  if (!outcome.value.removed) {
     // §5.5：本来就没锁也算成功（幂等）。只有调用方需要知道这件事，回 `removed: false` 即可。
     say(ctx, input.global, 'psb: 没有 .lock，无需释放\n');
     return succeeded({ removed: false });
   }
 
-  const lock = read.value;
-  // §4.3：只有 `mode: 'session'` 且 `sessionId` 完全相等才算「这把锁是我的」。进程锁
-  // （含缺 `mode` 的旧记录）不匹配、别的会话也不匹配——一律不删，只把持有者告诉人。
-  if (lock.mode !== 'session' || lock.sessionId !== sessionId) {
-    return failed(lockedError(toLockSnapshot(lock)));
-  }
-
-  const removeFailure = await removeLockFile(root);
-  if (removeFailure !== null) {
-    return failed(removeFailure);
-  }
-
   say(ctx, input.global, `psb: 已删除 .lock（mode=session，sessionId=${sessionId}）\n`);
-  return succeeded({ removed: true, sessionId });
+  return succeeded({
+    removed: true,
+    sessionId,
+    ...(outcome.value.commitId === null ? {} : { commitId: outcome.value.commitId }),
+  });
 }
 
 /**
