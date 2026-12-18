@@ -16,8 +16,8 @@ export type LockMode = 'process' | 'session';
 /**
  * `.lock` 记录的完整形状（packages.md §5.2、ADR-0003）。
  *
- * 四个必填字段由 G2-11 规定；三个可选字段由 D-039 规定。可选字段缺省不得补默认值
- * 写回磁盘——旧版本写的锁必须仍然可读。
+ * 四个必填字段由 G2-11 规定；可选字段（mode / sessionId / task / clientName）由 D-039 及
+ * ADR-0109 规定。可选字段缺省不得补默认值写回磁盘——旧版本写的锁必须仍然可读。
  */
 export interface LockInfo {
   pid: number;
@@ -27,4 +27,5 @@ export interface LockInfo {
   mode?: LockMode;
   sessionId?: string;
   task?: string;
+  clientName?: string;
 }

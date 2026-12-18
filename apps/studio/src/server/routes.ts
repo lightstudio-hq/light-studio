@@ -112,6 +112,12 @@ import {
   isMcpClientId,
   type McpConfigEnv,
 } from './mcp-config.js';
+import { handleOnboardingRoutes } from './routes-ai/onboarding-routes.js';
+import { handleProposalRoutes } from './routes-ai/proposal-routes.js';
+import { handlePrototypeRoutes } from './routes-ai/prototype-routes.js';
+import { handleSessionRoutes } from './routes-ai/session-routes.js';
+import { handleTasteRoutes } from './routes-ai/taste-routes.js';
+import type { AiRouteContext, AiRouteHandler } from './routes-ai/types.js';
 
 /** 事件流订阅：`/api/events`（token 照查——EventSource 带不了头，客户端用 fetch 流）。 */
 function openEventStream(res: ServerResponse, hub: EventHub): void {
@@ -169,6 +175,14 @@ function isDesktopOnlyRoute(pathname: string): boolean {
 
 const fallbackBlockPreviewAssets = new BlockPreviewAssetStore();
 const fallbackDeployTasks = new DeployTaskRegistry();
+
+const AI_ROUTE_HANDLERS: readonly AiRouteHandler[] = [
+  handleSessionRoutes,
+  handleOnboardingRoutes,
+  handleProposalRoutes,
+  handleTasteRoutes,
+  handlePrototypeRoutes,
+];
 
 function hasEncodedTraversal(rawPathname: string): boolean {
   return /(?:%2e|%2f|%5c|\.\.|\\)/iu.test(rawPathname);
@@ -238,6 +252,47 @@ export async function handleRequest(
     }
     openEventStream(res, deps.hub);
     return;
+  }
+
+  const aiRouteContext: AiRouteContext = {
+    req,
+    res,
+    url,
+    rawPathname,
+    pathname,
+    method,
+    runtimeMode,
+    authMode,
+    deps,
+    blockPreviewAssets: deps.blockPreviewAssets ?? fallbackBlockPreviewAssets,
+    hasEncodedTraversal,
+    respondRead: (respond) => respondRead(res, method, pathname, respond),
+    respondWrite: (handle) => respondWrite(res, req, method, pathname, handle),
+    sendHtml: (html, contentType = 'text/html; charset=utf-8', status = 200) => {
+      const bytes = Buffer.from(html, 'utf8');
+      res.writeHead(status, {
+        'content-type': contentType,
+        'content-length': bytes.length,
+        'cache-control': 'no-store',
+      });
+      res.end(bytes);
+    },
+    sendJson: (data, status = 200) => {
+      const bytes = Buffer.from(JSON.stringify(data), 'utf8');
+      res.writeHead(status, {
+        'content-type': 'application/json; charset=utf-8',
+        'content-length': bytes.length,
+        'cache-control': 'no-store',
+      });
+      res.end(bytes);
+    },
+    notOpen,
+    describeType,
+  };
+  for (const aiHandler of AI_ROUTE_HANDLERS) {
+    if (await aiHandler(aiRouteContext)) {
+      return;
+    }
   }
 
   const preview = /^\/api\/preview\/([^/]+)(?:\/(.*))?$/u.exec(pathname);

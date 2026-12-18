@@ -14,16 +14,37 @@
 // Result / Diagnostic / LockInfo / WritePermission 见 packages.md §5.2 与 ARCHITECTURE §11.5；
 // 临时同构副本的理由见 types.ts 顶部注释。
 export type {
+  ActiveSitePointer,
+  AiFocusSelection,
+  AiFocusTargetKind,
+  AiPolicyConfig,
+  ContentRevisionInfo,
   Diagnostic,
   DiagnosticParam,
   DiagnosticTarget,
   DiagnosticTargetKind,
+  KnownSiteEntry,
+  KnownSitesStore,
   LockContext,
+  LockDescribeResult,
   LockDescription,
   LockInfo,
   LockMode,
+  ProposalItem,
+  ProposalOperationKind,
+  ProposalOverlaySummary,
+  ProposalRecord,
+  ProposalRiskLevel,
+  ProposalStatus,
+  ProposalTargetKind,
   Result,
+  SafetyTier,
   Severity,
+  TasteProfile,
+  TasteSpacingPreference,
+  TasteTonePreference,
+  TasteVoicePreference,
+  TasteWatermarkPreference,
   WritePermission,
 } from './types.js';
 
@@ -177,3 +198,11 @@ export {
 // —— 撤下 / 取回的状态层（ADR-0037 §2.3 ⑪⑫；ADR-0041 §2.2 扩展到三类实体）——
 export type { WithdrawnOutcome } from './withdrawn.js';
 export { setCollectionWithdrawn, setPageWithdrawn, setWorkWithdrawn } from './withdrawn.js';
+
+// === Track 1A exports ===
+
+// === Track 1B exports ===
+
+// === Track 1D exports ===
+
+// === Track 1E exports ===

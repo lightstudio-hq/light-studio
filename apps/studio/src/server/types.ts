@@ -59,7 +59,43 @@ export interface FileChangedEvent {
   readonly path: string;
 }
 
-export type StudioEvent = TaskProgressEvent | TaskDoneEvent | PreviewReadyEvent | FileChangedEvent;
+export interface SessionLockedEvent {
+  readonly type: 'session.locked';
+  readonly sessionId: string;
+  readonly clientName?: string;
+  readonly startedAt: string;
+  readonly task?: string;
+}
+
+export interface SessionReleasedEvent {
+  readonly type: 'session.released';
+  readonly sessionId: string;
+  readonly releasedAt: string;
+  readonly proposalId?: string;
+}
+
+export interface ProposalCreatedEvent {
+  readonly type: 'proposal.created';
+  readonly proposalId: string;
+  readonly title: string;
+  readonly itemCount: number;
+}
+
+export interface ProposalResolvedEvent {
+  readonly type: 'proposal.resolved';
+  readonly proposalId: string;
+  readonly status: 'applied' | 'partially-applied' | 'discarded';
+}
+
+export type StudioEvent =
+  | TaskProgressEvent
+  | TaskDoneEvent
+  | PreviewReadyEvent
+  | FileChangedEvent
+  | SessionLockedEvent
+  | SessionReleasedEvent
+  | ProposalCreatedEvent
+  | ProposalResolvedEvent;
 
 /** `.studio/session.json` 的形状（studio-http.md §1；git 忽略由 init 侧负责，本服务不碰 .gitignore）。 */
 export interface SessionRecord {

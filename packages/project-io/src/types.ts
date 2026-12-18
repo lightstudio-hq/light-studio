@@ -51,4 +51,172 @@ export interface LockContext {
   mode?: LockMode;
   sessionId?: string;
   task?: string;
+  clientName?: string;
+}
+
+/** 锁描述增强结果（Track 1A 供 `describeLock` / Studio 协同展示消费）。 */
+export interface LockDescribeResult {
+  readonly kind: LockDescription['kind'];
+  readonly pidAlive: boolean;
+  readonly safeToUnlock: boolean;
+  readonly safeToForceUnlock: boolean;
+  readonly lock: LockInfo | null;
+  readonly readable: boolean;
+}
+
+/** `.studio/ai-focus.json` 与 `psb://studio/selection` 的焦点目标类型（Track 1A）。 */
+export type AiFocusTargetKind = 'page' | 'block' | 'work' | 'asset' | 'collection';
+
+/** Studio 当前焦点上下文投影（Track 1A）。 */
+export interface AiFocusSelection {
+  readonly version: 1;
+  readonly targetKind: AiFocusTargetKind;
+  readonly pageId?: string;
+  readonly blockInstanceId?: string;
+  readonly workId?: string;
+  readonly assetId?: string;
+  readonly collectionId?: string;
+  readonly label?: string;
+  readonly updatedAt: string;
+  readonly staleAfterMs?: number;
+}
+
+/** 内容修订指纹信息（Track 1A 与 Track 1D `If-Match` 乐观并发控制）。 */
+export interface ContentRevisionInfo {
+  readonly revision: string;
+  readonly computedAt: string;
+  readonly entityRevisions?: Readonly<Record<string, string>>;
+}
+
+/** AI 写入安全档位（Track 1B 与 Track 1D）。 */
+export type SafetyTier = 'auto' | 'tiered' | 'staging';
+
+/** `.studio/ai-policy.json` 配置形状（Track 1B 与 Track 1D）。 */
+export interface AiPolicyConfig {
+  readonly version: 1;
+  readonly safetyTier: SafetyTier;
+  readonly updatedAt: string;
+}
+
+/** AI 变更提案状态（Track 1D）。 */
+export type ProposalStatus = 'pending' | 'applied' | 'partially-applied' | 'discarded';
+
+/** AI 变更提案单条风险等级（Track 1D）。 */
+export type ProposalRiskLevel = 'low' | 'medium' | 'high';
+
+/** AI 变更提案目标实体类别（Track 1D）。 */
+export type ProposalTargetKind =
+  'project' | 'page' | 'work' | 'collection' | 'asset' | 'block' | 'deploy';
+
+/** AI 变更提案操作类型（Track 1D）。 */
+export type ProposalOperationKind =
+  | 'update-page-blocks'
+  | 'upsert-page'
+  | 'delete-page'
+  | 'upsert-work'
+  | 'delete-work'
+  | 'upsert-collection'
+  | 'delete-collection'
+  | 'update-site-theme'
+  | 'style-swap'
+  | 'update-copy-i18n'
+  | 'update-media-protection'
+  | 'promote-block'
+  | 'custom';
+
+/** AI 变更提案条目（Track 1D）。 */
+export interface ProposalItem {
+  readonly id: string;
+  readonly title: string;
+  readonly meta?: string;
+  readonly operation: ProposalOperationKind;
+  readonly targetKind: ProposalTargetKind;
+  readonly targetId: string;
+  readonly targetPath?: string;
+  readonly risk: ProposalRiskLevel;
+  readonly before?: unknown;
+  readonly after?: unknown;
+  readonly patch?: Readonly<Record<string, unknown>>;
+  readonly selectedByDefault?: boolean;
+  readonly status?: 'pending' | 'applied' | 'skipped' | 'discarded';
+}
+
+/** AI 变更提案虚拟校验摘要（Track 1D）。 */
+export interface ProposalOverlaySummary {
+  readonly passed: boolean;
+  readonly errorCount: number;
+  readonly warningCount: number;
+  readonly previewPageIds?: readonly string[];
+}
+
+/** `.studio/ai-proposals/<id>.json` 持久化形状（Track 1D）。 */
+export interface ProposalRecord {
+  readonly version: 1;
+  readonly id: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly status: ProposalStatus;
+  readonly safetyTier: SafetyTier;
+  readonly baseRevision: string;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly createdBy?: {
+    readonly clientName?: string;
+    readonly sessionId?: string;
+  };
+  readonly items: readonly ProposalItem[];
+  readonly overlay?: ProposalOverlaySummary;
+  readonly appliedItemIds?: readonly string[];
+  readonly commitId?: string;
+}
+
+/** 用户级当前活跃站点指针（Track 1B：`user-pointer.ts`）。 */
+export interface ActiveSitePointer {
+  readonly version: 1;
+  readonly root: string;
+  readonly siteName?: string;
+  readonly updatedAt: string;
+  readonly updatedBy?: 'studio' | 'cli' | 'mcp';
+  readonly pid?: number;
+}
+
+/** 用户级已知站点历史记录项（Track 1B：`user-pointer.ts`）。 */
+export interface KnownSiteEntry {
+  readonly root: string;
+  readonly siteName: string;
+  readonly lastOpenedAt: string;
+  readonly schemaVersion?: number;
+}
+
+/** 用户级已知站点列表存储（Track 1B：`user-pointer.ts`）。 */
+export interface KnownSitesStore {
+  readonly version: 1;
+  readonly sites: readonly KnownSiteEntry[];
+  readonly updatedAt: string;
+}
+
+/** 摄影师站风偏好：留白密度（Track 1E）。 */
+export type TasteSpacingPreference = 'airy' | 'dense' | 'spacious';
+
+/** 摄影师站风偏好：基调色温（Track 1E）。 */
+export type TasteTonePreference = 'carbon' | 'warm-slate' | 'paper';
+
+/** 摄影师站风偏好：文案语态（Track 1E）。 */
+export type TasteVoicePreference = 'restraint' | 'narrative' | 'minimal';
+
+/** 摄影师站风偏好：水印策略（Track 1E）。 */
+export type TasteWatermarkPreference = 'none' | 'corner' | 'footer';
+
+/** `.studio/TASTE.md` 对应站风偏好配置（Track 1E）。 */
+export interface TasteProfile {
+  readonly version: 1;
+  readonly spacing: TasteSpacingPreference;
+  readonly tone: TasteTonePreference;
+  readonly voice: TasteVoicePreference;
+  readonly watermark: TasteWatermarkPreference;
+  readonly rules: readonly string[];
+  readonly notes?: string;
+  readonly preferredFamilies?: readonly string[];
+  readonly updatedAt: string;
+  readonly source?: 'heuristic' | 'manual';
 }

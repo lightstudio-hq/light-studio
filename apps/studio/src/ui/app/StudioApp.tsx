@@ -217,6 +217,17 @@ function wrapClientWithSessionGuard(
   });
 }
 
+export type CollabLockState = 'idle' | 'locked' | 'crashed';
+
+export interface CollabStatusView {
+  readonly state: CollabLockState;
+  readonly clientName: string | null;
+  readonly sessionId: string | null;
+  readonly startedAt: string | null;
+  readonly safeToForceUnlock: boolean;
+  readonly focusBlockId: string | null;
+}
+
 export interface StudioAppProps {
   readonly client: StudioClient;
 }
@@ -256,6 +267,24 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const drawerOpen = drawerByRoute[route.page];
   const [recentProjects, setRecentProjects] = useState<readonly RecentProjectView[]>([]);
   const [siteMenuDesktopOnly, setSiteMenuDesktopOnly] = useState(false);
+  const [collabStatus, _setCollabStatus] = useState<CollabStatusView>({
+    state: 'idle',
+    clientName: null,
+    sessionId: null,
+    startedAt: null,
+    safeToForceUnlock: false,
+    focusBlockId: null,
+  });
+  const [proposalCount, _setProposalCount] = useState<number>(0);
+  const [proposalsDrawerOpen, _setProposalsDrawerOpen] = useState<boolean>(false);
+
+  const handleCollabSseEvent = useCallback(
+    (_event: { readonly type: string; readonly path?: string }): void => {
+      // Reserved for Track 1A (1s debounced hot refresh + collabStatus sync)
+      // and Wave 1-Merge (proposalCount refresh).
+    },
+    [],
+  );
 
   const handleSessionExpired = useCallback((): void => {
     setAuthBoot((previous) => {
@@ -423,6 +452,17 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     }
 
     const unsubscribe = client.subscribe((event) => {
+      const sseEvent = event as { readonly type: string; readonly path?: string };
+      if (
+        sseEvent.type === 'file.changed' ||
+        sseEvent.type === 'session.locked' ||
+        sseEvent.type === 'session.released' ||
+        sseEvent.type === 'proposal.created' ||
+        sseEvent.type === 'proposal.resolved'
+      ) {
+        handleCollabSseEvent(sseEvent);
+        return;
+      }
       if (event.type === 'task.done' && event.ok) {
         void window.psbDesktop?.notifyBuildDone().catch(() => undefined);
       }
@@ -449,7 +489,14 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     return () => {
       unsubscribe();
     };
-  }, [authBoot.runtimeMode, canAccessWorkspace, client, fetchSnapshot, refreshPreview]);
+  }, [
+    authBoot.runtimeMode,
+    canAccessWorkspace,
+    client,
+    fetchSnapshot,
+    handleCollabSseEvent,
+    refreshPreview,
+  ]);
 
   useEffect(() => {
     if (canAccessWorkspace && route.page === 'preview') {
@@ -771,6 +818,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     authBoot.authMode === 'server-session' &&
     authBoot.authenticated &&
     !authBoot.projectInitialized;
+  const topbarCollabSlot: ReactElement | null = collabStatus.state === 'idle' ? null : null;
+  const proposalsDrawerMount: ReactElement | null = proposalsDrawerOpen ? null : null;
 
   return (
     <RuntimeProvider value={runtimeContextValue}>
@@ -1010,6 +1059,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
 
                       <div className="psb-topbar-right">
                         <div className="psb-topbar-slot" id="psb-topbar-right-save-slot" />
+                        {topbarCollabSlot}
                         <LanguageSwitcher variant="menu" />
                         <button
                           aria-label={
@@ -1117,12 +1167,19 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       </div>
                     </>
                   }
-                  nav={<NavList route={route.page} />}
+                  nav={
+                    <NavList
+                      route={route.page}
+                      proposalCount={proposalCount}
+                      proposalsNavSlot={null}
+                    />
+                  }
                   main={
                     <MainArea
                       route={route}
                       client={client}
                       snapshot={snapshot}
+                      collabStatus={collabStatus}
                       lastPageView={lastPageView}
                       timeline={timeline}
                       saveProject={saveProject}
@@ -1171,6 +1228,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                   }
                 />
               )}
+              {proposalsDrawerMount}
             </TooltipProvider>
           </ThemeProvider>
         </StudioClientContext.Provider>
@@ -1179,9 +1237,14 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   );
 }
 
-function NavList(props: { route: RouteId }): ReactElement {
+function NavList(props: {
+  route: RouteId;
+  proposalCount?: number;
+  proposalsNavSlot?: ReactElement | null;
+}): ReactElement {
   const uiLang = useUiLanguage();
   const aiNavLabel = getAiHubCopy(uiLang).navLabel;
+  const showProposalSlot = (props.proposalCount ?? 0) > 0 || props.proposalsNavSlot != null;
   return (
     <ul aria-label={messages.app.navLabel} className="psb-nav">
       {NAV_GROUPS.map((group) => (
@@ -1216,6 +1279,7 @@ function NavList(props: { route: RouteId }): ReactElement {
           </ul>
         </li>
       ))}
+      {showProposalSlot ? (props.proposalsNavSlot ?? null) : null}
     </ul>
   );
 }
@@ -1224,6 +1288,7 @@ function MainArea(props: {
   route: AppRoute;
   client: StudioClient;
   snapshot: SnapshotState;
+  collabStatus: CollabStatusView;
   lastPageView: Readonly<{ id: string; title: string }> | null;
   timeline: TimelineBlock;
   saveProject: (patch: Readonly<Record<string, unknown>>) => Promise<SaveOutcome>;
@@ -1258,6 +1323,7 @@ function MainArea(props: {
     );
   }
   const data = props.snapshot.data;
+  const isAiTakeoverLocked = data.lock !== null || props.collabStatus.state !== 'idle';
   const banner = data.lock === null ? null : <ReadOnlyBanner reason={messages.app.readonly} />;
   const problems = data.problems ?? [];
   const problemsBanner =
@@ -1376,7 +1442,7 @@ function MainArea(props: {
             pages={data.pages ?? []}
             assets={data.assets ?? []}
             collections={data.collections ?? []}
-            readOnly={data.lock !== null}
+            readOnly={isAiTakeoverLocked}
             activeTab={props.route.templateTab ?? 'blocks'}
             onTabChange={(tab) => navigateHash(templateLibraryHash(tab))}
             onRefreshState={() => {
@@ -1403,6 +1469,7 @@ function MainArea(props: {
               locale={props.previewLocale}
               works={data.works ?? []}
               lock={data.lock}
+              readOnly={isAiTakeoverLocked}
               onSaved={props.onWorkSaved}
             />
           </>
@@ -1492,7 +1559,7 @@ function MainArea(props: {
             onBuildPreview={props.onBuild}
             updateBridge={window.psbDesktop ?? null}
             aiBridge={window.psbDesktop ?? null}
-            readOnly={data.lock !== null}
+            readOnly={isAiTakeoverLocked}
             paramsEnabled={data.project.settings.params.enabled}
             defaultLightbox={data.project.settings.defaultLightbox === true}
             localeSwitcher={resolveLocaleSwitcher(data.project)}
@@ -1518,7 +1585,7 @@ function MainArea(props: {
             onRefresh={props.onRefresh}
             siteName={data.project.site.name}
             client={props.client}
-            readOnly={data.lock !== null}
+            readOnly={isAiTakeoverLocked}
             pages={data.pages ?? []}
             addresses={data.project.addresses}
             projectRoot={data.root}
