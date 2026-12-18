@@ -166,6 +166,9 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
     ...(options.backgroundDerivation === undefined
       ? {}
       : { backgroundDerivation: options.backgroundDerivation }),
+    ...(options.visualCaptureProvider === undefined
+      ? {}
+      : { visualCaptureProvider: options.visualCaptureProvider }),
     ...(runtimeMode === 'server' && webRoot !== undefined
       ? {
           onPublished: ({ root: projectRoot, publishId, locales }) =>

@@ -33,6 +33,7 @@ export interface McpServerOptions {
   readonly root: string;
   readonly quiet: boolean;
   readonly followActive?: boolean;
+  readonly serverMode?: boolean;
   readonly deps: KernelDeps;
 }
 
@@ -60,12 +61,16 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
   let manualSwitchRoot: string | null = null;
   let lastPointerUpdatedAt: string | null = null;
   let supportsElicitation = false;
+  const serverMode = options.serverMode === true;
 
   const ctx: McpRuntimeContext = {
     get root(): string {
       return activeRoot;
     },
     set root(nextRoot: string) {
+      if (serverMode) {
+        return;
+      }
       activeRoot = nextRoot;
       manualSwitchRoot = nextRoot;
     },
@@ -73,11 +78,12 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
       return supportsElicitation;
     },
     quiet: options.quiet,
+    serverMode,
     deps: options.deps,
   };
 
   const refreshFollowActiveRoot = async (): Promise<void> => {
-    if (options.followActive !== true) {
+    if (serverMode || options.followActive !== true) {
       return;
     }
     const pointer = await readActiveSitePointer({ env: options.deps.env });

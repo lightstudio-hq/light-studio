@@ -220,3 +220,68 @@ export interface TasteProfile {
   readonly updatedAt: string;
   readonly source?: 'heuristic' | 'manual';
 }
+
+/** `.studio/ai-prototypes/<protoId>/` 原型草案状态（Wave 2-0 / Track 2B）。 */
+export type PrototypeStatus = 'draft' | 'ready' | 'staged' | 'promoted' | 'archived';
+
+/** `.studio/ai-prototypes/<protoId>/` 允许的白名单文件名（严格扁平结构）。 */
+export type PrototypeFileName =
+  'prototype.json' | 'fragment.html' | 'style.css' | 'script.mjs' | 'data.json';
+
+/** 原型草案适用的页面类型。 */
+export type PrototypeTargetPageKind = 'home' | 'gallery' | 'about' | 'detail-preset' | 'custom';
+
+/** `.studio/ai-prototypes/<protoId>/prototype.json` 清单形状。 */
+export interface PrototypeManifest {
+  readonly version: 1;
+  readonly id: string;
+  readonly title: string;
+  readonly summary?: string;
+  readonly status: PrototypeStatus;
+  readonly targetPageKinds: readonly PrototypeTargetPageKind[];
+  readonly suggestedBlockId?: string;
+  readonly suggestedVersion?: string;
+  readonly tone?: 'dark' | 'light';
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly sourceSessionId?: string;
+  readonly promotedBlockId?: string;
+  readonly promotedVersion?: string;
+  readonly promotedProposalId?: string;
+}
+
+/** 单个原型工作区读取/写入结果。 */
+export interface PrototypeWorkspace {
+  readonly manifest: PrototypeManifest;
+  readonly files: Readonly<Partial<Record<PrototypeFileName, string>>>;
+  readonly path: string;
+}
+
+/** 自托管远程 MCP 独立 Bearer 令牌持久化记录（`<root>/.studio/mcp-tokens.json`，Wave 2-0 / Track 2C）。 */
+export interface McpTokenRecord {
+  readonly tokenId: string;
+  readonly label: string;
+  readonly prefix: string;
+  readonly saltHex: string;
+  readonly hashHex: string;
+  readonly createdAt: string;
+  readonly lastUsedAt?: string;
+  readonly revokedAt?: string;
+}
+
+/** `.studio/mcp-tokens.json` 存储结构。 */
+export interface McpTokensStore {
+  readonly version: 1;
+  readonly tokens: readonly McpTokenRecord[];
+}
+
+/** 面向管理界面展示的脱敏令牌摘要（绝不含 `saltHex` / `hashHex` / 明文令牌）。 */
+export interface McpTokenSummary {
+  readonly tokenId: string;
+  readonly label: string;
+  readonly prefix: string;
+  readonly createdAt: string;
+  readonly lastUsedAt?: string;
+  readonly revokedAt?: string;
+  readonly active: boolean;
+}

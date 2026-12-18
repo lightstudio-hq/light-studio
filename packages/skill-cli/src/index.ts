@@ -100,6 +100,7 @@ export {
 export {
   MAX_CUSTOM_BLOCK_SCRIPT_BYTES,
   blockResourceView,
+  buildThemeTokensSnapshot,
   computeManifestDigest,
   isWithinRoot,
   loadBlock,
@@ -113,6 +114,7 @@ export {
   validateRelativePath,
   type BlockBundle,
   type BlockManifest,
+  type FamilyTokensSnapshotInput,
   type ProductionBlockListing,
   type ProductionCompositionListing,
   type ProductionFamilyCatalog,
@@ -122,6 +124,7 @@ export {
   type ScriptGuardReason,
   type ScriptGuardResult,
   type ScriptGuardViolation,
+  type ThemeTokensSnapshot,
 } from '@psb/templates';
 export { createBlockPageView, createBlockSourceSnapshot, resolvePageBlocks } from '@psb/compose';
 export {
@@ -304,3 +307,40 @@ export type {
   SearchBlocksOptions,
   SearchBlocksResult,
 } from './mcp/index.js';
+
+// === Wave 2-0 exports ===
+export {
+  DESKTOP_CAPTURE_POINTER_FILE,
+  PSB_DESKTOP_CAPTURE_TOKEN_ENV,
+  PSB_DESKTOP_CAPTURE_URL_ENV,
+  PSB_HEADLESS_BROWSER_ENV,
+  STANDARD_AUDIT_VIEWPORTS,
+} from './visual-audit/types.js';
+export type {
+  DesktopCapturePointer,
+  VisualCaptureBackend,
+  VisualCaptureFormat,
+  VisualCaptureProvider,
+  VisualCaptureRequest,
+  VisualCaptureResult,
+  VisualCaptureViewport,
+  VisualCaptureViewportResult,
+  VisualDomMetrics,
+  VisualPixelMetrics,
+  VisualPreviewTone,
+} from './visual-audit/types.js';
+export type {
+  PrototypeAuditIssue,
+  PrototypeAuditSeverity,
+  PrototypeAuditSource,
+  PrototypeCheckReport,
+  PrototypeCheckVerdict,
+  PrototypeCloneBlockInput,
+  PrototypeCloneBlockResult,
+  PrototypeFactoryDeps,
+  PrototypeInitInput,
+  PrototypePromoteInput,
+  PrototypePromoteResult,
+  PrototypeVisualAuditInfo,
+  StagedBlockFilesPayload,
+} from './prototype/types.js';

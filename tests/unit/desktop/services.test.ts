@@ -183,6 +183,8 @@ describe('previewTokenFilterUrls 与 shouldAttachPreviewToken（预览令牌覆�
       'http://127.0.0.1:4318/api/preview/*',
       'http://127.0.0.1:4318/api/blocks/preview*',
       'http://127.0.0.1:4318/api/blocks/thumb*',
+      'http://127.0.0.1:4318/api/ai/prototypes/*/preview*',
+      'http://127.0.0.1:4318/api/ai/prototypes/*/assets/*',
     ]);
 
     const allowedUrls = [

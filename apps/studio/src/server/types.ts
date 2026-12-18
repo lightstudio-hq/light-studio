@@ -6,7 +6,7 @@
  * skill-commands.md §3.4），本文件不另造第二套失败形状。
  */
 
-import type { Failure } from '@psb/skill-cli';
+import type { Failure, VisualCaptureProvider } from '@psb/skill-cli';
 import type { McpConfigEnv } from './mcp-config.js';
 
 /** 信封的失败半边：`{ ok: false, ...Failure }`（HTTP 层统一 200，界面按 errorKind 分支）。 */
@@ -325,6 +325,8 @@ export interface StudioServerOptions {
   readonly mcpConfigEnv?: McpConfigEnv;
   /** 第 2 期多平台同步上线可注入 fetch（测试模拟云平台用）。 */
   readonly deployFetchImpl?: typeof fetch;
+  /** 可注入视觉拍图提供者（桌面离屏或无头浏览器，Wave 2-0）。 */
+  readonly visualCaptureProvider?: VisualCaptureProvider;
 }
 
 export interface StudioServer {

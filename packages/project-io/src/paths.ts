@@ -30,6 +30,8 @@ export const DRAFTS_DIR_NAME = '.drafts';
 export const STUDIO_DIR_NAME = '.studio';
 export const AI_FOCUS_FILE_NAME = 'ai-focus.json';
 export const AI_POLICY_FILE_NAME = 'ai-policy.json';
+export const AI_PROTOTYPES_DIR_NAME = 'ai-prototypes';
+export const MCP_TOKENS_FILE_NAME = 'mcp-tokens.json';
 export const TXN_DIR_NAME = '.txn';
 export const GIT_DIR_NAME = '.git';
 /** 删除回收区目录（`project-layout.md` §2、ADR-0038 §2.1）。 */
@@ -111,6 +113,21 @@ export function aiFocusFilePath(root: string): string {
 /** `<root>/.studio/ai-policy.json`。 */
 export function aiPolicyFilePath(root: string): string {
   return join(root, STUDIO_DIR_NAME, AI_POLICY_FILE_NAME);
+}
+
+/** `<root>/.studio/ai-prototypes`。 */
+export function aiPrototypesDirPath(root: string): string {
+  return join(root, STUDIO_DIR_NAME, AI_PROTOTYPES_DIR_NAME);
+}
+
+/** `<root>/.studio/ai-prototypes/<protoId>`。 */
+export function aiPrototypeDirPath(root: string, protoId: string): string {
+  return join(root, STUDIO_DIR_NAME, AI_PROTOTYPES_DIR_NAME, protoId);
+}
+
+/** `<root>/.studio/mcp-tokens.json`。 */
+export function mcpTokensFilePath(root: string): string {
+  return join(root, STUDIO_DIR_NAME, MCP_TOKENS_FILE_NAME);
 }
 
 /** `<root>/.txn`。 */

@@ -266,3 +266,37 @@ export {
   validateTasteProfileInput,
   writeTasteProfile,
 } from './taste-profile.js';
+
+// === Wave 2-0 exports ===
+export type {
+  McpTokenRecord,
+  McpTokenSummary,
+  McpTokensStore,
+  PrototypeFileName,
+  PrototypeManifest,
+  PrototypeStatus,
+  PrototypeTargetPageKind,
+  PrototypeWorkspace,
+} from './types.js';
+export {
+  AI_PROTOTYPES_DIR_NAME,
+  MCP_TOKENS_FILE_NAME,
+  aiPrototypeDirPath,
+  aiPrototypesDirPath,
+  mcpTokensFilePath,
+} from './paths.js';
+export type { PrototypeStorageErrorReason } from './ai-prototypes.js';
+export {
+  MAX_PROTOTYPE_FILE_BYTES,
+  PROTOTYPE_ALLOWED_FILES,
+  PROTOTYPE_CANONICAL_HTML_FILE,
+  PROTOTYPE_ID_PATTERN,
+  PrototypeStorageError,
+  deletePrototype,
+  ensureStudioGitignore,
+  isAllowedPrototypeFileName,
+  isValidPrototypeId,
+  listPrototypes,
+  readPrototype,
+  writePrototypeFiles,
+} from './ai-prototypes.js';

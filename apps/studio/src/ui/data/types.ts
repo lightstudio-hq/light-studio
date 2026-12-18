@@ -1226,6 +1226,9 @@ export interface McpPresetsPayload {
   readonly cliCommand?: string;
   readonly genericJson: string;
   readonly clients: readonly McpClientPresetView[];
+  readonly remoteEndpointUrl?: string;
+  readonly remoteTransport?: 'streamable-http' | 'json-rpc-http';
+  readonly bearerHeaderName?: 'Authorization';
 }
 
 /** `POST /api/mcp/apply` 成功载荷。 */

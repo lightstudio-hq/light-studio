@@ -66,7 +66,8 @@ export function packagedLayout(
 
 /**
  * 安装包会话的预览路由 MatchPattern 列表：覆盖整站预览 `/api/preview/*`、
- * 单板块实时预览与子资源/互动路由 `/api/blocks/preview*`，以及板块缩略图 `/api/blocks/thumb*`。
+ * 单板块实时预览与子资源/互动路由 `/api/blocks/preview*`、板块缩略图 `/api/blocks/thumb*`，
+ * 以及同源原型沙盒预览 `/api/ai/prototypes/:protoId/preview*` 与白名单静态资源 `/api/ai/prototypes/:protoId/assets/*`。
  */
 export function previewTokenFilterUrls(apiPort: number): string[] {
   const origin = `http://127.0.0.1:${String(apiPort)}`;
@@ -74,6 +75,8 @@ export function previewTokenFilterUrls(apiPort: number): string[] {
     `${origin}/api/preview/*`,
     `${origin}/api/blocks/preview*`,
     `${origin}/api/blocks/thumb*`,
+    `${origin}/api/ai/prototypes/*/preview*`,
+    `${origin}/api/ai/prototypes/*/assets/*`,
   ];
 }
 
@@ -92,17 +95,38 @@ export function shouldAttachPreviewToken(rawUrl: string, apiPort: number): boole
     return false;
   }
   const path = parsed.pathname;
-  if (/(?:%2e|%2f|%5c)/iu.test(path)) {
+  if (/(?:%2e|%2f|%5c)/iu.test(path) || path.includes('..')) {
     return false;
   }
-  return (
+  if (
     path.startsWith('/api/preview/') ||
     path === '/api/blocks/preview' ||
     path.startsWith('/api/blocks/preview/') ||
     path.startsWith('/api/blocks/preview-') ||
     path === '/api/blocks/thumb' ||
     path.startsWith('/api/blocks/thumb/')
-  );
+  ) {
+    return true;
+  }
+  const protoMatch = /^\/api\/ai\/prototypes\/([^/]+)\/(.+)$/u.exec(path);
+  if (protoMatch !== null) {
+    const protoId = protoMatch[1]!;
+    const rest = protoMatch[2]!;
+    if (protoId === '.' || protoId === '..') {
+      return false;
+    }
+    if (rest === 'preview' || rest.startsWith('preview/') || rest.startsWith('preview-')) {
+      return true;
+    }
+    if (
+      rest.startsWith('assets/') &&
+      rest.length > 'assets/'.length &&
+      !rest.slice('assets/'.length).includes('/')
+    ) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** API 就绪后从 `.studio/session.json` 读出的会话（形状见 studio-http.md §1）。 */

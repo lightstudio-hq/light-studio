@@ -14,6 +14,7 @@
  */
 
 import type { ErrorKind, Failure } from './envelope.js';
+import type { VisualCaptureProvider } from './visual-audit/types.js';
 
 /** 命令层需要的外部事实；生产入口用 `systemDeps()`，测试用自造的对象。 */
 export interface KernelDeps {
@@ -26,6 +27,8 @@ export interface KernelDeps {
   readonly productionStyleFamilyRoots?: readonly string[];
   readonly runtimeVendorRoots?: readonly string[];
   readonly previewBasePath?: string;
+  /** 可选视觉拍图提供者（桌面走 Electron 离屏截图，CLI/服务器走本地无头浏览器）。 */
+  readonly visualCaptureProvider?: VisualCaptureProvider;
   readonly now: () => Date;
   /** ULID 生成器（buildId / sessionId）；注入是为了测试可复现。 */
   readonly newId: () => string;

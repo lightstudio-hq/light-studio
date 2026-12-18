@@ -78,6 +78,7 @@ export interface McpRuntimeContext {
   readonly quiet: boolean;
   readonly deps: KernelDeps;
   readonly supportsElicitation?: boolean;
+  readonly serverMode?: boolean;
 }
 
 export type McpToolHandler = (
@@ -162,7 +163,77 @@ export function effectiveDeps(deps: KernelDeps): KernelDeps {
   };
 }
 
+export function isServerMode(ctx: McpRuntimeContext): boolean {
+  return ctx.serverMode === true;
+}
+
+const WINDOWS_DRIVE_PATH_RE =
+  /(?<=^|[\s"'`(=:]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]]*/gu;
+const WINDOWS_UNC_PATH_RE = /(?<=^|[\s"'`(=:])\\\\[^\s"'`,;)}\]]+/gu;
+const POSIX_HOST_PATH_RE =
+  /(?<=^|[\s"'`(=:]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]]*)?/gu;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
+export function redactHostPath(value: string, ctx: McpRuntimeContext): string {
+  if (!isServerMode(ctx) || value === '') {
+    return value;
+  }
+
+  let redacted = value;
+  const rootVariants = new Set<string>();
+  const resolvedRoot = resolve(ctx.root);
+  for (const candidate of [ctx.root, resolvedRoot]) {
+    const trimmed = candidate.replace(/[\\/]+$/u, '');
+    if (trimmed.length > 0 && !/^[A-Za-z]:$/u.test(trimmed)) {
+      rootVariants.add(trimmed);
+      rootVariants.add(trimmed.replaceAll('\\', '/'));
+      rootVariants.add(trimmed.replaceAll('/', '\\'));
+    }
+  }
+
+  const sortedVariants = [...rootVariants].sort((a, b) => b.length - a.length);
+  for (const variant of sortedVariants) {
+    const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
+    const pattern = `(?<=^|[\\s"'\`(=:]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]])`;
+    redacted = redacted.replace(new RegExp(pattern, flags), '.');
+  }
+
+  redacted = redacted
+    .replace(WINDOWS_UNC_PATH_RE, '[redacted]')
+    .replace(WINDOWS_DRIVE_PATH_RE, '[redacted]')
+    .replace(POSIX_HOST_PATH_RE, '[redacted]');
+
+  return redacted;
+}
+
+export function assertNoServerRootOverride(
+  ctx: McpRuntimeContext,
+  args: Record<string, unknown>,
+): McpToolCallResult | null {
+  if (!isServerMode(ctx)) {
+    return null;
+  }
+  const raw = args['root'];
+  if (raw === undefined || raw === null) {
+    return null;
+  }
+  if (typeof raw !== 'string') {
+    return errorResult('服务端模式禁止传入 root 路径覆盖');
+  }
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed === '.') {
+    return null;
+  }
+  return errorResult('服务端模式禁止传入 root 路径覆盖');
+}
+
 export function targetRootOf(ctx: McpRuntimeContext, args: Record<string, unknown>): string {
+  if (isServerMode(ctx)) {
+    return ctx.root;
+  }
   const raw = args['root'];
   if (typeof raw === 'string' && raw.trim().length > 0) {
     return resolve(ctx.deps.cwd, raw.trim());

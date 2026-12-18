@@ -73,6 +73,7 @@ import {
   type EnvelopeConclusionSummary,
   type Failure,
   type KernelDeps,
+  type VisualCaptureProvider,
 } from '@psb/skill-cli';
 import { fromZodIssues, type ZodIssueLike } from '@psb/validation';
 
@@ -269,6 +270,8 @@ export interface StudioServiceOptions {
     readonly publishId: string;
     readonly locales: readonly string[];
   }) => Promise<{ readonly ok: true } | { readonly ok: false; readonly errorKind: string }>;
+  /** 可注入视觉拍图提供者（透传给 `systemDeps`，Wave 2-0）。 */
+  readonly visualCaptureProvider?: VisualCaptureProvider;
 }
 
 import { saveUserComposition, withUserCompositions } from './compositions.js';
@@ -296,6 +299,9 @@ export class StudioService {
       ...(options.runtimeVendorRoots === undefined
         ? {}
         : { runtimeVendorRoots: options.runtimeVendorRoots }),
+      ...(options.visualCaptureProvider === undefined
+        ? {}
+        : { visualCaptureProvider: options.visualCaptureProvider }),
     });
   }
 
