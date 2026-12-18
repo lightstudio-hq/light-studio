@@ -1,35 +1,36 @@
 ---
 name: psb-frame
-description: "Edit the site frame: footer, about page, credits page, and navigation placement, without taking over nav slots or label copy."
-version: 1
+description: "Edit the site frame: footer, about/credits pages, nav placement, and the 4-mode localeSwitcher without taking over nav slots or label copy."
+version: 4
 ---
-**What** — the parts every page shares: footer, about, credits, nav position.
-**When** — the user asks about the footer, the about page, credits, or nav placement.
-**Stop at** — which pages are in the nav (`psb-organize`) and the label text (`psb-copy`).
-**Hands to** — `psb-organize` for nav slots, `psb-copy` for wording.
+**What** — the parts every page shares: footer, about/credits pages, nav placement, and `localeSwitcher` mode.
+**When** — the user asks about the footer, About/credits page, navigation placement, or where the visitor language switcher appears.
+**Stop at** — which pages are in the nav (`psb-organize`) and final wording (`psb-copy`).
+**Hands to** — `psb-organize` for nav slots, `psb-copy` for copy edits.
 
-# Site Frame
+# Site Frame & Locale Switcher
 
 ## When to Use Me
 
 - "Add a copyright line to the footer."
-- "What should the About page say?"
-- "Should the nav be on the left or the top?"
+- "What should the About or credits page say?"
+- "Move the language switcher from header dropdown to footer, or hide it."
 
 ## How I Work
 
-1. Separate three concerns: which pages are in nav and in what order (→ `psb-organize`); the text on nav labels (→ `psb-copy`); footer and about-page structure/placement (me).
-2. In the footer, only include facts provided by the user: registration/ICP notice, contact info, copyright line—never invent them.
-3. Structure the About page around sections planned in `psb-plan`; if no plan exists, ask three questions first: who you are, what you photograph, and how to reach you.
-4. On credits pages, list photographers and writers consistently with attributions on works.
-5. After editing, check preview across pages to confirm the footer renders consistently.
+1. **Separate concerns**: which pages appear in nav and in what order (→ `psb-organize`); label/copyright text (→ `psb-copy`); footer, About/credits structure, nav placement, and `localeSwitcher` mode (me).
+2. **4-mode `settings.localeSwitcher`**:
+   - v2 sites support a zero-inline-script switcher with 4 modes: `header-dropdown` (default), `header-inline`, `footer`, and `hidden` (automatically hidden on single-locale sites). Configure in Studio "Site → Navigation" or via MCP `psb_manage_pages_and_nav` / `psb_style_and_protection`.
+3. **Footer, About & credits rules**:
+   - Only include facts provided by the user in the footer (ICP/registration, contact, copyright)—never invent them.
+   - Structure the About page around `psb-plan` or ask three basics: who you are, what you photograph, and how to reach you; keep credits consistent with work attributions.
+4. **Verify across pages**: Run `psb check --level save` and inspect homepage, inner pages, and 390px mobile width in preview to confirm clean footer & switcher rendering.
 
 ## What I Do Not Do
 
-- Do not manage nav mounting/order (→ `psb-organize`), nav label wording (→ `psb-copy`), or general page blocks (→ `psb-compose`).
-- Stop here; hand copy refinements to `psb-copy`.
+- Do not manage nav mounting/order (→ `psb-organize`), final copywriting (→ `psb-copy`), or regular page bodies (→ `psb-compose`).
 
 ## Before Wrapping Up
 
 - Run `psb check --level save`.
-- Close with one plain-language line: "Added the copyright line to the footer and drafted three sections on the About page."
+- Close with one plain-language line: "Footer and locale switcher updated and verified cleanly across desktop and mobile."

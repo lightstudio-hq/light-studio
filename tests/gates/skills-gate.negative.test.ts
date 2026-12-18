@@ -48,7 +48,7 @@ describe('pnpm skills:check 的负例自测', () => {
     await rm(base, { recursive: true, force: true });
   });
 
-  /** 复制真仓 17 份原稿到样本并跑一次 gen，得到「刚生成完」的干净基准。 */
+  /** 复制真仓 19 份原稿到样本并跑一次 gen，得到「刚生成完」的干净基准。 */
   async function fixture(name: string): Promise<string> {
     const dir = path.join(base, name);
     await cp(path.join(repoRoot, '.agents', 'skills'), path.join(dir, '.agents', 'skills'), {
@@ -65,7 +65,7 @@ describe('pnpm skills:check 的负例自测', () => {
     const dir = await fixture('clean');
     const result = await runSkillsGate(dir, ['--check']);
     expect(result.code).toBe(0);
-    expect(result.output).toContain('17');
+    expect(result.output).toContain('19');
   });
 
   it('改一份 SKILL.md 不重新生成：退出 1 并点名该文件（ADR-0036 §6.1）', async () => {

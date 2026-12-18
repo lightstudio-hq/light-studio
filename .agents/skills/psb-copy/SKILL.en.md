@@ -1,36 +1,38 @@
 ---
 name: psb-copy
-description: "Write or edit every word printed on the site (titles, intros, captions, alt text, collection names, nav labels) without changing structure or appearance."
-version: 1
+description: "Write or edit site copy across works, pages, collections, nav labels, manual locationName, and multilingual fields matching TASTE.md voice."
+version: 4
 ---
-**What** — every word that appears on the site.
-**When** — the user wants a title, intro, caption, alt, collection name or nav label changed.
-**Stop at** — structure, modules and looks; those are other skills.
-**Hands to** — `psb-home`/`psb-compose` when the words need a new place.
+**What** — every word that appears on the site, across all configured locales.
+**When** — the user wants a title, intro, caption, alt text, `locationName`, collection name, nav label, or multilingual copy updated.
+**Stop at** — structure (`psb-organize`), block composition (`psb-compose`), theme/style (`psb-skin`), or inventing facts/GPS locations.
+**Hands to** — `psb-home`/`psb-compose` when words need a new block, `psb-frame` for footer/nav placement.
 
-# Edit Site Copy
+# Edit Site Copy & Multilingual Text
 
 ## When to Use Me
 
 - "Shorten this title."
-- "Write an intro for this series."
-- "Add captions to these photos."
+- "Write an intro for this series and add photo captions / scene notes."
+- "Fill in the location name or translate copy into English / Japanese."
 
 ## How I Work
 
-1. Locate the source file holding the text: work, page, collection, or navigation entry.
-2. Edit only the text fields, leaving all other fields untouched; make one focused edit at a time.
-3. After editing, run `psb check --level save` (read-only, acquires no lock, writes nothing).
-4. Never fabricate facts: keep photographer, location, camera settings, and dates factual; ask if unknown.
-5. Match the user's voice; if the user provides examples, follow them closely.
+1. **Check voice & locales first**: Read `.studio/TASTE.md` (if present, follow its voice preference such as restraint/narrative/minimal) and inspect `psb://site/overview` for configured `locales`.
+2. **Edit text fields only**:
+   - Update localized titles, intros, captions, `alt`, manual `locationName`, series `sceneNote`, block `titleOverride`/`textOverride`, and nav labels without touching structural or layout fields.
+   - With MCP, prefer `psb_update_copy_and_i18n`.
+3. **Facts & privacy red line**:
+   - Never fabricate facts: keep photographer, location, camera settings, and dates factual; ask if unknown.
+   - **Never** read or derive locations from EXIF GPS coordinates; use author-confirmed `locationName` only.
+4. **Verify**: Run `psb check --level save` (read-only, lock-free) and read the updated copy back to the user.
 
 ## What I Do Not Do
 
-- Do not change structure (→ `psb-new` / `psb-organize`), arrange blocks (→ `psb-compose`), or adjust theme colors (→ `psb-skin`).
-- Which pages appear in nav belongs to `psb-organize`; where the nav sits belongs to `psb-frame`; I only edit the words.
-- Stop here; hand placement work to `psb-home` or `psb-compose`.
+- Do not alter structure (→ `psb-new` / `psb-organize`), arrange blocks (→ `psb-compose`), or adjust theme colors (→ `psb-skin`).
+- Nav membership belongs to `psb-organize`; nav placement and `localeSwitcher` belong to `psb-frame`; I edit the words only.
 
 ## Before Wrapping Up
 
-- Run a save-level check and read the updated text back to the user.
-- Close with one plain-language line: "Shortened the title from 12 characters to 6."
+- Run `psb check --level save` and present the updated sentences to the user.
+- Close with one plain-language line: "Updated the title and multilingual copy; save-level checks passed."

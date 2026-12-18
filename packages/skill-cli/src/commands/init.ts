@@ -71,8 +71,52 @@ import { failed, succeeded, type CommandContext, type CommandOutcome } from '../
 /** 骨架顶层文件名（`project-layout.md` §2）。 */
 const GITIGNORE_FILE_NAME = '.gitignore';
 const GITATTRIBUTES_FILE_NAME = '.gitattributes';
+const AGENTS_FILE_NAME = 'AGENTS.md';
 /** 素材索引（`content/assets.json`，裸 JSON 数组；`data-model.md` §4）。 */
 const ASSETS_FILE_NAME = 'assets.json';
+
+/**
+ * 站点根目录出厂 `AGENTS.md`（ADR-0114）。
+ *
+ * 严格只写相对路径命令（如 `psb check --root .`），绝不写死本机绝对路径；
+ * 约定协作锁、安全把关分级、`assets/originals/` 只读红线与零 GPS/零密钥纪律。
+ */
+const SITE_ROOT_AGENTS_MD = [
+  '# AGENTS.md',
+  '',
+  'This is a **Light Studio** (`schemaVersion: 2`) photography site project.',
+  '',
+  '## 1. Read First',
+  '',
+  '1. Read `.agents/skills/psb-site/SKILL.md` (or `.agents/skills/psb-site/SKILL.en.md`) before touching any file.',
+  '2. Read the single matching task card under `.agents/skills/psb-*/SKILL.md` for your task.',
+  '3. If `.studio/TASTE.md` exists, align with the photographer’s spacing, tone, voice, and watermark preferences.',
+  '',
+  '## 2. Conflict Guard & Safety Tiers',
+  '',
+  '- **Acquire lock before editing**: call MCP `psb_session_control` (`action: "begin"`) or run `psb session begin --root .` so Studio enters read-only lock mode.',
+  '- **Release lock cleanly when done**: run checks first, then call `psb_session_control` (`action: "end"`) or `psb session end --root . --session <id>`. Never run `force-unlock` while another session is active.',
+  '- **Respect `.studio/ai-policy.json`**: under `tiered` (default) or `staging`, high-impact edits stage into `.studio/ai-proposals/` for visual diff approval in Studio.',
+  '',
+  '## 3. Hard Red Lines',
+  '',
+  '- **NEVER write, overwrite, resize, or delete files inside `assets/originals/`** — originals are 100% read-only; derived images live in `assets/public/` and `dist/`.',
+  '- **Zero GPS & Zero Secrets**: never read, extract, or publish EXIF GPS coordinates; never write API tokens, passwords, or private credentials into `project.json`, `content/`, `blocks/`, or `.studio/`.',
+  '- **Custom blocks (`blocks/<id>/<version>/`)**: follow `.agents/skills/psb-prototype/SKILL.md` and `.agents/skills/psb-custom-block/SKILL.md` (`--psb-*` tokens, system fonts, static fallback, AST-safe `init({ root, inputs, params, signal, reducedMotion })` with no `innerHTML`, network calls, or storage).',
+  '- **Use relative commands only**: run commands relative to this site directory—never hardcode machine-specific paths.',
+  '',
+  '## 4. Common Commands',
+  '',
+  '```bash',
+  'psb check --root . --level save',
+  'psb check --root .',
+  'psb build --root . --preview',
+  'psb verify --root .',
+  'psb deploy-check --root .',
+  'psb mcp --root .',
+  '```',
+  '',
+].join('\n');
 
 /**
  * 默认首页的地址：`index`（ADR-0086 / D-241）。产物层按「地址等于 `index` → 站点根
@@ -506,12 +550,18 @@ async function writeSkeleton(
 
   created.push(...SKELETON_ENTRIES);
 
-  // 说明书出厂包（ADR-0033 §2.1 / ADR-0036）：内容一律来自生成物常量（D-171，
+  // 说明书出厂包（ADR-0033 §2.1 / ADR-0036 / ADR-0114）：内容一律来自生成物常量（D-171，
   // init 不读任何外部资源目录）；目标已存在则跳过，不覆盖用户改过的文件。
   const skillFiles = await writeSkillBundle(root, trace);
   created.push(...skillFiles);
   if (skillFiles.length > 0) {
     progress(`说明书 ${skillFiles.length} 个文件 → .agents/skills/`);
+  }
+
+  // 站点根目录 AGENTS.md（ADR-0114）：幂等写入，已存在则跳过，不覆盖用户修改。
+  const agentsCreated = await writeRootAgents(root, trace);
+  if (agentsCreated !== null) {
+    created.push(agentsCreated);
   }
 
   if (init.assetsDir !== undefined) {
@@ -549,9 +599,9 @@ async function writeSkeleton(
 }
 
 /**
- * 写说明书出厂包（ADR-0033 §2.1、ADR-0036 §2.5）。
+ * 写说明书出厂包（ADR-0033 §2.1、ADR-0036 §2.5、ADR-0114）。
  *
- * 16 份 `SKILL.md` 与 `_shared/version.json` 的内容一律来自生成物
+ * 19 份 `SKILL.md` 与 `_shared/version.json` 的内容一律来自生成物
  * `skills.generated.ts`（D-171：init 不读任何外部资源目录，开发态 / npm 包 /
  * 安装包走同一条代码路径）。「目标已存在则跳过，不覆盖」：被用户或 AI 改过的
  * 说明书是用户资产（ADR-0033 §2.4），init 只补缺失的文件。
@@ -600,6 +650,21 @@ async function writeSkillBundle(root: string, trace: InitTrace): Promise<string[
   }
 
   return created;
+}
+
+/**
+ * 幂等写入站点根目录 `AGENTS.md`（ADR-0114）。
+ *
+ * 已存在则跳过，绝不覆盖用户或 AI 在站点内追加的项目约定。
+ */
+async function writeRootAgents(root: string, trace: InitTrace): Promise<string | null> {
+  const agentsAbsolute = join(root, AGENTS_FILE_NAME);
+  if (await existsFile(agentsAbsolute)) {
+    return null;
+  }
+  await writeTextAtomic(agentsAbsolute, SITE_ROOT_AGENTS_MD);
+  await rememberWritten(trace, agentsAbsolute);
+  return AGENTS_FILE_NAME;
 }
 
 /**

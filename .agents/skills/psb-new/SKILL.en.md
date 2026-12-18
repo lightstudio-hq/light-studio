@@ -1,36 +1,36 @@
 ---
 name: psb-new
-description: "Create the structural skeleton: project, works, series and collections, without naming or writing copy."
-version: 1
+description: "Initialize a v2 site (including root AGENTS.md and 19 skills) or create work, series, and collection skeletons without inventing copy."
+version: 4
 ---
-**What** — create entries: the project, works, series, collections.
-**When** — the user asks to add a work, series or collection.
-**Stop at** — names, text and layout; those belong to `psb-copy`.
+**What** — create entries: initialize a site, or create works, series, and collections.
+**When** — the user asks to initialize a project or add a work, series, or collection.
+**Stop at** — names, text (`psb-copy`), placement/nav (`psb-organize`), and page layout (`psb-compose`).
 **Hands to** — `psb-copy` (names and text), `psb-organize` (placement).
 
-# Create Structural Skeleton
+# Initialize Site & Create Skeletons
 
 ## When to Use Me
 
+- "Initialize the photography site project (and optionally import a folder of photos)."
 - "Make a series out of these photos."
-- "Create a new collection called Graduation Trip."
-- "Set up the project first."
+- "Create a new collection."
 
 ## How I Work
 
-1. Run `psb content list` first to confirm asset IDs and existing structure.
-2. Create works/series with `psb content work create`, and collections with `psb content collection create`; run `psb --help` for exact options.
-3. Create one entity at a time; immediately remind the user to name it—placeholder names do not count as finished content.
-4. Use `psb link set` when attaching covers or members; never hand-edit files for linking.
-5. Hand back control.
+1. **Initialize a new site**: Run `psb init --root .` (supports `--name`, `--author`, `--source-locale`, `--locales`, `--site-template`, `--assets`; run `psb --help` for flags). `psb init` scaffolds a v2 project, idempotently writes root `AGENTS.md` and `.agents/skills/` (19 skills), and creates the initial commit.
+2. **Create work/collection skeletons**:
+   - Inspect `psb content list` or MCP `psb_query_library` / `psb_list_pages_and_collections` first to confirm asset IDs and existing structure.
+   - On CLI, create one entity at a time via `psb content work create` and `psb content collection create`; via MCP, prefer `psb_create_work`, `psb_manage_collection`, or `psb_upsert_works_and_collections` (including collection placement and cover).
+   - For CLI membership/parent updates, use `psb link set` (`--work` / `--collection` / `--nav`)—never hand-edit files for linking.
+3. **Prompt for naming**: Remind the user right away to give the new skeleton a real title—placeholder names do not count as finished content.
 
 ## What I Do Not Do
 
-- Do not invent titles, write intros, or compose pages (→ `psb-copy` / `psb-compose`).
-- Do not build ownership/placement hierarchies beyond creation (→ `psb-organize`).
-- Stop here; hand naming and wording to `psb-copy`.
+- Do not invent titles, write intros (→ `psb-copy`), or compose pages (→ `psb-compose`).
+- Do not manage large moves or deletions (→ `psb-organize`).
 
 ## Before Wrapping Up
 
 - Run `psb check --level save` to confirm no new errors were introduced.
-- Close with one plain-language line: "Skeleton created—let's give it a title next."
+- Close with one plain-language line: "Skeleton created (or site initialized with root `AGENTS.md`)—let's give it a title next."

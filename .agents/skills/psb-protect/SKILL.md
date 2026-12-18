@@ -1,36 +1,41 @@
 ---
 name: psb-protect
-description: "Explain current authorship protection options honestly without inventing watermark commands. 用户说“图被搬走”“加水印”“怎么证明是我的”时用：如实说明当前版本尚未内置自动水印生成，提供可行的替代建议。"
-version: 2
+description: "Configure built-in non-destructive watermarks, EXIF gallery frames, and anti-theft protection while keeping originals untouched. 用户说“加水印”“图被搬走”“加相机参数底框”“防右键保存”“怎么举证”时用。"
+version: 4
 ---
-**What** — honest guidance on protecting photos and proving authorship.
-**When** — photos were copied, or the user asks about watermarks or proving authorship.
-**Stop at** — inventing non-existent watermark commands or editing original files.
-**Hands to** — psb-copy for copyright notices, psb-publish after updates.
+**What** — built-in non-destructive image protection (watermark, EXIF frame, anti-theft) and authorship proof.
+**When** — photos need watermarks, EXIF gallery frames, right-click/drag protection, or copyright/authorship guidance.
+**Stop at** — editing `assets/originals/`, fabricating invisible forensic watermarking, or server-side hotlink configs.
+**Hands to** — `psb-copy` for copyright copy, `psb-frame` for footer/about notices, `psb-publish` / `psb-deploy` after updates.
 
-# 保护
+# 保护与水印
 
 ## 什么时候用我
-- 「我的图被人搬走了。」
-- 「加个水印吧。」
-- 「怎么证明这组照片是我拍的？」
-- "Someone stole my photos."
-- "Add a watermark."
-- "How do I prove these are mine?"
+- 「给站里的照片加上边角文字水印或徽标。」
+- 「想在照片下方加相机参数画廊底框。」
+- 「防止访客直接右键保存或拖拽我的图。」
+- 「图被人搬走了，怎么证明是我拍的？」
+- "Add a watermark or EXIF frame to my photos."
+- "Disable right-click / drag saving on my gallery."
 
 ## 我怎么干
-1. **如实告知能力边界**：当前版本尚未内置自动生成可见水印或隐形水印的功能，也没有内置水印与取证命令，绝不编造不存在的命令或参数。
-2. 给出当前可立即执行的实用替代办法：
-   - 若需要可见水印：建议用户先用本地修图/批处理软件在导出图片上加好署名水印，再导入站点（原件目录不随静态站发布，产物只输出派生 WebP 图）；
-   - 在站点的联系方式或关于区补充版权声明与授权说明（文字修改交 psb-copy / psb-frame）；
-   - 保留本机原始底片、RAW 原件与站点 Git 历史提交记录，作为时间线与创作留证。
-3. 如用户只需在页面文字中添加版权声明，交由 psb-copy 完成并验证。
+1. **先读当前保护配置**：通过 `psb://site/overview` 或 `psb content list` 了解站点版本与素材情况；v2 站点支持内建 `settings.mediaProtection` 无损保护三件套（均默认关闭，按需开启）。
+2. **三项内建无损保护（原片 100% 只读）**：
+   - **可见水印（`watermark`）**：支持文字水印或透明 PNG 徽标，支持五角位/居中、透明度、缩放比例与安全边距；
+   - **相机 EXIF 画廊底框（`exifFrame`）**：支持纸白或深墨底色、底框比例及相机/镜头/曝光/年份/标题/作者字段勾选；**严禁读取或渲染 GPS 经纬度**；
+   - **访客防盗（`antiTheft`）**：仅在开启时输出符合严格 `script-src 'self'` CSP 的外置 `.css` 与 `.mjs`（零内联脚本），禁止展示图右键与拖拽并可附提示文案，不拦截导航与灯箱操作。
+3. **生效路径与顺序**：
+   - 保护配置写入 `project.json` 的 `settings.mediaProtection`（可通过 Studio 设置页「图片保护与水印」实时预览面板，或 MCP `psb_style_and_protection` 调整）；
+   - 水印与底框只在派生 `assets/public/<sha256>/` 与 `dist/` 时按「先旋正 `rotation` → 再叠水印 → 再向下扩展 EXIF 底框」合成，变更后自动通过保护摘要侧车刷新派生缓存，**绝不修改 `assets/originals/` 任何字节**。
+4. **如实说明能力边界**：
+   - 产品提供可见水印、EXIF 底框与前端防右键/禁拖拽，**不提供**隐形盲水印取证，也不配置托管端防盗链规则；
+   - 版权举证仍应保留本机 RAW/底片、`assets/originals/` 原件与站点 Git 提交历史（版权文案交 `psb-copy` / `psb-frame`）。
 
 ## 我不干什么
-- 不编造“自动批量水印”或“隐形水印取证”命令；不替用户私自修改或覆写原始照片文件。
-- 不接防盗链与服务器设置（产品导出的是纯静态网站，没有托管服务器）。
-- 作品文字归 psb-copy；页面排版归 psb-compose。
+- 不修改、覆盖或重编码 `assets/originals/` 里的原始照片文件。
+- 不编造隐形水印或托管防盗链命令；不把未写入的 GPS 坐标放进底框或页面。
+- 不替用户编造版权声明或年份（→ `psb-copy`）。
 
 ## 收工前
-- 若改动了站点文件，跑 `psb check --level save` 并用预览检查展示效果。
-- 如实说明：当前版本暂不支持自动加水印，已告知替代做法（如需改版权文案则说明已完成更新）。
+- 确认 `psb check` 通过，并在 Studio 预览或 `psb build --preview` 抽查保护后的派生图（含旋正后的图片、水印角位与底框是否清晰不裁字）。
+- 最后一句人话：「已按要求开启图片保护（只作用于派生图，原片未动），预览里水印和底框位置正常。」

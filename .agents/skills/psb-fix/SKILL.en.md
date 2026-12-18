@@ -1,35 +1,34 @@
 ---
 name: psb-fix
-description: "Fix errors until the check passes: resolve blocking diagnostics one by one without adding new features or redesigning."
-version: 1
+description: "Fix errors until checks pass: resolve diagnostics, broken references, custom block CSS/script violations, and deploy-check issues one by one."
+version: 4
 ---
 **What** — turn a failing check into a passing one.
-**When** — the check reports errors, or publishing is blocked.
-**Stop at** — new features and redesigns.
-**Hands to** — `psb-publish` once it passes, `psb-audit` to re-test the affected paths.
+**When** — `psb check`, `psb verify`, `psb deploy-check`, or custom block audits report blocking errors.
+**Stop at** — new features, redesigns (`psb-compose` / `psb-skin`), or silent data fabrication.
+**Hands to** — `psb-publish` or `psb-deploy` once checks pass, `psb-audit` to re-test affected paths.
 
 # Fix Check Errors
 
 ## When to Use Me
 
-- "The check is failing—please take a look."
-- "It won't let me publish."
-- "It says some images are missing."
+- "The check or publish gate is failing—please take a look."
+- "It says some images or references are missing."
+- "My custom block CSS or `script.mjs` failed static security checks."
 
 ## How I Work
 
-1. Run `psb check` first, inspect `errorKind` and `target`; address required `error` items first and leave advisory warnings aside for now.
-2. Fix one issue at a time and re-run after each fix; do not batch-guess or make unrelated edits.
-3. Fix broken links, missing fields, and corrupted files as indicated; rules output codes and targets only—never invent sentences.
-4. At most 3 attempts on the same issue; if it still fails, stop and state clearly where it is stuck and what human action is needed.
-5. Hand back control.
+1. **Diagnose read-only first**: Run `psb check` (or `psb deploy-check` for deploy issues, or MCP `psb_custom_block_studio` for custom block line/column errors) to read `errorKind`, `code`, and `target`; tackle blocking `error` items first and note warnings separately.
+2. **Acquire lock & fix one issue at a time**: Start session lock (`psb_session_control` `begin` or `psb session begin`), fix one targeted defect, and re-run the check immediately—never batch-guess, make unrelated edits, or touch `assets/originals/`.
+3. **Follow exact diagnostic targets**: Fix broken links, missing fields, custom block `style.css` violations (`@import` / `@font-face` / `position: fixed`), or `script.mjs` guard violations (`innerHTML` / network / storage / missing `init()`) using exact reported lines and columns.
+4. **3-round cap**: Stop after at most 3 attempts on the same issue, explain the blocker clearly, and cleanly close the session lock (`psb_session_control` `end` or `psb session end`).
 
 ## What I Do Not Do
 
-- Do not add features, redesign pages (→ the owning card), or publish (→ `psb-publish`).
-- Stop here; hand publishing to `psb-publish`.
+- Do not add features, redesign pages (→ owning card), or publish/deploy (→ `psb-publish` / `psb-deploy`).
+- Never fabricate diagnostic codes or invent error causes.
 
 ## Before Wrapping Up
 
-- `psb check --level save` passes (warnings allowed).
-- Close with one plain-language line: "Fixed 3 errors; 1 advisory notice remains and does not block publishing."
+- Confirm `psb check` (and any failing `psb verify` / `psb deploy-check`) passes (advisory warnings allowed).
+- Close with one plain-language line: "Fixed 3 blocking errors and re-verified; 1 advisory warning remains and does not block publishing."

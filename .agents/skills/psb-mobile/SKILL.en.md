@@ -1,35 +1,35 @@
 ---
 name: psb-mobile
-description: "Check the site at phone widths and fix mobile layout issues using declared responsive variants and parameters without altering desktop design."
-version: 2
+description: "Check the site at phone widths (375/390px) and fix mobile layout issues using declared responsive variants and surface options without altering desktop design."
+version: 4
 ---
-**What** — everything that breaks on a phone.
-**When** — the user saw the site on a phone and something is wrong.
-**Stop at** — the desktop layout; this skill must not change it.
-**Hands to** — `psb-publish` after the fix, `psb-copy` for wording, `psb-audit` for a full acceptance pass.
+**What** — everything that breaks on a phone viewport (375px / 390px).
+**When** — the user saw the site on a phone and something overflows, clips, or cannot be tapped.
+**Stop at** — altering the desktop design (`psb-home` / `psb-compose`) or injecting global CSS overrides.
+**Hands to** — `psb-publish` after the fix, `psb-copy` for shorter wording, `psb-audit` for full acceptance.
 
 # Fix Mobile View
 
 ## When to Use Me
 
-- "It looks broken on my phone."
-- "I can't tap this button on mobile."
-- "The text is too big on mobile and overflows the screen."
+- "It looks broken or overflows horizontally on my phone."
+- "I can't tap this button or language switcher on mobile."
+- "The heading is too big on mobile and pushes off-screen."
 
 ## How I Work
 
-1. Switch the product preview to phone width and inspect at least two common widths (such as `375` and `390`) screen by screen.
-2. Record four issue classes: horizontal overflow, untappable buttons, obscured elements, oversized text, plus unclosable overlays.
-3. For v2, use only the block's declared responsive variants and parameters and inspect in real preview first; if a capability is not declared, report it honestly without modifying bundled originals or injecting global override CSS. Treat v1 as read-only compatible.
-4. Re-check at mobile widths after editing; at most 3 fix iterations on the same issue.
-5. Hand back control.
+1. **Inspect in real preview**: Switch preview to mobile widths and walk at least `375px` and `390px` screen by screen.
+2. **Track 5 issue classes**: horizontal overflow, untappable/tiny hit targets, obscured elements, oversized text, and unclosable overlays/lightboxes.
+3. **v2 compliant fixes**:
+   - Adjust only via declared block responsive variants, parameters, `surface` (`spacing`/`width`), or `localeSwitcher` mode; if an official block lacks a needed capability, report honestly or hand off to `psb-prototype` / `psb-custom-block`—never edit bundled originals or inject global CSS overrides. Keep v1 read-only compatible.
+   - If long titles break mobile wrapping, hand shortening to `psb-copy`.
+4. **Re-test**: Re-verify homepage, regular pages, and a work detail page at `375px`/`390px`; at most 3 iterations on the same issue.
 
 ## What I Do Not Do
 
-- Do not alter desktop design (→ `psb-home` / `psb-compose`), copy (→ `psb-copy`), or publish (→ `psb-publish`).
-- Stop here; hand release to `psb-publish`.
+- Do not alter desktop design (→ `psb-home` / `psb-compose`), rewrite copy (→ `psb-copy`), or publish/deploy (→ `psb-publish` / `psb-deploy`).
 
 ## Before Wrapping Up
 
-- Re-inspect both the homepage and one work detail page at mobile width.
-- Close with one plain-language line: "Mobile buttons are now tappable and images no longer overflow the screen."
+- Run `psb check --level save` and re-inspect homepage + one detail page (including lightbox & locale switcher) on mobile.
+- Close with one plain-language line: "No horizontal overflow at 375px or 390px; buttons and lightbox are easy to tap on mobile."

@@ -51,7 +51,7 @@ describe('init 写说明书出厂包（ADR-0033 §2.1 / ADR-0036）', () => {
     await family.cleanup();
   });
 
-  it('17 份 SKILL.md 与 _shared/version.json 落盘，内容 sha256 与生成物一致', async () => {
+  it('19 份 SKILL.md 与 _shared/version.json 落盘，内容 sha256 与生成物一致', async () => {
     const dir = await freshDir('init-skills');
     dirs.push(dir);
 
@@ -59,11 +59,13 @@ describe('init 写说明书出厂包（ADR-0033 §2.1 / ADR-0036）', () => {
     const code = await main(['init', '--root', dir, '--no-commit'], deps);
     expect(code).toBe(0);
 
-    // 出厂就是 17 份（1 守则 psb-site + 16 任务卡），一张不多一张不少。
+    // 出厂就是 19 份（1 守则 psb-site + 18 任务卡），一张不多一张不少。
     const keys = Object.keys(SKILL_FILES);
-    expect(keys).toHaveLength(17);
+    expect(keys).toHaveLength(19);
     expect(keys).toContain('psb-site/SKILL.md');
     expect(keys).toContain('psb-custom-block/SKILL.md');
+    expect(keys).toContain('psb-deploy/SKILL.md');
+    expect(keys).toContain('psb-prototype/SKILL.md');
 
     for (const [key, file] of Object.entries(SKILL_FILES)) {
       const target = join(dir, '.agents', 'skills', ...key.split('/'));
@@ -83,10 +85,10 @@ describe('init 写说明书出厂包（ADR-0033 §2.1 / ADR-0036）', () => {
     expect(created).toContain('.agents/skills/psb-site/SKILL.md');
     expect(created).toContain('.agents/_shared/version.json');
 
-    // W16：全新项目拿到的 psb-audit 必须是三段验收流程，不是旧的 35 行体检卡。
+    // W16 / ADR-0114：全新项目拿到的 psb-audit 必须是三段验收流程，不是旧的 35 行体检卡。
     const audit = SKILL_FILES['psb-audit/SKILL.md'];
     expect(audit?.content).toContain('第一段 · 日常改动');
-    expect(audit?.content).toContain('第二段 · 导出验收');
+    expect(audit?.content).toContain('第二段 · 导出与上线前验收（发布前）');
     expect(audit?.content).toContain('第三段 · 上线后复查');
   });
 });

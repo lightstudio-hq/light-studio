@@ -2,13 +2,38 @@
  * 双语核心文档配对核对脚本（scripts/check-bilingual-docs.mjs）的契约与负例自测。
  */
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const repoRoot = path.resolve(import.meta.dirname, '..', '..', '..');
 const scriptPath = path.join(repoRoot, 'scripts', 'check-bilingual-docs.mjs');
+const genSkillsScriptPath = path.join(repoRoot, 'scripts', 'gen-skills.mjs');
+const commandsDocsScriptPath = path.join(repoRoot, 'scripts', 'check-commands-docs.mjs');
+
+const EXPECTED_19_SKILLS = [
+  'psb-audit',
+  'psb-compose',
+  'psb-copy',
+  'psb-curate',
+  'psb-custom-block',
+  'psb-deploy',
+  'psb-detail',
+  'psb-fix',
+  'psb-frame',
+  'psb-home',
+  'psb-mobile',
+  'psb-new',
+  'psb-organize',
+  'psb-plan',
+  'psb-protect',
+  'psb-prototype',
+  'psb-publish',
+  'psb-site',
+  'psb-skin',
+] as const;
 
 const BODY_SAMPLE =
   '# Sample Document\n\nThis is a sufficiently long markdown body exceeding fifty characters for bilingual doc validation.\n';
@@ -23,11 +48,11 @@ interface RunResult {
   readonly output: string;
 }
 
-function runBilingualCheck(args: readonly string[]): Promise<RunResult> {
+function runNodeScript(script: string, args: readonly string[]): Promise<RunResult> {
   return new Promise((resolve, reject) => {
     execFile(
       process.execPath,
-      [scriptPath, ...args],
+      [script, ...args],
       { cwd: repoRoot, windowsHide: true },
       (error, stdout, stderr) => {
         const output = `${String(stdout)}\n${String(stderr)}`.trim();
@@ -39,6 +64,10 @@ function runBilingualCheck(args: readonly string[]): Promise<RunResult> {
       },
     );
   });
+}
+
+function runBilingualCheck(args: readonly string[]): Promise<RunResult> {
+  return runNodeScript(scriptPath, args);
 }
 
 async function createCleanFixture(base: string): Promise<string> {
@@ -90,8 +119,27 @@ describe('scripts/check-bilingual-docs.mjs', () => {
     const result = await runBilingualCheck(['--root', repoRoot]);
     expect(result.code, result.output).toBe(0);
     expect(result.output).toContain('根目录 2 对');
-    expect(result.output).toContain('建站指南 17 对');
+    expect(result.output).toContain('建站指南 19 对');
     expect(result.output).toContain('核心规格 9 对');
+
+    for (const skill of EXPECTED_19_SKILLS) {
+      const zhPath = path.join(repoRoot, '.agents', 'skills', skill, 'SKILL.md');
+      const enPath = path.join(repoRoot, '.agents', 'skills', skill, 'SKILL.en.md');
+      expect(existsSync(zhPath), `缺少 ${skill}/SKILL.md`).toBe(true);
+      expect(existsSync(enPath), `缺少 ${skill}/SKILL.en.md`).toBe(true);
+      expect(await readFile(zhPath, 'utf8')).toMatch(/^version:\s*4\b/mu);
+      expect(await readFile(enPath, 'utf8')).toMatch(/^version:\s*4\b/mu);
+    }
+  });
+
+  it('19 套双语技能卡同时通过 gen-skills.mjs --check 与 check-commands-docs.mjs 门禁', async () => {
+    const skillsCheck = await runNodeScript(genSkillsScriptPath, ['--check', '--root', repoRoot]);
+    expect(skillsCheck.code, skillsCheck.output).toBe(0);
+    expect(skillsCheck.output).toContain('19 份说明书与摘要、生成物一致');
+
+    const commandsCheck = await runNodeScript(commandsDocsScriptPath, ['--root', repoRoot]);
+    expect(commandsCheck.code, commandsCheck.output).toBe(0);
+    expect(commandsCheck.output).toContain('19 份说明书');
   });
 
   it('干净的临时样本目录必须通过', async () => {
@@ -163,5 +211,37 @@ describe('scripts/check-bilingual-docs.mjs', () => {
 
     const badArg = await runBilingualCheck(['--unknown-flag']);
     expect(badArg.code, badArg.output).toBe(2);
+  });
+
+  it('19 对技能卡样本中若 psb-deploy 或 psb-prototype 缺英译或正文过短必须失败', async () => {
+    const dir = await makeFixture();
+    for (const extra of ['psb-deploy', 'psb-prototype']) {
+      const skillDir = path.join(dir, '.agents', 'skills', extra);
+      await mkdir(skillDir, { recursive: true });
+      await writeFile(path.join(skillDir, 'SKILL.md'), BODY_SAMPLE, 'utf8');
+      await writeFile(path.join(skillDir, 'SKILL.en.md'), BODY_SAMPLE, 'utf8');
+    }
+    const clean = await runBilingualCheck(['--root', dir]);
+    expect(clean.code, clean.output).toBe(0);
+    expect(clean.output).toContain('建站指南 19 对');
+
+    await rm(path.join(dir, '.agents', 'skills', 'psb-deploy', 'SKILL.en.md'));
+    const missingDeploy = await runBilingualCheck(['--root', dir]);
+    expect(missingDeploy.code, missingDeploy.output).toBe(1);
+    expect(missingDeploy.output).toContain('.agents/skills/psb-deploy/SKILL.en.md');
+
+    await writeFile(
+      path.join(dir, '.agents', 'skills', 'psb-deploy', 'SKILL.en.md'),
+      BODY_SAMPLE,
+      'utf8',
+    );
+    await writeFile(
+      path.join(dir, '.agents', 'skills', 'psb-prototype', 'SKILL.en.md'),
+      '---\nname: psb-prototype\n---\nToo short.\n',
+      'utf8',
+    );
+    const shortProto = await runBilingualCheck(['--root', dir]);
+    expect(shortProto.code, shortProto.output).toBe(1);
+    expect(shortProto.output).toContain('.agents/skills/psb-prototype/SKILL.en.md');
   });
 });
