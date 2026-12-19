@@ -217,9 +217,18 @@ for (const demo of DEMOS) {
   ]);
   runNode(PSB_LAUNCHER, ['build', '--root', siteRoot]);
 
-  const builtLocaleDir = path.join(siteRoot, 'dist', 'zh-CN');
-  if (!existsSync(builtLocaleDir)) {
-    throw new Error(`未找到构建输出目录：${builtLocaleDir}`);
+  const distRoot = path.join(siteRoot, 'dist');
+  const candidateLocales = ['zh-CN', 'zh', 'en'];
+  let builtLocaleDir = '';
+  for (const candidate of candidateLocales) {
+    const dir = path.join(distRoot, candidate);
+    if (existsSync(dir)) {
+      builtLocaleDir = dir;
+      break;
+    }
+  }
+  if (!builtLocaleDir) {
+    throw new Error(`未找到构建输出目录：${distRoot}（期待 zh-CN / zh / en）`);
   }
   const destDir = path.join(outDir, demo.slug);
   cpSync(builtLocaleDir, destDir, { recursive: true });
