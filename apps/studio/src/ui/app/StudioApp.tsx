@@ -25,6 +25,7 @@ import { AuthGate } from './AuthGate.js';
 import { DiagnosticsPanel, DiagnosticsTrigger } from './DiagnosticsPanel.js';
 import { neighborIdAfterDelete } from './focus-after-delete.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
+import { CommandPalette } from '../components/CommandPalette.js';
 import {
   errorKindLabels,
   interpolate,
@@ -170,6 +171,13 @@ const PROPOSALS_NAV_TEXT: Record<Locale, string> = {
   'zh-TW': '提案箱',
   en: 'Inbox',
   ja: '提案箱',
+};
+
+const CMDK_TRIGGER_TEXT: Record<Locale, string> = {
+  'zh-CN': '快捷跳转',
+  'zh-TW': '快速跳轉',
+  en: 'Quick jump',
+  ja: 'クイック移動',
 };
 
 /** 推挤与覆盖的分界（visual-restoration-plan.md §3.4）。SSR 无 window 时按推挤式渲染。 */
@@ -391,7 +399,27 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const collabRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [proposalCount, setProposalCount] = useState<number>(0);
   const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState<boolean>(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const proposalsClient = useMemo(() => createProposalsClient(), []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const onGlobalKeyDown = (event: KeyboardEvent): void => {
+      if (event.isComposing) {
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault();
+        setCommandPaletteOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onGlobalKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onGlobalKeyDown);
+    };
+  }, []);
 
   const handleSessionExpired = useCallback((): void => {
     setAuthBoot((previous) => {
@@ -630,7 +658,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         scheduleHotRefresh(false);
         return;
       }
-      if (event.type === 'file.changed') {
+      if (event.type === 'file.changed' || event.type === 'state.changed') {
         scheduleHotRefresh(false);
       }
     },
@@ -696,6 +724,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       const sseEvent = event as { readonly type: string; readonly path?: string };
       if (
         sseEvent.type === 'file.changed' ||
+        sseEvent.type === 'state.changed' ||
         sseEvent.type === 'session.locked' ||
         sseEvent.type === 'session.released' ||
         sseEvent.type === 'proposal.created' ||
@@ -1525,6 +1554,28 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       <div className="psb-topbar-right">
                         <div className="psb-topbar-slot" id="psb-topbar-right-save-slot" />
                         {topbarCollabSlot}
+                        <button
+                          aria-label={pickText(CMDK_TRIGGER_TEXT, uiLang)}
+                          className="psb-topbar-cmdk-btn"
+                          data-psb="topbar-cmdk-trigger"
+                          onClick={() => setCommandPaletteOpen(true)}
+                          title={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} Ctrl+K`}
+                          type="button"
+                        >
+                          <svg
+                            aria-hidden="true"
+                            fill="none"
+                            height="13"
+                            stroke="currentColor"
+                            strokeWidth="1.6"
+                            viewBox="0 0 16 16"
+                            width="13"
+                          >
+                            <circle cx="7" cy="7" r="4.5" />
+                            <path d="m10.5 10.5 3 3" strokeLinecap="round" />
+                          </svg>
+                          <span className="num">⌘K</span>
+                        </button>
                         <LanguageSwitcher variant="menu" />
                         <button
                           aria-label={
@@ -1697,6 +1748,16 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                 />
               )}
               {proposalsDrawerMount}
+              {canAccessWorkspace && snapshot.status === 'ready' ? (
+                <CommandPalette
+                  collections={snapshot.data.collections ?? []}
+                  onClose={() => setCommandPaletteOpen(false)}
+                  onNavigate={navigateHash}
+                  open={commandPaletteOpen}
+                  pages={snapshot.data.pages ?? []}
+                  works={snapshot.data.works ?? []}
+                />
+              ) : null}
             </TooltipProvider>
           </ThemeProvider>
         </StudioClientContext.Provider>
@@ -1905,6 +1966,7 @@ function MainArea(props: {
         <>
           {banner}
           <PrototypeLabPage
+            readOnly={isAiTakeoverLocked}
             onOpenProposals={props.onOpenProposals}
             onSnapshotChanged={props.onWorkSaved}
           />

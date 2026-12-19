@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('psbDesktop', {
   openProject: (root) => ipcRenderer.invoke('psb:project:open', root),
   // 阶段 3-1 顶栏与启动页最近站点管理：具名白名单通道。
   getRecentProjects: () => ipcRenderer.invoke('psb:project:recent'),
+  removeRecentProject: (root) => ipcRenderer.invoke('psb:project:recent-remove', root),
+  togglePinRecentProject: (root) => ipcRenderer.invoke('psb:project:recent-pin', root),
+  openLogsFolder: () => ipcRenderer.invoke('psb:logs:open'),
   switchProject: (root) => ipcRenderer.invoke('psb:project:switch', root),
   newSiteFromApp: () => ipcRenderer.invoke('psb:site:new-from-app'),
   // 首启启动页（W16 F1-03 / 阶段 U2）：新建支持站点元数据、目录三态预检、可选首批照片与 .tar.gz 恢复。

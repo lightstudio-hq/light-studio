@@ -21,6 +21,12 @@
       asideAriaLabel: '最近站点与本地入口',
       recentHeading: '最近打开',
       recentEmpty: '暂无最近打开的站点',
+      recentSearchPlaceholder: '搜索站点名称或路径',
+      recentSearchAria: '搜索最近站点',
+      recentNoMatch: '无匹配站点',
+      recentPin: '置顶',
+      recentUnpin: '取消置顶',
+      recentRemove: '移除',
       openSiteDir: '打开站点目录',
       restoreFromBackup: '从备份包恢复 (.tar.gz)',
       licenseNote: 'Light Studio（光影工坊） · GNU AGPL-3.0 开源软件',
@@ -177,6 +183,12 @@
       asideAriaLabel: '最近網站與本機入口',
       recentHeading: '最近開啟',
       recentEmpty: '尚無最近開啟的網站',
+      recentSearchPlaceholder: '搜尋網站名稱或路徑',
+      recentSearchAria: '搜尋最近網站',
+      recentNoMatch: '無相符網站',
+      recentPin: '置頂',
+      recentUnpin: '取消置頂',
+      recentRemove: '移除',
       openSiteDir: '開啟網站資料夾',
       restoreFromBackup: '從備份包還原 (.tar.gz)',
       licenseNote: 'Light Studio（光影工坊） · GNU AGPL-3.0 開源軟體',
@@ -333,6 +345,12 @@
       asideAriaLabel: 'Recent sites and local actions',
       recentHeading: 'Recent Sites',
       recentEmpty: 'No recently opened sites',
+      recentSearchPlaceholder: 'Search name or path',
+      recentSearchAria: 'Search recent sites',
+      recentNoMatch: 'No matching sites',
+      recentPin: 'Pin',
+      recentUnpin: 'Unpin',
+      recentRemove: 'Remove',
       openSiteDir: 'Open Site Folder',
       restoreFromBackup: 'Restore from Backup (.tar.gz)',
       licenseNote: 'Light Studio · GNU AGPL-3.0 Open Source',
@@ -494,6 +512,12 @@
       asideAriaLabel: '最近のサイトとローカル操作',
       recentHeading: '最近のサイト',
       recentEmpty: '最近開いたサイトはありません',
+      recentSearchPlaceholder: 'サイト名またはパスを検索',
+      recentSearchAria: '最近のサイトを検索',
+      recentNoMatch: '一致するサイトはありません',
+      recentPin: '固定',
+      recentUnpin: '固定解除',
+      recentRemove: '削除',
       openSiteDir: 'サイトフォルダーを開く',
       restoreFromBackup: 'バックアップから復元 (.tar.gz)',
       licenseNote: 'Light Studio · GNU AGPL-3.0 オープンソース',
@@ -771,6 +795,7 @@
   var footerSummary = document.getElementById('footer-summary');
   var recentList = document.getElementById('recent-list');
   var recentEmpty = document.getElementById('recent-empty');
+  var recentSearchInput = document.getElementById('recent-search');
 
   var previewDialog = document.getElementById('tpl-preview-dialog');
   var previewTitle = document.getElementById('tpl-preview-title');
@@ -812,6 +837,7 @@
   var restoreState = { archivePath: null, targetRoot: null, dirInspection: null };
   var nameTouched = false;
   var cachedRecentEntries = [];
+  var recentSearchQuery = '';
   var lastFeedback = null;
 
   function bridge() {
@@ -1289,6 +1315,27 @@
     return parts.slice(-2).join(' / ');
   }
 
+  function makeRecentIconSvg(kind) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('width', '12');
+    svg.setAttribute('height', '12');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('aria-hidden', 'true');
+    var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    if (kind === 'pin') {
+      path.setAttribute('d', 'M5.5 2.5h5l-.8 4 2.3 2v1H4v-1l2.3-2-.8-4ZM8 9.5v4');
+    } else {
+      path.setAttribute('d', 'M4 4l8 8M12 4l-8 8');
+    }
+    path.setAttribute('stroke', 'currentColor');
+    path.setAttribute('stroke-width', '1.4');
+    path.setAttribute('stroke-linecap', 'round');
+    path.setAttribute('stroke-linejoin', 'round');
+    svg.appendChild(path);
+    return svg;
+  }
+
   function renderRecentList(entries) {
     if (!recentList || !recentEmpty) {
       return;
@@ -1296,14 +1343,34 @@
     var m = msg();
     recentList.innerHTML = '';
     if (!Array.isArray(entries) || entries.length === 0) {
+      recentEmpty.textContent = m.recentEmpty;
+      recentEmpty.hidden = false;
+      return;
+    }
+    var q = recentSearchQuery.trim().toLowerCase();
+    var filtered = q
+      ? entries.filter(function (item) {
+          var hay = ((item.name || '') + ' ' + (item.root || '')).toLowerCase();
+          return hay.indexOf(q) >= 0;
+        })
+      : entries;
+    if (filtered.length === 0) {
+      recentEmpty.textContent = m.recentNoMatch;
       recentEmpty.hidden = false;
       return;
     }
     recentEmpty.hidden = true;
-    var shown = entries.slice(0, 8);
+    var shown = filtered.slice(0, 20);
     for (var i = 0; i < shown.length; i += 1) {
       var entry = shown[i];
+      var isPinned = entry.pinned === true;
       var li = document.createElement('li');
+      li.className = 'np-recent-item' + (isPinned ? ' is-pinned' : '');
+      li.setAttribute('data-recent-item', entry.root);
+      if (isPinned) {
+        li.setAttribute('data-pinned', 'true');
+      }
+
       var itemBtn = document.createElement('button');
       itemBtn.type = 'button';
       itemBtn.className = 'np-recent-btn';
@@ -1323,13 +1390,76 @@
 
       itemBtn.appendChild(titleSpan);
       itemBtn.appendChild(subSpan);
+
+      var actions = document.createElement('div');
+      actions.className = 'np-recent-actions';
+
+      var pinBtn = document.createElement('button');
+      pinBtn.type = 'button';
+      pinBtn.className = 'np-recent-icon-btn' + (isPinned ? ' is-pinned' : '');
+      pinBtn.setAttribute('data-recent-pin', entry.root);
+      pinBtn.setAttribute('aria-label', isPinned ? m.recentUnpin : m.recentPin);
+      pinBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
+      pinBtn.title = isPinned ? m.recentUnpin : m.recentPin;
+      pinBtn.disabled = busy;
+      pinBtn.appendChild(makeRecentIconSvg('pin'));
+
+      var removeBtn = document.createElement('button');
+      removeBtn.type = 'button';
+      removeBtn.className = 'np-recent-icon-btn is-danger';
+      removeBtn.setAttribute('data-recent-remove', entry.root);
+      removeBtn.setAttribute('aria-label', m.recentRemove);
+      removeBtn.title = m.recentRemove;
+      removeBtn.disabled = busy;
+      removeBtn.appendChild(makeRecentIconSvg('remove'));
+
       (function (targetRoot) {
         itemBtn.addEventListener('click', function () {
           void openRecent(targetRoot);
         });
+        pinBtn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          void togglePinRecentItem(targetRoot);
+        });
+        removeBtn.addEventListener('click', function (event) {
+          event.stopPropagation();
+          void removeRecentItem(targetRoot);
+        });
       })(entry.root);
+
+      actions.appendChild(pinBtn);
+      actions.appendChild(removeBtn);
       li.appendChild(itemBtn);
+      li.appendChild(actions);
       recentList.appendChild(li);
+    }
+  }
+
+  async function togglePinRecentItem(root) {
+    var b = bridge();
+    if (busy || !b || typeof b.togglePinRecentProject !== 'function') {
+      return;
+    }
+    try {
+      var entries = await b.togglePinRecentProject(root);
+      cachedRecentEntries = Array.isArray(entries) ? entries : cachedRecentEntries;
+      renderRecentList(cachedRecentEntries);
+    } catch {
+      // ignore error
+    }
+  }
+
+  async function removeRecentItem(root) {
+    var b = bridge();
+    if (busy || !b || typeof b.removeRecentProject !== 'function') {
+      return;
+    }
+    try {
+      var entries = await b.removeRecentProject(root);
+      cachedRecentEntries = Array.isArray(entries) ? entries : cachedRecentEntries;
+      renderRecentList(cachedRecentEntries);
+    } catch {
+      // ignore error
     }
   }
 
@@ -1367,6 +1497,13 @@
       var res = await b.switchProject(root);
       if (res && !res.ok) {
         showStatus(res.message || m.openFailedFallback);
+        if (recentSearchInput) {
+          recentSearchInput.addEventListener('input', function () {
+            recentSearchQuery = recentSearchInput.value || '';
+            renderRecentList(cachedRecentEntries);
+          });
+        }
+
         void refreshRecent();
       }
     } catch (error) {
@@ -1404,6 +1541,10 @@
     }
     setText(recentHeading, m.recentHeading);
     setText(recentEmpty, m.recentEmpty);
+    if (recentSearchInput) {
+      recentSearchInput.placeholder = m.recentSearchPlaceholder;
+      recentSearchInput.setAttribute('aria-label', m.recentSearchAria);
+    }
     setText(openLabel, m.openSiteDir);
     setText(restoreLabel, m.restoreFromBackup);
     setText(launcherLicenseNote, m.licenseNote);
@@ -1937,6 +2078,13 @@
       if (resolved && resolved !== activeLocale) {
         applyUiLanguage(resolved, { notifyDesktop: false });
       }
+    });
+  }
+
+  if (recentSearchInput) {
+    recentSearchInput.addEventListener('input', function () {
+      recentSearchQuery = recentSearchInput.value || '';
+      renderRecentList(cachedRecentEntries);
     });
   }
 

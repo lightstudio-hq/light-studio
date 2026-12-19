@@ -14,7 +14,7 @@
  * 文本走 project-io 的原子写；原件落盘与字节校验见 `import-original.ts`。
  */
 
-import { readdir, readFile, rm, stat } from 'node:fs/promises';
+import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type { Dirent } from 'node:fs';
 
@@ -133,7 +133,6 @@ const IMPORTABLE_EXTENSIONS: ReadonlySet<string> = new Set([
   '.raf',
   '.orf',
   '.rw2',
-  '.avif',
 ]);
 
 /** `Asset.mime` 的枚举值（data-model.md §4 及 §13）；键是 readImageMeta 的 ImageFormat。 */
@@ -153,10 +152,10 @@ const FORMAT_MIME: Readonly<Record<ImageMeta['format'], Asset['mime']>> = {
   rw2: 'image/x-panasonic-rw2',
 };
 
-/** 扫描只看直接子文件：候选来源是「一个拍摄批次 / 一个导出文件夹」，不递归。 */
+/** 扫描目录：默认只看直接子文件；`recursive: true` 时安全递归子目录（跳过符号链接与循环）。 */
 export async function scanDirectory(
   root: string | null,
-  input: { directory: string },
+  input: { directory: string; recursive?: boolean },
 ): Promise<ImportResult<ImportScanValue>> {
   if (root === null) {
     return preconditionFailure('not-a-project');
@@ -165,9 +164,10 @@ export async function scanDirectory(
     return usageFailureOf('directory', 'string', '(empty)');
   }
   const directory = resolve(input.directory);
-  let entries: Dirent[];
+  const recursive = input.recursive === true;
+  let initialEntries: Dirent[];
   try {
-    entries = await readdir(directory, { withFileTypes: true });
+    initialEntries = await readdir(directory, { withFileTypes: true });
   } catch (error) {
     if (isMissingEntry(error) || isWrongType(error)) {
       return usageFailureOf('directory', '存在的目录', input.directory);
@@ -178,18 +178,63 @@ export async function scanDirectory(
   const knownSha = await readKnownShaMap(root);
   const candidates: ImportCandidate[] = [];
   let total = 0;
-  for (const entry of entries) {
-    if (!entry.isFile() || !IMPORTABLE_EXTENSIONS.has(extensionOf(entry.name))) {
-      continue;
+
+  if (!recursive) {
+    for (const entry of initialEntries) {
+      if (!entry.isFile() || !IMPORTABLE_EXTENSIONS.has(extensionOf(entry.name))) {
+        continue;
+      }
+      total += 1;
+      const absPath = join(directory, entry.name);
+      const candidate = await describeCandidate(absPath, entry.name);
+      if (candidate === null) {
+        continue; // 元数据读不出（损坏文件）：计数但不进候选，apply 也进不去
+      }
+      candidates.push({ ...candidate, duplicateOf: knownSha.get(candidate.sha256) ?? null });
     }
-    total += 1;
-    const absPath = join(directory, entry.name);
-    const candidate = await describeCandidate(absPath, entry.name);
-    if (candidate === null) {
-      continue; // 元数据读不出（avif / 损坏）：计数但不进候选，apply 也进不去
+  } else {
+    const visitedDirs = new Set<string>();
+    const queue: string[] = [directory];
+    while (queue.length > 0) {
+      const currentDir = queue.shift()!;
+      const realDir = await realpath(currentDir).catch(() => currentDir);
+      if (visitedDirs.has(realDir)) {
+        continue;
+      }
+      visitedDirs.add(realDir);
+      const entries =
+        currentDir === directory
+          ? initialEntries
+          : await readdir(currentDir, { withFileTypes: true }).catch(() => []);
+      const sorted = [...entries].sort((a, b) => a.name.localeCompare(b.name, 'en'));
+      for (const entry of sorted) {
+        if (entry.isSymbolicLink()) {
+          continue;
+        }
+        const absPath = join(currentDir, entry.name);
+        if (entry.isDirectory()) {
+          queue.push(absPath);
+          continue;
+        }
+        if (!entry.isFile() || !IMPORTABLE_EXTENSIONS.has(extensionOf(entry.name))) {
+          continue;
+        }
+        total += 1;
+        const candidate = await describeCandidate(absPath, entry.name);
+        if (candidate === null) {
+          continue;
+        }
+        candidates.push({ ...candidate, duplicateOf: knownSha.get(candidate.sha256) ?? null });
+      }
     }
-    candidates.push({ ...candidate, duplicateOf: knownSha.get(candidate.sha256) ?? null });
   }
+
+  candidates.sort((left, right) =>
+    toPosix(relative(directory, left.path)).localeCompare(
+      toPosix(relative(directory, right.path)),
+      'en',
+    ),
+  );
   return { ok: true, value: { directory, candidates, total } };
 }
 

@@ -217,6 +217,9 @@ export interface DesktopMessages {
     readonly actionCanceled: string;
     readonly processExitedTitle: (label: string) => string;
     readonly processExitedBody: (label: string, code: number | null) => string;
+    readonly processRestartButton: string;
+    readonly processOpenLogsButton: string;
+    readonly processQuitButton: string;
   };
   readonly launcherErrors: {
     readonly invalidTemplate: string;
@@ -405,7 +408,11 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     siteDirInvalid: '该站点目录已失效或缺少 project.json，请选择其他站点。',
     actionCanceled: '操作已取消。',
     processExitedTitle: (label) => `${label}已退出`,
-    processExitedBody: (label, code) => `${label}意外退出（退出码 ${String(code)}），应用将关闭。`,
+    processExitedBody: (label, code) =>
+      `${label}意外退出（退出码 ${String(code)}），可重启服务、打开日志或退出应用。`,
+    processRestartButton: '重启服务',
+    processOpenLogsButton: '打开日志目录',
+    processQuitButton: '退出应用',
   },
   launcherErrors: {
     invalidTemplate: '请选择一个网站搭配。',
@@ -649,7 +656,10 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     actionCanceled: '操作已取消。',
     processExitedTitle: (label) => `${label}已結束`,
     processExitedBody: (label, code) =>
-      `${label}意外結束（結束碼 ${String(code)}），應用程式將關閉。`,
+      `${label}意外結束（結束碼 ${String(code)}），可重啟服務、開啟日誌或結束應用。`,
+    processRestartButton: '重啟服務',
+    processOpenLogsButton: '開啟日誌目錄',
+    processQuitButton: '結束應用',
   },
   launcherErrors: {
     invalidTemplate: '請選擇一個網站搭配。',
@@ -896,7 +906,10 @@ const EN_MESSAGES: DesktopMessages = {
     actionCanceled: 'Canceled.',
     processExitedTitle: (label) => `${label} exited`,
     processExitedBody: (label, code) =>
-      `${label} exited unexpectedly (exit code ${String(code)}). The app will close.`,
+      `${label} exited unexpectedly (exit code ${String(code)}). Restart the service, open logs, or quit.`,
+    processRestartButton: 'Restart',
+    processOpenLogsButton: 'Open Logs',
+    processQuitButton: 'Quit',
   },
   launcherErrors: {
     invalidTemplate: 'Please select a starter kit.',
@@ -1164,7 +1177,10 @@ const JA_MESSAGES: DesktopMessages = {
     actionCanceled: 'キャンセルされました。',
     processExitedTitle: (label) => `${label}が終了しました`,
     processExitedBody: (label, code) =>
-      `${label}が予期せず終了しました（終了コード ${String(code)}）。アプリを終了します。`,
+      `${label}が予期せず終了しました（終了コード ${String(code)}）。再起動・ログ確認・終了を選択できます。`,
+    processRestartButton: '再起動',
+    processOpenLogsButton: 'ログを開く',
+    processQuitButton: '終了',
   },
   launcherErrors: {
     invalidTemplate: 'スターターテンプレートを選択してください。',
