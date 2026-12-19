@@ -13,7 +13,7 @@ sources:
 
 # Wave 2 AI 协作拓展合流与实机打包收口手记（`feat/w2-closeout`）
 
-- 工作树路径：`D:\projects\code\phoptography-site-builder\worktrees\w2-closeout`
+- 工作树路径：`<worktrees>/w2-closeout`
 - 分支：`feat/w2-closeout`（基于 `feat/w2-0-contracts` 按 `2A -> 2B -> 2C` 顺序汇流，继承 Wave 1 `main` @ `77636c06`）
 - 边界声明：`main` 分支（`77636c06`）、保留工作树（`a-black-gold-showcase-v2`、`swiss-soft-minimal-studio`）与 Wave 1 既有工作树均未修改或清理，未向 `main` 合并或推送，待用户拍板后执行合并收口。
 
@@ -46,7 +46,7 @@ sources:
    - 独立进程运行仓库外 `LightStudio.exe` + `psb.cmd proto check`，验证 `desktop-electron` 离屏截图（`821ms`，`verdict: green`，`1200x800` `11776 B` / `390x844` `10408 B`，`overflow: 0`）。
    - 在桌面界面 `#/prototypes` 验证 `file.changed` SSE 同屏热刷新（`878ms` 零整页重载）与「转为正式 → 提案箱采纳」落盘 `blocks/desktop-live-demo/1.0.0/`（含 `thumb-dark.webp` `9688 B`、`thumb-light.webp` `10380 B`）。
 5. **真实渲染截图抽查**：
-   - 截图留档于仓外目录 `D:\projects\code\phoptography-site-builder\_local\wave2-verify-shots\`：
+   - 截图留档于仓外目录 `<local>/wave2-verify-shots/`：
      - `prototype-lab.png`（原型工坊 `#/prototypes`）
      - `server-mode-ai-guide.png`（自托管服务器模式 `#/ai`「AI 指令」）
      - `server-mode-ai-remote.png`（自托管服务器模式 `#/ai`「远程接口」）
