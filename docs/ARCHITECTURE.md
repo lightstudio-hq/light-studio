@@ -1,6 +1,6 @@
 # 摄影建站工具 · 项目架构设计（Living Doc）
 
-> 状态：准备中（未建仓）｜ 最后更新：2026-12-18 ｜ 已记录轮次：Round 0–116 ｜ 下一步见 [`docs/ROADMAP.md`](ROADMAP.md)（进度权威）
+> 状态：准备中（未建仓）｜ 最后更新：2026-12-19 ｜ 已记录轮次：Round 0–117 ｜ 下一步见 [`docs/ROADMAP.md`](ROADMAP.md)（进度权威）
 >
 > **维护规则**：本文件记设计与决策，**不记进度**（进度在 `docs/ROADMAP.md`）。每轮讨论在第 13 节追加一节记录；已拍板决策只可新增，或新增一行标注「取代 D-0xx」，**不改写历史行**。
 >每轮讨论在第 13 节追加一节记录；已拍板决策只可新增，或新增一行标注「取代 D-0xx」，**不改写历史行**。
@@ -2083,3 +2083,12 @@ D-276 统一了默认命令与显式空白站的初始化行为。详情见 [ADR
   1. **Wave 2-0 与三线并行合流**：依次并入 `feat/w2-0-contracts`（`97311d67`）、`feat/w2a-visual-capture`（`aced1472`）、`feat/w2b-prototype-factory`（`2c38e7d5`）与 `feat/w2c-remote-deploy`（`431b1b37`），守住 `F1`/`F5`/`F8` 包分层、`.lock` 红线 7、`assets/originals/` 只读与 `deploy-vault.ts` 密钥隔离、自托管零路径泄露及独立 Bearer 令牌与严格 CSP / 32 KB 脚本守卫。
   2. **Closeout 默认拍图接线与移动端溢出修补**：`packages/skill-cli/src/deps.ts`（`systemDeps`）默认解析 `resolveVisualCaptureProvider`，`packages/skill-cli/src/index.ts` 导出 `resolveVisualCaptureProvider`、`evaluateVisualAudit` 与 `buildThumbViewportSpec`，`packages/skill-cli/src/prototype/factory.ts` 打通双视口检查、`640px` 双底色缩略图生成及 `renderPrototypeThumbnailHtml` 移动端基础图片限宽；`psb-prototype` 双语指南还原为 `version: 4` 并同步生成物；定稿 [ADR-0113](adr/0113-same-origin-prototype-sandbox-and-promote-factory.md)（`D-314`），`ADR-0108`～`ADR-0114` 全部为 `accepted`。
 - **验证**：在 `feat/w2-closeout` 实跑 `pnpm check`（352 测试文件、4,351 用例通过）、`pnpm docs:check`、`pnpm docs:bilingual:check`、`pnpm package`（`0.0.0-f90b2c0`）、`pnpm test:desktop`（14 通过 + 2 安装候选条件跳过）、仓外 `win-unpacked` 实机 `desktop-electron` 离屏截图与同屏热刷新及转正落盘，以及 4 张新增界面真实渲染截图抽查；`main` 分支保持 `77636c06` 未合并或推送。
+
+### Round 117：v0.1.0 公开首发冲刺 R1–R3 全线合流与发版前终验（ADR-0115～ADR-0118，2026-12-19）
+
+- **议题**：按已拍板冲刺方案分三阶段收口 `v0.1.0` 公开发布前置缺口：远程 MCP 安全加固与令牌治理（R1-A）、精简生产 Docker 内核与 macOS Git 探测修复（R1-B）、多语言实体标题/单帧附注与原片回收站/Git 正向还原契约及界面（R2-0/R2-A/R2-B），并在集成分支补齐 0 元在线样板展示站与全套发版前实测验收（R3）。
+- **结论**：
+  1. **R1（`ADR-0115`/`ADR-0116`，`feat/r1-integration` @ `04f7a023`）**：完成 SSRF 防护、人类审批硬拦截、令牌权限/有效期/上限/限流/审计、单文件 `dist-server/server.mjs`（`18.18 MB`）两阶段非 root 镜像、多架构 GHCR CI、增强健康检查、Coolify/Dokploy 部署模板、`PSB_MEDIA_CONCURRENCY` 钳位与 macOS `xcode-select -p` 探测修复，并将 `dist-server/` 排除出格式/检查/依赖门禁。
+  2. **R2（`ADR-0117`/`ADR-0118`，`feat/r2-0-contracts` @ `0ea182b1` → `feat/r2a-desktop-ux-safety` @ `a063c7d5` + `feat/r2b-multilocale-polish` @ `d197efc4`）**：完成向后兼容可选 `titleLocalized`/`nameLocalized`/`sceneNotesLocalized` 与冻结 `data-model.{md,en.md}` 同步；新增 `.trash/assets/` 五个持锁原语与自动快照正向 Git 还原原语（`lock.ts` 零改动）；落地桌面外部拖拽、备份对称、原片回收站、历史差异恢复、自托管改密、最近项目 20 条置顶搜索、窗口状态记忆、崩溃三选一、`Cmd/Ctrl+K` 命令面板、多语言编辑与 `CHK-04`、提案箱四语与未保存守卫。
+  3. **R3 合流与缺陷修复（`feat/r3-v010-closeout`）**：新增 `scripts/build-showcase-pages.mjs` 与 `.github/workflows/showcase-pages.yml`（动态适配 `zh`/`zh-CN`/`en` 产物目录，`37ef3703`）；在 `check-input.ts` 透传 `titleLocalized`/`nameLocalized`；修复 `WorkEditorPage`/`SeriesEditorPage` 离开弹窗确认后二次触发 `window.confirm` 的竞态缺陷（`skipRouteGuardRef`）并对齐并排对比框标题定位（`80b97edd`）。
+- **验证**：在 `feat/r3-v010-closeout` 实跑 `pnpm fixtures:verify`（8 通过 + 1 跳过）、`pnpm test:e2e`（43/43）、`pnpm package`（`0.0.0-80b97ed`）、`smoke:packaged`（PASS）与 `pnpm test:desktop`（14 通过 + 2 条件跳过）；本轮文档刷新后将串行复跑 `docs:check`、`docs:bilingual:check`、`@psb/studio build`、`build:server` 与 `pnpm check` 终验；`main` 分支保持 `3e6c2bcb` 未合并、未升版、未打标签或推送。
