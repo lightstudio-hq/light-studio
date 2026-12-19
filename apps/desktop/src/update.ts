@@ -24,6 +24,10 @@ export type UpdateCheckResult =
   | Readonly<{ ok: true; manifest: UpdateManifest; current: string; updateAvailable: boolean }>
   | Readonly<{ ok: false; reason: UpdateCheckFailure }>;
 
+/** 默认只读更新清单地址（ADR-0060 / ADR-0116）：用户未保存自定义地址时使用。 */
+export const DEFAULT_UPDATE_MANIFEST_URL =
+  'https://github.com/lightstudio-hq/light-studio/releases/latest/download/update-manifest.json';
+
 /** 清单取回超时（ADR-0060 §2.2-3：10 秒）。 */
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -102,12 +106,16 @@ export async function checkUpdateFrom(
   currentVersion: string,
   fetchImpl: typeof fetch,
 ): Promise<UpdateCheckResult> {
-  if (!isManifestUrl(rawUrl)) {
+  const targetUrl =
+    rawUrl === undefined || (typeof rawUrl === 'string' && rawUrl.trim() === '')
+      ? DEFAULT_UPDATE_MANIFEST_URL
+      : rawUrl;
+  if (!isManifestUrl(targetUrl)) {
     return { ok: false, reason: 'bad-input' };
   }
   let payload: unknown;
   try {
-    const response = await fetchImpl(rawUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const response = await fetchImpl(targetUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!response.ok) {
       return { ok: false, reason: 'unreachable' };
     }

@@ -19,8 +19,25 @@ export interface MediaWorkerPool {
   drain(): Promise<void>;
 }
 
-/** 默认并发：min(4, 至少 1 的可用核数减一)，给主线程留一个核。 */
-export function defaultConcurrency(): number {
+const MIN_MEDIA_CONCURRENCY = 1;
+const MAX_MEDIA_CONCURRENCY = 8;
+
+/**
+ * 默认并发：优先读取环境变量 `PSB_MEDIA_CONCURRENCY`（仅接受严格整数文本，钳位到 `[1, 8]`）；
+ * 未设置或非法值安全回退 `min(4, 至少 1 的可用核数减一)`，给主线程留一个核。
+ */
+export function defaultConcurrency(
+  rawEnv: string | undefined = process.env['PSB_MEDIA_CONCURRENCY'],
+): number {
+  if (rawEnv !== undefined) {
+    const trimmed = rawEnv.trim();
+    if (/^-?\d+$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isSafeInteger(parsed)) {
+        return Math.min(MAX_MEDIA_CONCURRENCY, Math.max(MIN_MEDIA_CONCURRENCY, parsed));
+      }
+    }
+  }
   return Math.min(4, Math.max(1, availableParallelism() - 1));
 }
 

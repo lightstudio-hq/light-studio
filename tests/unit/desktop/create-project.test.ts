@@ -553,8 +553,61 @@ describe('resolveDesktopGit', () => {
       resolveDesktopGit({ packaged: true, resourcesPath: join(base, 'empty') }, 'win32').available,
     ).toBe(false);
     expect(
-      resolveDesktopGit({ packaged: true, resourcesPath: resources }, 'darwin').available,
-    ).toBe(true);
+      resolveDesktopGit({ packaged: true, resourcesPath: resources }, 'darwin', {
+        exists: (path) => path === '/opt/homebrew/bin/git',
+      }),
+    ).toEqual({
+      command: '/opt/homebrew/bin/git',
+      available: true,
+    });
+  });
+
+  it('macOS 打包态优先 Homebrew Git 并识别 /usr/bin/git xcrun 占位存根', () => {
+    let cltProbed = 0;
+    const probeClt = (available: boolean) => (): boolean => {
+      cltProbed += 1;
+      return available;
+    };
+
+    expect(
+      resolveDesktopGit({ packaged: true, resourcesPath: 'unused' }, 'darwin', {
+        exists: (path) => path === '/opt/homebrew/bin/git' || path === '/usr/bin/git',
+        hasXcodeClt: probeClt(false),
+      }),
+    ).toEqual({ command: '/opt/homebrew/bin/git', available: true });
+    expect(cltProbed).toBe(0);
+
+    expect(
+      resolveDesktopGit({ packaged: true, resourcesPath: 'unused' }, 'darwin', {
+        exists: (path) => path === '/usr/local/bin/git' || path === '/usr/bin/git',
+        hasXcodeClt: probeClt(false),
+      }),
+    ).toEqual({ command: '/usr/local/bin/git', available: true });
+    expect(cltProbed).toBe(0);
+
+    expect(
+      resolveDesktopGit({ packaged: true, resourcesPath: 'unused' }, 'darwin', {
+        exists: (path) => path === '/usr/bin/git',
+        hasXcodeClt: probeClt(false),
+      }),
+    ).toEqual({ command: '/usr/bin/git', available: false });
+    expect(cltProbed).toBe(1);
+
+    expect(
+      resolveDesktopGit({ packaged: true, resourcesPath: 'unused' }, 'darwin', {
+        exists: (path) => path === '/usr/bin/git',
+        hasXcodeClt: probeClt(true),
+      }),
+    ).toEqual({ command: '/usr/bin/git', available: true });
+    expect(cltProbed).toBe(2);
+
+    expect(
+      resolveDesktopGit({ packaged: true, resourcesPath: 'unused' }, 'darwin', {
+        exists: () => false,
+        hasXcodeClt: probeClt(true),
+      }),
+    ).toEqual({ command: 'git', available: false });
+    expect(cltProbed).toBe(2);
   });
 });
 

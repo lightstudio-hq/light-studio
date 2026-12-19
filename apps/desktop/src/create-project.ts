@@ -19,7 +19,7 @@
  * 为什么桌面主进程不 import `packages/*`：包边界（D-144）要求壳零业务依赖；
  * 初始化的真源留在 `packages/skill-cli`，这里只 spawn 既有入口。
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rm, rmdir, stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
@@ -236,24 +236,53 @@ export interface ResolvedDesktopGit {
   readonly available: boolean;
 }
 
+/** macOS Git 探测可注入探针（单测离线模拟干净系统 `/usr/bin/git` 占位陷阱）。 */
+export interface DesktopGitProbe {
+  readonly exists?: (path: string) => boolean;
+  readonly hasXcodeClt?: () => boolean;
+}
+
+/** 只读探测 Xcode Command Line Tools 是否已安装；不触发系统弹窗。 */
+function defaultHasXcodeClt(): boolean {
+  const result = spawnSync('/usr/bin/xcode-select', ['-p'], {
+    stdio: 'ignore',
+    timeout: 5_000,
+  });
+  return result.status === 0;
+}
+
 export function resolveDesktopGit(
   input: {
     readonly packaged: boolean;
     readonly resourcesPath: string;
   },
   platform: NodeJS.Platform = process.platform,
+  probe: DesktopGitProbe = {},
 ): ResolvedDesktopGit {
+  const exists = probe.exists ?? existsSync;
   const fromEnv = process.env['PSB_GIT_EXECUTABLE'];
   if (fromEnv !== undefined && fromEnv.length > 0) {
-    return { command: fromEnv, available: existsSync(fromEnv) };
+    return { command: fromEnv, available: exists(fromEnv) };
   }
   if (input.packaged && platform === 'win32') {
     const bundled = join(input.resourcesPath, 'git', 'cmd', 'git.exe');
-    return { command: bundled, available: existsSync(bundled) };
+    return { command: bundled, available: exists(bundled) };
+  }
+  if (input.packaged && platform === 'darwin') {
+    for (const candidate of ['/opt/homebrew/bin/git', '/usr/local/bin/git']) {
+      if (exists(candidate)) {
+        return { command: candidate, available: true };
+      }
+    }
+    if (exists('/usr/bin/git')) {
+      const hasXcodeClt = probe.hasXcodeClt ?? defaultHasXcodeClt;
+      return { command: '/usr/bin/git', available: hasXcodeClt() };
+    }
+    return { command: 'git', available: false };
   }
   if (input.packaged && platform !== 'win32') {
     for (const candidate of ['/opt/homebrew/bin/git', '/usr/local/bin/git', '/usr/bin/git']) {
-      if (existsSync(candidate)) {
+      if (exists(candidate)) {
         return { command: candidate, available: true };
       }
     }

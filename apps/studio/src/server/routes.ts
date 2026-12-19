@@ -46,6 +46,7 @@ import {
 } from './content.js';
 import { exportSiteZip } from './export.js';
 import { checkExportedSiteForStudio } from './export-check.js';
+import { buildHealthPayload } from './health.js';
 import {
   clearDeploySnapshotsForStudio,
   DeployTaskRegistry,
@@ -1501,14 +1502,10 @@ export async function handleRequest(
       }
       return;
     case '/api/health':
-      await respondRead(res, method, pathname, () => {
+      await respondRead(res, method, pathname, async () => {
         sendEnvelope(res, {
           ok: true,
-          value: {
-            version: deps.version,
-            appVersion: deps.service.appVersion,
-            startedAt: deps.startedAt,
-          },
+          value: await buildHealthPayload(deps),
         });
       });
       return;
