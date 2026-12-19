@@ -1059,3 +1059,17 @@ export function clearBoardPositions(siteKey: string): void {
     // 忽略
   }
 }
+
+export function filterBoardOutgoingEdges(
+  fromPageId: string,
+  outgoing: readonly PageOutgoingLink[],
+  boardCards: readonly PageSummaryView[],
+): readonly PageOutgoingLink[] {
+  return outgoing.filter(
+    (link) =>
+      (link.targetType === 'page' || link.targetType === 'block-anchor') &&
+      link.targetId !== undefined &&
+      link.targetId !== fromPageId &&
+      boardCards.some((card) => card.id === link.targetId),
+  );
+}

@@ -347,7 +347,15 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [activeLocale, buildId, props.build.status, props.client, props.locale, subAddress]);
+  }, [
+    activeLocale,
+    buildId,
+    props.build.status,
+    props.client,
+    props.locale,
+    refreshTick,
+    subAddress,
+  ]);
 
   const effectiveProbe = activeLocale === props.locale ? props.probe : altProbe;
 
@@ -442,9 +450,6 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
 
   const handleRefresh = (): void => {
     setRefreshTick((n) => n + 1);
-    if (activeLocale !== props.locale && props.client !== undefined) {
-      void props.client.probePreview(activeLocale, subAddress).then(setAltProbe);
-    }
     props.onRefresh();
   };
 

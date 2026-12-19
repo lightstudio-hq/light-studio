@@ -12,6 +12,7 @@ export interface DeploySyncCopy {
   readonly platformTabLabels: Readonly<Record<DeploySyncPlatformView, string>>;
   readonly fields: {
     readonly cfAccountId: string;
+    readonly cfAccountIdPlaceholder: string;
     readonly cfProjectName: string;
     readonly cfBranch: string;
     readonly cfEnvironment: string;
@@ -143,6 +144,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: '账号 ID',
+      cfAccountIdPlaceholder: '例如 9f2a…',
       cfProjectName: 'Pages 项目名',
       cfBranch: '生产分支',
       cfEnvironment: '发布环境',
@@ -279,6 +281,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: '帳號 ID',
+      cfAccountIdPlaceholder: '例如 9f2a…',
       cfProjectName: 'Pages 專案名稱',
       cfBranch: '生產分支',
       cfEnvironment: '發布環境',
@@ -415,6 +418,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: 'Account ID',
+      cfAccountIdPlaceholder: 'e.g. 9f2a…',
       cfProjectName: 'Pages project name',
       cfBranch: 'Production branch',
       cfEnvironment: 'Environment',
@@ -553,6 +557,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: 'アカウント ID',
+      cfAccountIdPlaceholder: '例: 9f2a…',
       cfProjectName: 'Pages プロジェクト名',
       cfBranch: '本番ブランチ',
       cfEnvironment: '公開環境',

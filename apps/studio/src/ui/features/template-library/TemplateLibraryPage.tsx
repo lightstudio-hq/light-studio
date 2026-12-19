@@ -276,6 +276,10 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
 
   const uiLang = useUiLanguage();
   const copy = getTemplateLibraryCopy(uiLang);
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    copyRef.current = copy;
+  }, [copy]);
   const isEffectiveReadOnly = readOnly || project.schemaVersion === 1;
   const currentFamilyId = project.site.styleFamily?.id ?? null;
   const sitePreviewTone = resolveSitePreviewTone(project.site.theme?.palette);
@@ -404,13 +408,13 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
       })
       .catch((err: unknown) => {
         if (!alive) return;
-        setLoadError(err instanceof Error ? err.message : copy.loadError);
+        setLoadError(err instanceof Error ? err.message : copyRef.current.loadError);
         setLoading(false);
       });
     return () => {
       alive = false;
     };
-  }, [initialData, client, copy.loadError]);
+  }, [initialData, client]);
 
   const refreshSnapshotAndState = useCallback((): void => {
     onRefreshState();

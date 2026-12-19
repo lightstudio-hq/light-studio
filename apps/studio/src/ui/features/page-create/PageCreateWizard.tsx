@@ -10,7 +10,7 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 
-import { messages } from '../../app/messages.js';
+import { messages, useUiLanguage } from '../../app/messages.js';
 import type { StudioClient } from '../../data/client.js';
 import type { ApiFailure, PageSummaryView } from '../../data/types.js';
 import { PageCreateDrawer } from './PageCreateDrawer.js';
@@ -57,6 +57,7 @@ function depthOf(pages: readonly PageSummaryView[], pageId: string): number {
 }
 
 export function PageCreateWizard(props: PageCreateWizardProps): ReactElement {
+  useUiLanguage();
   const client = props.client;
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<PageCreateDraft>(initialPageCreateDraft);

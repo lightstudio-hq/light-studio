@@ -8,10 +8,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src/ui/testing.js';
-import {
-  formatCommitSummary,
-  ProjectOverviewPage,
-} from '../../../../apps/studio/src/ui/routes/ProjectOverviewPage.js';
+import { ProjectOverviewPage } from '../../../../apps/studio/src/ui/routes/ProjectOverviewPage.js';
+import { formatCommitSummary } from '../../../../apps/studio/src/ui/routes/project-overview-model.js';
 import { ImageStoreContext } from '../../../../apps/studio/src/ui/data/image-context.js';
 import { createImageStore } from '../../../../apps/studio/src/ui/data/images.js';
 import type {

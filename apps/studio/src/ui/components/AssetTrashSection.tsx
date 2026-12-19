@@ -4,7 +4,7 @@
  * - 一键恢复到原路径与索引；
  * - 2 步显式确认彻底清理单条原片。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
@@ -118,6 +118,10 @@ export interface AssetTrashSectionProps {
 export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
   const lang = useUiLanguage();
   const copy = pickText(TRASH_COPY, lang);
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    copyRef.current = copy;
+  }, [copy]);
   const client = useMemo(() => props.client ?? createSafetyClient(), [props.client]);
   const readOnly = props.readOnly === true;
 
@@ -154,7 +158,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
       setLoading(false);
       if (!result.ok) {
         setLoadError(true);
-        setNotice({ tone: 'err', text: copy.errorLoad });
+        setNotice({ tone: 'err', text: copyRef.current.errorLoad });
         return;
       }
       setLoadError(false);
@@ -164,7 +168,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [client, copy.errorLoad, props.refreshKey]);
+  }, [client, props.refreshKey]);
 
   const handleRestore = async (assetId: string): Promise<void> => {
     if (readOnly || busyId !== null) {

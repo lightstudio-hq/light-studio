@@ -21,6 +21,8 @@ import type {
 import { IconCamera, IconChevronRight } from '../features/library/u3-icons.js';
 import { useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { useSafeAssetImageUrl } from '../features/library/use-safe-image.js';
+import { useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
+import { formatCommitSummary } from './project-overview-model.js';
 
 /** 「最近提交」块的三态（StudioApp 拉取后传入；undefined = 界面还没开始拉）。 */
 export type TimelineBlock =
@@ -456,6 +458,8 @@ function OverviewLightbox(props: {
     1440,
   );
 
+  useRestoreOpenerFocus(true);
+
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog === null) {
@@ -615,42 +619,6 @@ function TimelineSection(props: {
       })}
     </ul>
   );
-}
-
-/**
- * 将提交摘要清洗为干净的自然语言记录：去掉前导短哈希、常规提交前缀、原始 CLI 命令、
- * 26 位内部编号（ULID）以及仓库内部路径碎片。
- */
-export function formatCommitSummary(
-  raw: string,
-  fallback: string = getOverviewCopy().unknownCommitSummary,
-): string {
-  const cleaned = raw
-    .trim()
-    // 去掉前导 7-40 位 hex 哈希及分隔符
-    .replace(/^[0-9a-f]{7,40}\s*(?:[-:·|]\s*)?/iu, '')
-    // 去掉尾部附带的短哈希标记（如 ` (a1b2c3d)` 或 ` · a1b2c3d`）
-    .replace(/\s*(?:[·|]\s*|\()[0-9a-f]{7,40}\)?$/iu, '')
-    // 去掉常规提交/操作前缀（如 `feat(studio): `、`import: `、`migrate: `）
-    .replace(
-      /^(?:feat|fix|chore|docs|refactor|style|test|import|migrate|publish|check)(?:\([^)]*\))?[:：]\s*/iu,
-      '',
-    )
-    // 去掉 CLI 命令前缀（如 `psb import --dir /tmp/photos `、`psb migrate: `）
-    .replace(
-      /^(?:pnpm\s+|npx\s+)?psb\s+[a-z0-9-]+(?:\s+--?[a-z0-9-]+(?:\s+\S+)?)*\s*(?:[:：]\s*)?/iu,
-      '',
-    )
-    // 去掉仓库内部文件相对路径与 26 位 ULID 编号
-    .replace(
-      /\bcontent\/(?:pages|works|assets|collections)\/[0-9A-HJKMNP-TV-Z]{26}(?:\.(?:md|json))?\b/gu,
-      '',
-    )
-    .replace(/\b[0-9A-HJKMNP-TV-Z]{26}\b/gu, '')
-    .replace(/^[:：·-]\s*/u, '')
-    .replace(/\s{2,}/gu, ' ')
-    .trim();
-  return cleaned.length > 0 ? cleaned : fallback;
 }
 
 /** ISO 作者时间 → `YYYY-MM-DD HH:mm`；解析不动就原样展示。 */

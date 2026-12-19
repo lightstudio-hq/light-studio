@@ -14,7 +14,7 @@
 import type { ChangeEvent, ReactElement } from 'react';
 import { AddressInput, FieldGroup, SideDialog, Steps } from '@psb/ui-kit';
 
-import { interpolate, messages } from '../../app/messages.js';
+import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
 import { PAGE_CREATE_RECIPES } from './page-create-model.js';
 import type { CreateFailureTarget, CreatePageKind, PageCreateDraft } from './page-create-model.js';
 import type { AddressIssue } from './page-create-model.js';
@@ -83,6 +83,7 @@ function addressErrorTextOf(
 
 /** 浮层壳：右贴边模态抽屉 + 关闭（Esc / 背景 / 按钮）；内容全在 Panel。 */
 export function PageCreateDrawer(props: PageCreateDrawerProps): ReactElement | null {
+  useUiLanguage();
   const { open, callbacks, ...panel } = props;
   return (
     <SideDialog
@@ -99,6 +100,7 @@ export function PageCreateDrawer(props: PageCreateDrawerProps): ReactElement | n
 }
 
 export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
+  useUiLanguage();
   const text = messages.pageCreate;
   const addressErrorText = addressErrorTextOf(props.errors.address, text);
   const recipePending = props.recipeFailure !== undefined && props.recipeFailure !== null;

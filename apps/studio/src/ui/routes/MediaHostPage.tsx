@@ -48,6 +48,7 @@ import {
 } from '../features/library/u3-icons.js';
 import { explainStudioFailure, useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { CullingCornerBadges, type CullingPatch } from '../features/media/CullingControls.js';
+import { useDialogFocus, useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
 import { focalPointToObjectPosition } from '../features/media/media-adjustments-model.js';
 import { MediaInspectorPane } from '../features/media/MediaInspectorPane.js';
 import {
@@ -588,6 +589,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const [busyAction, setBusyAction] = useState(false);
   const [notice, setNotice] = useState<NoticeBannerState | null>(null);
   const [batchMetaOpen, setBatchMetaOpen] = useState(false);
+  const batchMetaDialogRef = useRef<HTMLDialogElement | null>(null);
+  const trashModalRef = useRef<HTMLDivElement | null>(null);
+  useRestoreOpenerFocus(batchMetaOpen);
   const [batchLocationDraft, setBatchLocationDraft] = useState('');
   const [batchCaptionDraft, setBatchCaptionDraft] = useState('');
   const [batchClearLocation, setBatchClearLocation] = useState(false);
@@ -621,6 +625,25 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     readonly checkError: string | null;
     readonly error: string | null;
   } | null>(null);
+
+  useDialogFocus(trashModalRef, trashTarget !== null);
+
+  useEffect(() => {
+    if (!batchMetaOpen) {
+      return;
+    }
+    const dialog = batchMetaDialogRef.current;
+    if (dialog === null) {
+      return;
+    }
+    if (!dialog.open && typeof dialog.showModal === 'function') {
+      try {
+        dialog.showModal();
+      } catch {
+        dialog.setAttribute('open', '');
+      }
+    }
+  }, [batchMetaOpen]);
 
   useEffect(() => {
     if (trashTarget === null || typeof window === 'undefined') {
@@ -2390,6 +2413,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       {batchMetaOpen && typeof document !== 'undefined'
         ? createPortal(
             <dialog
+              ref={batchMetaDialogRef}
               aria-label={messages.culling.batchMetaTitle}
               className="lightbox-dialog"
               data-psb="batch-meta-modal"
@@ -2397,7 +2421,11 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 event.preventDefault();
                 setBatchMetaOpen(false);
               }}
-              open
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  setBatchMetaOpen(false);
+                }
+              }}
             >
               <div className="psb-batch-modal-card">
                 <h3 style={{ margin: '0 0 8px' }}>{messages.culling.batchMetaTitle}</h3>
@@ -2523,6 +2551,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
 
       {trashTarget !== null ? (
         <div
+          ref={trashModalRef}
           aria-labelledby="raw-asset-trash-title"
           aria-modal="true"
           className="psb-safety-backdrop"

@@ -8,12 +8,12 @@ import {
   ParamsFields,
 } from '../../../../apps/studio/src/ui/features/page-editor/BlockInspector.js';
 import { BlockEditorView } from '../../../../apps/studio/src/ui/features/page-editor/BlockEditorView.js';
+import { HeaderPresetPicker } from '../../../../apps/studio/src/ui/features/page-editor/header-presets.js';
 import {
   HEADING_GROUPS,
   HEADING_PRESETS,
-  HeaderPresetPicker,
   renderHeadingThumbnailSvg,
-} from '../../../../apps/studio/src/ui/features/page-editor/header-presets.js';
+} from '../../../../apps/studio/src/ui/features/page-editor/header-presets-catalog.js';
 import { HEADING_PRESET_IDS } from '../../../../packages/core-schema/src/index.js';
 
 describe('block builder accessible states', () => {

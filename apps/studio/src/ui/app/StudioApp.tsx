@@ -1903,6 +1903,8 @@ function MainArea(props: {
   onOpenProposals: () => void;
 }): ReactElement {
   const uiLang = useUiLanguage();
+  const [creatingStarterPage, setCreatingStarterPage] = useState(false);
+  const [starterPageError, setStarterPageError] = useState<string | null>(null);
   if (props.snapshot.status === 'loading') {
     return <p>{messages.app.loading}</p>;
   }
@@ -2168,7 +2170,13 @@ function MainArea(props: {
                 <button
                   className="btn btn-primary"
                   data-psb="pages-create-starter"
+                  disabled={isAiTakeoverLocked || creatingStarterPage}
                   onClick={() => {
+                    if (isAiTakeoverLocked || creatingStarterPage) {
+                      return;
+                    }
+                    setCreatingStarterPage(true);
+                    setStarterPageError(null);
                     void props.client
                       .createPage({
                         kind: 'about',
@@ -2176,14 +2184,28 @@ function MainArea(props: {
                         address: 'about',
                         inNavigation: true,
                       })
-                      .then(() => {
+                      .then((res) => {
+                        setCreatingStarterPage(false);
+                        if (!res.ok) {
+                          setStarterPageError(errorKindLabels[res.errorKind] ?? res.errorKind);
+                          return;
+                        }
                         props.onWorkSaved();
+                      })
+                      .catch(() => {
+                        setCreatingStarterPage(false);
+                        setStarterPageError(errorKindLabels.env);
                       });
                   }}
                   type="button"
                 >
                   {messages.app.pagesEmptyAction}
                 </button>
+                {starterPageError !== null ? (
+                  <p role="alert" style={{ marginTop: '8px', color: 'var(--psb-danger)' }}>
+                    {starterPageError}
+                  </p>
+                ) : null}
               </div>
             </>
           ) : (

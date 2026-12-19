@@ -6,7 +6,7 @@
 
 import '../../styles/prototype-lab.css';
 
-import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   createPrototypeClient,
@@ -19,6 +19,7 @@ import {
 import { useUiLanguage } from '../../i18n/locale-store.js';
 import type { Locale } from '../../app/messages.js';
 import { getPrototypeLabCopy } from './prototype-lab-copy.js';
+import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 
 export interface PrototypeLabPageProps {
   readonly client?: PrototypeClient;
@@ -87,6 +88,24 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const deleteModalRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(deleteModalRef, confirmDeleteOpen);
+
+  useEffect(() => {
+    if (!confirmDeleteOpen || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setConfirmDeleteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [busy, confirmDeleteOpen]);
   const [prototypes, setPrototypes] = useState<readonly PrototypeManifestView[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
@@ -596,6 +615,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
 
       {confirmDeleteOpen && selected !== null ? (
         <div
+          ref={deleteModalRef}
           aria-labelledby="proto-delete-confirm-title"
           aria-modal="true"
           className="psb-safety-backdrop"

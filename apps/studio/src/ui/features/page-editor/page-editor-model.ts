@@ -1382,3 +1382,21 @@ export function issueModuleIndex(path: string): number | null {
   const index = Number(segments[1]);
   return Number.isInteger(index) && index >= 0 ? index : null;
 }
+
+/** 从 `project.addresses`（`Record<locale, Record<pageId, slug>>`）提取指定页面的按语言地址切片。 */
+export function extractPageAddresses(
+  addresses: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
+  pageId: string,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (addresses === undefined) {
+    return result;
+  }
+  for (const [locale, localeMap] of Object.entries(addresses)) {
+    const slug = localeMap?.[pageId];
+    if (slug !== undefined) {
+      result[locale] = slug;
+    }
+  }
+  return result;
+}

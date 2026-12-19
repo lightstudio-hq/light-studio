@@ -13,10 +13,8 @@ import {
   zhCNMessages,
 } from '../../../../apps/studio/src/ui/app/messages.js';
 import { DiagnosticsPanel } from '../../../../apps/studio/src/ui/app/DiagnosticsPanel.js';
-import {
-  formatCommitSummary,
-  ProjectOverviewPage,
-} from '../../../../apps/studio/src/ui/routes/ProjectOverviewPage.js';
+import { ProjectOverviewPage } from '../../../../apps/studio/src/ui/routes/ProjectOverviewPage.js';
+import { formatCommitSummary } from '../../../../apps/studio/src/ui/routes/project-overview-model.js';
 import { RuntimeProvider } from '../../../../apps/studio/src/ui/data/runtime-context.js';
 import { WorksPage, WorksView } from '../../../../apps/studio/src/ui/routes/WorksPage.js';
 import { PagesPage } from '../../../../apps/studio/src/ui/routes/PagesPage.js';

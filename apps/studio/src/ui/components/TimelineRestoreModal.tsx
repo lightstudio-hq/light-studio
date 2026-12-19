@@ -4,10 +4,11 @@
  * - 清楚说明双保险机制：先自动快照当前未提交改动，再创建正向还原提交，不改写历史；
  * - 执行还原后展示新提交 SHA、自动快照 SHA 与重新检查提醒。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
+import { useDialogFocus } from '../hooks/use-dialog-focus.js';
 import {
   createSafetyClient,
   type SafetyClient,
@@ -122,32 +123,58 @@ export interface TimelineRestoreModalProps {
 export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactElement {
   const lang = useUiLanguage();
   const copy = pickText(RESTORE_COPY, lang);
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    copyRef.current = copy;
+  }, [copy]);
+  const modalRef = useRef<HTMLDivElement | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+  useDialogFocus(modalRef, true);
   const client = useMemo(() => props.client ?? createSafetyClient(), [props.client]);
 
-  const [diffLoading, setDiffLoading] = useState(true);
-  const [diffError, setDiffError] = useState<string | null>(null);
-  const [diffData, setDiffData] = useState<TimelineCommitDiffPayload | null>(null);
+  const [diffState, setDiffState] = useState<{
+    readonly commitId: string;
+    readonly error: string | null;
+    readonly data: TimelineCommitDiffPayload | null;
+  } | null>(null);
   const [restoring, setRestoring] = useState(false);
-  const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [restoreResult, setRestoreResult] = useState<TimelineRestorePayload | null>(null);
+  const [restoreOutcome, setRestoreOutcome] = useState<{
+    readonly commitId: string;
+    readonly error: string | null;
+    readonly result: TimelineRestorePayload | null;
+  } | null>(null);
+
+  const isDiffForCurrent = diffState?.commitId === props.commitId;
+  const diffLoading = !isDiffForCurrent;
+  const diffError = isDiffForCurrent ? diffState.error : null;
+  const diffData = isDiffForCurrent ? diffState.data : null;
+  const isRestoreForCurrent = restoreOutcome?.commitId === props.commitId;
+  const restoreError = isRestoreForCurrent ? restoreOutcome.error : null;
+  const restoreResult = isRestoreForCurrent ? restoreOutcome.result : null;
 
   useEffect(() => {
     let alive = true;
-    void client.getTimelineCommitDiff(props.commitId).then((res) => {
+    const targetCommitId = props.commitId;
+    void client.getTimelineCommitDiff(targetCommitId).then((res) => {
       if (!alive) {
         return;
       }
-      setDiffLoading(false);
       if (!res.ok) {
-        setDiffError(copy.diffError);
+        setDiffState({ commitId: targetCommitId, error: copyRef.current.diffError, data: null });
         return;
       }
-      setDiffData(res.value);
+      setDiffState({ commitId: targetCommitId, error: null, data: res.value });
     });
     return () => {
       alive = false;
     };
-  }, [client, copy.diffError, props.commitId]);
+  }, [client, props.commitId]);
 
   const onCloseCallback = props.onClose;
   useEffect(() => {
@@ -170,20 +197,29 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
     if (props.readOnly === true || props.isCurrent === true || restoring) {
       return;
     }
+    const targetCommitId = props.commitId;
     setRestoring(true);
-    setRestoreError(null);
-    const res = await client.restoreTimelineCommit(props.commitId);
-    setRestoring(false);
-    if (!res.ok) {
-      setRestoreError(copy.restoreError);
+    setRestoreOutcome({ commitId: targetCommitId, error: null, result: null });
+    const res = await client.restoreTimelineCommit(targetCommitId);
+    if (!aliveRef.current) {
       return;
     }
-    setRestoreResult(res.value);
+    setRestoring(false);
+    if (!res.ok) {
+      setRestoreOutcome({
+        commitId: targetCommitId,
+        error: copyRef.current.restoreError,
+        result: null,
+      });
+      return;
+    }
+    setRestoreOutcome({ commitId: targetCommitId, error: null, result: res.value });
     props.onRestored(res.value);
   };
 
   return (
     <div
+      ref={modalRef}
       aria-labelledby="timeline-restore-title"
       aria-modal="true"
       className="psb-safety-backdrop"

@@ -13,7 +13,7 @@ import {
 } from '@psb/core-schema';
 import { SegmentedControl } from '@psb/ui-kit';
 
-import { messages } from '../app/messages.js';
+import { messages, useUiLanguage } from '../app/messages.js';
 import type {
   SiteButtonKitIdView,
   SiteFontPairIdView,
@@ -106,6 +106,7 @@ const FONT_SPECIMEN: Readonly<Record<SiteFontPairIdView, { readonly sampleClass:
 };
 
 export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
+  useUiLanguage();
   const text = messages.siteTheme;
   const [activeKitGroup, setActiveKitGroup] = useState<ButtonKitFilterKey>('all');
   const current: Required<SiteThemeView> = {

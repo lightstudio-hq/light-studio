@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import '../../styles/proposals.css';
 
 import { useUiLanguage } from '../../app/messages.js';
+import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 import {
   createProposalsClient,
   type ProposalPreviewPayload,
@@ -97,7 +98,14 @@ function initialSelectionMap(proposals: readonly ProposalRecordView[]): Record<s
 export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | null {
   const uiLang = useUiLanguage();
   const copy = useMemo(() => getProposalsCopy(uiLang), [uiLang]);
+  const copyRef = useRef(copy);
+  useEffect(() => {
+    copyRef.current = copy;
+  }, [copy]);
   const isOpen = props.open !== false;
+  const shellMode = props.variant ?? (props.onClose !== undefined ? 'drawer' : 'inline');
+  const drawerRef = useRef<HTMLElement | null>(null);
+  useDialogFocus(drawerRef, isOpen && shellMode === 'drawer');
   const client = useMemo(() => props.client ?? createProposalsClient(), [props.client]);
   const [proposals, setProposals] = useState<readonly ProposalRecordView[]>(
     () => props.initialProposals ?? [],
@@ -115,7 +123,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     () => props.initialPreview ?? null,
   );
   const [loadingList, setLoadingList] = useState<boolean>(false);
-  const [loadingPreview, setLoadingPreview] = useState<boolean>(false);
+  const [resolvedPreviewKey, setResolvedPreviewKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
@@ -201,7 +209,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
         }
         setLoadingList(false);
         if (!res.ok) {
-          setErrorText(formatFailureMessage(res, copy));
+          setErrorText(formatFailureMessage(res, copyRef.current));
           return;
         }
         setProposals(res.value.proposals);
@@ -231,23 +239,29 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     return () => {
       cancelled = true;
     };
-  }, [client, copy, isOpen, props.initialProposals]);
+  }, [client, isOpen, props.initialProposals]);
+
+  const previewRequestKey =
+    isOpen &&
+    activeProposal !== null &&
+    !(props.initialPreview && props.initialPreview.proposalId === activeProposal.id)
+      ? `${activeProposal.id}:${checkedIds.join(',')}`
+      : null;
+  const loadingPreview = previewRequestKey !== null && resolvedPreviewKey !== previewRequestKey;
 
   useEffect(() => {
-    if (!isOpen || activeProposal === null) {
-      return;
-    }
-    if (props.initialPreview && props.initialPreview.proposalId === activeProposal.id) {
+    if (previewRequestKey === null || activeProposal === null) {
       return;
     }
     let cancelled = false;
+    const keyForRequest = previewRequestKey;
     void client
       .previewProposal(activeProposal.id, { itemIds: checkedIds })
       .then((res) => {
         if (cancelled) {
           return;
         }
-        setLoadingPreview(false);
+        setResolvedPreviewKey(keyForRequest);
         if (res.ok) {
           setPreview(res.value);
         } else {
@@ -256,13 +270,13 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
       })
       .catch(() => {
         if (!cancelled) {
-          setLoadingPreview(false);
+          setResolvedPreviewKey(keyForRequest);
         }
       });
     return () => {
       cancelled = true;
     };
-  }, [activeProposal, checkedIds, client, isOpen, props.initialPreview]);
+  }, [activeProposal, checkedIds, client, previewRequestKey]);
 
   if (!isOpen) {
     return null;
@@ -338,14 +352,15 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   const checkedCount = checkedIds.length;
   const beforeHtml = activePreview?.beforeHtml ?? '';
   const afterHtml = activePreview?.afterHtml ?? '';
-  const shellMode = props.variant ?? (props.onClose !== undefined ? 'drawer' : 'inline');
   const rootClassName = shellMode === 'drawer' ? 'psb-proposals-overlay' : 'psb-proposals-inline';
 
   return (
     <section
+      ref={drawerRef}
       className={rootClassName}
       data-psb="proposals-drawer"
       aria-label={copy.drawerAria}
+      aria-modal={shellMode === 'drawer' ? 'true' : undefined}
       role={shellMode === 'drawer' ? 'dialog' : undefined}
     >
       <div className="psb-proposals-three-pane">

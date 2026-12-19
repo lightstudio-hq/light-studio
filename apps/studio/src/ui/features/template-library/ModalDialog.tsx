@@ -1,5 +1,6 @@
-import { useEffect, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 
 export interface ModalDialogProps {
   readonly open: boolean;
@@ -13,6 +14,34 @@ export interface ModalDialogProps {
 
 export function ModalDialog(props: ModalDialogProps): ReactElement | null {
   const { open, onClose } = props;
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const [docTheme, setDocTheme] = useState<'dark' | 'light'>(() =>
+    typeof document !== 'undefined' &&
+    document.documentElement.getAttribute('data-theme') === 'light'
+      ? 'light'
+      : 'dark',
+  );
+
+  useDialogFocus(surfaceRef, open);
+
+  useEffect(() => {
+    if (!open || typeof document === 'undefined') return;
+    const syncTheme = (): void => {
+      setDocTheme(
+        document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
+      );
+    };
+    syncTheme();
+    if (typeof MutationObserver === 'undefined') return;
+    const observer = new MutationObserver(syncTheme);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => {
+      observer.disconnect();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || typeof window === 'undefined') return;
@@ -30,16 +59,8 @@ export function ModalDialog(props: ModalDialogProps): ReactElement | null {
 
   if (!open) return null;
 
-  const docTheme =
-    typeof document !== 'undefined'
-      ? (document.documentElement.getAttribute('data-theme') ?? 'dark')
-      : 'dark';
-
   const content = (
-    <div
-      className="psb-dialog-portal tl-dialog-portal"
-      data-theme={docTheme === 'light' ? 'light' : 'dark'}
-    >
+    <div className="psb-dialog-portal tl-dialog-portal" data-theme={docTheme}>
       <div
         className="tl-modal-backdrop"
         onClick={(event) => {
@@ -49,6 +70,7 @@ export function ModalDialog(props: ModalDialogProps): ReactElement | null {
         }}
       >
         <div
+          ref={surfaceRef}
           role="dialog"
           aria-modal="true"
           {...(props.titleId !== undefined ? { 'aria-labelledby': props.titleId } : {})}

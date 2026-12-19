@@ -335,20 +335,6 @@ function columns(): readonly WorkbenchTableColumn[] {
   ];
 }
 
-export function filterBoardOutgoingEdges(
-  fromPageId: string,
-  outgoing: readonly PageOutgoingLink[],
-  boardCards: readonly PageSummaryView[],
-): readonly PageOutgoingLink[] {
-  return outgoing.filter(
-    (link) =>
-      (link.targetType === 'page' || link.targetType === 'block-anchor') &&
-      link.targetId !== undefined &&
-      link.targetId !== fromPageId &&
-      boardCards.some((card) => card.id === link.targetId),
-  );
-}
-
 export function PagesPage(props: PagesPageProps): ReactElement {
   const lang = useUiLanguage();
   const text = messages.pages;

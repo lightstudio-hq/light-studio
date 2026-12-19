@@ -59,14 +59,14 @@ import type {
   SiteThemeView,
   SiteView,
 } from '../data/types.js';
+import { MediaProtectionSection } from '../components/MediaProtectionSection.js';
 import {
   DEFAULT_MEDIA_PROTECTION,
-  MediaProtectionSection,
   normalizeMediaProtection,
-} from '../components/MediaProtectionSection.js';
-import { formatBytes } from '../features/import/ImportPage.js';
+} from '../components/media-protection-model.js';
+import { formatBytes } from '../features/import/import-model.js';
 import { BlocksStyleCard } from '../features/templates/BlocksStyleCard.js';
-import { formatCommitSummary } from './ProjectOverviewPage.js';
+import { formatCommitSummary } from './project-overview-model.js';
 import type { TimelineBlock } from './ProjectOverviewPage.js';
 
 export type SaveOutcome =
@@ -1050,6 +1050,15 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   }, [props.restoreRevision]);
 
   const [dirCopied, setDirCopied] = useState(false);
+  const dirCopyTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (dirCopyTimerRef.current !== null && typeof window !== 'undefined') {
+        window.clearTimeout(dirCopyTimerRef.current);
+        dirCopyTimerRef.current = null;
+      }
+    };
+  }, []);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const [restoreCommitTarget, setRestoreCommitTarget] = useState<{
     readonly id: string;
@@ -2237,14 +2246,21 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                               const clipboard =
                                 typeof navigator === 'undefined' ? undefined : navigator.clipboard;
                               if (clipboard !== undefined && props.projectRoot !== undefined) {
-                                void clipboard.writeText(props.projectRoot).then(() => {
-                                  setDirCopied(true);
-                                  if (typeof window !== 'undefined') {
-                                    window.setTimeout(() => {
-                                      setDirCopied(false);
-                                    }, 2000);
-                                  }
-                                });
+                                void clipboard
+                                  .writeText(props.projectRoot)
+                                  .then(() => {
+                                    setDirCopied(true);
+                                    if (typeof window !== 'undefined') {
+                                      if (dirCopyTimerRef.current !== null) {
+                                        window.clearTimeout(dirCopyTimerRef.current);
+                                      }
+                                      dirCopyTimerRef.current = window.setTimeout(() => {
+                                        dirCopyTimerRef.current = null;
+                                        setDirCopied(false);
+                                      }, 2000);
+                                    }
+                                  })
+                                  .catch(() => undefined);
                               }
                             }}
                             type="button"

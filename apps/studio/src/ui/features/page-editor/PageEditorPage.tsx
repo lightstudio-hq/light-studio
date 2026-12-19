@@ -49,6 +49,7 @@ import {
   addFixedWorks,
   buildPagePatch,
   duplicateModule,
+  extractPageAddresses,
   insertModule,
   insertModuleGroup,
   isPageDirty,
@@ -1052,24 +1053,6 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       }}
     />
   );
-}
-
-/** 从 `project.addresses`（`Record<locale, Record<pageId, slug>>`）提取指定页面的按语言地址切片。 */
-export function extractPageAddresses(
-  addresses: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
-  pageId: string,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (addresses === undefined) {
-    return result;
-  }
-  for (const [locale, localeMap] of Object.entries(addresses)) {
-    const slug = localeMap?.[pageId];
-    if (slug !== undefined) {
-      result[locale] = slug;
-    }
-  }
-  return result;
 }
 
 /** 只留字符串值的 intro 映射（非映射/非字符串值原样丢弃，编辑器不背坏数据）。 */

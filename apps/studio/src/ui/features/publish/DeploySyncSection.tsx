@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { ConfirmDialog, InlineAlert } from '@psb/ui-kit';
 
-import { interpolate, useUiLanguage } from '../../app/messages.js';
+import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
 import type { StudioClient } from '../../data/client.js';
 import type {
   DeployLedgerEntryView,
@@ -290,7 +290,9 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
 
         <div className="pub-sync-root-note">
           <p className="pub-muted-note">
-            <strong>{copy.rootDirLabel}</strong>：{copy.rootDirHint}
+            <strong>{copy.rootDirLabel}</strong>
+            {messages.app.colon}
+            {copy.rootDirHint}
           </p>
         </div>
 
@@ -303,7 +305,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-cf-acc`}
                   onChange={(e) => props.onChangeForm({ cfAccountId: e.target.value })}
-                  placeholder="e.g. 9f2a..."
+                  placeholder={copy.fields.cfAccountIdPlaceholder}
                   type="text"
                   value={props.form.cfAccountId}
                 />
@@ -821,7 +823,8 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
           <div className="pub-confirm">
             {props.plan?.resolvedUrl !== undefined ? (
               <p>
-                <strong>{copy.diffDialog.targetUrlLabel}</strong>：
+                <strong>{copy.diffDialog.targetUrlLabel}</strong>
+                {messages.app.colon}
                 <code>{props.plan.resolvedUrl}</code>
               </p>
             ) : null}
@@ -907,6 +910,8 @@ export function DeploySyncSection(props: {
   const [actionError, setActionError] = useState<string | null>(null);
   const activeTaskIdRef = useRef<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
+  const aliveRef = useRef(true);
+  const planSeqRef = useRef(0);
 
   const preflight = preflightState?.epoch === currentEpoch ? preflightState.value : null;
   const plan = planState?.epoch === currentEpoch ? planState.value : null;
@@ -928,14 +933,21 @@ export function DeploySyncSection(props: {
     }
   }, []);
 
-  useEffect(() => () => clearPollTimer(), [clearPollTimer]);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      activeTaskIdRef.current = null;
+      clearPollTimer();
+    };
+  }, [clearPollTimer]);
 
   const refreshOverview = useCallback((): void => {
     if (props.isServerMode) return;
     void props.client
       .deployOverview()
       .then((res) => {
-        if (res.ok) {
+        if (res.ok && aliveRef.current) {
           setOverview(res.value);
           setForm((prev) => applyOverviewTargetsToForm(res.value.targets.targets, prev));
         }
@@ -948,6 +960,7 @@ export function DeploySyncSection(props: {
     void desktop
       .deployVaultStatus()
       .then((status) => {
+        if (!aliveRef.current) return;
         setEncryptionAvailable(status.encryptionAvailable);
         const map: Record<string, { readonly maskedHint: string }> = {};
         for (const [k, v] of Object.entries(status.profiles)) {
@@ -969,7 +982,7 @@ export function DeploySyncSection(props: {
         void props.client
           .deployTaskStatus(id)
           .then((res) => {
-            if (activeTaskIdRef.current !== id) {
+            if (!aliveRef.current || activeTaskIdRef.current !== id) {
               return;
             }
             if (!res.ok) {
@@ -998,7 +1011,7 @@ export function DeploySyncSection(props: {
             }
           })
           .catch(() => {
-            if (activeTaskIdRef.current !== id) {
+            if (!aliveRef.current || activeTaskIdRef.current !== id) {
               return;
             }
             clearPollTimer();
@@ -1133,6 +1146,7 @@ export function DeploySyncSection(props: {
   };
 
   const handleCheckPlan = (): void => {
+    const seq = ++planSeqRef.current;
     setPlanning(true);
     setActionError(null);
     setTargetSavedNotice(null);
@@ -1140,6 +1154,9 @@ export function DeploySyncSection(props: {
     void (async () => {
       try {
         const pre = await runViaDesktopVault('preflight');
+        if (!aliveRef.current || planSeqRef.current !== seq) {
+          return;
+        }
         if (!pre.ok || pre.value === undefined) {
           setPreflightState(null);
           setPlanState(null);
@@ -1153,6 +1170,9 @@ export function DeploySyncSection(props: {
           return;
         }
         const planRes = await runViaDesktopVault('plan');
+        if (!aliveRef.current || planSeqRef.current !== seq) {
+          return;
+        }
         if (planRes.ok && planRes.value !== undefined) {
           setPlanState({ epoch: currentEpoch, value: planRes.value as DeploySyncPlanPayload });
         } else {
@@ -1160,10 +1180,15 @@ export function DeploySyncSection(props: {
           setActionError(resolveDeployActionError(planRes, copy.errors.planFailed, copy));
         }
       } catch {
+        if (!aliveRef.current || planSeqRef.current !== seq) {
+          return;
+        }
         setPlanState(null);
         setActionError(copy.errors.planFailed);
       } finally {
-        setPlanning(false);
+        if (aliveRef.current && planSeqRef.current === seq) {
+          setPlanning(false);
+        }
       }
     })();
   };
@@ -1319,6 +1344,8 @@ export function DeploySyncSection(props: {
       onSaveSecret={handleSaveSecret}
       onSaveTarget={handleSaveTarget}
       onSelectPlatform={(next) => {
+        planSeqRef.current += 1;
+        setPlanning(false);
         setPlatform(next);
         setPlanState(null);
         setPreflightState(null);

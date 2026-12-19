@@ -1186,6 +1186,14 @@ function WorkQuickInspector(props: {
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const buildPatchFromCurrent = (overrides?: {
     readonly withdrawn?: boolean;
@@ -1220,9 +1228,17 @@ function WorkQuickInspector(props: {
     if (props.readOnly || saving || titleOverLimit) {
       return;
     }
+    const snapTitleDraft = titleDraft;
+    const snapTitleLocDraft = titleLocDraft;
+    const snapStoryLocDraft = storyLocDraft;
+    const snapWithdrawnDraft = withdrawnDraft;
+    const snapCustomFieldsDraft = customFieldsDraft;
     const patch = buildPatchFromCurrent(overrides);
     setSaving(true);
     const ok = await props.onSaveWorkMeta(work.id, patch);
+    if (!aliveRef.current) {
+      return;
+    }
     setSaving(false);
     if (ok) {
       if ('titleLocalized' in patch) {
@@ -1236,11 +1252,11 @@ function WorkQuickInspector(props: {
           sceneNotesLocalized: prev?.workId === work.id ? prev.sceneNotesLocalized : {},
         }));
       }
-      setTitleDraft(null);
-      setTitleLocDraft(null);
-      setStoryLocDraft(null);
-      setWithdrawnDraft(null);
-      setCustomFieldsDraft(null);
+      setTitleDraft((prev) => (prev === snapTitleDraft ? null : prev));
+      setTitleLocDraft((prev) => (prev === snapTitleLocDraft ? null : prev));
+      setStoryLocDraft((prev) => (prev === snapStoryLocDraft ? null : prev));
+      setWithdrawnDraft((prev) => (prev === snapWithdrawnDraft ? null : prev));
+      setCustomFieldsDraft((prev) => (prev === snapCustomFieldsDraft ? null : prev));
       setSavedNotice('saved');
     } else {
       setSavedNotice('error');
@@ -1257,7 +1273,14 @@ function WorkQuickInspector(props: {
       clearTimeout(autoSaveTimerRef.current);
       autoSaveTimerRef.current = null;
     }
-    if (!dirty || props.readOnly || saving || titleOverLimit || props.workMetaLoading) {
+    if (
+      !dirty ||
+      props.readOnly ||
+      saving ||
+      titleOverLimit ||
+      props.workMetaLoading ||
+      savedNotice === 'error'
+    ) {
       return;
     }
     autoSaveTimerRef.current = setTimeout(() => {
@@ -1275,6 +1298,7 @@ function WorkQuickInspector(props: {
     dirty,
     props.readOnly,
     props.workMetaLoading,
+    savedNotice,
     saving,
     storyLocDraft,
     titleDraft,
@@ -1987,6 +2011,7 @@ function WorkQuickInspector(props: {
                     ...effectiveCustomFields,
                     { key: `field_${Date.now()}_${nextIdx}`, label: '', value: '' },
                   ]);
+                  setSavedNotice('idle');
                 }}
                 type="button"
               >
@@ -2009,6 +2034,7 @@ function WorkQuickInspector(props: {
                           i === idx ? { ...entry, label: event.target.value } : entry,
                         );
                         setCustomFieldsDraft(updated);
+                        setSavedNotice('idle');
                       }}
                       placeholder={text.fieldLabelPlaceholder}
                       type="text"
@@ -2023,6 +2049,7 @@ function WorkQuickInspector(props: {
                           i === idx ? { ...entry, value: event.target.value } : entry,
                         );
                         setCustomFieldsDraft(updated);
+                        setSavedNotice('idle');
                       }}
                       placeholder={text.fieldValuePlaceholder}
                       type="text"
@@ -2034,6 +2061,7 @@ function WorkQuickInspector(props: {
                       disabled={props.readOnly}
                       onClick={() => {
                         setCustomFieldsDraft(effectiveCustomFields.filter((_, i) => i !== idx));
+                        setSavedNotice('idle');
                       }}
                       title={text.removeFieldBtn}
                       type="button"
@@ -2098,6 +2126,7 @@ function WorkQuickInspector(props: {
                 onChange={(event) => {
                   const next = event.target.checked;
                   setWithdrawnDraft(next);
+                  setSavedNotice('idle');
                   void commitSave({ withdrawn: next });
                 }}
                 type="checkbox"

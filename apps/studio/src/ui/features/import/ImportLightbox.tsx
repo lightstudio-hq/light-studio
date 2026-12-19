@@ -10,6 +10,7 @@ import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
 import { useSafeImportThumbUrl } from '../library/use-safe-image.js';
+import { useRestoreOpenerFocus } from '../../hooks/use-dialog-focus.js';
 
 export interface ImportLightboxItem {
   readonly id: string;
@@ -73,6 +74,8 @@ function ImportLightboxDialog(props: {
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const leasedThumb = useSafeImportThumbUrl(current.thumbSha256 ?? undefined);
   const resolvedUrl = current.previewUrl ?? leasedThumb;
+
+  useRestoreOpenerFocus(true);
 
   useEffect(() => {
     const dialog = dialogRef.current;
