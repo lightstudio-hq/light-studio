@@ -1,0 +1,53 @@
+# Dokploy 部署模板（由 Dokploy 内置 Traefik 接管 HTTPS 证书与路由，避免 80/443 端口冲突）
+# 使用提示：
+# 1. 在 Dokploy Domains 中将 /admin/ 与 /api/ 路由至 psb-studio:4318，确保 /api/events 关闭响应缓冲并设置足够读超时。
+# 2. 在 Environment 中设置 PSB_ADMIN_ORIGIN（完整 https:// 域名）与一次性 PSB_SETUP_CODE（或 PSB_INIT_PASSWORD_HASH）。
+# 3. 公开摄影站静态产物输出到命名卷 psb_web（/srv/psb/web/current），请按需挂载只读静态站点服务对外提供 `/` 访问。
+
+services:
+  psb-studio:
+    image: ghcr.io/lightstudio-hq/light-studio:latest
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
+    environment:
+      PSB_RUNTIME_MODE: 'server'
+      PSB_AUTH_MODE: 'server-session'
+      PSB_STUDIO_HOST: '0.0.0.0'
+      PSB_STUDIO_PORT: '4318'
+      PSB_PROJECT_ROOT: '/srv/psb/project'
+      PSB_WEB_ROOT: '/srv/psb/web'
+      PSB_ADMIN_ORIGIN: '${PSB_ADMIN_ORIGIN:?PSB_ADMIN_ORIGIN is required}'
+      PSB_UI_BASE: '${PSB_UI_BASE:-/admin/}'
+      PSB_UI_DIR: '/app/ui'
+      PSB_KEEP_RELEASES: '${PSB_KEEP_RELEASES:-3}'
+      PSB_MAX_UPLOAD_FILE_BYTES: '${PSB_MAX_UPLOAD_FILE_BYTES:-104857600}'
+      PSB_MAX_STORAGE_BYTES: '${PSB_MAX_STORAGE_BYTES:-}'
+      PSB_MEDIA_CONCURRENCY: '${PSB_MEDIA_CONCURRENCY:-1}'
+      PSB_SETUP_CODE: '${PSB_SETUP_CODE:-}'
+      PSB_INIT_PASSWORD_HASH: '${PSB_INIT_PASSWORD_HASH:-}'
+    volumes:
+      - psb_project:/srv/psb/project
+      - psb_web:/srv/psb/web
+    expose:
+      - '4318'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:4318/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  psb_project:
+  psb_web:

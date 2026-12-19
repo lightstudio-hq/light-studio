@@ -1,20 +1,52 @@
-import { describe, expect, it } from 'vitest';
+import { availableParallelism } from 'node:os';
+
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { MEDIA_ERROR_CODES } from '../../../packages/media/src/errors.js';
 import { createWorkerPool, defaultConcurrency } from '../../../packages/media/src/pool.js';
 
 describe('createWorkerPool', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
   it('拒绝非正整数并发', () => {
     for (const concurrency of [0, -1, 1.5, Number.NaN]) {
       expect(() => createWorkerPool({ concurrency })).toThrow(TypeError);
     }
   });
 
-  it('默认并发在 1..4 之间', () => {
+  it('默认并发在 1..4 之间，且 PSB_MEDIA_CONCURRENCY 严格整数钳位至 [1, 8]', () => {
+    const expectedFallback = Math.min(4, Math.max(1, availableParallelism() - 1));
+    vi.stubEnv('PSB_MEDIA_CONCURRENCY', '');
     const pool = createWorkerPool();
-    expect(pool.concurrency).toBe(defaultConcurrency());
+    expect(pool.concurrency).toBe(expectedFallback);
     expect(pool.concurrency).toBeGreaterThanOrEqual(1);
     expect(pool.concurrency).toBeLessThanOrEqual(4);
+
+    vi.stubEnv('PSB_MEDIA_CONCURRENCY', '1');
+    expect(defaultConcurrency()).toBe(1);
+    expect(createWorkerPool().concurrency).toBe(1);
+
+    vi.stubEnv('PSB_MEDIA_CONCURRENCY', ' 5 ');
+    expect(defaultConcurrency()).toBe(5);
+
+    vi.stubEnv('PSB_MEDIA_CONCURRENCY', '8');
+    expect(defaultConcurrency()).toBe(8);
+
+    vi.stubEnv('PSB_MEDIA_CONCURRENCY', '16');
+    expect(defaultConcurrency()).toBe(8);
+
+    vi.stubEnv('PSB_MEDIA_CONCURRENCY', '0');
+    expect(defaultConcurrency()).toBe(1);
+
+    vi.stubEnv('PSB_MEDIA_CONCURRENCY', '-3');
+    expect(defaultConcurrency()).toBe(1);
+
+    for (const invalid of ['abc', '2.5', '2px', '1e2', '   ', '99999999999999999999999']) {
+      vi.stubEnv('PSB_MEDIA_CONCURRENCY', invalid);
+      expect(defaultConcurrency()).toBe(expectedFallback);
+    }
   });
 
   it('并发峰值不超过上限', async () => {

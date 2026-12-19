@@ -20,6 +20,7 @@ export default [
     ignores: [
       '**/node_modules/**',
       '**/dist/**',
+      '**/dist-server/**',
       '**/coverage/**',
       // 桌面壳打包产物（ADR-0029）：win-unpacked 里是压缩后的内核与界面 bundle。
       '**/release/**',
