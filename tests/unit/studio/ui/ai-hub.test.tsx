@@ -82,12 +82,30 @@ describe('AiHub 四语词典与组件渲染', () => {
         copy.tokenExpiredBadge,
         copy.tokenExpiresPrefix,
         copy.tokenLimitError,
+        copy.buildFallbackPromptRemote('https://example.com/api/mcp', copy.tiers[1]!.title),
+        copy.buildFallbackPromptDesktop('psb mcp --follow-active', 'psb', copy.tiers[1]!.title),
         ...copy.tiers.flatMap((t) => [t.title, t.sub]),
         ...Object.values(copy.tabs),
         ...Object.values(copy.clientLabels),
       ];
       for (const text of uiTexts) {
         expect(text).not.toMatch(/[()（）]/u);
+      }
+      if (locale === 'en') {
+        expect(
+          copy.buildFallbackPromptRemote('https://example.com/api/mcp', copy.tiers[1]!.title),
+        ).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(
+          copy.buildFallbackPromptDesktop('psb mcp --follow-active', 'psb', copy.tiers[1]!.title),
+        ).not.toMatch(/[\u4e00-\u9fff]/u);
+      }
+      if (locale === 'ja') {
+        expect(
+          copy.buildFallbackPromptRemote('https://example.com/api/mcp', copy.tiers[1]!.title),
+        ).toContain('https://example.com/api/mcp');
+        expect(
+          copy.buildFallbackPromptDesktop('psb mcp --follow-active', 'psb', copy.tiers[1]!.title),
+        ).toContain('psb mcp --follow-active');
       }
     }
   });

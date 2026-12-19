@@ -35,8 +35,9 @@ import {
   formatRestoreProgressLabel,
   resolveBackupRestoreFailureText,
 } from '../app/onboarding-helpers.js';
-import { routeToHash } from '../app/router.js';
+import { BEFORE_ROUTE_CHANGE, routeToHash } from '../app/router.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
+import { localeDisplayName, SiteLocalesEditor } from '../components/SiteLocalesEditor.js';
 import { SiteThemePanel } from '../components/SiteThemePanel.js';
 import { uploadAndRestoreBackup } from '../data/client.js';
 import type { StudioClient } from '../data/client.js';
@@ -144,6 +145,41 @@ function nowMs(): number {
     : Date.now();
 }
 
+function cleanFooterMap(
+  source: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [loc, value] of Object.entries(source)) {
+    if (typeof value === 'string') {
+      out[loc] = value;
+    }
+  }
+  return out;
+}
+
+function cleanFooterForSave(source: Readonly<Record<string, string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [loc, value] of Object.entries(source)) {
+    if (value.trim() !== '') {
+      out[loc] = value;
+    }
+  }
+  return out;
+}
+
+function sameStringMap(
+  left: Readonly<Record<string, string>>,
+  right: Readonly<Record<string, string>>,
+): boolean {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
+  for (const key of keys) {
+    if ((left[key] ?? '').trim() !== (right[key] ?? '').trim()) {
+      return false;
+    }
+  }
+  return true;
+}
+
 interface SettingsCopy {
   readonly navTitle: string;
   readonly navAria: string;
@@ -197,6 +233,8 @@ interface SettingsCopy {
   readonly localesSub: string;
   readonly footerLabel: string;
   readonly footerEmpty: string;
+  readonly footerPlaceholder: string;
+  readonly leaveUnsavedConfirm: string;
   readonly defaultLightboxLabel: string;
   readonly defaultLightboxSub: string;
   readonly localeSwitcherLabel: string;
@@ -298,7 +336,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     runtimeServerSub: '原图、草稿与成品网页保存在你的服务器磁盘目录。',
     localesSub: '公开站点声明的语言列表及默认回退顺序。',
     footerLabel: '页脚与版权文案',
-    footerEmpty: '可在页面与板块编辑器中配置',
+    footerEmpty: '可在下方或动线白板中按语言统一编辑',
+    footerPlaceholder: '输入该语言的页脚版权文字',
+    leaveUnsavedConfirm: '当前有未保存的设置更改，确定离开吗？',
     defaultLightboxLabel: '画廊默认开启灯箱看片',
     defaultLightboxSub:
       '开启后，未单独指定点击动作的常规图片板块在导出网站中点击照片默认打开全屏暗房高清灯箱，不干扰自带专属交互的板块。',
@@ -319,7 +359,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     themeSaving: '保存中…',
     themeSaved: '全站外观已保存。',
     themeV1Hint: '旧版 v1 项目暂不支持全站外观保存，请先升级为 v2。',
-    readOnlyNoteV2: '站点语言不可在此处修改，网站名称、作者署名与部署子路径可直接编辑保存。',
+    readOnlyNoteV2: '可增删站点语言并指定默认回退语言，移除语言会保留原有翻译与地址。',
     backupSizeLabel: '归档大小',
     backupTimeLabel: '生成时间',
     backupLockedHint: '项目正在写入（锁定中），请稍后再试下载备份。',
@@ -404,7 +444,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     runtimeServerSub: '原圖、草稿與成品網頁儲存在你的伺服器磁碟目錄。',
     localesSub: '公開網站宣告的語言清單及預設回退順序。',
     footerLabel: '頁尾與版權文案',
-    footerEmpty: '可在頁面與板塊編輯器中設定',
+    footerEmpty: '可在下方或動線白板中依語言統一編輯',
+    footerPlaceholder: '輸入該語言的頁尾版權文字',
+    leaveUnsavedConfirm: '目前有未儲存的設定變更，確定離開嗎？',
     defaultLightboxLabel: '畫廊預設開啟燈箱看片',
     defaultLightboxSub:
       '開啟後，未單獨指定點擊動作的常規圖片板塊在匯出網站中點擊照片預設打開全螢幕暗房高清燈箱，不干擾自帶專屬互動的板塊。',
@@ -425,7 +467,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     themeSaving: '儲存中…',
     themeSaved: '全站外觀已儲存。',
     themeV1Hint: '舊版 v1 專案暫不支援全站外觀儲存，請先升級為 v2。',
-    readOnlyNoteV2: '網站語言不可在此修改，網站名稱、作者署名與部署子路徑可直接編輯儲存。',
+    readOnlyNoteV2: '可增刪網站語言並指定預設回退語言，移除語言會保留原有翻譯與位址。',
     backupSizeLabel: '封存大小',
     backupTimeLabel: '產生時間',
     backupLockedHint: '專案正在寫入（鎖定中），請稍後再試下載備份。',
@@ -511,7 +553,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     runtimeServerSub: 'Static releases and backups are persisted in your server volume.',
     localesSub: 'Declared languages for generated pages and fallback order.',
     footerLabel: 'Footer & copyright',
-    footerEmpty: 'Managed in Pages & Layout',
+    footerEmpty: 'Edit per-language footer text here or in Flow Whiteboard',
+    footerPlaceholder: 'Enter footer copyright text for this language',
+    leaveUnsavedConfirm: 'You have unsaved settings changes. Leave without saving?',
     defaultLightboxLabel: 'Enable gallery lightbox by default',
     defaultLightboxSub:
       'When enabled, standard photo blocks without an explicit click action open the full-screen darkroom lightbox on click without affecting blocks with dedicated interactions.',
@@ -533,7 +577,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     themeSaved: 'Appearance saved.',
     themeV1Hint: 'Site theme customization requires a v2 project.',
     readOnlyNoteV2:
-      'Site locales stay read-only here; site name, author, and basePath can be edited and saved.',
+      'Add or remove site languages and choose the default fallback language. Existing translations and slugs are kept safely when removing a language.',
     backupSizeLabel: 'Archive size',
     backupTimeLabel: 'Created at',
     backupLockedHint: 'Another write task is active; try downloading again shortly.',
@@ -622,7 +666,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       'オリジナル画像・下書き・生成済みサイトはお使いのサーバーディスクに保存されます。',
     localesSub: '公開サイトで宣言されている言語一覧と既定のフォールバック順です。',
     footerLabel: 'フッターと著作権表記',
-    footerEmpty: 'ページとブロックエディターで設定できます',
+    footerEmpty: 'この画面または動線ボードで言語ごとに編集できます',
+    footerPlaceholder: 'この言語のフッター表記を入力',
+    leaveUnsavedConfirm: '未保存の設定変更があります。保存せずに移動しますか？',
     defaultLightboxLabel: 'ギャラリーで既定のライトボックス拡大を有効化',
     defaultLightboxSub:
       'オンにすると、クリック動作を個別指定していない通常の写真ブロックで写真クリック時に全画面ダークルームライトボックスを開きます（専用操作を持つブロックには影響しません）。',
@@ -646,7 +692,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     themeV1Hint:
       '旧形式の v1 プロジェクトではサイト外観の保存に対応していません。先に v2 へアップグレードしてください。',
     readOnlyNoteV2:
-      'サイト言語はここでは変更できませんが、サイト名・作者名・basePath は編集して保存できます。',
+      'サイト言語の追加・削除と既定言語の切替が可能です。削除しても既存の翻訳やアドレスは保持されます。',
     backupSizeLabel: 'アーカイブサイズ',
     backupTimeLabel: '作成日時',
     backupLockedHint:
@@ -923,6 +969,10 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const [editedName, setEditedName] = useState<string | null>(null);
   const [editedAuthor, setEditedAuthor] = useState<string | null>(null);
   const [editedBasePath, setEditedBasePath] = useState<string | null>(null);
+  const [editedLocales, setEditedLocales] = useState<readonly string[] | null>(null);
+  const [editedSourceLocale, setEditedSourceLocale] = useState<string | null>(null);
+  const [editedFooter, setEditedFooter] = useState<Record<string, string> | null>(null);
+  const [activeFooterLocale, setActiveFooterLocale] = useState<string>(props.site.sourceLocale);
   const [editedParamsEnabled, setEditedParamsEnabled] = useState<boolean | null>(null);
   const [loadedDefaultLightbox, setLoadedDefaultLightbox] = useState<boolean | undefined>(
     undefined,
@@ -980,6 +1030,16 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const name = editedName ?? props.site.name;
   const author = editedAuthor ?? props.site.author;
   const basePath = editedBasePath ?? props.site.basePath;
+  const currentLocales = editedLocales ?? props.site.locales;
+  const currentSourceLocale = editedSourceLocale ?? props.site.sourceLocale;
+  const baselineFooter = cleanFooterMap(props.site.footer);
+  const currentFooter = editedFooter ?? baselineFooter;
+  const footerActiveLoc = currentLocales.includes(activeFooterLocale)
+    ? activeFooterLocale
+    : currentSourceLocale;
+  const footerFilledCount = currentLocales.filter(
+    (loc) => (currentFooter[loc] ?? '').trim().length > 0,
+  ).length;
   const activeTheme = editedTheme ?? props.site.theme;
   const baselineParams = props.paramsEnabled ?? true;
   const currentParamsEnabled = editedParamsEnabled ?? baselineParams;
@@ -992,12 +1052,24 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const trimmedAuthor = author.trim();
   const nameEmpty = trimmedName === '';
   const basePathError = BASE_PATH_PATTERN.test(basePath) ? null : copy.basePathInvalid;
-  const hasValidationError = nameEmpty || basePathError !== null;
+  const localesInvalid =
+    currentLocales.length === 0 || !currentLocales.includes(currentSourceLocale);
+  const hasValidationError = nameEmpty || basePathError !== null || localesInvalid;
 
   const nameDirty = trimmedName !== props.site.name;
   const authorDirty = trimmedAuthor !== props.site.author;
   const basePathDirty = basePath !== props.site.basePath;
-  const siteDirty = nameDirty || authorDirty || basePathDirty;
+  const localesDirty =
+    props.schemaVersion !== 1 &&
+    (editedLocales !== null || editedSourceLocale !== null) &&
+    (currentLocales.length !== props.site.locales.length ||
+      currentLocales.some((loc, idx) => loc !== props.site.locales[idx]) ||
+      currentSourceLocale !== props.site.sourceLocale);
+  const footerDirty =
+    props.schemaVersion !== 1 &&
+    editedFooter !== null &&
+    !sameStringMap(currentFooter, baselineFooter);
+  const siteDirty = nameDirty || authorDirty || basePathDirty || localesDirty || footerDirty;
 
   const paramsDirty =
     props.paramsEnabled !== undefined &&
@@ -1034,15 +1106,37 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     (nameDirty ? 1 : 0) +
     (authorDirty ? 1 : 0) +
     (basePathDirty ? 1 : 0) +
+    (localesDirty ? 1 : 0) +
+    (footerDirty ? 1 : 0) +
     (paramsDirty ? 1 : 0) +
     (defaultLightboxDirty ? 1 : 0) +
     (localeSwitcherDirty ? 1 : 0) +
     (protectionDirty ? 1 : 0) +
     themeDirtyCount;
 
+  useEffect(() => {
+    if (dirtyCount === 0 || typeof window === 'undefined') {
+      return;
+    }
+    const onBeforeUnload = (event: BeforeUnloadEvent): void => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    const onBeforeRouteChange = (event: Event): void => {
+      if (!window.confirm(copy.leaveUnsavedConfirm)) {
+        event.preventDefault();
+      }
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
+    return () => {
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
+    };
+  }, [copy.leaveUnsavedConfirm, dirtyCount]);
+
   const presetValue = props.site.styleFamily?.id ?? props.site.preset ?? '';
   const showPresetRow = props.schemaVersion !== 2 && presetValue.length > 0;
-  const footerSummary = (props.site.footer[props.site.sourceLocale] ?? '').trim();
 
   const clearFeedback = (): void => {
     if (status !== 'idle') {
@@ -1069,6 +1163,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     setEditedName(null);
     setEditedAuthor(null);
     setEditedBasePath(null);
+    setEditedLocales(null);
+    setEditedSourceLocale(null);
+    setEditedFooter(null);
     setEditedParamsEnabled(null);
     setEditedDefaultLightbox(null);
     setEditedLocaleSwitcher(null);
@@ -1098,6 +1195,13 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       sitePatch['name'] = trimmedName;
       sitePatch['author'] = trimmedAuthor;
       sitePatch['basePath'] = basePath;
+      if (localesDirty) {
+        sitePatch['locales'] = [...currentLocales];
+        sitePatch['sourceLocale'] = currentSourceLocale;
+      }
+      if (footerDirty) {
+        sitePatch['footer'] = cleanFooterForSave(currentFooter);
+      }
     }
     if (savingTheme && editedTheme !== null) {
       sitePatch['theme'] = editedTheme;
@@ -1123,6 +1227,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         setEditedName(null);
         setEditedAuthor(null);
         setEditedBasePath(null);
+        setEditedLocales(null);
+        setEditedSourceLocale(null);
+        setEditedFooter(null);
         setEditedParamsEnabled(null);
         setEditedDefaultLightbox(null);
         setEditedLocaleSwitcher(null);
@@ -1170,6 +1277,13 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         sitePatch['name'] = trimmedName;
         sitePatch['author'] = trimmedAuthor;
         sitePatch['basePath'] = basePath;
+        if (localesDirty) {
+          sitePatch['locales'] = [...currentLocales];
+          sitePatch['sourceLocale'] = currentSourceLocale;
+        }
+        if (footerDirty) {
+          sitePatch['footer'] = cleanFooterForSave(currentFooter);
+        }
       }
       const outcome = await props.onSave({
         ...(Object.keys(sitePatch).length > 0 ? { site: sitePatch } : {}),
@@ -1200,6 +1314,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         setEditedName(null);
         setEditedAuthor(null);
         setEditedBasePath(null);
+        setEditedLocales(null);
+        setEditedSourceLocale(null);
+        setEditedFooter(null);
       }
       setStatus('saved');
     }
@@ -1700,19 +1817,40 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                 <h3 className="st-subhead-label">{copy.subheads.locales}</h3>
               </div>
 
-              <dl className="st-fact-list" data-psb="settings-facts">
-                <Fact label={messages.settings.rows.sourceLocale} value={props.site.sourceLocale} />
-                <Fact
-                  label={messages.settings.rows.locales}
-                  value={formatLocaleList(props.site.locales, lang)}
-                />
-                {showPresetRow ? (
-                  <Fact label={messages.settings.rows.preset} value={presetValue} />
-                ) : null}
-              </dl>
-              <p className="st-hint">
-                {props.schemaVersion === 2 ? copy.readOnlyNoteV2 : messages.settings.readOnlyNote}
-              </p>
+              {props.schemaVersion === 1 ? (
+                <>
+                  <dl className="st-fact-list" data-psb="settings-facts">
+                    <Fact
+                      label={messages.settings.rows.sourceLocale}
+                      value={props.site.sourceLocale}
+                    />
+                    <Fact
+                      label={messages.settings.rows.locales}
+                      value={formatLocaleList(props.site.locales, lang)}
+                    />
+                    {showPresetRow ? (
+                      <Fact label={messages.settings.rows.preset} value={presetValue} />
+                    ) : null}
+                  </dl>
+                  <p className="st-hint">{messages.settings.readOnlyNote}</p>
+                </>
+              ) : (
+                <>
+                  <div className="st-theme-wrap" data-psb="settings-facts">
+                    <SiteLocalesEditor
+                      disabled={readOnly || status === 'saving'}
+                      locales={currentLocales}
+                      onChange={(next) => {
+                        clearFeedback();
+                        setEditedLocales(next.locales);
+                        setEditedSourceLocale(next.sourceLocale);
+                      }}
+                      sourceLocale={currentSourceLocale}
+                    />
+                  </div>
+                  <p className="st-hint">{copy.readOnlyNoteV2}</p>
+                </>
+              )}
 
               <div className="st-subhead">
                 <h3 className="st-subhead-label">{copy.subheads.navigation}</h3>
@@ -1735,13 +1873,57 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
 
               <div className="st-row">
                 <div className="st-row-info">
-                  <span className="st-row-label">{copy.footerLabel}</span>
+                  <label className="st-row-label" htmlFor="settings-site-footer">
+                    {copy.footerLabel}
+                  </label>
                   <div className="st-row-sub">{copy.footerEmpty}</div>
                 </div>
                 <div className="st-row-ctrl st-row-control">
-                  <span className="st-ro-text">
-                    {footerSummary.length > 0 ? footerSummary : copy.footerEmpty}
-                  </span>
+                  <div className="psb-footer-editor" data-psb="settings-footer-editor">
+                    <div className="psb-locale-bar">
+                      <div className="psb-locale-pills" role="tablist">
+                        {currentLocales.map((loc) => {
+                          const filled = (currentFooter[loc] ?? '').trim().length > 0;
+                          return (
+                            <button
+                              aria-pressed={footerActiveLoc === loc}
+                              aria-selected={footerActiveLoc === loc}
+                              className={`psb-locale-pill${footerActiveLoc === loc ? ' is-active' : ''}`}
+                              data-psb={`settings-footer-locale-${loc}`}
+                              key={loc}
+                              onClick={() => setActiveFooterLocale(loc)}
+                              role="tab"
+                              type="button"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`psb-locale-dot${filled ? ' is-filled' : ''}`}
+                              />
+                              <span>{localeDisplayName(loc)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <span className="psb-locale-progress num" data-psb="settings-footer-progress">
+                        {`${footerFilledCount}/${currentLocales.length}`}
+                      </span>
+                    </div>
+                    <input
+                      className="field-input"
+                      data-psb="settings-footer-input"
+                      disabled={readOnly || status === 'saving' || props.schemaVersion === 1}
+                      id="settings-site-footer"
+                      onChange={(event) => {
+                        clearFeedback();
+                        setEditedFooter({
+                          ...currentFooter,
+                          [footerActiveLoc]: event.target.value,
+                        });
+                      }}
+                      placeholder={copy.footerPlaceholder}
+                      value={currentFooter[footerActiveLoc] ?? ''}
+                    />
+                  </div>
                 </div>
               </div>
 

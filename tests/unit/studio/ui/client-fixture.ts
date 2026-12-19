@@ -119,6 +119,7 @@ interface FixtureCollection {
   readonly id: string;
   readonly parentId: string | null;
   readonly name: string;
+  readonly nameLocalized?: Readonly<Record<string, string>>;
   readonly order: number;
   readonly workIds: readonly string[];
 }
@@ -317,6 +318,9 @@ function workSummaryOf(content: FixtureWorkContent): FixtureWorkSummary {
     id: typeof front['id'] === 'string' ? front['id'] : '',
     kind,
     title: typeof front['title'] === 'string' ? front['title'] : '',
+    ...(typeof front['titleLocalized'] === 'object' && front['titleLocalized'] !== null
+      ? { titleLocalized: { ...(front['titleLocalized'] as Record<string, string>) } }
+      : {}),
     badge: front['id'] === WORK_ALLEY ? 'dirty' : 'idle',
     coverAssetId,
   };
@@ -342,6 +346,9 @@ function pageSummaryOf(
         ? kind
         : 'custom',
     title: typeof front['title'] === 'string' ? front['title'] : '',
+    ...(typeof front['titleLocalized'] === 'object' && front['titleLocalized'] !== null
+      ? { titleLocalized: { ...(front['titleLocalized'] as Record<string, string>) } }
+      : {}),
     intro:
       typeof intro === 'object' && intro !== null ? { ...(intro as Record<string, string>) } : {},
     parentId: typeof front['parentId'] === 'string' ? front['parentId'] : null,
@@ -397,6 +404,7 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
     ambientColors?: { top: string; bottom: string };
     sha256: string;
     title: string;
+    titleLocalized?: Record<string, string>;
     text?: Record<string, string>;
     locationName?: Record<string, string>;
     params?: readonly { key: string; label: string; value: string; source: 'exif' | 'manual' }[];
@@ -432,6 +440,9 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
       id: collection.id,
       parentId: collection.parentId,
       name: collection.name,
+      ...(collection.nameLocalized === undefined
+        ? {}
+        : { nameLocalized: { ...collection.nameLocalized } }),
       order: collection.order,
       memberCount: collection.workIds.length,
       workIds: [...collection.workIds],
@@ -705,6 +716,24 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
       }
       if (typeof patch['title'] === 'string') {
         asset.title = patch['title'];
+      }
+      if ('titleLocalized' in patch) {
+        if (patch['titleLocalized'] === null || patch['titleLocalized'] === undefined) {
+          delete asset.titleLocalized;
+        } else if (typeof patch['titleLocalized'] === 'object') {
+          const entries = Object.entries(patch['titleLocalized'] as Record<string, string>).filter(
+            ([, val]) => typeof val === 'string' && val.trim().length > 0,
+          );
+          if (entries.length === 0) {
+            delete asset.titleLocalized;
+          } else {
+            asset.titleLocalized = Object.fromEntries(entries.map(([k, v]) => [k, v.trim()]));
+            const srcVal = asset.titleLocalized[project.site.sourceLocale];
+            if (srcVal !== undefined && !('title' in patch)) {
+              asset.title = srcVal;
+            }
+          }
+        }
       }
       if (
         patch['text'] !== undefined &&
@@ -1297,9 +1326,28 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
         }
       }
       const index = collections.indexOf(target);
+      const rawNameLocalized = patch['nameLocalized'];
+      const nextNameLocalized =
+        'nameLocalized' in patch
+          ? rawNameLocalized === null || rawNameLocalized === undefined
+            ? undefined
+            : typeof rawNameLocalized === 'object' && !Array.isArray(rawNameLocalized)
+              ? Object.fromEntries(
+                  Object.entries(rawNameLocalized as Record<string, string>)
+                    .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+                    .map(([k, v]) => [k, v.trim()]),
+                )
+              : target.nameLocalized
+          : target.nameLocalized;
       const merged: FixtureCollection = {
         ...target,
-        name: typeof patch['name'] === 'string' ? patch['name'] : target.name,
+        name:
+          typeof patch['name'] === 'string'
+            ? patch['name']
+            : (nextNameLocalized?.[project.site.sourceLocale] ?? target.name),
+        ...(nextNameLocalized !== undefined && Object.keys(nextNameLocalized).length > 0
+          ? { nameLocalized: nextNameLocalized }
+          : {}),
         parentId:
           'parentId' in patch &&
           (typeof patch['parentId'] === 'string' || patch['parentId'] === null)
@@ -1310,6 +1358,9 @@ export function createClientFixture(options?: ClientFixtureOptions): StudioClien
           ? (patch['workIds'] as readonly string[])
           : target.workIds,
       };
+      if (nextNameLocalized === undefined || Object.keys(nextNameLocalized).length === 0) {
+        delete (merged as { nameLocalized?: Readonly<Record<string, string>> }).nameLocalized;
+      }
       collections[index] = merged;
       revision += 1;
       return Promise.resolve({
@@ -2223,9 +2274,17 @@ function fixtureImageBlob(width: number, height: number): Blob {
     nextSite.theme === undefined
       ? current.site.theme
       : { ...current.site.theme, ...nextSite.theme };
+  const mergedLocales = nextSite.locales ?? current.site.locales;
+  const nextAddresses: Record<string, Readonly<Record<string, string>>> = { ...current.addresses };
+  for (const loc of mergedLocales) {
+    if (nextAddresses[loc] === undefined) {
+      nextAddresses[loc] = { [PAGE_HOME]: 'index' };
+    }
+  }
   return {
     ...current,
     settings: nextSettings,
+    addresses: nextAddresses,
     site: {
       ...current.site,
       ...nextSite,

@@ -3,7 +3,7 @@
  * 自动探测 `.lock` 只读保护状态，支持新建/改名/调上级/排序/删除（含子合集提升、改挂或底向上递归解绑）、
  * 作品多选加入（`assignTopic` / `saveCollection`）、未归类作品直接归类与合集内顺序微调。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 
 import { interpolate, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
@@ -38,6 +38,8 @@ export interface CollectionsPageProps {
   readonly collections: readonly CollectionSummaryView[];
   readonly works: readonly WorkSummaryView[];
   readonly assets?: readonly AssetSummaryView[];
+  readonly locales?: readonly string[];
+  readonly sourceLocale?: string;
   readonly onSaved?: () => void;
 }
 
@@ -46,9 +48,39 @@ const UNASSIGNED_COLLECTION_ID = '__unassigned__';
 interface DraftOverride {
   readonly collectionId: string;
   readonly snapshotName: string;
+  readonly snapshotNameLocalizedKey: string;
   readonly snapshotParentId: string | null;
   readonly rename: string;
+  readonly renameLocalized: Readonly<Record<string, string>>;
   readonly reparent: string;
+}
+
+function cleanLocalizedNames(
+  map: Partial<Readonly<Record<string, string>>> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (map === undefined) {
+    return out;
+  }
+  for (const [loc, val] of Object.entries(map)) {
+    if (typeof val !== 'string') {
+      continue;
+    }
+    const trimmed = val.trim();
+    if (trimmed.length > 0) {
+      out[loc] = trimmed;
+    }
+  }
+  return out;
+}
+
+function canonicalLocalizedKey(map: Partial<Readonly<Record<string, string>>> | undefined): string {
+  const cleaned = cleanLocalizedNames(map);
+  return JSON.stringify(
+    Object.keys(cleaned)
+      .sort()
+      .map((k) => [k, cleaned[k]]),
+  );
 }
 
 function collectDeletePostOrder(
@@ -87,6 +119,30 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
   const client = useStudioClient();
   const { collections, works, onSaved } = props;
   const { locked: readOnly } = useReadOnlyLock(client);
+  const [loadedLocales, setLoadedLocales] = useState<readonly string[]>(['zh-CN']);
+  const [loadedSourceLocale, setLoadedSourceLocale] = useState<string>('zh-CN');
+
+  useEffect(() => {
+    if (props.locales !== undefined && props.sourceLocale !== undefined) {
+      return;
+    }
+    let alive = true;
+    void client.state().then((res) => {
+      if (!alive || !res.ok) {
+        return;
+      }
+      const nextSource = res.value.project.site.sourceLocale;
+      const nextLocales = res.value.project.site.locales ?? [nextSource];
+      setLoadedSourceLocale(nextSource);
+      setLoadedLocales(nextLocales);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [client, props.locales, props.sourceLocale]);
+
+  const sourceLocale = props.sourceLocale ?? loadedSourceLocale;
+  const locales = props.locales ?? loadedLocales;
 
   const [selectedId, setSelectedId] = useState<string | null>(() =>
     defaultSelectedCollectionId(collections),
@@ -126,15 +182,27 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
     [collections, effectiveSelectedId],
   );
 
+  const selectedNameLocalizedKey = useMemo(
+    () => canonicalLocalizedKey(selected?.nameLocalized),
+    [selected?.nameLocalized],
+  );
+
   const draftMatchesSelected =
     selected !== null &&
     draftOverride !== null &&
     draftOverride.collectionId === selected.id &&
     draftOverride.snapshotName === selected.name &&
+    draftOverride.snapshotNameLocalizedKey === selectedNameLocalizedKey &&
     draftOverride.snapshotParentId === selected.parentId;
 
   const renameDraft =
     selected === null ? '' : draftMatchesSelected ? draftOverride.rename : selected.name;
+  const renameLocalizedDraft: Partial<Readonly<Record<string, string>>> =
+    selected === null
+      ? {}
+      : draftMatchesSelected
+        ? draftOverride.renameLocalized
+        : (selected.nameLocalized ?? {});
   const reparentDraft =
     selected === null
       ? ''
@@ -158,11 +226,40 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
     if (selected === null) {
       return;
     }
+    const nextLocalized =
+      sourceLocale in renameLocalizedDraft
+        ? { ...cleanLocalizedNames(renameLocalizedDraft), [sourceLocale]: value }
+        : cleanLocalizedNames(renameLocalizedDraft);
     setDraftOverride({
       collectionId: selected.id,
       snapshotName: selected.name,
+      snapshotNameLocalizedKey: selectedNameLocalizedKey,
       snapshotParentId: selected.parentId,
       rename: value,
+      renameLocalized: nextLocalized,
+      reparent: reparentDraft,
+    });
+  };
+
+  const setRenameLocalizedDraftValue = (locale: string, value: string): void => {
+    if (selected === null) {
+      return;
+    }
+    const nextLocalized: Record<string, string> = {
+      ...cleanLocalizedNames(renameLocalizedDraft),
+    };
+    if (value.length === 0) {
+      delete nextLocalized[locale];
+    } else {
+      nextLocalized[locale] = value;
+    }
+    setDraftOverride({
+      collectionId: selected.id,
+      snapshotName: selected.name,
+      snapshotNameLocalizedKey: selectedNameLocalizedKey,
+      snapshotParentId: selected.parentId,
+      rename: locale === sourceLocale ? value : renameDraft,
+      renameLocalized: nextLocalized,
       reparent: reparentDraft,
     });
   };
@@ -174,8 +271,10 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
     setDraftOverride({
       collectionId: selected.id,
       snapshotName: selected.name,
+      snapshotNameLocalizedKey: selectedNameLocalizedKey,
       snapshotParentId: selected.parentId,
       rename: renameDraft,
+      renameLocalized: cleanLocalizedNames(renameLocalizedDraft),
       reparent: value,
     });
   };
@@ -201,6 +300,9 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
     return {
       id: selected.id,
       name: selected.name,
+      ...(selected.nameLocalized === undefined
+        ? {}
+        : { nameLocalized: cleanLocalizedNames(selected.nameLocalized) }),
       parentId: selected.parentId,
       parentName: parent?.name ?? null,
       workIds: selected.workIds,
@@ -243,12 +345,26 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
       return;
     }
     const name = renameDraft.trim();
-    if (name.length === 0 || name === selected.name || opSaving) {
+    const cleanedLocalized = cleanLocalizedNames(renameLocalizedDraft);
+    const prevLocalizedKey = canonicalLocalizedKey(selected.nameLocalized);
+    const nextLocalizedKey = canonicalLocalizedKey(cleanedLocalized);
+    const nameChanged = name !== selected.name;
+    const localizedChanged = nextLocalizedKey !== prevLocalizedKey;
+    if (name.length === 0 || (!nameChanged && !localizedChanged) || opSaving) {
       return;
+    }
+    const patch: Record<string, unknown> = { name };
+    if (localizedChanged) {
+      if (Object.keys(cleanedLocalized).length === 0) {
+        patch['nameLocalized'] = null;
+      } else {
+        cleanedLocalized[sourceLocale] = name;
+        patch['nameLocalized'] = cleanedLocalized;
+      }
     }
     setOpSaving(true);
     setOutcome(null);
-    void client.saveCollection(selected.id, { name }).then((result) => {
+    void client.saveCollection(selected.id, patch).then((result) => {
       setOpSaving(false);
       if (!result.ok) {
         setOutcome({
@@ -630,7 +746,11 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
       opSaving={opSaving}
       outcome={outcome}
       readOnly={readOnly}
+      locales={locales}
+      sourceLocale={sourceLocale}
       renameDraft={renameDraft}
+      renameLocalizedDraft={cleanLocalizedNames(renameLocalizedDraft)}
+      onRenameLocalizedDraftChange={setRenameLocalizedDraftValue}
       reparentDraft={reparentDraft}
       reparentOptions={selectedReparentOptions}
       rows={rows}

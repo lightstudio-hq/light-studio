@@ -134,17 +134,14 @@ describe('StudioService applyProjectPatch 的 site.theme 保存与只读字段�
     }
   });
 
-  it('严格守卫 readonlyKeys（sourceLocale / locales / styleFamily / favicon / footer）不被修改', async () => {
+  it('严格守卫 readonlyKeys（styleFamily / favicon）不被修改，并放行受校验的 sourceLocale / locales / footer', async () => {
     const root = await makeTempV2Project();
     const service = createService();
     expect((await service.open(root)).ok).toBe(true);
 
     const readonlyCases: Array<Record<string, unknown>> = [
-      { sourceLocale: 'en-US' },
-      { locales: ['zh-CN', 'en-US'] },
       { styleFamily: { id: 'other', version: '1.0.0', digest: SHA_FAMILY } },
       { favicon: 'assets/fav.png' },
-      { footer: { 'zh-CN': 'Tampered' } },
     ];
 
     for (const sitePatch of readonlyCases) {
@@ -159,11 +156,32 @@ describe('StudioService applyProjectPatch 的 site.theme 保存与只读字段�
       }
     }
 
-    // 磁盘未被任何失败写入改动
-    const parsed = ProjectV2Schema.parse(
+    // 失败写入未改动磁盘
+    const untouched = ProjectV2Schema.parse(
       JSON.parse(await readFile(join(root, 'project.json'), 'utf8')),
     );
-    expect(parsed.site.theme).toEqual({ palette: 'darkroom', buttonKit: 'minimal-rail' });
-    expect(parsed.site.locales).toEqual(['zh-CN']);
+    expect(untouched.site.theme).toEqual({ palette: 'darkroom', buttonKit: 'minimal-rail' });
+    expect(untouched.site.locales).toEqual(['zh-CN']);
+
+    // R2-B：sourceLocale / locales / footer 已开放受校验写入
+    const writable = await service.save({
+      kind: 'project',
+      id: 'project.json',
+      patch: {
+        site: {
+          sourceLocale: 'en',
+          locales: ['zh-CN', 'en'],
+          footer: { 'zh-CN': '© 林', en: '© Lin' },
+        },
+      },
+    });
+    expect(writable.ok).toBe(true);
+    const updated = ProjectV2Schema.parse(
+      JSON.parse(await readFile(join(root, 'project.json'), 'utf8')),
+    );
+    expect(updated.site.sourceLocale).toBe('en');
+    expect(updated.site.locales).toEqual(['zh-CN', 'en']);
+    expect(updated.site.footer).toEqual({ 'zh-CN': '© 林', en: '© Lin' });
+    expect(updated.addresses['en']?.[ID_PAGE]).toBe('index');
   });
 });

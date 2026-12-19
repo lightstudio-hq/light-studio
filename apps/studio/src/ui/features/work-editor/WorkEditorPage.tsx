@@ -15,6 +15,7 @@ import {
   type Locale,
   type StudioLang,
 } from '../../app/messages.js';
+import { BEFORE_ROUTE_CHANGE } from '../../app/router.js';
 import { useStudioClient } from '../../data/context.js';
 import { ImageStoreContext } from '../../data/image-context.js';
 import { useReadOnlyLock } from '../library/use-readonly-lock.js';
@@ -59,18 +60,50 @@ function readAssetId(frontMatter: Readonly<Record<string, unknown>>): string | n
   return typeof assetId === 'string' ? assetId : null;
 }
 
-function readLocalizedMap(frontMatter: Readonly<Record<string, unknown>>): Record<string, string> {
-  const raw = frontMatter['text'];
+function readLocalizedField(
+  frontMatter: Readonly<Record<string, unknown>>,
+  key: string,
+): Record<string, string> {
+  const raw = frontMatter[key];
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     return {};
   }
   const map: Record<string, string> = {};
-  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+  for (const [loc, val] of Object.entries(raw as Record<string, unknown>)) {
     if (typeof val === 'string') {
-      map[key] = val;
+      map[loc] = val;
     }
   }
   return map;
+}
+
+function readLocalizedMap(frontMatter: Readonly<Record<string, unknown>>): Record<string, string> {
+  return readLocalizedField(frontMatter, 'text');
+}
+
+function cleanLocalizedRecord(map: Readonly<Record<string, string>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [loc, val] of Object.entries(map)) {
+    const trimmed = val.trim();
+    if (trimmed.length > 0) {
+      out[loc] = trimmed;
+    }
+  }
+  return out;
+}
+
+function localizedRecordsEqual(
+  a: Readonly<Record<string, string>>,
+  b: Readonly<Record<string, string>>,
+): boolean {
+  const ca = cleanLocalizedRecord(a);
+  const cb = cleanLocalizedRecord(b);
+  const keysA = Object.keys(ca);
+  const keysB = Object.keys(cb);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every((key) => ca[key] === cb[key]);
 }
 
 function readCustomFields(frontMatter: Readonly<Record<string, unknown>>): CustomFieldItem[] {
@@ -137,6 +170,13 @@ const RESCAN_EXIF_TEXT: Readonly<
   },
 };
 
+const LEAVE_CONFIRM_TEXT: Readonly<Record<Locale, string>> = {
+  'zh-CN': '这件作品还有未保存的更改，确定离开当前页面？',
+  'zh-TW': '這件作品還有未儲存的變更，確定離開目前頁面？',
+  en: 'This work has unsaved changes. Leave this page anyway?',
+  ja: 'この作品には未保存の変更があります。このページを離れますか？',
+};
+
 export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   const activeUiLang = useUiLanguage();
   const lang = props.lang ?? activeUiLang;
@@ -153,6 +193,8 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     { readonly ok: true; readonly updated: number } | { readonly ok: false } | null
   >(null);
   const [pendingAssetId, setPendingAssetId] = useState<string | null>(null);
+  const [titleLocalizedMap, setTitleLocalizedMap] = useState<Readonly<Record<string, string>>>({});
+  const [draftTitleLocalizedMap, setDraftTitleLocalizedMap] = useState<Record<string, string>>({});
   const [textMap, setTextMap] = useState<Readonly<Record<string, string>>>({});
   const [draftTextMap, setDraftTextMap] = useState<Localized<string>>({});
   const textMapRef = useRef<Readonly<Record<string, string>>>({});
@@ -176,11 +218,14 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
         return;
       }
       const title = readTitle(result.value.frontmatter);
+      const loadedTitleLocalized = readLocalizedField(result.value.frontmatter, 'titleLocalized');
       const loadedTextMap = readLocalizedMap(result.value.frontmatter);
       const loadedCustomFields = readCustomFields(result.value.frontmatter);
       const loadedWithdrawn = result.value.frontmatter['withdrawn'] === true;
       const initialText = pickSourceText(loadedTextMap, 'zh-CN');
       setAssetId(readAssetId(result.value.frontmatter));
+      setTitleLocalizedMap(loadedTitleLocalized);
+      setDraftTitleLocalizedMap(loadedTitleLocalized);
       textMapRef.current = loadedTextMap;
       setTextMap(loadedTextMap);
       setDraftTextMap(loadedTextMap);
@@ -259,9 +304,20 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   }, []);
 
   const onTitleChange = useCallback(
-    (title: string): void => patchReady((current) => ({ ...current, title })),
-    [patchReady],
+    (title: string): void => {
+      patchReady((current) => ({ ...current, title }));
+      setDraftTitleLocalizedMap((prev) => {
+        if (!(sourceLocale in prev) && !(sourceLocale in titleLocalizedMap)) {
+          return prev;
+        }
+        return { ...prev, [sourceLocale]: title };
+      });
+    },
+    [patchReady, sourceLocale, titleLocalizedMap],
   );
+  const onTitleLocalizedChange = useCallback((loc: string, value: string): void => {
+    setDraftTitleLocalizedMap((prev) => ({ ...prev, [loc]: value }));
+  }, []);
   const onBodyChange = useCallback(
     (body: string): void => patchReady((current) => ({ ...current, body })),
     [patchReady],
@@ -301,10 +357,30 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     if (countGraphemes(state.title) > TITLE_LIMIT) {
       return; // I-03：超限不自动截断，也不提交
     }
+    const overLocalizedTitle = Object.values(draftTitleLocalizedMap).some(
+      (val) => val.trim().length > 0 && countGraphemes(val) > TITLE_LIMIT,
+    );
+    if (overLocalizedTitle) {
+      return;
+    }
     const { title, body } = state;
     const textValue = state.textValue ?? '';
     const customFields = state.customFields ?? [];
     const withdrawn = state.withdrawn === true;
+    const cleanedTitleLocalized = cleanLocalizedRecord(draftTitleLocalizedMap);
+    const hadTitleLocalized = Object.keys(cleanLocalizedRecord(titleLocalizedMap)).length > 0;
+    let titleLocalizedPatch: Record<string, string> | null | undefined;
+    if (Object.keys(cleanedTitleLocalized).length > 0) {
+      if (title.trim().length > 0) {
+        cleanedTitleLocalized[sourceLocale] = title.trim();
+      } else {
+        delete cleanedTitleLocalized[sourceLocale];
+      }
+      titleLocalizedPatch =
+        Object.keys(cleanedTitleLocalized).length > 0 ? cleanedTitleLocalized : null;
+    } else if (hadTitleLocalized) {
+      titleLocalizedPatch = null;
+    }
     const nextText: Record<string, string> = {};
     for (const [key, value] of Object.entries(textMap)) {
       if (typeof value === 'string') {
@@ -329,11 +405,18 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
       text: nextText,
       customFields: nextCustomFields,
       withdrawn,
+      ...(titleLocalizedPatch === undefined ? {} : { titleLocalized: titleLocalizedPatch }),
       ...(hasPhotoSwap ? { assetId: pendingAssetId } : {}),
     };
     patchReady((current) => ({ ...current, saving: true }));
     void client.saveWork(props.workId, patch).then((result) => {
       if (result.ok) {
+        const nextSavedTitleLocalized =
+          titleLocalizedPatch === undefined || titleLocalizedPatch === null
+            ? {}
+            : titleLocalizedPatch;
+        setTitleLocalizedMap(nextSavedTitleLocalized);
+        setDraftTitleLocalizedMap(nextSavedTitleLocalized);
         const updatedMap = nextText;
         textMapRef.current = updatedMap;
         setTextMap(updatedMap);
@@ -379,12 +462,15 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     assetId,
     client,
     draftTextMap,
+    draftTitleLocalizedMap,
     patchReady,
     pendingAssetId,
     props,
     readOnly,
+    sourceLocale,
     state,
     textMap,
+    titleLocalizedMap,
   ]);
 
   const effectiveAssetId = pendingAssetId ?? assetId;
@@ -392,6 +478,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   const hasMultiLocaleTextDiff = Object.keys({ ...textMap, ...draftTextMap }).some(
     (loc) => (draftTextMap[loc] ?? '') !== (textMap[loc] ?? ''),
   );
+  const hasTitleLocalizedDiff = !localizedRecordsEqual(draftTitleLocalizedMap, titleLocalizedMap);
 
   const dirty =
     state.status === 'ready' &&
@@ -401,21 +488,29 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
       (state.withdrawn === true) !== (state.savedWithdrawn === true) ||
       !customFieldsEqual(state.customFields ?? [], state.savedCustomFields ?? []) ||
       hasPendingPhotoReplacement ||
-      hasMultiLocaleTextDiff);
+      hasMultiLocaleTextDiff ||
+      hasTitleLocalizedDiff);
 
   useEffect(() => {
-    if (!dirty) {
+    if (!dirty || typeof window === 'undefined') {
       return;
     }
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
       event.preventDefault();
       event.returnValue = '';
     };
+    const onBeforeRouteChange = (event: Event): void => {
+      if (!window.confirm(pickText(LEAVE_CONFIRM_TEXT, lang))) {
+        event.preventDefault();
+      }
+    };
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
     return () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
     };
-  }, [dirty]);
+  }, [dirty, lang]);
 
   // 捕获阶段拦内部 hash 链接：导航已经写在 <a> 上，冒泡到路由前先问用户。
   useEffect(() => {
@@ -471,13 +566,19 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     if (pendingHash === null) {
       return;
     }
-    if (state.status === 'ready' && countGraphemes(state.title) > TITLE_LIMIT) {
+    if (
+      state.status === 'ready' &&
+      (countGraphemes(state.title) > TITLE_LIMIT ||
+        Object.values(draftTitleLocalizedMap).some(
+          (val) => val.trim().length > 0 && countGraphemes(val) > TITLE_LIMIT,
+        ))
+    ) {
       setPendingHash(null); // 超限先回去改标题；字段错误已经给出原因
       return;
     }
     leaveTargetRef.current = pendingHash;
     onSave();
-  }, [onSave, pendingHash, state]);
+  }, [draftTitleLocalizedMap, onSave, pendingHash, state]);
 
   const mergedAssets = useMemo((): readonly AssetSummaryView[] => {
     const propAssets = props.assets ?? [];
@@ -596,6 +697,9 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
       )}
       leaveOpen={pendingHash !== null}
       onTitleChange={onTitleChange}
+      titleLocalized={draftTitleLocalizedMap}
+      onTitleLocalizedChange={onTitleLocalizedChange}
+      textLocalized={draftTextMap}
       onBodyChange={onBodyChange}
       onTextChange={onTextChange}
       onCustomFieldsChange={onCustomFieldsChange}

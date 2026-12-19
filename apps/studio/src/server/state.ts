@@ -769,13 +769,7 @@ export class StudioService {
         !Array.isArray(incomingSite)
       ) {
         const sitePatch = incomingSite as Record<string, unknown>;
-        const readonlyKeys = [
-          'sourceLocale',
-          'locales',
-          'styleFamily',
-          'favicon',
-          'footer',
-        ] as const;
+        const readonlyKeys = ['styleFamily', 'favicon'] as const;
         for (const key of readonlyKeys) {
           if (
             key in sitePatch &&
@@ -783,6 +777,32 @@ export class StudioService {
           ) {
             return preconditionFailure('invalid-state', PROJECT_FILE_NAME);
           }
+        }
+        const updatingLocales = 'locales' in sitePatch || 'sourceLocale' in sitePatch;
+        let nextLocalesList: string[] | undefined;
+        if (updatingLocales) {
+          const rawLocales =
+            'locales' in sitePatch ? sitePatch['locales'] : current.value.value.site.locales;
+          const rawSourceLocale =
+            'sourceLocale' in sitePatch
+              ? sitePatch['sourceLocale']
+              : current.value.value.site.sourceLocale;
+          if (
+            !Array.isArray(rawLocales) ||
+            rawLocales.length === 0 ||
+            !rawLocales.every((loc): loc is string => typeof loc === 'string')
+          ) {
+            return schemaFailure(PROJECT_FILE_NAME, {
+              issues: [{ code: 'invalid_type', path: ['site', 'locales'] }],
+            });
+          }
+          if (new Set(rawLocales).size !== rawLocales.length) {
+            return preconditionFailure('invalid-state', PROJECT_FILE_NAME);
+          }
+          if (typeof rawSourceLocale !== 'string' || !rawLocales.includes(rawSourceLocale)) {
+            return preconditionFailure('invalid-state', PROJECT_FILE_NAME);
+          }
+          nextLocalesList = [...rawLocales];
         }
         if (typeof sitePatch['name'] === 'string' && sitePatch['name'].trim() === '') {
           return schemaFailure(PROJECT_FILE_NAME, {
@@ -793,6 +813,23 @@ export class StudioService {
           ...current.value.value.site,
           ...sitePatch,
         };
+        if ('footer' in sitePatch && isPlainRecord(sitePatch['footer'])) {
+          const cleanedFooter: Record<string, string> = {};
+          const rawFooter = sitePatch['footer'];
+          let allStrings = true;
+          for (const [loc, val] of Object.entries(rawFooter)) {
+            if (typeof val !== 'string') {
+              allStrings = false;
+              break;
+            }
+            if (val.trim() !== '') {
+              cleanedFooter[loc] = val;
+            }
+          }
+          if (allStrings) {
+            nextSite = { ...nextSite, footer: cleanedFooter };
+          }
+        }
         if ('theme' in sitePatch) {
           const rawTheme = sitePatch['theme'];
           if (typeof rawTheme === 'object' && rawTheme !== null && !Array.isArray(rawTheme)) {
@@ -811,6 +848,30 @@ export class StudioService {
           }
         }
         nextPatch['site'] = nextSite;
+        if (nextLocalesList !== undefined) {
+          const baseAddresses = isPlainRecord(nextPatch['addresses'])
+            ? cloneAddressBook(nextPatch['addresses'])
+            : cloneAddressBook(current.value.value.addresses);
+          const homePageId = await findHomePageId(root);
+          let addressesChanged = false;
+          for (const locale of nextLocalesList) {
+            const existing = baseAddresses[locale];
+            if (existing === undefined) {
+              baseAddresses[locale] = homePageId !== null ? { [homePageId]: 'index' } : {};
+              addressesChanged = true;
+            } else if (
+              homePageId !== null &&
+              existing[homePageId] === undefined &&
+              !Object.values(existing).includes('index')
+            ) {
+              baseAddresses[locale] = { ...existing, [homePageId]: 'index' };
+              addressesChanged = true;
+            }
+          }
+          if (addressesChanged) {
+            nextPatch['addresses'] = baseAddresses;
+          }
+        }
       }
     }
     const hasTopLevelDefaultLightbox = 'defaultLightbox' in nextPatch;
@@ -997,7 +1058,26 @@ export class StudioService {
       bodyOverride = requested;
     }
     const body = bodyOverride ?? readFrontMatterBody(text);
-    const merged = { ...front, ...patchFields };
+    const projectDoc = await readProjectDocument(root).catch(() => null);
+    const sourceLocale =
+      projectDoc !== null && projectDoc.ok ? projectDoc.value.value.site.sourceLocale : 'zh-CN';
+    const merged: Record<string, unknown> = { ...front, ...patchFields };
+    syncPrimaryWithLocalized({
+      sourceLocale,
+      primaryKey: 'title',
+      localizedKey: 'titleLocalized',
+      existing: front as Record<string, unknown>,
+      patch: patchFields,
+      merged,
+    });
+    if (kind === 'work') {
+      syncSceneNotesWithLocalized({
+        sourceLocale,
+        existing: front as Record<string, unknown>,
+        patch: patchFields,
+        merged,
+      });
+    }
     const parsed =
       kind === 'work'
         ? WorkSchema.safeParse(merged)
@@ -1101,7 +1181,19 @@ export class StudioService {
         }
       }
     }
-    const merged = { ...entry, ...patch };
+    const projectDoc = await readProjectDocument(root).catch(() => null);
+    const sourceLocale =
+      projectDoc !== null && projectDoc.ok ? projectDoc.value.value.site.sourceLocale : 'zh-CN';
+    const existingRecord = entry as Record<string, unknown>;
+    const merged: Record<string, unknown> = { ...existingRecord, ...patch };
+    syncPrimaryWithLocalized({
+      sourceLocale,
+      primaryKey: 'name',
+      localizedKey: 'nameLocalized',
+      existing: existingRecord,
+      patch,
+      merged,
+    });
     const parsed = CollectionSchema.safeParse(merged);
     if (!parsed.success) {
       return schemaFailure(relativePath, parsed.error);
@@ -1130,6 +1222,7 @@ export class StudioService {
 
     const allowedKeys = new Set([
       'title',
+      'titleLocalized',
       'text',
       'locationName',
       'params',
@@ -1142,7 +1235,7 @@ export class StudioService {
       if (!allowedKeys.has(key)) {
         return usageFailureOf(
           'patch',
-          'title | text | locationName | params | rating | pickFlag | rotation | focalPoint',
+          'title | titleLocalized | text | locationName | params | rating | pickFlag | rotation | focalPoint',
           key,
         );
       }
@@ -1183,6 +1276,22 @@ export class StudioService {
     if ('title' in patch) {
       merged['title'] = patch['title'];
     }
+    if ('titleLocalized' in patch) {
+      merged['titleLocalized'] = patch['titleLocalized'];
+    }
+    const projectDocForAsset = await readProjectDocument(root).catch(() => null);
+    const assetSourceLocale =
+      projectDocForAsset !== null && projectDocForAsset.ok
+        ? projectDocForAsset.value.value.site.sourceLocale
+        : 'zh-CN';
+    syncPrimaryWithLocalized({
+      sourceLocale: assetSourceLocale,
+      primaryKey: 'title',
+      localizedKey: 'titleLocalized',
+      existing: entryRecord,
+      patch,
+      merged,
+    });
     if ('text' in patch) {
       merged['text'] = patch['text'];
     }
@@ -1501,6 +1610,7 @@ export interface AssetSummary {
   readonly ambientColors?: AssetAmbientColors;
   readonly sha256: string;
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   readonly importedAt: string;
   readonly text: Localized<string>;
   readonly locationName?: Localized<string>;
@@ -1514,6 +1624,7 @@ export interface CollectionSummary {
   readonly id: string;
   readonly parentId: string | null;
   readonly name: string;
+  readonly nameLocalized?: Localized<string>;
   readonly order: number;
   readonly memberCount: number;
   /** 合集内的作品引用原样带出（S4 合集树点节点显示成员；只读投影，改它走 save）。 */
@@ -1530,6 +1641,7 @@ export interface WorkSummary {
   readonly id: string;
   readonly kind: 'single' | 'series';
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   readonly badge: 'idle';
   readonly coverAssetId: string | null;
 }
@@ -1544,6 +1656,7 @@ export interface PageSummary {
   readonly id: string;
   readonly kind: 'home' | 'about' | 'gallery' | 'detail-preset' | 'custom';
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   /** `Localized<string>` 原样投影（studio-http.md §3 state 行，ADR-0026 拍板）。 */
   readonly intro: Readonly<Record<string, string>>;
   readonly parentId: string | null;
@@ -1577,6 +1690,7 @@ function summariesPayload(layers: {
         id: string;
         kind: 'single' | 'series';
         title: string;
+        titleLocalized?: Localized<string>;
         assetId?: string;
         coverAssetId?: string | null;
         members?: readonly string[];
@@ -1585,6 +1699,9 @@ function summariesPayload(layers: {
         id: work.id,
         kind: work.kind,
         title: work.title,
+        ...(work.titleLocalized === undefined
+          ? {}
+          : { titleLocalized: { ...work.titleLocalized } }),
         badge: 'idle' as const,
         // 封面口径（ADR-0057 / D-196）：单图的封面就是它唯一的素材；组照显式封面
         // 缺省时跟随首张（D-130）。schema 合法数据下 members 非空，null 终点只是
@@ -1600,6 +1717,7 @@ function summariesPayload(layers: {
         id: string;
         kind: 'home' | 'about' | 'gallery' | 'detail-preset' | 'custom';
         title: string;
+        titleLocalized?: Localized<string>;
         intro: Record<string, string>;
         parentId: string | null;
         order: number;
@@ -1609,6 +1727,9 @@ function summariesPayload(layers: {
         id: page.id,
         kind: page.kind,
         title: page.title,
+        ...(page.titleLocalized === undefined
+          ? {}
+          : { titleLocalized: { ...page.titleLocalized } }),
         // intro 是 Localized<string>（PageSchema 值原样投影，studio-http.md §3
         // state 行）：浅拷贝防外部改到层缓存，界面列表取源语言那条显示。
         intro: { ...page.intro },
@@ -1630,6 +1751,7 @@ function summariesPayload(layers: {
         ambientColors?: AssetAmbientColors;
         sha256: string;
         title: string;
+        titleLocalized?: Localized<string>;
         importedAt: string;
         text: Localized<string>;
         locationName?: Localized<string>;
@@ -1657,6 +1779,9 @@ function summariesPayload(layers: {
         ...(asset.ambientColors === undefined ? {} : { ambientColors: { ...asset.ambientColors } }),
         sha256: asset.sha256,
         title: asset.title,
+        ...(asset.titleLocalized === undefined
+          ? {}
+          : { titleLocalized: { ...asset.titleLocalized } }),
         importedAt: asset.importedAt,
         text: { ...asset.text },
         ...(asset.locationName === undefined ? {} : { locationName: { ...asset.locationName } }),
@@ -1671,6 +1796,7 @@ function summariesPayload(layers: {
         id: string;
         parentId: string | null;
         name: string;
+        nameLocalized?: Localized<string>;
         order: number;
         workIds: readonly string[];
       };
@@ -1678,6 +1804,9 @@ function summariesPayload(layers: {
         id: collection.id,
         parentId: collection.parentId,
         name: collection.name,
+        ...(collection.nameLocalized === undefined
+          ? {}
+          : { nameLocalized: { ...collection.nameLocalized } }),
         order: collection.order,
         memberCount: collection.workIds.length,
         workIds: [...collection.workIds],
@@ -1850,3 +1979,218 @@ export function defaultBuiltinTemplatesDir(): string | undefined {
 
 /** 服务层的默认 appVersion：与 `psb` 同版本（锁记录要能对上工单）。 */
 export const SERVICE_APP_VERSION = PSB_VERSION;
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function cloneAddressBook(raw: unknown): Record<string, Record<string, string>> {
+  const out: Record<string, Record<string, string>> = {};
+  if (!isPlainRecord(raw)) {
+    return out;
+  }
+  for (const [locale, map] of Object.entries(raw)) {
+    if (!isPlainRecord(map)) {
+      continue;
+    }
+    const copy: Record<string, string> = {};
+    for (const [entityId, slug] of Object.entries(map)) {
+      if (typeof slug === 'string') {
+        copy[entityId] = slug;
+      }
+    }
+    out[locale] = copy;
+  }
+  return out;
+}
+
+/** 容错查找当前站点首页 ID，用于新增语言时自动初始化 `index` 入口地址。 */
+async function findHomePageId(root: string): Promise<string | null> {
+  const dir = pagesDirPath(root);
+  let names: string[];
+  try {
+    names = (await readdir(dir)).filter((name) => name.toLowerCase().endsWith('.md')).sort();
+  } catch {
+    return null;
+  }
+  for (const name of names) {
+    try {
+      const front = readFrontMatter(await readFile(join(dir, name), 'utf8'));
+      if (isPlainRecord(front) && front['kind'] === 'home' && typeof front['id'] === 'string') {
+        return front['id'];
+      }
+    } catch {
+      continue;
+    }
+  }
+  return null;
+}
+
+/**
+ * 清理并同步单值主字段（`title` / `name`）与可选多语言映射（`titleLocalized` / `nameLocalized`）：
+ * - 空串/纯空白条目自动剔除，全空时删除可选字段以保持老站点摘要字节不变；
+ * - 若传入非法形状（非字符串值或非映射），原样交给后续 Zod `safeParse` 报 `schema` 失败；
+ * - 源语言值保持主字段与映射同步，确保历史只读路径读出一致。
+ */
+function syncPrimaryWithLocalized(options: {
+  readonly sourceLocale: string;
+  readonly primaryKey: 'title' | 'name';
+  readonly localizedKey: 'titleLocalized' | 'nameLocalized';
+  readonly existing: Record<string, unknown>;
+  readonly patch: Record<string, unknown>;
+  readonly merged: Record<string, unknown>;
+}): void {
+  const { sourceLocale, primaryKey, localizedKey, existing, patch, merged } = options;
+  if (localizedKey in patch) {
+    const rawLocalized = patch[localizedKey];
+    if (rawLocalized === null || rawLocalized === undefined) {
+      delete merged[localizedKey];
+      return;
+    }
+    if (!isPlainRecord(rawLocalized)) {
+      return;
+    }
+    const entries = Object.entries(rawLocalized);
+    if (!entries.every(([, val]) => typeof val === 'string')) {
+      return;
+    }
+    const cleaned: Record<string, string> = {};
+    for (const [loc, val] of entries) {
+      const trimmed = (val as string).trim();
+      if (trimmed !== '') {
+        cleaned[loc] = trimmed;
+      }
+    }
+    if (Object.keys(cleaned).length === 0) {
+      delete merged[localizedKey];
+    } else {
+      merged[localizedKey] = cleaned;
+    }
+    if (!(primaryKey in patch)) {
+      const sourceVal = cleaned[sourceLocale];
+      if (sourceVal !== undefined && sourceVal !== '') {
+        merged[primaryKey] = sourceVal;
+      }
+    }
+    return;
+  }
+  if (primaryKey in patch && typeof patch[primaryKey] === 'string') {
+    const existingLocalized = existing[localizedKey];
+    if (!isPlainRecord(existingLocalized)) {
+      return;
+    }
+    const nextLocalized: Record<string, string> = {};
+    for (const [loc, val] of Object.entries(existingLocalized)) {
+      if (typeof val === 'string' && val.trim() !== '') {
+        nextLocalized[loc] = val.trim();
+      }
+    }
+    const trimmedPrimary = patch[primaryKey].trim();
+    if (trimmedPrimary === '') {
+      delete nextLocalized[sourceLocale];
+    } else {
+      nextLocalized[sourceLocale] = trimmedPrimary;
+    }
+    if (Object.keys(nextLocalized).length === 0) {
+      delete merged[localizedKey];
+    } else {
+      merged[localizedKey] = nextLocalized;
+    }
+  }
+}
+
+/** 清理并同步组照 `sceneNotes` 与可选 `sceneNotesLocalized`。 */
+function syncSceneNotesWithLocalized(options: {
+  readonly sourceLocale: string;
+  readonly existing: Record<string, unknown>;
+  readonly patch: Record<string, unknown>;
+  readonly merged: Record<string, unknown>;
+}): void {
+  const { sourceLocale, existing, patch, merged } = options;
+  if ('sceneNotesLocalized' in patch) {
+    const raw = patch['sceneNotesLocalized'];
+    if (raw === null || raw === undefined) {
+      delete merged['sceneNotesLocalized'];
+      return;
+    }
+    if (!isPlainRecord(raw)) {
+      return;
+    }
+    const cleanedAll: Record<string, Record<string, string>> = {};
+    for (const [assetId, locMap] of Object.entries(raw)) {
+      if (!isPlainRecord(locMap)) {
+        return;
+      }
+      const entries = Object.entries(locMap);
+      if (!entries.every(([, val]) => typeof val === 'string')) {
+        return;
+      }
+      const cleanedOne: Record<string, string> = {};
+      for (const [loc, val] of entries) {
+        const trimmed = (val as string).trim();
+        if (trimmed !== '') {
+          cleanedOne[loc] = trimmed;
+        }
+      }
+      if (Object.keys(cleanedOne).length > 0) {
+        cleanedAll[assetId] = cleanedOne;
+      }
+    }
+    if (Object.keys(cleanedAll).length === 0) {
+      delete merged['sceneNotesLocalized'];
+    } else {
+      merged['sceneNotesLocalized'] = cleanedAll;
+    }
+    if (!('sceneNotes' in patch)) {
+      const nextNotes: Record<string, string> = {};
+      if (isPlainRecord(existing['sceneNotes'])) {
+        for (const [assetId, val] of Object.entries(existing['sceneNotes'])) {
+          if (typeof val === 'string') {
+            nextNotes[assetId] = val;
+          }
+        }
+      }
+      for (const [assetId, locMap] of Object.entries(cleanedAll)) {
+        const sourceVal = locMap[sourceLocale];
+        if (sourceVal !== undefined && sourceVal !== '') {
+          nextNotes[assetId] = sourceVal;
+        }
+      }
+      merged['sceneNotes'] = nextNotes;
+    }
+    return;
+  }
+  if ('sceneNotes' in patch && isPlainRecord(patch['sceneNotes'])) {
+    const existingLocalized = existing['sceneNotesLocalized'];
+    if (!isPlainRecord(existingLocalized)) {
+      return;
+    }
+    const patchNotes = patch['sceneNotes'];
+    const nextAll: Record<string, Record<string, string>> = {};
+    for (const [assetId, locMap] of Object.entries(existingLocalized)) {
+      if (!isPlainRecord(locMap)) {
+        continue;
+      }
+      const copy: Record<string, string> = {};
+      for (const [loc, val] of Object.entries(locMap)) {
+        if (typeof val === 'string' && val.trim() !== '') {
+          copy[loc] = val.trim();
+        }
+      }
+      const primaryNote = patchNotes[assetId];
+      if (typeof primaryNote === 'string' && primaryNote.trim() !== '') {
+        copy[sourceLocale] = primaryNote.trim();
+      } else {
+        delete copy[sourceLocale];
+      }
+      if (Object.keys(copy).length > 0) {
+        nextAll[assetId] = copy;
+      }
+    }
+    if (Object.keys(nextAll).length === 0) {
+      delete merged['sceneNotesLocalized'];
+    } else {
+      merged['sceneNotesLocalized'] = nextAll;
+    }
+  }
+}

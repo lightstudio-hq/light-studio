@@ -147,6 +147,8 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   const [preview, setPreview] = useState<PagePreviewState | undefined>(undefined);
   // S5 预览深化：预览语言（只影响预览地址）与自动构建的进行态。
   const [previewLocale, setPreviewLocale] = useState(props.sourceLocale);
+  // R2-B：页面与板块编辑语言（默认源语言，切换时同步影响标题、简介、板块文字、覆盖与页脚）。
+  const [editLocale, setEditLocale] = useState(props.sourceLocale);
   const [blockDiagnostics, setBlockDiagnostics] = useState<readonly AppDiagnostic[]>([]);
   const [fallbackDigests, setFallbackDigests] = useState<
     Readonly<Record<string, Readonly<Record<string, string>>>>
@@ -850,6 +852,15 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         {...(projectMeta.site === undefined ? {} : { site: projectMeta.site })}
         {...(projectMeta.navigation === undefined ? {} : { navigation: projectMeta.navigation })}
         allAddresses={projectMeta.addresses ?? props.addresses ?? {}}
+        sourceLocale={props.sourceLocale}
+        editLocale={
+          (props.locales ?? [props.sourceLocale]).includes(editLocale)
+            ? editLocale
+            : props.sourceLocale
+        }
+        onEditLocaleChange={(nextLoc) => {
+          setEditLocale(nextLoc);
+        }}
         options={{
           pageId: props.pageId,
           locale: props.sourceLocale,

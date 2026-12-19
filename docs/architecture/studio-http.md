@@ -221,4 +221,4 @@
 ### 8.3 桌面整站备份导出与多语言保存扩展（R2-A / R2-B）
 
 - **桌面端开放 `POST /api/backup/archive`（R2-A）**：解除 §6.3 对桌面模式的封锁，允许桌面端同样导出完整 `.tar.gz` 站点备份包（与自托管模式同源）。
-- **多语言标题与站点语言列表保存（R2-B）**：`POST /api/save` 对 `kind: 'asset' | 'work' | 'collection' | 'page'` 接受可选 `titleLocalized`、`nameLocalized`、`sceneNotesLocalized` 补丁（均经 `@psb/core-schema` 校验，保留必填主值）；`kind: 'project'` 解锁受校验的 `site.locales` / `site.sourceLocale` 更新（校验 `locales` 非空且始终包含 `sourceLocale`）。
+- **多语言标题与站点语言列表保存（R2-B，已接线）**：`POST /api/save` 对 `kind: 'asset' | 'work' | 'collection' | 'page'` 接受可选 `titleLocalized`、`nameLocalized`、`sceneNotesLocalized` 补丁（均经 `@psb/core-schema` 校验，保留必填主值并在源语言下双向同步）；`kind: 'project'` 已解锁受校验的 `site.locales` / `site.sourceLocale` / `site.footer` 更新（校验 `locales` 非空、无重复且始终包含 `sourceLocale`，新增语言自动补齐首页 `index` 地址且移除语言保留既有翻译与地址）。

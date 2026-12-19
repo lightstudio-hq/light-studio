@@ -395,6 +395,7 @@ export interface AssetDetail {
   readonly ambientColors?: AssetAmbientColors;
   readonly sha256: string;
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   readonly importedAt: string;
   readonly text: Localized<string>;
   readonly locationName?: Localized<string>;
@@ -425,6 +426,7 @@ function projectAssetView(asset: Asset): Omit<AssetDetail, 'usage'> {
     ...(asset.ambientColors === undefined ? {} : { ambientColors: { ...asset.ambientColors } }),
     sha256: asset.sha256,
     title: asset.title,
+    ...(asset.titleLocalized === undefined ? {} : { titleLocalized: { ...asset.titleLocalized } }),
     importedAt: asset.importedAt,
     text: { ...asset.text },
     ...(asset.locationName === undefined ? {} : { locationName: { ...asset.locationName } }),
@@ -485,6 +487,7 @@ export interface LibraryAsset {
   readonly ambientColors?: AssetAmbientColors;
   readonly sha256: string;
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   readonly importedAt: string;
   readonly text: Localized<string>;
   readonly locationName?: Localized<string>;
@@ -536,6 +539,9 @@ export async function readLibrary(
       (asset) =>
         needle.length === 0 ||
         asset.title.toLowerCase().includes(needle) ||
+        Object.values(asset.titleLocalized ?? {}).some(
+          (val) => typeof val === 'string' && val.toLowerCase().includes(needle),
+        ) ||
         fileNameOf(asset.originalPath).toLowerCase().includes(needle),
     )
     .map((asset) => ({
@@ -1425,6 +1431,9 @@ async function duplicatePageInsideLock(
     kind: source.kind,
     parentId: source.parentId,
     title: source.title,
+    ...(source.titleLocalized === undefined
+      ? {}
+      : { titleLocalized: structuredClone(source.titleLocalized) }),
     intro: structuredClone(source.intro),
     modules: structuredClone(source.modules),
     inNavigation: false,

@@ -168,6 +168,12 @@ export interface AiHubCopy {
   readonly tasteLoadError: string;
   readonly tasteSaveError: string;
   readonly clientLabels: Readonly<Record<AiHubClientId, string>>;
+  readonly buildFallbackPromptRemote: (endpoint: string, tierTitle: string) => string;
+  readonly buildFallbackPromptDesktop: (
+    entryCmd: string,
+    cliCmd: string,
+    tierTitle: string,
+  ) => string;
   readonly buildWishes: (site: AiHubSiteContext) => readonly AiHubWishCard[];
 }
 
@@ -308,6 +314,24 @@ const ZH_CN: AiHubCopy = {
     chatbox: 'Chatbox',
     jan: 'Jan',
   },
+  buildFallbackPromptRemote: (endpoint, tierTitle) =>
+    [
+      '请帮我把远程摄影工作台接入你的 MCP 工具环境，完成后告诉我检查结果：',
+      `1. 远程连接地址：${endpoint}`,
+      '2. 连接方式与口令：使用 HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
+      '3. 请勿使用本机命令行或宿主目录参数，直接通过远程地址读写当前站点',
+      `4. 当前安全把关档位：${tierTitle}`,
+      '5. 接入后先调用 tools/list 与 psb_site_overview 确认连通',
+    ].join('\n'),
+  buildFallbackPromptDesktop: (entryCmd, cliCmd, tierTitle) =>
+    [
+      '请帮我把本地摄影工作台接入你的工具环境，完成后告诉我检查结果：',
+      `1. 全局连接入口：${entryCmd}`,
+      '2. 站点定位方式：默认自动跟随工作台当前打开的站点，支持多站点切换，无需写死站点路径',
+      `3. 若使用命令行工具，请在目标站点目录内运行 ${cliCmd}`,
+      `4. 当前安全把关档位：${tierTitle}`,
+      '5. 请按你所在客户端的配置文件位置写入入口，写入前先备份原文件，接入后执行一次连通检查',
+    ].join('\n'),
   buildWishes: (site) => [
     {
       id: 'organize-photos',
@@ -461,6 +485,24 @@ const ZH_TW: AiHubCopy = {
     chatbox: 'Chatbox',
     jan: 'Jan',
   },
+  buildFallbackPromptRemote: (endpoint, tierTitle) =>
+    [
+      '請幫我把遠端攝影工作台接入你的 MCP 工具環境，完成後告訴我檢查結果：',
+      `1. 遠端連線位址：${endpoint}`,
+      '2. 連線方式與權杖：使用 HTTP POST JSON-RPC 2.0，並在請求標頭附帶 Authorization: Bearer <MCP_TOKEN>',
+      '3. 請勿使用本機命令列或宿主目錄參數，直接透過遠端位址讀寫目前站點',
+      `4. 目前安全把關檔位：${tierTitle}`,
+      '5. 接入後先呼叫 tools/list 與 psb_site_overview 確認連通',
+    ].join('\n'),
+  buildFallbackPromptDesktop: (entryCmd, cliCmd, tierTitle) =>
+    [
+      '請幫我把本機攝影工作台接入你的工具環境，完成後告訴我檢查結果：',
+      `1. 全域連線入口：${entryCmd}`,
+      '2. 站點定位方式：預設自動跟隨工作台目前開啟的站點，支援多站點切換，無需寫死站點路徑',
+      `3. 若使用命令列工具，請在目標站點目錄內執行 ${cliCmd}`,
+      `4. 目前安全把關檔位：${tierTitle}`,
+      '5. 請依你所在用戶端的設定檔位置寫入入口，寫入前先備份原檔案，接入後執行一次連通檢查',
+    ].join('\n'),
   buildWishes: (site) => [
     {
       id: 'organize-photos',
@@ -615,6 +657,24 @@ const EN: AiHubCopy = {
     chatbox: 'Chatbox',
     jan: 'Jan',
   },
+  buildFallbackPromptRemote: (endpoint, tierTitle) =>
+    [
+      'Please connect my remote Light Studio photography workbench to your MCP tools and report the check result:',
+      `1. Remote endpoint: ${endpoint}`,
+      '2. Transport and auth: use HTTP POST JSON-RPC 2.0 with Authorization: Bearer <MCP_TOKEN>',
+      '3. Do not use local CLI or host path flags; read and write the active site through the remote endpoint',
+      `4. Active safety gate: ${tierTitle}`,
+      '5. After setup, call tools/list and psb_site_overview to verify connectivity',
+    ].join('\n'),
+  buildFallbackPromptDesktop: (entryCmd, cliCmd, tierTitle) =>
+    [
+      'Please connect my local Light Studio photography workbench to your tools and report the check result:',
+      `1. Global entry command: ${entryCmd}`,
+      '2. Active site resolution: follow the active site opened in Studio automatically across switches without hardcoding paths',
+      `3. If using the CLI directly, run ${cliCmd} inside the site folder`,
+      `4. Active safety gate: ${tierTitle}`,
+      '5. Back up the existing client config before editing it, then run one connectivity check',
+    ].join('\n'),
   buildWishes: (site) => [
     {
       id: 'organize-photos',
@@ -770,6 +830,24 @@ const JA: AiHubCopy = {
     chatbox: 'Chatbox',
     jan: 'Jan',
   },
+  buildFallbackPromptRemote: (endpoint, tierTitle) =>
+    [
+      'リモート版 Light Studio 写真ワークベンチをあなたの MCP ツールへ接続し、確認結果を教えてください。',
+      `1. リモート接続先: ${endpoint}`,
+      '2. 接続方式と認証: HTTP POST JSON-RPC 2.0 を使用し、Authorization: Bearer <MCP_TOKEN> を付与',
+      '3. ローカル CLI やホストパス引数は使わず、リモート接続先から現在のサイトを読み書きしてください',
+      `4. 現在の安全ゲート: ${tierTitle}`,
+      '5. 接続後、tools/list と psb_site_overview を呼び出して疎通確認してください',
+    ].join('\n'),
+  buildFallbackPromptDesktop: (entryCmd, cliCmd, tierTitle) =>
+    [
+      'ローカル版 Light Studio 写真ワークベンチをあなたのツールへ接続し、確認結果を教えてください。',
+      `1. グローバル接続コマンド: ${entryCmd}`,
+      '2. サイト指定方法: ワークベンチで開いているアクティブサイトに自動追従するためパス固定は不要です',
+      `3. CLI を直接使う場合は対象サイトフォルダー内で ${cliCmd} を実行してください`,
+      `4. 現在の安全ゲート: ${tierTitle}`,
+      '5. 既存設定ファイルをバックアップしたうえで追記し、最後に疎通確認を実行してください',
+    ].join('\n'),
   buildWishes: (site) => [
     {
       id: 'organize-photos',

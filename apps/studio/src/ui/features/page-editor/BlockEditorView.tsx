@@ -133,6 +133,9 @@ export interface DuplicatePageResult {
 export interface BlockEditorViewProps {
   readonly state: Extract<PageEditorViewState, { status: 'ready' }>;
   readonly options: Omit<BindingOptions, 'blocks'>;
+  readonly sourceLocale?: string;
+  readonly editLocale?: string;
+  readonly onEditLocaleChange?: (locale: string) => void;
   readonly blocks: readonly BlockManifestView[];
   readonly compositions: readonly CompositionView[];
   readonly diagnostics?: readonly AppDiagnostic[];
@@ -1079,8 +1082,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   const [pageTreeBusy, setPageTreeBusy] = useState<boolean>(false);
   const [pageTreeAlert, setPageTreeAlert] = useState<string | null>(null);
-  const [footerDraftOverride, setFooterDraftOverride] = useState<string | null>(null);
-  const footerDraft = footerDraftOverride ?? props.site?.footer[props.options.locale] ?? '';
+  const [footerDraftOverrides, setFooterDraftOverrides] = useState<Record<string, string>>({});
   const [footerNote, setFooterNote] = useState<string | null>(null);
   const [collectionBindNote, setCollectionBindNote] = useState<string | null>(null);
 
@@ -1092,6 +1094,9 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   const [exportName, setExportName] = useState<string>('');
   const [exported, setExported] = useState<boolean | null>(null);
+  const baseSourceLocale = props.sourceLocale ?? props.options.locale;
+  const [localEditLocale, setLocalEditLocale] = useState<string>(props.options.locale);
+  const [syncPreviewOnEditLocale, setSyncPreviewOnEditLocale] = useState<boolean>(true);
   const [activeIntroLocale, setActiveIntroLocale] = useState<string>(props.options.locale);
   const [addressDrafts, setAddressDrafts] = useState<Readonly<Record<string, string>>>({});
   const [settingsBusy, setSettingsBusy] = useState<boolean>(false);
@@ -1530,7 +1535,28 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const siteButtonKit = props.siteTheme?.buttonKit;
 
   // 新建页面校验状态
-  const sourceLocale = props.options.locale;
+  const sourceLocale = baseSourceLocale;
+  const localeCandidates = useMemo(
+    () =>
+      props.locales !== undefined && props.locales.length > 0 ? props.locales : [baseSourceLocale],
+    [baseSourceLocale, props.locales],
+  );
+  const requestedEditLocale = props.editLocale ?? localEditLocale;
+  const editLocale = localeCandidates.includes(requestedEditLocale)
+    ? requestedEditLocale
+    : baseSourceLocale;
+  const handleEditLocaleChange = (nextLocale: string): void => {
+    setLocalEditLocale(nextLocale);
+    setActiveIntroLocale(nextLocale);
+    props.onEditLocaleChange?.(nextLocale);
+    if (syncPreviewOnEditLocale) {
+      props.onPreviewLocaleChange?.(nextLocale);
+    }
+  };
+  const footerDraft = footerDraftOverrides[editLocale] ?? props.site?.footer[editLocale] ?? '';
+  const footerFilledCount = localeCandidates.filter(
+    (loc) => (footerDraftOverrides[loc] ?? props.site?.footer[loc] ?? '').trim().length > 0,
+  ).length;
   const takenSourceAddresses = useMemo(() => {
     const map = props.allAddresses?.[sourceLocale] ?? {};
     return Object.values(map);
@@ -1561,15 +1587,26 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       ? (props.state.outcome.diagnostics ?? [])
       : (props.diagnostics ?? []);
 
-  const locales =
-    props.locales !== undefined && props.locales.length > 0
-      ? props.locales
-      : [props.options.locale];
-  const introLocale = locales.includes(activeIntroLocale)
-    ? activeIntroLocale
-    : props.options.locale;
+  const locales = localeCandidates;
+  const introLocale = locales.includes(editLocale)
+    ? editLocale
+    : locales.includes(activeIntroLocale)
+      ? activeIntroLocale
+      : baseSourceLocale;
   const activeIntroText =
-    introLocale === props.options.locale ? draft.intro : (draft.introLocales[introLocale] ?? '');
+    introLocale === baseSourceLocale ? draft.intro : (draft.introLocales[introLocale] ?? '');
+  const activeTitleText =
+    editLocale === baseSourceLocale ? draft.title : (draft.titleLocalized?.[editLocale] ?? '');
+  const titleFilledCount = locales.filter((loc) =>
+    loc === baseSourceLocale
+      ? draft.title.trim().length > 0
+      : (draft.titleLocalized?.[loc] ?? '').trim().length > 0,
+  ).length;
+  const introFilledCount = locales.filter((loc) =>
+    loc === baseSourceLocale
+      ? draft.intro.trim().length > 0
+      : (draft.introLocales[loc] ?? '').trim().length > 0,
+  ).length;
 
   const parentExcluded = pageSubtreeIds(props.options.pages, props.options.pageId);
   const parentOptions = props.options.pages.filter(
@@ -2302,6 +2339,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             <summary>{bt.topbarSiteFooter}</summary>
             <div className="ed-footer-body">
               <div className="insp-row">
+                <div className="psb-locale-bar" data-psb="builder-footer-locale-bar">
+                  <span className="insp-label">{`${bt.footerSummaryLabel} · ${editLocale}`}</span>
+                  <span className="psb-locale-progress num">
+                    {`${footerFilledCount}/${locales.length}`}
+                  </span>
+                </div>
                 <label className="insp-label" htmlFor="builder-site-footer-input">
                   {bt.footerSummaryLabel}
                 </label>
@@ -2309,8 +2352,17 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   className="field-input"
                   disabled={readOnly || pageTreeBusy}
                   id="builder-site-footer-input"
-                  onChange={(event) => setFooterDraftOverride(event.target.value)}
-                  placeholder={bt.footerPlaceholder}
+                  onChange={(event) =>
+                    setFooterDraftOverrides((prev) => ({
+                      ...prev,
+                      [editLocale]: event.target.value,
+                    }))
+                  }
+                  placeholder={
+                    editLocale !== baseSourceLocale
+                      ? props.site?.footer[baseSourceLocale] || bt.footerPlaceholder
+                      : bt.footerPlaceholder
+                  }
                   value={footerDraft}
                 />
               </div>
@@ -2322,11 +2374,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   setFooterNote(null);
                   const nextFooter = {
                     ...(props.site?.footer ?? {}),
-                    [props.options.locale]: footerDraft,
+                    ...footerDraftOverrides,
+                    [editLocale]: footerDraft,
                   };
                   void props.onSiteFooterSave?.(nextFooter).then((ok) => {
                     setPageTreeBusy(false);
-                    if (ok) setFooterDraftOverride(null);
+                    if (ok) setFooterDraftOverrides({});
                     setFooterNote(ok ? bt.footerSaved : pageMsg.pageSettings.writeFailed);
                   });
                 }}
@@ -2941,35 +2994,83 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         </div>
 
         <div className="insp-row">
-          <label className="insp-label" htmlFor="page-editor-title">
-            {text.title}
-          </label>
+          <div className="psb-locale-bar">
+            <label className="insp-label" htmlFor="page-editor-title">
+              {text.title}
+            </label>
+            {locales.length > 1 ? (
+              <span className="psb-locale-progress num" data-psb="page-title-locale-progress">
+                {`${titleFilledCount}/${locales.length}`}
+              </span>
+            ) : null}
+          </div>
           <input
             className="field-input"
+            data-psb="page-editor-title-input"
             disabled={readOnly}
             id="page-editor-title"
+            placeholder={editLocale !== baseSourceLocale ? draft.title : undefined}
             onChange={(event) => {
-              if (!readOnly) onDraftChange({ ...draft, title: event.target.value });
+              if (readOnly) return;
+              const val = event.target.value;
+              if (editLocale === baseSourceLocale) {
+                const nextLocalized =
+                  draft.titleLocalized === undefined
+                    ? undefined
+                    : { ...draft.titleLocalized, [baseSourceLocale]: val };
+                onDraftChange({
+                  ...draft,
+                  title: val,
+                  ...(nextLocalized === undefined ? {} : { titleLocalized: nextLocalized }),
+                });
+              } else {
+                const nextLocalized = {
+                  ...(draft.titleLocalized ?? {}),
+                  [editLocale]: val,
+                };
+                if (draft.title.trim() !== '' && nextLocalized[baseSourceLocale] === undefined) {
+                  nextLocalized[baseSourceLocale] = draft.title;
+                }
+                onDraftChange({ ...draft, titleLocalized: nextLocalized });
+              }
             }}
-            value={draft.title}
+            value={activeTitleText}
           />
         </div>
 
         <div className="insp-row">
-          <label className="insp-label" htmlFor="page-editor-intro">
-            {text.intro}
-          </label>
+          <div className="psb-locale-bar">
+            <label className="insp-label" htmlFor="page-editor-intro">
+              {text.intro}
+            </label>
+            {locales.length > 1 ? (
+              <span className="psb-locale-progress num" data-psb="page-intro-locale-progress">
+                {`${introFilledCount}/${locales.length}`}
+              </span>
+            ) : null}
+          </div>
           {locales.length > 1 ? (
             <div className="psb-builder-locale-pills">
               {locales.map((loc) => (
                 <button
                   aria-pressed={introLocale === loc}
-                  className="btn btn-sm"
+                  className={`psb-locale-pill${introLocale === loc ? ' is-active' : ''}`}
                   key={loc}
-                  onClick={() => setActiveIntroLocale(loc)}
+                  onClick={() => handleEditLocaleChange(loc)}
                   type="button"
                 >
-                  {loc}
+                  <span
+                    aria-hidden="true"
+                    className={`psb-locale-dot${
+                      (loc === baseSourceLocale
+                        ? draft.intro
+                        : (draft.introLocales[loc] ?? '')
+                      ).trim().length > 0
+                        ? ' is-filled'
+                        : ''
+                    }`}
+                  />
+                  <span>{loc}</span>
                 </button>
               ))}
             </div>
@@ -2978,10 +3079,11 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             className="field-textarea"
             disabled={readOnly}
             id="page-editor-intro"
+            placeholder={introLocale !== baseSourceLocale ? draft.intro : undefined}
             onChange={(event) => {
               if (readOnly) return;
               const val = event.target.value;
-              if (introLocale === props.options.locale) {
+              if (introLocale === baseSourceLocale) {
                 onDraftChange({ ...draft, intro: val });
               } else if (props.onIntroLocaleChange !== undefined) {
                 props.onIntroLocaleChange(introLocale, val);
@@ -3386,7 +3488,9 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               })
             }
             onPageHeadingChange={(nextHeading) => update({ ...layout, pageHeading: nextHeading })}
-            options={{ ...props.options, blocks: layout.blocks }}
+            options={{ ...props.options, locale: editLocale, blocks: layout.blocks }}
+            locales={locales}
+            sourceLocale={baseSourceLocale}
             pageHeading={layout.pageHeading ?? 'auto'}
             previewTone={sitePreviewTone}
           />
@@ -3600,6 +3704,47 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       </div>
 
       <div className="panel-scroll psb-ed-panel-scroll">
+        {locales.length > 1 && (rightTab === 'block' || rightTab === 'page') ? (
+          <div className="psb-locale-bar" data-psb="editor-edit-locale-bar">
+            <div
+              className="psb-locale-pills"
+              role="group"
+              aria-label={
+                lang === 'en'
+                  ? 'Editing language'
+                  : lang === 'ja'
+                    ? '編集言語'
+                    : lang === 'zh-TW'
+                      ? '編輯語言'
+                      : '编辑语言'
+              }
+            >
+              {locales.map((loc) => (
+                <button
+                  aria-pressed={editLocale === loc}
+                  className={`psb-locale-pill${editLocale === loc ? ' is-active' : ''}`}
+                  data-psb={`editor-edit-locale-${loc}`}
+                  key={loc}
+                  onClick={() => handleEditLocaleChange(loc)}
+                  type="button"
+                >
+                  <span>{loc}</span>
+                </button>
+              ))}
+            </div>
+            {props.onPreviewLocaleChange !== undefined ? (
+              <button
+                aria-pressed={syncPreviewOnEditLocale}
+                className="psb-icon-action-btn"
+                data-psb="editor-sync-preview-locale"
+                onClick={() => setSyncPreviewOnEditLocale((prev) => !prev)}
+                type="button"
+              >
+                <span>{text.preview}</span>
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {rightTab === 'block'
           ? blockInspectorPanel
           : rightTab === 'page'
@@ -3716,7 +3861,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                             ...entry.bindings,
                             [target.inputName]: {
                               type: 'text',
-                              value: { [props.options.locale]: '' },
+                              value: { [editLocale]: '' },
                             },
                           },
                         } as PageLayout['blocks'][number])
@@ -3752,7 +3897,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           readOnly={readOnly}
           {...(props.site?.name !== undefined ? { siteName: props.site.name } : {})}
           selectedInstanceId={selectedId}
-          sourceLocale={props.options.locale}
+          sourceLocale={baseSourceLocale}
           {...(!previewMode && !isDetailPreset && !readOnly
             ? {
                 stageFooter: (
