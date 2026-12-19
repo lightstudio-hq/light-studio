@@ -751,6 +751,145 @@ export class ServerAuthManager {
     };
   }
 
+  async changePassword(req: IncomingMessage, body: unknown): Promise<AuthActionResponse> {
+    return this.runSetupSerialized(async () => {
+      const session = await this.authenticateRequest(req);
+      if (session === null) {
+        return {
+          status: 401,
+          envelope: {
+            ok: false,
+            errorKind: 'precondition',
+            reason: 'session',
+            precondition: { reason: 'session' },
+          } as unknown as StudioEnvelope,
+        };
+      }
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        return {
+          status: 200,
+          envelope: {
+            ok: false,
+            errorKind: 'usage',
+            usage: {
+              arg: 'body',
+              expected: '{ currentPassword, newPassword }',
+              received: typeof body,
+            },
+          },
+        };
+      }
+      const recordBody = body as Record<string, unknown>;
+      for (const key of Object.keys(recordBody)) {
+        if (key !== 'currentPassword' && key !== 'newPassword') {
+          return {
+            status: 200,
+            envelope: {
+              ok: false,
+              errorKind: 'usage',
+              usage: { arg: key, expected: 'currentPassword | newPassword', received: key },
+            },
+          };
+        }
+      }
+      const currentPassword = recordBody['currentPassword'];
+      const newPassword = recordBody['newPassword'];
+      if (
+        typeof currentPassword !== 'string' ||
+        currentPassword.length === 0 ||
+        currentPassword.length > MAX_PASSWORD_LENGTH
+      ) {
+        return {
+          status: 200,
+          envelope: {
+            ok: false,
+            errorKind: 'usage',
+            usage: {
+              arg: 'currentPassword',
+              expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
+              received: typeof currentPassword,
+            },
+          },
+        };
+      }
+      if (
+        typeof newPassword !== 'string' ||
+        newPassword.length === 0 ||
+        newPassword.length > MAX_PASSWORD_LENGTH
+      ) {
+        return {
+          status: 200,
+          envelope: {
+            ok: false,
+            errorKind: 'usage',
+            usage: {
+              arg: 'newPassword',
+              expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
+              received: typeof newPassword,
+            },
+          },
+        };
+      }
+
+      const ip = extractTrustedClientIp(req);
+      const nowDate = this.options.now();
+      const nowMs = nowDate.getTime();
+      const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs);
+      if (activeLockSec !== undefined) {
+        return this.lockedResponse(activeLockSec);
+      }
+
+      const existing = await this.readAuthRecord();
+      if (existing === null) {
+        return {
+          status: 403,
+          envelope: {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'auth-not-initialized' },
+          },
+        };
+      }
+
+      const cookieSecurity = this.resolveCookieSecurity(req);
+      if (!cookieSecurity.ok) {
+        return this.httpsRequiredResponse();
+      }
+
+      if (!verifyScryptPassword(currentPassword, existing)) {
+        const retryAfterSec = await this.recordFailureAndBackoff(ip, nowMs);
+        if (retryAfterSec !== undefined) {
+          return this.lockedResponse(retryAfterSec);
+        }
+        return {
+          status: 401,
+          envelope: {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'invalid-credentials' },
+          },
+        };
+      }
+
+      this.resetFailureBuckets(ip);
+      const nextCredential = buildCredentialRecord(newPassword, nowDate.toISOString());
+      await writePrivateJsonAtomic(this.authFilePath, nextCredential);
+      await this.readAuthRecord();
+
+      const cookieHeader = await this.issueSessionCookie(
+        nextCredential,
+        nowMs,
+        cookieSecurity.secure,
+        true,
+      );
+      return {
+        status: 200,
+        envelope: { ok: true, value: { changed: true, authenticated: true } },
+        headers: { 'set-cookie': cookieHeader },
+      };
+    });
+  }
+
   private runSetupSerialized<T>(task: () => Promise<T>): Promise<T> {
     const next = this.setupChain.then(task, task);
     this.setupChain = next.then(
@@ -764,6 +903,7 @@ export class ServerAuthManager {
     credential: AuthCredentialRecord,
     nowMs: number,
     secure: boolean,
+    revokeOthers = false,
   ): Promise<string> {
     const iat = Math.floor(nowMs / 1000);
     const ttlSec = Math.max(1, Math.floor(this.sessionTtlMs / 1000));
@@ -771,8 +911,11 @@ export class ServerAuthManager {
     const sid = randomBytes(16).toString('hex');
     const view: AuthSessionView = { sid, iat, exp };
 
-    const current = await this.readSessionsRecord();
-    const active = current.sessions.filter((entry) => entry.exp > iat && entry.revoked !== true);
+    const active: PersistedSessionEntry[] = revokeOthers
+      ? []
+      : (await this.readSessionsRecord()).sessions.filter(
+          (entry) => entry.exp > iat && entry.revoked !== true,
+        );
     active.push(view);
     await writePrivateJsonAtomic(this.sessionsFilePath, {
       version: 1,

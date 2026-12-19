@@ -1,0 +1,222 @@
+/**
+ * 自托管模式应用内修改密码表单（SettingsPage → 账户与安全）。
+ */
+import { useMemo, useState } from 'react';
+import type { FormEvent, ReactElement } from 'react';
+
+import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
+import { createSafetyClient, type SafetyClient } from '../data/safety-client.js';
+
+interface PasswordCopy {
+  readonly heading: string;
+  readonly currentLabel: string;
+  readonly newLabel: string;
+  readonly confirmLabel: string;
+  readonly submitBtn: string;
+  readonly submittingBtn: string;
+  readonly errRequired: string;
+  readonly errMismatch: string;
+  readonly errInvalidCurrent: string;
+  readonly errLocked: string;
+  readonly errGeneric: string;
+  readonly successNote: string;
+}
+
+const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
+  'zh-CN': {
+    heading: '修改登录口令',
+    currentLabel: '当前口令',
+    newLabel: '新口令',
+    confirmLabel: '确认新口令',
+    submitBtn: '更新口令',
+    submittingBtn: '更新中…',
+    errRequired: '请完整填写所有口令项',
+    errMismatch: '两次输入的新口令不一致',
+    errInvalidCurrent: '当前口令不正确',
+    errLocked: '尝试失败次数过多，请稍后再试',
+    errGeneric: '更新口令失败',
+    successNote: '口令已更新，其余会话已自动退出',
+  },
+  'zh-TW': {
+    heading: '修改登入密碼',
+    currentLabel: '目前密碼',
+    newLabel: '新密碼',
+    confirmLabel: '確認新密碼',
+    submitBtn: '更新密碼',
+    submittingBtn: '更新中…',
+    errRequired: '請完整填寫所有密碼欄位',
+    errMismatch: '兩次輸入的新密碼不一致',
+    errInvalidCurrent: '目前密碼不正確',
+    errLocked: '嘗試失敗次數過多，請稍後再試',
+    errGeneric: '更新密碼失敗',
+    successNote: '密碼已更新，其餘工作階段已自動登出',
+  },
+  en: {
+    heading: 'Change password',
+    currentLabel: 'Current password',
+    newLabel: 'New password',
+    confirmLabel: 'Confirm new password',
+    submitBtn: 'Update',
+    submittingBtn: 'Updating…',
+    errRequired: 'Fill in all password fields',
+    errMismatch: 'New passwords do not match',
+    errInvalidCurrent: 'Current password is incorrect',
+    errLocked: 'Too many failed attempts. Try again later.',
+    errGeneric: 'Failed to update password',
+    successNote: 'Password updated. All other sessions were signed out.',
+  },
+  ja: {
+    heading: 'パスワード変更',
+    currentLabel: '現在のパスワード',
+    newLabel: '新しいパスワード',
+    confirmLabel: '新しいパスワード確認',
+    submitBtn: '更新する',
+    submittingBtn: '更新中…',
+    errRequired: 'すべての項目を入力してください',
+    errMismatch: '新しいパスワードが一致しません',
+    errInvalidCurrent: '現在のパスワードが正しくありません',
+    errLocked: '失敗回数が多すぎます。しばらくしてから再試行してください',
+    errGeneric: 'パスワードの更新に失敗しました',
+    successNote: 'パスワードを更新しました。他のセッションはログアウトされました',
+  },
+};
+
+export interface ChangePasswordSectionProps {
+  readonly readOnly?: boolean;
+  readonly client?: SafetyClient;
+}
+
+export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactElement {
+  const lang = useUiLanguage();
+  const copy = pickText(PASSWORD_COPY, lang);
+  const client = useMemo(() => props.client ?? createSafetyClient(), [props.client]);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [successText, setSuccessText] = useState<string | null>(null);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
+    event.preventDefault();
+    if (submitting || props.readOnly === true) {
+      return;
+    }
+    setErrorText(null);
+    setSuccessText(null);
+    if (currentPassword.length === 0 || newPassword.length === 0 || confirmPassword.length === 0) {
+      setErrorText(copy.errRequired);
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorText(copy.errMismatch);
+      return;
+    }
+    setSubmitting(true);
+    const result = await client.changeServerPassword({ currentPassword, newPassword });
+    setSubmitting(false);
+    if (!result.ok) {
+      const reason = result.precondition?.reason ?? result.reason;
+      if (reason === 'invalid-credentials') {
+        setErrorText(copy.errInvalidCurrent);
+      } else if (reason === 'auth-locked') {
+        setErrorText(copy.errLocked);
+      } else {
+        setErrorText(copy.errGeneric);
+      }
+      return;
+    }
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setSuccessText(copy.successNote);
+  };
+
+  return (
+    <div className="psb-pwd-section" data-psb="settings-change-password">
+      <div className="st-subhead" style={{ marginTop: 0 }}>
+        <h3 className="st-subhead-label">{copy.heading}</h3>
+      </div>
+      <form className="psb-pwd-form" onSubmit={(event) => void handleSubmit(event)}>
+        <div className="psb-pwd-field">
+          <label className="st-row-label" htmlFor="psb-pwd-current">
+            {copy.currentLabel}
+          </label>
+          <input
+            autoComplete="current-password"
+            className="field-input"
+            data-psb="pwd-current-input"
+            disabled={submitting || props.readOnly === true}
+            id="psb-pwd-current"
+            onChange={(event) => setCurrentPassword(event.target.value)}
+            type="password"
+            value={currentPassword}
+          />
+        </div>
+        <div className="psb-pwd-field">
+          <label className="st-row-label" htmlFor="psb-pwd-new">
+            {copy.newLabel}
+          </label>
+          <input
+            autoComplete="new-password"
+            className="field-input"
+            data-psb="pwd-new-input"
+            disabled={submitting || props.readOnly === true}
+            id="psb-pwd-new"
+            onChange={(event) => setNewPassword(event.target.value)}
+            type="password"
+            value={newPassword}
+          />
+        </div>
+        <div className="psb-pwd-field">
+          <label className="st-row-label" htmlFor="psb-pwd-confirm">
+            {copy.confirmLabel}
+          </label>
+          <input
+            autoComplete="new-password"
+            className="field-input"
+            data-psb="pwd-confirm-input"
+            disabled={submitting || props.readOnly === true}
+            id="psb-pwd-confirm"
+            onChange={(event) => setConfirmPassword(event.target.value)}
+            type="password"
+            value={confirmPassword}
+          />
+        </div>
+        {errorText !== null ? (
+          <p className="st-inline-err" data-psb="pwd-error" role="alert">
+            {errorText}
+          </p>
+        ) : null}
+        {successText !== null ? (
+          <p className="st-inline-ok" data-psb="pwd-success" role="status">
+            {successText}
+          </p>
+        ) : null}
+        <div className="psb-pwd-actions">
+          <button
+            className="btn btn-primary btn-sm btn-with-icon"
+            data-psb="pwd-submit-btn"
+            disabled={submitting || props.readOnly === true}
+            type="submit"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="13"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              viewBox="0 0 16 16"
+              width="13"
+            >
+              <rect height="7" rx="1.2" width="10" x="3" y="7" />
+              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" strokeLinecap="round" />
+            </svg>
+            <span>{submitting ? copy.submittingBtn : copy.submitBtn}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}

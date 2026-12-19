@@ -38,7 +38,7 @@
 | `GET` | `/api/asset/:id/image` | query `width`：`480` \| `960` \| `1440` \| `2160`（默认 `480`；其它值给 `usage`） | 图片二进制（派生档与旋正/非直渲回退为 `image/webp`，无旋转普通图回原件时按 `Asset.mime`）。按 `content/assets.json` 的 id 找 `sha256`，读 `assets/public/<sha>/<w>.webp`；缺该档位时取不大于请求宽度的最大档。当命中目录存在 `.psb-digest`（开启水印/EXIF 底框保护或 `rotation !== 0`，ADR-0102 / ADR-0104）时返回 `cache-control: private, no-cache` 与内容哈希 `ETag`；常规无保护无旋转派生图维持 `cache-control: private, max-age=86400, immutable` 与 `ETag`；`If-None-Match` 命中给 `304`。若 `assets/public/<sha>/` 缺少可用档位（或尚未写入旋转侧车），当 `Asset.rotation !== 0` 或原件为非浏览器直渲格式（`heic`/`tiff`/`x-*`）时，实时按 `rotation` 旋正生成临时 WebP 返回（`rotation !== 0` 时附 `private, no-cache`，绝不把未旋转原片字节原样返回前端）；仅 `rotation === 0` 且可直渲时回退原件（`originalPath`）。素材不在 `assets.json`、id 形状不合法或原件缺失给 `precondition` / `not-found`；不接受任何路径参数 |
 | `GET` | `/api/import/thumb/:sha` | —（`sha` 必须是本次扫描会话里出现过的 64 位小写十六进制；不接受任何路径参数） | 图片二进制（`image/webp`，单档 128px；`cache-control: no-store`）。用 `@psb/media` 的 `renderVariants` 渲染到系统临时目录，读入内存后删临时文件；内存 LRU 上限 256 张。未扫描、重新扫描后未命中或 `sha` 形状不符给 `precondition` / `not-found` |
 | `GET` | `/api/events` | — | `text/event-stream`（见 §4） |
-| `POST` | `/api/import/scan` | `{ directory?: string }` | `{ directory, candidates: ImportCandidate[] }`（`ImportCandidate = { path, fileName, bytes, mime, width, height, sha256, duplicateOf }`；`duplicateOf` 是已存在 Asset 的 id，无重复为 `null`；只读，不写盘） |
+| `POST` | `/api/import/scan` | `{ directory?: string, recursive?: boolean }` | `{ directory, candidates: ImportCandidate[], total }`（`ImportCandidate = { path, fileName, bytes, mime, width, height, sha256, duplicateOf }`；`recursive` 默认 `false`，设为 `true` 时安全递归子目录并跳过符号链接；已移除 `.avif` 扩展名；只读不写盘） |
 | `POST` | `/api/import/apply` | `{ directory, files: string[], createWorks: boolean }` | `{ imported: ImportedAsset[], skipped: { path, reason }[] }`（`ImportedAsset = { assetId, sha256, originalPath, workId }`，`workId` 在 `createWorks=false` 时为 `null`；复制原件、写 `content/assets.json`、提取基础 EXIF（`location: null`）、可读 `params`（ADR-0094 / D-283）与上下双色柔和氛围色 `ambientColors`（ADR-0104 / D-305，提取异常优雅降级不阻断导入），不自动建作品） |
 | `POST` | `/api/assets/rescan-exif` | `{}`（body 可省略；不接受未知键） | `{ scanned, updated, skipped, failed, updatedIds }`（v2 写门控与 `.lock` 内运行（ADR-0094 / D-285）：仅补扫 `exif === null` 或 `exif.readOk === false` 且 `assets/originals/` 原件存在的资产，保留已有 `source: 'manual'` 手填参数、强制 `location: null`；全部无变化时零写盘、零多余 Git 提交；有更新时隔离暂存仅提交 `content/assets.json`） |
 | `GET` | `/api/content/work/:id` | — | `{ id, frontmatter, body }`（`frontmatter` 是 `Work` 去掉正文的字段，`body` 是 `.md` 的正文；找不到给 `precondition` / `not-found`） |
@@ -144,6 +144,7 @@
 | `POST` | `/api/auth/setup` | `{ password: string, setupCode?: string, siteInit?: { name, author?, siteTemplate? } }` | `{ authenticated: true }`（仅 `.studio/auth.json` 未初始化且未预设口令哈希时一次性有效；若携带 `siteInit`，在写 `.studio/auth.json` 之前先于隔离 staging 执行 `runInit` 原子建站并提交 Git 首提交，失败则不写入口令凭证；成功后签发 Cookie，已初始化后永久拒绝） |
 | `POST` | `/api/auth/login` | `{ password: string }` | `{ authenticated: true }`（校验可信 `X-Real-IP`：单 IP 连续失败 `5` 次或全局连续失败 `15` 次均锁定 `15` 分钟，触发限流返回 `lockRetryAfterSec`；比对使用 `crypto.timingSafeEqual`） |
 | `POST` | `/api/auth/logout` | `{}` | `{ authenticated: false }`（立即吊销服务端会话并下发 `Max-Age=0` 清除 `psb_session`） |
+| `POST` | `/api/auth/change-password` | `{ currentPassword: string, newPassword: string }` | `{ changed: true, authenticated: true }`（仅 `runtimeMode === 'server'` 且已登录会话可调用；经 `scryptSync` + `timingSafeEqual` 校验旧口令、轮换 `sessionSecretHex`、写入 `auth.json`（`0600`）、吊销其余全部会话并重签当前 `psb_session` Cookie） |
 | `POST` | `/api/server/init-site` | `{ name: string, author?: string, siteTemplate?: string }` | `{ root, siteName, siteTemplate, createdCount }`（已登录后在空目录或仅含 `.studio/` 的目录下用官方搭配建站并自动 `open`；`siteTemplate` 白名单含 6 套官方整站搭配与 `blank`；目录已含站点回 `project-already-initialized`，非空杂乱回 `target-not-empty`） |
 | `POST` | `/api/upload/init` | `{ fileName, bytes, mime, totalChunks, chunkSize, sha256? }` | `{ status?: 'ready', uploadId, chunkSize, maxConcurrency }` 或 `{ status: 'duplicate', existingAssetId }`（校验允许扩展名/MIME：`.jpg`/`.jpeg`/`.png`/`.webp`/`.tif`/`.tiff`/`.heic`/`.heif` 及 `.dng`/`.cr2`/`.cr3`/`.nef`/`.arw`/`.raf`/`.orf`/`.rw2`，默认单文件上限 `100 MiB`、存储配额与空间余量，创建 `.studio/uploads/<uploadId>/meta.json`） |
 | `PUT` | `/api/upload/:uploadId/chunk/:index` | 二进制分片流（`application/octet-stream`） | `{ index, bytes }`（经独立四重 CSRF 守卫 `respondBinaryChunkWrite`：`PUT` 非简单方法 + `Sec-Fetch-Site` 为 `same-origin`/`none` + `Origin` 严格匹配 `PSB_ADMIN_ORIGIN` + 有效会话与活跃 `uploadId`；流式写盘，严禁整图入内存） |
@@ -197,28 +198,29 @@
 | `GET` | `/api/deploy/status/:taskId` | — | `{ taskId, status: 'running' \| 'done', kind: 'sync' \| 'rollback', result? }`（返回无密钥同步/恢复执行摘要；未命中给 `precondition / not-found`） |
 | `POST` | `/api/deploy/snapshots/clear` | `{}` | `{ clearedCount, freedBytes }`（清理项目内 `.studio/deploy-snapshots/` 全部本地恢复快照） |
 
-## 8. 规划中：R2-A 原片回收站、Git 安全正向还原与 R2-B 多语言编辑契约（ADR-0117 / ADR-0118，待 R2-A / R2-B 接线）
+## 8. R2-A 原片回收站、Git 安全正向还原与 R2-B 多语言编辑契约（ADR-0117 / ADR-0118）
 
-> 本节预先冻结 `R2-A` / `R2-B` 拟接线的 HTTP 端点契约；`R2-0` 仅交付 `@psb/core-schema`、`@psb/i18n`、`@psb/compose`、`@psb/project-io` 与 `@psb/git-service` 底层原语，尚未在 `apps/studio/` 注册以下路由。
+> `R2-A` 已在 `apps/studio/` 接线 §8.1、§8.2、桌面端 `.tar.gz` 备份导出及 `POST /api/auth/change-password`；§8.3 多语言保存扩展由 `R2-B` 接线。
 
-### 8.1 原片回收站路由（R2-A，调用 `.lock`）
+### 8.1 原片回收站路由（R2-A，调用 `.lock` + `423` AI 锁守卫 + `v2WriteGateFailure`）
 
 | 方法 | 路径 | 请求 | 成功载荷 / 语义 |
 | --- | --- | --- | --- |
 | `GET` | `/api/content/asset/:id/references` | — | `{ id, references: { kind: 'single-work' \| 'series-member' \| 'series-cover' \| 'page-catalog' \| 'page-block-binding' \| 'watermark-logo', id: string }[] }`（只读调用 `findAssetReferences`，不取锁） |
-| `POST` | `/api/content/asset/:id/delete` | `{ confirm: true }` | `{ id, trashPath, fileMissing? }`（锁内调用 `moveAssetToTrash`；存在引用返回 `precondition / referenced` 并附 `references`；原片移入 `.trash/assets/<id>/`） |
+| `POST` | `/api/content/asset/:id/delete` | `{ confirm: true }` | `{ id, trashPath, fileMissing? }`（锁内调用 `moveAssetToTrash`；存在引用返回 `precondition / referenced` 并附 `references`；原片移入 `.trash/assets/<id>/`；变更后广播 `state.changed` 与 `file.changed`） |
 | `GET` | `/api/trash/assets` | — | `{ items: TrashedAssetEntry[] }`（只读调用 `listTrashedAssets`，清单缺失/损坏回 `[]`） |
-| `POST` | `/api/trash/assets/:id/restore` | `{ confirm: true }` | `{ asset, changedPaths }`（锁内调用 `restoreAssetFromTrash`；ID 冲突回 `already-exists`、目标已占用回 `target-exists`、文件缺失回 `file-missing`） |
-| `POST` | `/api/trash/assets/:id/purge` | `{ confirm: true, permanent: true }` | `{ id, removedFile }`（锁内调用 `purgeTrashedAsset`；严格二次确认并限定 `<root>/.trash/assets/<ULID>` 围栏内单条清理） |
+| `POST` | `/api/trash/assets/:id/restore` | `{ confirm: true }` | `{ asset, changedPaths }`（锁内调用 `restoreAssetFromTrash`；ID 冲突回 `already-exists`、目标已占用回 `target-exists`、文件缺失回 `file-missing`；变更后广播 `state.changed` 与 `file.changed`） |
+| `POST` | `/api/trash/assets/:id/purge` | `{ confirm: true, permanent: true }` | `{ id, removedFile }`（锁内调用 `purgeTrashedAsset`；严格二次确认并限定 `<root>/.trash/assets/<ULID>` 围栏内单条清理；变更后广播 `state.changed` 与 `file.changed`） |
 
 ### 8.2 Git 历史差异预览与安全正向还原路由（R2-A）
 
 | 方法 | 路径 | 请求 | 成功载荷 / 语义 |
 | --- | --- | --- | --- |
 | `GET` | `/api/timeline/:commit/diff` | — | `{ commit, files: string[], diff: string, truncated: boolean }`（只读调用 `gitShowCommitDiff`；非法哈希返回 `400 usage`；默认 `256 KiB` UTF-8 安全截断） |
-| `POST` | `/api/timeline/restore` | `{ commit: string, confirm: true }` | `{ restoredCommitId, targetCommitId, previousCommitId, snapshotCommitId: string \| null }`（锁内经 `GitService.restoreCommitForward` 串行队列执行：脏工作区先自动快照，再基于目标提交 tree 创建新的正向还原提交；严禁 `git reset --hard`；恢复后返回需提醒重新运行检查） |
+| `POST` | `/api/timeline/restore` | `{ commit: string, confirm: true }` | `{ restoredCommitId, targetCommitId, previousCommitId, snapshotCommitId: string \| null, checkRecommended: true }`（锁内经 `GitService.restoreCommitForward` 串行队列执行：脏工作区先自动快照，再基于目标提交 tree 创建新的正向还原提交；严禁 `git reset --hard`；重载快照并广播 `state.changed` 与 `file.changed`；返回需提醒重新运行检查） |
 
-### 8.3 桌面整站备份导出与多语言保存扩展（R2-A / R2-B）
+### 8.3 桌面整站备份导出、自托管改密与多语言保存扩展（R2-A / R2-B）
 
-- **桌面端开放 `POST /api/backup/archive`（R2-A）**：解除 §6.3 对桌面模式的封锁，允许桌面端同样导出完整 `.tar.gz` 站点备份包（与自托管模式同源）。
+- **桌面端开放 `POST /api/backup/archive`（R2-A）**：`desktop` 与 `server` 双模式均支持导出完整 `.tar.gz` 站点备份包（`/api/backup/restore/*` 仍仅限 `server` 模式）。
+- **自托管应用内改密 `POST /api/auth/change-password`（R2-A）**：仅 `server` 模式且已登录会话可用，校验旧口令、重写 `auth.json`（`0600`）、吊销其余会话并签发新 Cookie。
 - **多语言标题与站点语言列表保存（R2-B）**：`POST /api/save` 对 `kind: 'asset' | 'work' | 'collection' | 'page'` 接受可选 `titleLocalized`、`nameLocalized`、`sceneNotesLocalized` 补丁（均经 `@psb/core-schema` 校验，保留必填主值）；`kind: 'project'` 解锁受校验的 `site.locales` / `site.sourceLocale` 更新（校验 `locales` 非空且始终包含 `sourceLocale`）。

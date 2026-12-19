@@ -11,9 +11,10 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BrowserWindow, Menu, shell, type Input } from 'electron';
+import { BrowserWindow, Menu, screen, shell, type Input } from 'electron';
 
 import { DEFAULT_DESKTOP_LOCALE, formatStudioWindowTitle, type DesktopLocale } from './i18n.js';
+import type { WindowBounds } from './session.js';
 
 /** 主进程里流转的「当前会话状态」：项目根随会话更新（S3 起由 main 维护）。 */
 export interface ShellState {
@@ -27,6 +28,80 @@ export interface WindowHandlers {
   shouldHideOnClose: () => boolean;
   readonly locale?: DesktopLocale;
   readonly siteName?: string | null;
+  readonly initialBounds?: WindowBounds | null;
+  readonly onBoundsChange?: (bounds: WindowBounds) => void;
+}
+
+export interface DisplayWorkArea {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+const MIN_VISIBLE_OVERLAP_WIDTH = 100;
+const MIN_VISIBLE_OVERLAP_HEIGHT = 60;
+
+/**
+ * 校验并钳位窗口位置尺寸，确保窗口至少部分落在当前可用显示器工作区内（避免断开外接屏后窗口跑出屏幕）。
+ */
+export function validateWindowBounds(
+  bounds: WindowBounds | null | undefined,
+  displays: readonly DisplayWorkArea[],
+): WindowBounds | null {
+  if (bounds === null || bounds === undefined || displays.length === 0) {
+    return null;
+  }
+  if (
+    !Number.isFinite(bounds.x) ||
+    !Number.isFinite(bounds.y) ||
+    !Number.isFinite(bounds.width) ||
+    !Number.isFinite(bounds.height)
+  ) {
+    return null;
+  }
+  const rawW = Math.round(bounds.width);
+  const rawH = Math.round(bounds.height);
+  if (rawW < MAIN_WINDOW_SIZE.minWidth || rawH < MAIN_WINDOW_SIZE.minHeight) {
+    return null;
+  }
+  const x = Math.round(bounds.x);
+  const y = Math.round(bounds.y);
+  let matched: DisplayWorkArea | null = null;
+  for (const area of displays) {
+    const overlapW = Math.min(x + rawW, area.x + area.width) - Math.max(x, area.x);
+    const overlapH = Math.min(y + rawH, area.y + area.height) - Math.max(y, area.y);
+    if (overlapW >= MIN_VISIBLE_OVERLAP_WIDTH && overlapH >= MIN_VISIBLE_OVERLAP_HEIGHT) {
+      matched = area;
+      break;
+    }
+  }
+  if (matched === null) {
+    return null;
+  }
+  const width = Math.min(
+    Math.max(rawW, MAIN_WINDOW_SIZE.minWidth),
+    Math.max(matched.width, MAIN_WINDOW_SIZE.minWidth),
+  );
+  const height = Math.min(
+    Math.max(rawH, MAIN_WINDOW_SIZE.minHeight),
+    Math.max(matched.height, MAIN_WINDOW_SIZE.minHeight),
+  );
+  const clampedX = Math.max(
+    matched.x,
+    Math.min(x, matched.x + matched.width - MIN_VISIBLE_OVERLAP_WIDTH),
+  );
+  const clampedY = Math.max(
+    matched.y,
+    Math.min(y, matched.y + matched.height - MIN_VISIBLE_OVERLAP_HEIGHT),
+  );
+  return {
+    x: clampedX,
+    y: clampedY,
+    width,
+    height,
+    maximized: bounds.maximized === true,
+  };
 }
 
 export const MAIN_WINDOW_SIZE = {
@@ -229,12 +304,23 @@ export function createMainWindow(
   const initialTitle = formatStudioWindowTitle(locale, handlers.siteName);
   const iconPath = resolveDesktopWindowIconPath();
   const isMac = process.platform === 'darwin';
+  const workAreas = screen.getAllDisplays().map((display) => display.workArea);
+  const validatedBounds = validateWindowBounds(handlers.initialBounds, workAreas);
 
   const win = new BrowserWindow({
     title: initialTitle,
     ...(iconPath === undefined ? {} : { icon: iconPath }),
-    width: MAIN_WINDOW_SIZE.width,
-    height: MAIN_WINDOW_SIZE.height,
+    ...(validatedBounds === null
+      ? {
+          width: MAIN_WINDOW_SIZE.width,
+          height: MAIN_WINDOW_SIZE.height,
+        }
+      : {
+          x: validatedBounds.x,
+          y: validatedBounds.y,
+          width: validatedBounds.width,
+          height: validatedBounds.height,
+        }),
     minWidth: MAIN_WINDOW_SIZE.minWidth,
     minHeight: MAIN_WINDOW_SIZE.minHeight,
     backgroundColor: '#21242b',
@@ -249,6 +335,49 @@ export function createMainWindow(
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+
+  if (validatedBounds?.maximized === true) {
+    win.maximize();
+  }
+
+  let boundsTimer: ReturnType<typeof setTimeout> | null = null;
+  const emitBounds = (): void => {
+    if (handlers.onBoundsChange === undefined || win.isDestroyed() || win.isMinimized()) {
+      return;
+    }
+    const maximized = win.isMaximized();
+    const rect = maximized ? win.getNormalBounds() : win.getBounds();
+    handlers.onBoundsChange({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      maximized,
+    });
+  };
+  const scheduleBoundsSave = (): void => {
+    if (handlers.onBoundsChange === undefined) {
+      return;
+    }
+    if (boundsTimer !== null) {
+      clearTimeout(boundsTimer);
+    }
+    boundsTimer = setTimeout(() => {
+      boundsTimer = null;
+      emitBounds();
+    }, 250);
+  };
+  win.on('resize', scheduleBoundsSave);
+  win.on('move', scheduleBoundsSave);
+  win.on('maximize', scheduleBoundsSave);
+  win.on('unmaximize', scheduleBoundsSave);
+  win.on('close', () => {
+    if (boundsTimer !== null) {
+      clearTimeout(boundsTimer);
+      boundsTimer = null;
+    }
+    emitBounds();
   });
 
   if (!isMac) {

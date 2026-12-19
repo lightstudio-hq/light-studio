@@ -36,8 +36,11 @@ import {
   resolveBackupRestoreFailureText,
 } from '../app/onboarding-helpers.js';
 import { routeToHash } from '../app/router.js';
+import { AssetTrashSection } from '../components/AssetTrashSection.js';
+import { ChangePasswordSection } from '../components/ChangePasswordSection.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import { SiteThemePanel } from '../components/SiteThemePanel.js';
+import { TimelineRestoreModal } from '../components/TimelineRestoreModal.js';
 import { uploadAndRestoreBackup } from '../data/client.js';
 import type { StudioClient } from '../data/client.js';
 import { useRuntimeContext } from '../data/runtime-context.js';
@@ -975,6 +978,12 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
 
   const [dirCopied, setDirCopied] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
+  const [restoreCommitTarget, setRestoreCommitTarget] = useState<{
+    readonly id: string;
+    readonly summary: string;
+    readonly date: string;
+    readonly isCurrent: boolean;
+  } | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const name = editedName ?? props.site.name;
@@ -2062,11 +2071,19 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                 </>
               ) : null}
 
-              {isServer && props.client !== undefined ? (
+              {props.client !== undefined ? (
                 <BackupArchiveSection
                   client={props.client}
+                  isServer={isServer}
                   readOnly={readOnly}
                   {...(props.onRestored === undefined ? {} : { onRestored: props.onRestored })}
+                />
+              ) : null}
+
+              {props.client !== undefined ? (
+                <AssetTrashSection
+                  readOnly={readOnly}
+                  {...(props.onRestored === undefined ? {} : { onChanged: props.onRestored })}
                 />
               ) : null}
             </section>
@@ -2130,6 +2147,8 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     <span className="st-ro-text num">psb server reset-password</span>
                   </div>
                 </div>
+
+                <ChangePasswordSection readOnly={readOnly} />
 
                 <div className="st-row-spread">
                   <div className="st-row-spread-text st-row-info">
@@ -2209,7 +2228,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   <ul className="st-hist-list" data-psb="settings-history-list">
                     {visibleCommits.map((commit, index) => (
                       <li
-                        className="st-hist-item"
+                        className="st-hist-item psb-hist-item"
                         data-current={index === 0 ? 'true' : 'false'}
                         key={commit.id}
                       >
@@ -2235,6 +2254,57 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                               </>
                             ) : null}
                           </div>
+                        </div>
+                        <div className="psb-hist-actions">
+                          <button
+                            className="btn btn-sm btn-with-icon"
+                            data-psb={`settings-history-restore-${commit.id.slice(0, 7)}`}
+                            onClick={() =>
+                              setRestoreCommitTarget({
+                                id: commit.id,
+                                summary: formatCommitSummary(
+                                  commit.summary,
+                                  copy.historyDefaultTitle,
+                                ),
+                                date: commit.date,
+                                isCurrent: index === 0,
+                              })
+                            }
+                            type="button"
+                          >
+                            <svg
+                              aria-hidden="true"
+                              fill="none"
+                              height="13"
+                              stroke="currentColor"
+                              strokeWidth="1.5"
+                              viewBox="0 0 16 16"
+                              width="13"
+                            >
+                              <path
+                                d="M3.5 6.5H10a3 3 0 1 1 0 6H7M3.5 6.5 6 4M3.5 6.5 6 9"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                            <span>
+                              {index === 0
+                                ? lang === 'en'
+                                  ? 'Diff'
+                                  : lang === 'ja'
+                                    ? '差分確認'
+                                    : lang === 'zh-TW'
+                                      ? '查看差異'
+                                      : '查看差异'
+                                : lang === 'en'
+                                  ? 'Restore'
+                                  : lang === 'ja'
+                                    ? '復元確認'
+                                    : lang === 'zh-TW'
+                                      ? '檢視還原'
+                                      : '查看恢复'}
+                            </span>
+                          </button>
                         </div>
                       </li>
                     ))}
@@ -2348,6 +2418,20 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
           </div>
         </div>
       </div>
+
+      {restoreCommitTarget !== null ? (
+        <TimelineRestoreModal
+          commitDate={restoreCommitTarget.date}
+          commitId={restoreCommitTarget.id}
+          commitSummary={restoreCommitTarget.summary}
+          isCurrent={restoreCommitTarget.isCurrent}
+          onClose={() => setRestoreCommitTarget(null)}
+          onRestored={() => {
+            props.onRestored?.();
+          }}
+          readOnly={readOnly}
+        />
+      ) : null}
     </div>
   );
 }
@@ -2363,6 +2447,7 @@ interface BackupDownloadReceipt {
  */
 function BackupArchiveSection(props: {
   readonly client: StudioClient;
+  readonly isServer: boolean;
   readonly readOnly: boolean;
   readonly onRestored?: () => void;
 }): ReactElement {
@@ -2510,89 +2595,91 @@ function BackupArchiveSection(props: {
           </div>
         )}
 
-        <div className="st-restore-section" data-psb="settings-restore-section">
-          <h4 className="st-restore-heading">{text.restoreSectionTitle}</h4>
-          <div className="st-restore-picker-row">
-            <label className="btn btn-sm st-file-trigger" htmlFor={restoreInputId}>
-              <input
-                accept=".tar.gz,.tgz,application/gzip,application/x-gzip"
-                className="st-sr-file-input"
-                data-psb="settings-restore-file"
-                disabled={props.readOnly || restoring || downloading}
-                id={restoreInputId}
-                onChange={handleRestoreFileChange}
-                type="file"
-              />
-              <span>{text.restorePickFile}</span>
-            </label>
-            <span className="st-restore-filename num" data-psb="settings-restore-filename">
-              {restoreFile === null
-                ? text.restoreNoFile
-                : `${restoreFile.name} (${formatBytes(restoreFile.size)})`}
-            </span>
-          </div>
-          <Checkbox
-            checked={confirmReplace}
-            dataPsb="settings-restore-confirm"
-            disabled={props.readOnly || restoring || downloading || restoreFile === null}
-            label={text.restoreConfirmLabel}
-            onCheckedChange={setConfirmReplace}
-          />
-          <div className="st-backup-actions">
-            <button
-              className="btn btn-danger btn-sm"
-              data-psb="settings-restore-btn"
-              disabled={
-                props.readOnly ||
-                restoring ||
-                downloading ||
-                restoreFile === null ||
-                !confirmReplace
-              }
-              onClick={handleRestore}
-              type="button"
-            >
-              {restoring ? text.restoreRunning : text.restoreSubmit}
-            </button>
-          </div>
-          {progressText === null ? null : (
-            <p className="st-hint" data-psb="settings-restore-progress" role="status">
-              {progressText}
-            </p>
-          )}
-          {restoreError === null ? null : (
-            <InlineAlert title={text.restoreFailed} tone="danger">
-              {restoreError}
-            </InlineAlert>
-          )}
-          {restoreReceipt === null ? null : (
-            <div className="st-backup-receipt" data-psb="settings-restore-result" role="status">
-              <p className="st-inline-ok">
-                {interpolate(text.restoreDone, { site: restoreReceipt.siteName })}
-              </p>
-              <dl className="st-fact-list">
-                <Fact label={text.restoreSiteLabel} value={restoreReceipt.siteName} />
-                <Fact
-                  label={text.restoreFilesLabel}
-                  value={interpolate(text.restoreFilesValue, {
-                    count: restoreReceipt.restoredFiles,
-                  })}
+        {props.isServer ? (
+          <div className="st-restore-section" data-psb="settings-restore-section">
+            <h4 className="st-restore-heading">{text.restoreSectionTitle}</h4>
+            <div className="st-restore-picker-row">
+              <label className="btn btn-sm st-file-trigger" htmlFor={restoreInputId}>
+                <input
+                  accept=".tar.gz,.tgz,application/gzip,application/x-gzip"
+                  className="st-sr-file-input"
+                  data-psb="settings-restore-file"
+                  disabled={props.readOnly || restoring || downloading}
+                  id={restoreInputId}
+                  onChange={handleRestoreFileChange}
+                  type="file"
                 />
-                <Fact
-                  label={text.restoreGitLabel}
-                  value={
-                    restoreReceipt.gitRestored
-                      ? text.restoreGitRestored
-                      : restoreReceipt.initializedGit
-                        ? text.restoreGitInitialized
-                        : text.restoreGitNone
-                  }
-                />
-                <Fact label={text.restoreTimeLabel} value={restoreReceipt.restoredAt} />
-              </dl>
+                <span>{text.restorePickFile}</span>
+              </label>
+              <span className="st-restore-filename num" data-psb="settings-restore-filename">
+                {restoreFile === null
+                  ? text.restoreNoFile
+                  : `${restoreFile.name} (${formatBytes(restoreFile.size)})`}
+              </span>
             </div>
-          )}
-        </div>
+            <Checkbox
+              checked={confirmReplace}
+              dataPsb="settings-restore-confirm"
+              disabled={props.readOnly || restoring || downloading || restoreFile === null}
+              label={text.restoreConfirmLabel}
+              onCheckedChange={setConfirmReplace}
+            />
+            <div className="st-backup-actions">
+              <button
+                className="btn btn-danger btn-sm"
+                data-psb="settings-restore-btn"
+                disabled={
+                  props.readOnly ||
+                  restoring ||
+                  downloading ||
+                  restoreFile === null ||
+                  !confirmReplace
+                }
+                onClick={handleRestore}
+                type="button"
+              >
+                {restoring ? text.restoreRunning : text.restoreSubmit}
+              </button>
+            </div>
+            {progressText === null ? null : (
+              <p className="st-hint" data-psb="settings-restore-progress" role="status">
+                {progressText}
+              </p>
+            )}
+            {restoreError === null ? null : (
+              <InlineAlert title={text.restoreFailed} tone="danger">
+                {restoreError}
+              </InlineAlert>
+            )}
+            {restoreReceipt === null ? null : (
+              <div className="st-backup-receipt" data-psb="settings-restore-result" role="status">
+                <p className="st-inline-ok">
+                  {interpolate(text.restoreDone, { site: restoreReceipt.siteName })}
+                </p>
+                <dl className="st-fact-list">
+                  <Fact label={text.restoreSiteLabel} value={restoreReceipt.siteName} />
+                  <Fact
+                    label={text.restoreFilesLabel}
+                    value={interpolate(text.restoreFilesValue, {
+                      count: restoreReceipt.restoredFiles,
+                    })}
+                  />
+                  <Fact
+                    label={text.restoreGitLabel}
+                    value={
+                      restoreReceipt.gitRestored
+                        ? text.restoreGitRestored
+                        : restoreReceipt.initializedGit
+                          ? text.restoreGitInitialized
+                          : text.restoreGitNone
+                    }
+                  />
+                  <Fact label={text.restoreTimeLabel} value={restoreReceipt.restoredAt} />
+                </dl>
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
     </div>
   );

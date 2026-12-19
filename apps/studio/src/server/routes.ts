@@ -124,6 +124,8 @@ import {
 } from './mcp-security.js';
 import { McpTokenManager } from './mcp-tokens.js';
 import { extractTrustedClientIp } from './server-auth.js';
+import { handleAssetTrashRoutes } from './asset-trash-routes.js';
+import { handleTimelineRestoreRoutes } from './timeline-restore-routes.js';
 import { handleOnboardingRoutes } from './routes-ai/onboarding-routes.js';
 import { handleProposalRoutes } from './routes-ai/proposal-routes.js';
 import { handlePrototypeRoutes } from './routes-ai/prototype-routes.js';
@@ -190,6 +192,8 @@ const fallbackDeployTasks = new DeployTaskRegistry();
 
 const AI_ROUTE_HANDLERS: readonly AiRouteHandler[] = [
   handleSessionRoutes,
+  handleAssetTrashRoutes,
+  handleTimelineRestoreRoutes,
   handleOnboardingRoutes,
   handleProposalRoutes,
   handleTasteRoutes,
@@ -1380,6 +1384,19 @@ export async function handleRequest(
         sendAuthActionResponse(res, await deps.serverAuth.logout(req));
       });
       return;
+    case '/api/auth/change-password':
+      if (
+        runtimeMode !== 'server' ||
+        authMode !== 'server-session' ||
+        deps.serverAuth === undefined
+      ) {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      await respondWrite(res, req, method, pathname, async (body) => {
+        sendAuthActionResponse(res, await deps.serverAuth!.changePassword(req, body));
+      });
+      return;
     case '/api/upload/init':
       if (runtimeMode !== 'server' || deps.uploadManager === undefined) {
         sendTransportFailure(res, notFound(`${method} ${pathname}`));
@@ -1457,10 +1474,6 @@ export async function handleRequest(
       });
       return;
     case '/api/backup/archive':
-      if (runtimeMode !== 'server') {
-        sendTransportFailure(res, notFound(`${method} ${pathname}`));
-        return;
-      }
       await respondWrite(res, req, method, pathname, async (body) => {
         await streamProjectBackupArchive(res, deps.service.root, body, {
           now: deps.service.importDeps.now,
@@ -1999,7 +2012,18 @@ export async function handleRequest(
           sendEnvelope(res, usageFailure('directory', 'string', describeType(directory)));
           return;
         }
-        const result = await scanDirectory(deps.service.root, { directory });
+        const recursive = isRecord(body) ? body['recursive'] : undefined;
+        if (recursive !== undefined && typeof recursive !== 'boolean') {
+          sendEnvelope(
+            res,
+            usageFailure('recursive', 'boolean | undefined', describeType(recursive)),
+          );
+          return;
+        }
+        const result = await scanDirectory(deps.service.root, {
+          directory,
+          ...(recursive === undefined ? {} : { recursive }),
+        });
         if (result.ok) {
           // 缩略图会话只保留最近一次成功扫描（studio-http.md §3 的 thumb 行）。
           deps.media.replaceScan(

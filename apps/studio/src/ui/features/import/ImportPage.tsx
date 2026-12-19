@@ -24,6 +24,7 @@ import {
 } from '../../app/messages.js';
 import { computeFileSha256 } from '../../data/client.js';
 import type { StudioClient } from '../../data/client.js';
+import { createSafetyClient } from '../../data/safety-client.js';
 import { useRuntimeContext } from '../../data/runtime-context.js';
 import type {
   ApiFailure,
@@ -214,6 +215,9 @@ interface ImportUiCopy {
   readonly serverQuotaRight: string;
   readonly serverSourcePrefix: string;
   readonly multiFolderError: string;
+  readonly recursiveLabel: string;
+  readonly dropEmptyError: string;
+  readonly dropNotFoundError: string;
   readonly emptyFileError: string;
   readonly chunkProgress: string;
   readonly removeItem: string;
@@ -332,6 +336,9 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     serverQuotaRight: '单张上限 100 MB · 4 MB 分片断点续传',
     serverSourcePrefix: '本机照片 ({count} 张)',
     multiFolderError: '请一次选择同一个文件夹里的照片。',
+    recursiveLabel: '包含子文件夹',
+    dropEmptyError: '未检测到有效文件或文件夹。',
+    dropNotFoundError: '拖入的文件或文件夹不存在。',
     emptyFileError: '文件大小为 0，无法上传',
     chunkProgress: '{done}/{total} 分片',
     removeItem: '移除',
@@ -389,6 +396,9 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     serverQuotaRight: '單張上限 100 MB · 4 MB 分片斷點續傳',
     serverSourcePrefix: '本機照片 ({count} 張)',
     multiFolderError: '請一次選擇同一個資料夾裡的照片。',
+    recursiveLabel: '包含子資料夾',
+    dropEmptyError: '未偵測到有效檔案或資料夾。',
+    dropNotFoundError: '拖入的檔案或資料夾不存在。',
     emptyFileError: '檔案大小為 0，無法上傳',
     chunkProgress: '{done}/{total} 分片',
     removeItem: '移除',
@@ -446,6 +456,9 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     serverQuotaRight: 'Max 100 MB per file · 4 MB chunked resume',
     serverSourcePrefix: 'Local photos ({count})',
     multiFolderError: 'Please choose photos from a single folder at a time.',
+    recursiveLabel: 'Include subfolders',
+    dropEmptyError: 'No valid files or folders detected.',
+    dropNotFoundError: 'Dropped file or folder was not found.',
     emptyFileError: 'File is empty and cannot be uploaded',
     chunkProgress: '{done}/{total} chunks',
     removeItem: 'Remove',
@@ -503,6 +516,9 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     serverQuotaRight: '1 ファイル最大 100 MB · 4 MB チャンク再開対応',
     serverSourcePrefix: 'ローカル写真 ({count} 枚)',
     multiFolderError: '1 回につき同じフォルダー内の写真を選択してください。',
+    recursiveLabel: 'サブフォルダーを含む',
+    dropEmptyError: '有効なファイルまたはフォルダーがありません。',
+    dropNotFoundError: 'ドロップしたファイルまたはフォルダーが見つかりません。',
     emptyFileError: 'ファイルサイズが 0 のためアップロードできません',
     chunkProgress: '{done}/{total} チャンク',
     removeItem: '削除',
@@ -801,8 +817,23 @@ export async function runPostImportWorks(
   };
 }
 
+type ExtendedImportPathsResult =
+  | {
+      readonly ok: true;
+      readonly directory: string;
+      readonly directories?: readonly string[];
+      readonly files?: readonly string[];
+      readonly hasDirectories?: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly reason:
+        'no-project' | 'outside-root' | 'expect-one-directory' | 'empty' | 'not-found';
+    };
+
 function dropFailureText(
-  reason: 'no-project' | 'outside-root' | 'expect-one-directory' | 'bridge',
+  reason: 'no-project' | 'outside-root' | 'expect-one-directory' | 'empty' | 'not-found' | 'bridge',
+  lang: Locale = uiLanguage(),
 ): string {
   switch (reason) {
     case 'no-project':
@@ -811,6 +842,10 @@ function dropFailureText(
       return messages.import.drop.failures.outsideRoot;
     case 'expect-one-directory':
       return messages.import.drop.failures.expectOneDirectory;
+    case 'empty':
+      return importUiCopy(lang).dropEmptyError;
+    case 'not-found':
+      return importUiCopy(lang).dropNotFoundError;
     case 'bridge':
       return messages.import.drop.failures.bridge;
   }
@@ -1958,8 +1993,11 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
 function DesktopImportPage(props: ImportPageProps): ReactElement {
   const lang = useUiLanguage();
   const client = props.client;
+  const safetyClient = useMemo(() => createSafetyClient(), []);
   const { locked: readOnly } = useReadOnlyLock(client);
   const [directory, setDirectory] = useState('');
+  const [scannedDirs, setScannedDirs] = useState<readonly string[]>([]);
+  const [recursive, setRecursive] = useState(false);
   const [scan, setScan] = useState<ScanState>({ phase: 'idle' });
   const [apply, setApply] = useState<ApplyState>({ phase: 'idle' });
   const [selected, setSelected] = useState<readonly string[]>([]);
@@ -1972,23 +2010,87 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
 
   const canPickDirectory = typeof window !== 'undefined' && window.psbDesktop !== undefined;
 
-  const runScanDirectory = useCallback(
-    (dir: string, restrictToPaths?: readonly string[]) => {
-      const target = dir.trim();
-      if (target.length === 0) {
+  const scanMultipleDirectories = useCallback(
+    async (
+      dirs: readonly string[],
+      useRecursive: boolean,
+    ): Promise<
+      | { readonly ok: true; readonly value: ImportScanPayload }
+      | { readonly ok: false; readonly errorKind: ErrorKind }
+    > => {
+      const uniqueDirs: string[] = [];
+      const seenKeys = new Set<string>();
+      for (const d of dirs) {
+        const trimmed = d.trim();
+        if (trimmed.length === 0) continue;
+        const key = normalizePathKey(trimmed);
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
+          uniqueDirs.push(trimmed);
+        }
+      }
+      if (uniqueDirs.length === 0) {
+        return { ok: false, errorKind: 'usage' };
+      }
+      const doSingleScan = (target: string) =>
+        useRecursive
+          ? safetyClient.scanImport({ directory: target, recursive: true })
+          : client.importScan({ directory: target });
+
+      if (uniqueDirs.length === 1) {
+        return doSingleScan(uniqueDirs[0]!);
+      }
+
+      const candidateMap = new Map<string, ImportCandidateView>();
+      let total = 0;
+      for (const dirItem of uniqueDirs) {
+        const res = await doSingleScan(dirItem);
+        if (!res.ok) {
+          return { ok: false, errorKind: res.errorKind };
+        }
+        total += res.value.total;
+        for (const c of res.value.candidates) {
+          candidateMap.set(normalizePathKey(c.path), c);
+        }
+      }
+      return {
+        ok: true,
+        value: {
+          directory: uniqueDirs[0]!,
+          candidates: [...candidateMap.values()],
+          total,
+        },
+      };
+    },
+    [client, safetyClient],
+  );
+
+  const runScanDirectories = useCallback(
+    (
+      dirs: readonly string[],
+      options?: {
+        readonly restrictToPaths?: readonly string[];
+        readonly recursiveOverride?: boolean;
+      },
+    ) => {
+      const cleanDirs = dirs.map((d) => d.trim()).filter((d) => d.length > 0);
+      if (cleanDirs.length === 0) {
         return;
       }
+      const useRecursive = options?.recursiveOverride ?? recursive;
       setDropError(null);
-      setScan({ phase: 'scanning', directory: target });
+      setScannedDirs(cleanDirs);
+      setScan({ phase: 'scanning', directory: cleanDirs[0]! });
       setApply({ phase: 'idle' });
       setPostSummary(null);
       setSelected([]);
-      void client.importScan({ directory: target }).then((result) => {
+      void scanMultipleDirectories(cleanDirs, useRecursive).then((result) => {
         if (!result.ok) {
           setScan({ phase: 'failed', errorKind: result.errorKind });
           return;
         }
         setScan({ phase: 'ready', payload: result.value });
+        const restrictToPaths = options?.restrictToPaths;
         if (restrictToPaths !== undefined && restrictToPaths.length > 0) {
           const wanted = new Set(restrictToPaths.map(normalizePathKey));
           setSelected(
@@ -2004,7 +2106,30 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
         }
       });
     },
-    [client],
+    [recursive, scanMultipleDirectories],
+  );
+
+  const runScanDirectory = useCallback(
+    (dir: string, restrictToPaths?: readonly string[]) => {
+      runScanDirectories([dir], restrictToPaths === undefined ? undefined : { restrictToPaths });
+    },
+    [runScanDirectories],
+  );
+
+  const handleRecursiveChange = useCallback(
+    (next: boolean) => {
+      setRecursive(next);
+      const activeDirs =
+        scannedDirs.length > 0
+          ? scannedDirs
+          : directory.trim().length > 0
+            ? [directory.trim()]
+            : [];
+      if (activeDirs.length > 0 && scan.phase === 'ready') {
+        runScanDirectories(activeDirs, { recursiveOverride: next });
+      }
+    },
+    [directory, runScanDirectories, scan.phase, scannedDirs],
   );
 
   const runScan = useCallback(() => {
@@ -2046,7 +2171,7 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       try {
         paths = list.map((file) => bridge.getPathForFile(file));
       } catch {
-        setDropError(dropFailureText('bridge'));
+        setDropError(dropFailureText('bridge', lang));
         return;
       }
       const dirKeys = new Map<string, string>();
@@ -2054,19 +2179,15 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
         const dir = parentDirectoryOf(p);
         dirKeys.set(normalizePathKey(dir), dir);
       }
-      if (dirKeys.size !== 1) {
-        setDropError(importUiCopy(lang).multiFolderError);
+      const dirList = [...dirKeys.values()].filter((d) => d.length > 0);
+      if (dirList.length === 0) {
+        setDropError(dropFailureText('empty', lang));
         return;
       }
-      const singleDir = [...dirKeys.values()][0];
-      if (singleDir === undefined || singleDir.length === 0) {
-        setDropError(importUiCopy(lang).multiFolderError);
-        return;
-      }
-      setDirectory(singleDir);
-      runScanDirectory(singleDir, paths);
+      setDirectory(dirList[0]!);
+      runScanDirectories(dirList, { restrictToPaths: paths });
     },
-    [lang, runScanDirectory],
+    [lang, runScanDirectories],
   );
 
   const handleDropDirectory = useCallback(
@@ -2076,6 +2197,30 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       runScanDirectory(dir);
     },
     [runScanDirectory],
+  );
+
+  const handleDropResolved = useCallback(
+    (resolved: {
+      readonly directory: string;
+      readonly directories?: readonly string[];
+      readonly files?: readonly string[];
+      readonly hasDirectories?: boolean;
+    }) => {
+      setDropError(null);
+      const dirs =
+        resolved.directories !== undefined && resolved.directories.length > 0
+          ? resolved.directories
+          : [resolved.directory];
+      setDirectory(dirs[0] ?? resolved.directory);
+      const restrictToPaths =
+        resolved.hasDirectories === false &&
+        resolved.files !== undefined &&
+        resolved.files.length > 0
+          ? resolved.files
+          : undefined;
+      runScanDirectories(dirs, restrictToPaths === undefined ? undefined : { restrictToPaths });
+    },
+    [runScanDirectories],
   );
 
   const toggle = useCallback((path: string) => {
@@ -2103,6 +2248,7 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
 
   const resetSource = useCallback(() => {
     setDirectory('');
+    setScannedDirs([]);
     setScan({ phase: 'idle' });
     setApply({ phase: 'idle' });
     setSelected([]);
@@ -2145,14 +2291,26 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
           }
         }
         props.onImported();
-        void client.importScan({ directory: scannedDirectory }).then((next) => {
+        const rescanTargets = scannedDirs.length > 0 ? scannedDirs : [scannedDirectory];
+        void scanMultipleDirectories(rescanTargets, recursive).then((next) => {
           if (next.ok) {
             setScan({ phase: 'ready', payload: next.value });
             setSelected([]);
           }
         });
       });
-  }, [client, postMode, postSeriesTitle, props, readOnly, scan, selected]);
+  }, [
+    client,
+    postMode,
+    postSeriesTitle,
+    props,
+    readOnly,
+    recursive,
+    scan,
+    scanMultipleDirectories,
+    scannedDirs,
+    selected,
+  ]);
 
   return (
     <ImportView
@@ -2168,9 +2326,11 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       onDirectoryChange={setDirectory}
       onDropDirectory={handleDropDirectory}
       onDropError={setDropError}
+      onDropResolved={handleDropResolved}
       onPickFiles={handlePickFiles}
       onPostImportModeChange={setPostMode}
       onPostSeriesTitleChange={setPostSeriesTitle}
+      onRecursiveChange={handleRecursiveChange}
       onReset={resetSource}
       onScan={runScan}
       onToggle={toggle}
@@ -2180,6 +2340,7 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       postSeriesTitle={postSeriesTitle}
       postSummary={postSummary}
       readOnly={readOnly}
+      recursive={recursive}
       scanError={scan.phase === 'failed' ? scan.errorKind : null}
       scanning={scan.phase === 'scanning'}
       selected={selected}
@@ -2207,7 +2368,15 @@ export interface ImportViewProps {
   readonly applyError: ErrorKind | null;
   /** 拖拽导入（仅壳路径；可选——renderToStaticMarkup 测试不用传）。 */
   readonly onDropDirectory?: (directory: string) => void;
+  readonly onDropResolved?: (resolved: {
+    readonly directory: string;
+    readonly directories?: readonly string[];
+    readonly files?: readonly string[];
+    readonly hasDirectories?: boolean;
+  }) => void;
   readonly onDropError?: (message: string | null) => void;
+  readonly recursive?: boolean;
+  readonly onRecursiveChange?: (recursive: boolean) => void;
   readonly onPickFiles?: (files: FileList) => void;
   readonly onToggleAll?: () => void;
   readonly onReset?: () => void;
@@ -2318,12 +2487,16 @@ export function ImportView(props: ImportViewProps): ReactElement {
       props.onDropError?.(dropFailureText('bridge'));
       return;
     }
-    void bridge.importPaths(paths).then((result) => {
+    void (bridge.importPaths(paths) as Promise<ExtendedImportPathsResult>).then((result) => {
       if (result.ok) {
         props.onDropError?.(null);
-        props.onDropDirectory?.(result.directory);
+        if (props.onDropResolved !== undefined) {
+          props.onDropResolved(result);
+        } else {
+          props.onDropDirectory?.(result.directory);
+        }
       } else {
-        props.onDropError?.(dropFailureText(result.reason));
+        props.onDropError?.(dropFailureText(result.reason, lang));
       }
     });
   };
@@ -2356,6 +2529,17 @@ export function ImportView(props: ImportViewProps): ReactElement {
           )}
         </div>
         <div className="tb-cluster" id="imp-top-actions">
+          {props.onRecursiveChange !== undefined ? (
+            <label className="psb-imp-recursive-toggle" data-psb="import-recursive-toggle">
+              <input
+                checked={props.recursive === true}
+                disabled={readOnly || props.scanning || isRunning}
+                onChange={(event) => props.onRecursiveChange?.(event.target.checked)}
+                type="checkbox"
+              />
+              <span>{ui.recursiveLabel}</span>
+            </label>
+          ) : null}
           {props.payload !== null && props.onReset !== undefined ? (
             <button
               className="btn btn-sm btn-with-icon"

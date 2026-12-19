@@ -1428,44 +1428,83 @@ function createTail(child: ChildProcess, maxLines = 12): () => string {
 }
 
 /** 拖拽路径被拒的原因（界面按它出文案，壳不拼成品句子）。 */
-export type ImportPathsReason = 'outside-root' | 'expect-one-directory';
+export type ImportPathsReason = 'empty' | 'not-found' | 'outside-root' | 'expect-one-directory';
+
+export type ResolveImportPathsResult =
+  | {
+      readonly ok: true;
+      readonly directory: string;
+      readonly directories: readonly string[];
+      readonly files: readonly string[];
+      readonly hasDirectories: boolean;
+    }
+  | { readonly ok: false; readonly reason: ImportPathsReason };
+
+function pathDedupeKey(target: string, platform: NodeJS.Platform = process.platform): string {
+  const normalized = resolve(target).replace(/[\\/]+$/u, '');
+  return platform === 'win32' || /^[A-Za-z]:[\\/]/u.test(target)
+    ? normalized.toLowerCase()
+    : normalized;
+}
 
 /**
- * 拖拽导入的路径校验（D-148）：目录原样认；文件取所在目录；全部必须落在项目根
- * 之内。最终必须收敛到**一个**来源目录（v0 不做逐文件选择），交给既有的
- * `POST /api/import/scan`——壳不读文件内容，只转交路径。纯 Node + fs（单测用
- * 临时目录覆盖根内 / 根外 / 文件 / 多目录分支）；「还没有项目」由 main 侧判断。
+ * 拖拽导入的路径校验（R2-A）：允许从项目根**外部**拖入任意存在的照片文件或文件夹，
+ * 支持单文件夹、多文件夹或多文件混合拖入（与原生目录选择器口径一致），仅拒绝空输入或不存在路径。
  */
 export async function resolveImportPaths(
-  root: string,
+  _root: string,
   paths: unknown,
-): Promise<{ ok: true; directory: string } | { ok: false; reason: ImportPathsReason }> {
+): Promise<ResolveImportPathsResult> {
   if (!Array.isArray(paths) || paths.length === 0) {
-    return { ok: false, reason: 'expect-one-directory' };
+    return { ok: false, reason: 'empty' };
   }
-  const directories = new Set<string>();
+  const directories = new Map<string, string>();
+  const files = new Map<string, string>();
+  let hasDirectories = false;
+  let sawCandidate = false;
   for (const entry of paths) {
     if (typeof entry !== 'string' || entry.trim().length === 0) {
       continue;
     }
-    const abs = resolve(entry);
-    if (!isInside(root, abs)) {
-      return { ok: false, reason: 'outside-root' };
-    }
+    sawCandidate = true;
+    const abs = resolve(entry.trim());
     try {
       const info = await stat(abs);
-      directories.add(info.isDirectory() ? abs : dirname(abs));
+      if (info.isDirectory()) {
+        hasDirectories = true;
+        const key = pathDedupeKey(abs);
+        if (!directories.has(key)) {
+          directories.set(key, abs);
+        }
+      } else if (info.isFile()) {
+        const fileKey = pathDedupeKey(abs);
+        if (!files.has(fileKey)) {
+          files.set(fileKey, abs);
+        }
+        const dir = dirname(abs);
+        const dirKey = pathDedupeKey(dir);
+        if (!directories.has(dirKey)) {
+          directories.set(dirKey, dir);
+        }
+      } else {
+        return { ok: false, reason: 'not-found' };
+      }
     } catch {
-      return { ok: false, reason: 'outside-root' };
+      return { ok: false, reason: 'not-found' };
     }
   }
-  if (directories.size !== 1) {
-    return { ok: false, reason: 'expect-one-directory' };
+  if (!sawCandidate || directories.size === 0) {
+    return { ok: false, reason: 'empty' };
   }
-  const directory = [...directories][0];
-  return directory === undefined
-    ? { ok: false, reason: 'expect-one-directory' }
-    : { ok: true, directory };
+  const directoryList = [...directories.values()];
+  const fileList = [...files.values()];
+  return {
+    ok: true,
+    directory: directoryList[0]!,
+    directories: directoryList,
+    files: fileList,
+    hasDirectories,
+  };
 }
 
 /** 起界面子进程的外部依赖（main 注入真实实现，单测注入假件）。 */
