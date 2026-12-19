@@ -401,8 +401,8 @@ test('检查更新：本地清单服务喂新版本 → 设置页手动检查 �
     const nav = page.getByRole('list', { name: '工作台导航' });
     await nav.getByRole('link', { name: '设置', exact: true }).click();
     await page.locator('[data-psb="settings-tab-agent"]').click();
-    // 有壳桥：检查更新行在场；地址未配置按钮置灰。
-    await expect(page.getByTestId('settings-update-check')).toBeDisabled();
+    // 有壳桥：检查更新行在场；未填自定义地址时走默认官方更新清单（ADR-0116），按钮直接可用。
+    await expect(page.getByTestId('settings-update-check')).toBeEnabled();
     await page
       .getByTestId('settings-update-url')
       .fill(`http://127.0.0.1:${String(port)}/latest.json`);
