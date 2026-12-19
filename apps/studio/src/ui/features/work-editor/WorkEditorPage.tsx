@@ -202,6 +202,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   const [index, setIndex] = useState<LibraryIndex>(EMPTY_INDEX);
   const [pendingHash, setPendingHash] = useState<string | null>(null);
   const leaveTargetRef = useRef<string | null>(null);
+  const skipRouteGuardRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -441,6 +442,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
         if (target !== null) {
           leaveTargetRef.current = null;
           setPendingHash(null);
+          skipRouteGuardRef.current = true;
           window.location.hash = target;
         }
       } else {
@@ -500,6 +502,10 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
       event.returnValue = '';
     };
     const onBeforeRouteChange = (event: Event): void => {
+      if (skipRouteGuardRef.current) {
+        skipRouteGuardRef.current = false;
+        return;
+      }
       if (!window.confirm(pickText(LEAVE_CONFIRM_TEXT, lang))) {
         event.preventDefault();
       }
@@ -560,6 +566,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     }
     leaveTargetRef.current = null;
     setPendingHash(null);
+    skipRouteGuardRef.current = true;
     window.location.hash = target;
   }, [pendingHash]);
   const onLeaveSave = useCallback((): void => {

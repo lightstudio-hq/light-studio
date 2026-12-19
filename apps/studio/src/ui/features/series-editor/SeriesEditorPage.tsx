@@ -72,6 +72,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
   const [rescanExifMessage, setRescanExifMessage] = useState<string | null>(null);
   const [pendingHash, setPendingHash] = useState<string | null>(null);
   const leaveTargetRef = useRef<string | null>(null);
+  const skipRouteGuardRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -285,6 +286,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
         if (target !== null) {
           leaveTargetRef.current = null;
           setPendingHash(null);
+          skipRouteGuardRef.current = true;
           window.location.hash = target;
         }
       } else {
@@ -314,6 +316,10 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
       event.returnValue = '';
     };
     const onBeforeRouteChange = (event: Event): void => {
+      if (skipRouteGuardRef.current) {
+        skipRouteGuardRef.current = false;
+        return;
+      }
       if (!window.confirm(pickText(SERIES_LEAVE_CONFIRM_TEXT, uiLang))) {
         event.preventDefault();
       }
@@ -374,6 +380,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
     }
     leaveTargetRef.current = null;
     setPendingHash(null);
+    skipRouteGuardRef.current = true;
     window.location.hash = target;
   }, [pendingHash]);
   const onLeaveSave = useCallback((): void => {

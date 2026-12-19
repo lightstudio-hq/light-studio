@@ -552,7 +552,7 @@ test.describe('Wave 1-Merge 跨轨集成端到端验收（1A+1B+1C+1D+1E）', ()
       'true',
     );
     await expect(page.locator('[data-psb="diff-split-shell"]')).toBeVisible();
-    const splitAfterFrame = page.locator('[data-psb="diff-split-shell"] iframe[title="改后预览"]');
+    const splitAfterFrame = page.locator('[data-psb="diff-split-shell"] iframe[title="改后"]');
     await expect
       .poll(
         async () => {
