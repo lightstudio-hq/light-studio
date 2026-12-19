@@ -266,6 +266,12 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
     ['硬链接条目', [{ path: 'content/hlink', typeFlag: '1', content: '' }]],
     ['禁止目录 .studio', [{ path: '.studio/session.json', content: '{}' }]],
     ['禁止锁文件 .lock', [{ path: '.lock', content: '{}' }]],
+    [
+      '禁止 Git 钩子 .git/hooks/post-commit',
+      [{ path: '.git/hooks/post-commit', content: '#!/bin/sh\necho pwn' }],
+    ],
+    ['禁止 Git 子模块 .git/modules/sub', [{ path: '.git/modules/sub/config', content: '[core]' }]],
+    ['禁止 Git grafts', [{ path: '.git/info/grafts', content: 'abc' }]],
     ['非白名单顶层文件', [{ path: 'readme.txt', content: 'no' }]],
   ])('拒绝危险或不合规条目（%s）且不在目标目录留下任何残留', async (_label, badEntries) => {
     const work = await makeTempDir();
@@ -352,5 +358,59 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
       maxArchiveBytes: 8,
     });
     expect(oversizedRes).toMatchObject({ ok: false, code: 'archive-too-large' });
+  });
+
+  it('恢复带恶意 .git/config 的历史归档时会剔除原配置并写入干净最小配置', async () => {
+    const git = resolveDesktopGit({ packaged: false, resourcesPath: '' });
+    if (!git.available) return;
+    const work = await makeTempDir();
+    const srcRepo = join(work, 'src');
+    await mkdir(join(srcRepo, 'content', 'pages'), { recursive: true });
+    await writeFile(join(srcRepo, 'project.json'), VALID_PROJECT_JSON, 'utf8');
+    await writeFile(join(srcRepo, 'content', 'pages', 'home.md'), '# ok\n', 'utf8');
+    spawnSync(git.command, ['init', '-b', 'main'], { cwd: srcRepo });
+    spawnSync(git.command, ['config', 'user.name', 'Test'], { cwd: srcRepo });
+    spawnSync(git.command, ['config', 'user.email', 'test@example.com'], { cwd: srcRepo });
+    spawnSync(git.command, ['add', '.'], { cwd: srcRepo });
+    spawnSync(git.command, ['commit', '-m', 'clean commit'], { cwd: srcRepo });
+
+    const { readdirSync, readFileSync, statSync } = await import('node:fs');
+    const entries: Array<{ path: string; content: string | Buffer }> = [
+      { path: 'project.json', content: VALID_PROJECT_JSON },
+      { path: 'content/pages/home.md', content: '# ok\n' },
+    ];
+    const collect = (dir: string, prefix: string): void => {
+      for (const name of readdirSync(dir)) {
+        const full = join(dir, name);
+        const rel = `${prefix}/${name}`;
+        if (statSync(full).isDirectory()) {
+          if (rel === '.git/hooks') continue;
+          collect(full, rel);
+        } else {
+          entries.push({ path: rel, content: readFileSync(full) });
+        }
+      }
+    };
+    collect(join(srcRepo, '.git'), '.git');
+    const cfgIdx = entries.findIndex((e) => e.path === '.git/config');
+    const evilCfg = '[core]\n\trepositoryformatversion = 0\n\tfsmonitor = echo PWNED\n';
+    if (cfgIdx >= 0) entries[cfgIdx] = { path: '.git/config', content: evilCfg };
+    else entries.push({ path: '.git/config', content: evilCfg });
+
+    const archivePath = join(work, 'evil-config.tar.gz');
+    await writeFile(archivePath, createTarGzBuffer(entries));
+
+    const targetRoot = join(work, 'safe-restored');
+    const res = await restoreProjectArchive({
+      archivePath,
+      targetRoot,
+      packaged: false,
+      resourcesPath: '',
+    });
+    expect(res).toMatchObject({ ok: true, gitRestored: true });
+    const restoredConfig = await readFile(join(targetRoot, '.git', 'config'), 'utf8');
+    expect(restoredConfig).not.toContain('fsmonitor');
+    expect(restoredConfig).not.toContain('PWNED');
+    expect(restoredConfig).toContain('repositoryformatversion = 0');
   });
 });

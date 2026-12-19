@@ -655,6 +655,24 @@ describe('自托管第一批：空目录冷启动、网页向导建站与分片�
         expectedReason: 'invalid-archive-entry',
       },
       {
+        label: 'git-hook',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/hooks/post-commit', type: 'file', data: '#!/bin/sh\necho pwn' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
+        label: 'git-modules',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/modules/sub/config', type: 'file', data: '[core]' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
         label: 'non-v2-project',
         tar: buildTarGz([
           { name: 'project.json', type: 'file', data: JSON.stringify({ schemaVersion: 1 }) },

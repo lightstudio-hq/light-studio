@@ -97,7 +97,7 @@ import {
 import { duplicateTemplate, listTemplates, swapTemplate } from './template.js';
 import { blocksCatalog, compositionsCatalog } from './catalog.js';
 import type { EventHub } from './tasks.js';
-import { failureOf, preconditionFailure, type StudioService } from './state.js';
+import { preconditionFailure, type StudioService } from './state.js';
 import type {
   ReleaseLinkAdapter,
   StudioAuthMode,
@@ -135,9 +135,24 @@ import type { AiRouteContext, AiRouteHandler } from './routes-ai/types.js';
 
 /** 事件流订阅：`/api/events`（token 照查——EventSource 带不了头，客户端用 fetch 流）。 */
 function openEventStream(res: ServerResponse, hub: EventHub): void {
+  if (hub.isFull) {
+    const payload = JSON.stringify({
+      ok: false,
+      errorKind: 'env',
+      env: { detail: 'SSE client limit reached' },
+    });
+    res.writeHead(503, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-length': String(Buffer.byteLength(payload)),
+    });
+    res.end(payload);
+    return;
+  }
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-store',
+    'x-accel-buffering': 'no',
   });
   res.write('retry: 3000\n\n');
   hub.add(res);
@@ -1449,28 +1464,16 @@ export async function handleRequest(
           }
           targetPublishId = rawTarget;
         }
-        if (deps.service.runningTaskKind === 'publish') {
-          sendEnvelope(
-            res,
-            failureOf({
-              errorKind: 'precondition',
-              precondition: { reason: 'publish-in-progress' },
-            }),
-          );
-          return;
-        }
-        if (deps.service.runningTaskKind !== null) {
-          sendEnvelope(res, failureOf({ errorKind: 'locked', lock: null, lockReadable: false }));
-          return;
-        }
         sendEnvelope(
           res,
-          await rollbackWebRelease({
-            webRoot: deps.webRoot,
-            ...(targetPublishId === undefined ? {} : { targetPublishId }),
-            now: deps.service.importDeps.now,
-            linkAdapter: deps.releaseLinkAdapter ?? createPosixReleaseLinkAdapter(),
-          }),
+          await deps.service.runWithPublishRollbackGuard(() =>
+            rollbackWebRelease({
+              webRoot: deps.webRoot!,
+              ...(targetPublishId === undefined ? {} : { targetPublishId }),
+              now: deps.service.importDeps.now,
+              linkAdapter: deps.releaseLinkAdapter ?? createPosixReleaseLinkAdapter(),
+            }),
+          ),
         );
       });
       return;
@@ -2698,7 +2701,12 @@ async function servePreview(
     return;
   }
   const target = resolvePreviewPath(root, locale, segments);
-  if (target === null || !(await servePreviewFile(res, target))) {
+  const previewBase = resolvePreviewPath(root, locale, []);
+  if (
+    target === null ||
+    previewBase === null ||
+    !(await servePreviewFile(res, target, previewBase))
+  ) {
     sendTransportFailure(res, notFound(`/api/preview/${locale}/${rest}`));
   }
 }

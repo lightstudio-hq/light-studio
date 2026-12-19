@@ -473,8 +473,50 @@ describe('POST /api/mcp 与人工提案箱端到端集成守卫', () => {
         socket: { remoteAddress: '198.51.100.42' },
       } as never),
     ).toBe('198.51.100.42');
+    expect(
+      extractTrustedClientIp(
+        {
+          headers: { 'x-real-ip': '203.0.113.9' },
+          socket: { remoteAddress: '172.18.0.5' },
+        } as never,
+        'loopback,private',
+      ),
+    ).toBe('203.0.113.9');
+    expect(
+      extractTrustedClientIp(
+        {
+          headers: { 'x-real-ip': '203.0.113.9' },
+          socket: { remoteAddress: '198.51.100.42' },
+        } as never,
+        'loopback,private',
+      ),
+    ).toBe('198.51.100.42');
 
-    const { server, cookie } = await startServerSite();
+    const { server, root, cookie } = await startServerSite();
+    const tokenRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ label: 'oversize-test', scope: 'read-only' }),
+    });
+    const tokenJson = (await tokenRes.json()) as { value: { plaintextToken: string } };
+    const oversizedBody = JSON.stringify({
+      jsonrpc: '2.0',
+      id: 99,
+      method: 'ping',
+      pad: 'x'.repeat(1024 * 1024 + 64),
+    });
+    const oversizeRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${tokenJson.value.plaintextToken}`,
+      },
+      body: oversizedBody,
+    });
+    expect(oversizeRes.status).toBe(413);
+    const auditText = await readFile(mcpAuditFilePath(root), 'utf8');
+    expect(auditText).toContain('payload-too-large');
+
     const badScopeRes = await fetch(`${server.url}/api/mcp/tokens`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', cookie },

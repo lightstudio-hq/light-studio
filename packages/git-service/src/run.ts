@@ -122,7 +122,16 @@ export async function runGit(
 ): Promise<GitRunResult> {
   const argv: string[] = [];
   // 必须放在子命令之前：`-c` 是 git 的全局选项。
-  argv.push('-c', 'core.quotepath=false');
+  argv.push(
+    '-c',
+    'core.quotepath=false',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.sshCommand=false',
+    '-c',
+    'diff.external=',
+  );
   for (const [key, value] of options.define ?? []) argv.push('-c', `${key}=${value}`);
   argv.push(...args);
 

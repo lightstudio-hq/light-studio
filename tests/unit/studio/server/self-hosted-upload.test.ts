@@ -610,4 +610,54 @@ describe('自托管模式 ②：3 步断点分片上传、四重 CSRF 与配额�
     const remaining = await readdir(uploadsRoot);
     expect(remaining).toEqual([freshId]);
   });
+
+  it('分片写入进行中时拒绝 commit，避免竞态损坏与残留临时目录', async () => {
+    const { PassThrough } = await import('node:stream');
+    const { UploadManager } = await import('../../../../apps/studio/src/server/upload.js');
+    const root = await createV2Site('chunk-commit-race');
+    initGitRepo(root);
+    const manager = new UploadManager({ now: () => FIXED_NOW });
+    const initRes = await manager.initUpload(root, {
+      fileName: 'race.png',
+      bytes: 16,
+      mime: 'image/png',
+      totalChunks: 1,
+      chunkSize: 16,
+    });
+    expect(initRes.ok).toBe(true);
+    if (!initRes.ok || !('uploadId' in initRes.value)) return;
+    const uploadId = initRes.value.uploadId;
+
+    const stream = new PassThrough();
+    (stream as unknown as { headers: Record<string, string> }).headers = {
+      'content-length': '16',
+    };
+    const putPromise = manager.writeChunk(root, uploadId, '0', stream as never);
+    stream.write(Buffer.alloc(8, 1));
+    await new Promise((r) => setTimeout(r, 25));
+
+    const commitRes = await manager.commitUpload(
+      root,
+      uploadId,
+      {},
+      {
+        appVersion: '0.0.0-test',
+        now: () => FIXED_NOW,
+        newId: () => '01TESTID000000000000000001',
+        onFilesWritten: () => {},
+      },
+      false,
+    );
+    expect(commitRes.ok).toBe(false);
+    if (!commitRes.ok) {
+      expect(commitRes.errorKind).toBe('precondition');
+      expect((commitRes as { precondition?: { reason: string } }).precondition?.reason).toBe(
+        'upload-commit-in-progress',
+      );
+    }
+
+    stream.end(Buffer.alloc(8, 2));
+    const putRes = await putPromise;
+    expect(putRes.kind).toBe('ok');
+  });
 });

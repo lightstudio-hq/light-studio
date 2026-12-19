@@ -231,6 +231,29 @@ const ALLOWED_TOP_DIRS = new Set([
   '.agents',
 ]);
 const ALLOWED_EXACT_FILES = new Set(['project.json', '.gitignore', '.gitattributes']);
+const CLEAN_GIT_CONFIG =
+  '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n';
+
+function isSkippedGitArchiveEntry(rel: string, isDir: boolean): boolean {
+  if (isDir) {
+    return rel === '.git/hooks';
+  }
+  return rel === '.git/config' || (rel.startsWith('.git/hooks/') && rel.endsWith('.sample'));
+}
+
+function assertSafeGitArchiveEntry(rel: string, isDir: boolean): void {
+  if (
+    rel === '.git/modules' ||
+    rel.startsWith('.git/modules/') ||
+    rel === '.git/info/grafts' ||
+    rel === '.git/info/attributes'
+  ) {
+    throw new RestoreValidationError('invalid-archive-entry', `禁止的 Git 内部路径：${rel}`);
+  }
+  if (!isDir && rel.startsWith('.git/hooks/') && !rel.endsWith('.sample')) {
+    throw new RestoreValidationError('invalid-archive-entry', `禁止的 Git 钩子文件：${rel}`);
+  }
+}
 
 function normalizeAndWhitelistEntryPath(rawPath: string, isDir: boolean): string {
   if (rawPath.includes('\0') || rawPath.includes('\\') || rawPath.startsWith('/')) {
@@ -263,6 +286,7 @@ function normalizeAndWhitelistEntryPath(rawPath: string, isDir: boolean): string
       ALLOWED_TOP_DIRS.has(joined) ||
       ALLOWED_DIR_PREFIXES.some((prefix) => joined.startsWith(prefix))
     ) {
+      assertSafeGitArchiveEntry(joined, true);
       return joined;
     }
     throw new RestoreValidationError('invalid-archive-entry', `禁止的目录：${joined}`);
@@ -272,6 +296,7 @@ function normalizeAndWhitelistEntryPath(rawPath: string, isDir: boolean): string
     ALLOWED_EXACT_FILES.has(joined) ||
     ALLOWED_DIR_PREFIXES.some((prefix) => joined.startsWith(prefix))
   ) {
+    assertSafeGitArchiveEntry(joined, false);
     return joined;
   }
   throw new RestoreValidationError('invalid-archive-entry', `不在恢复白名单内的文件：${joined}`);
@@ -490,6 +515,14 @@ async function extractSafeTarGz(
 
       const isDir = typeFlag === '5';
       const rel = normalizeAndWhitelistEntryPath(effectivePath, isDir);
+      if (isSkippedGitArchiveEntry(rel, isDir)) {
+        if (effectiveSize > 0) {
+          await reader.discardExact(
+            effectiveSize + ((TAR_BLOCK_SIZE - (effectiveSize % TAR_BLOCK_SIZE)) % TAR_BLOCK_SIZE),
+          );
+        }
+        continue;
+      }
       if (isDir) {
         if (effectiveSize > 0) {
           await reader.discardExact(
@@ -575,6 +608,7 @@ export class BackupRestoreManager {
   private readonly getAvailableDiskBytes: (dir: string) => Promise<number>;
   private readonly orphanMaxAgeMs: number;
   private readonly committing = new Set<string>();
+  private readonly activeChunkWrites = new Map<string, number>();
 
   constructor(private readonly options: BackupRestoreManagerOptions) {
     this.maxRestoreArchiveBytes =
@@ -742,6 +776,7 @@ export class BackupRestoreManager {
       sessionDir,
       readMeta: () => this.readSessionMeta(sessionDir),
       committing: this.committing,
+      activeChunkWrites: this.activeChunkWrites,
       orphanMaxAgeMs: this.orphanMaxAgeMs,
       nowMs: this.options.now().getTime(),
       req,
@@ -790,7 +825,10 @@ export class BackupRestoreManager {
         precondition: { reason: 'restore-not-found' },
       });
     }
-    if (this.committing.has(options.restoreId)) {
+    if (
+      this.committing.has(options.restoreId) ||
+      (this.activeChunkWrites.get(options.restoreId) ?? 0) > 0
+    ) {
       return failureOf({
         errorKind: 'precondition',
         precondition: { reason: 'restore-commit-in-progress' },
@@ -943,7 +981,9 @@ export class BackupRestoreManager {
               let gitRestored = gitDirInfo !== null && gitDirInfo.isDirectory();
               let initializedGit = false;
 
-              if (!gitRestored) {
+              if (gitRestored) {
+                await writeFile(join(options.root, '.git', 'config'), CLEAN_GIT_CONFIG, 'utf8');
+              } else {
                 const initRes = await gitInit(options.root);
                 if (!initRes.ok) {
                   throw new Error('git-init-failed');

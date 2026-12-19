@@ -235,12 +235,65 @@ function isLoopbackHost(rawHost: string): boolean {
   return isLoopbackOrigin(`http://${trimmed}`);
 }
 
+function parseIpv4Octets(ip: string): readonly [number, number, number, number] | null {
+  const normalized = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+  const parts = normalized.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/u.test(part)) return null;
+    const value = Number(part);
+    if (!Number.isInteger(value) || value < 0 || value > 255) return null;
+    octets.push(value);
+  }
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+}
+
+function isPrivateOrBridgeIp(raw: string): boolean {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.startsWith('fc') || trimmed.startsWith('fd') || trimmed.startsWith('fe80:')) {
+    return true;
+  }
+  const octets = parseIpv4Octets(trimmed);
+  if (octets === null) return false;
+  const [a, b] = octets;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function isTrustedProxyPeer(rawRemoteAddr: string, configuredRaw?: string): boolean {
+  const remote = rawRemoteAddr.trim().toLowerCase();
+  if (remote.length === 0) return false;
+  const spec = (configuredRaw ?? process.env['PSB_TRUSTED_PROXIES'] ?? '').trim();
+  if (spec.length === 0) {
+    return isLoopbackIp(remote);
+  }
+  const normalizedRemote = remote.startsWith('::ffff:') ? remote.slice(7) : remote;
+  for (const entry of spec.split(',')) {
+    const token = entry.trim().toLowerCase();
+    if (token.length === 0) continue;
+    if (token === 'loopback') {
+      if (isLoopbackIp(remote)) return true;
+      continue;
+    }
+    if (token === 'private' || token === 'docker-bridge') {
+      if (isPrivateOrBridgeIp(remote)) return true;
+      continue;
+    }
+    const normalizedToken = token.startsWith('::ffff:') ? token.slice(7) : token;
+    if (remote === token || normalizedRemote === normalizedToken) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
- * 仅信任直接环回反代的单一 `X-Real-IP` 请求头（严禁盲信可伪造多段的 `X-Forwarded-For`）。
+ * 默认仅信任直接环回反代的单一 `X-Real-IP`；容器桥接反代场景可通过 `PSB_TRUSTED_PROXIES`
+ * （如 `loopback,private` 或具体 IP）显式放行（严禁盲信可伪造多段的 `X-Forwarded-For`）。
  */
-export function extractTrustedClientIp(req: IncomingMessage): string {
+export function extractTrustedClientIp(req: IncomingMessage, trustedProxiesEnv?: string): string {
   const remoteAddr = req.socket?.remoteAddress;
-  if (remoteAddr !== undefined && isLoopbackIp(remoteAddr)) {
+  if (remoteAddr !== undefined && isTrustedProxyPeer(remoteAddr, trustedProxiesEnv)) {
     const realIp = req.headers['x-real-ip'];
     if (typeof realIp === 'string') {
       const trimmed = realIp.trim();
@@ -608,9 +661,19 @@ export class ServerAuthManager {
           },
         };
       }
+      const ip = extractTrustedClientIp(req);
+      const nowMs = this.options.now().getTime();
       if (this.setupCodeRequired) {
+        const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs);
+        if (activeLockSec !== undefined) {
+          return this.lockedResponse(activeLockSec);
+        }
         const expectedCode = this.options.setupCode ?? '';
         if (typeof setupCode !== 'string' || !timingSafeStringEqual(setupCode, expectedCode)) {
+          const retryAfterSec = await this.recordFailureAndBackoff(ip, nowMs);
+          if (retryAfterSec !== undefined) {
+            return this.lockedResponse(retryAfterSec);
+          }
           return {
             status: 403,
             envelope: {
@@ -638,6 +701,7 @@ export class ServerAuthManager {
       const credential = buildCredentialRecord(password, nowDate.toISOString());
       await writePrivateJsonAtomic(this.authFilePath, credential);
       await this.readAuthRecord();
+      this.resetFailureBuckets(ip);
 
       const cookieHeader = await this.issueSessionCookie(
         credential,

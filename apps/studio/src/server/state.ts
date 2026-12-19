@@ -279,6 +279,7 @@ import { saveUserComposition, withUserCompositions } from './compositions.js';
 export class StudioService {
   private activeRoot: string | null = null;
   private revision = 0;
+  private rollbackInFlight = false;
   private readonly deps: KernelDeps;
 
   constructor(private readonly options: StudioServiceOptions) {
@@ -612,6 +613,9 @@ export class StudioService {
     // 项目此刻读不出来就给 0——任务内的失败会原样上报。
     const total = await this.readDeclaredLocaleTotal(root);
     const taskId = this.options.newId();
+    if (this.rollbackInFlight) {
+      return failureOf({ errorKind: 'locked', lock: null, lockReadable: false });
+    }
     const accepted = this.options.runner.submit(taskId, total, 'build', async () => {
       const outcome = await runBuild(this.commandContext(), {
         global: { root, waitSeconds: 0, noCommit: true, quiet: true },
@@ -652,6 +656,12 @@ export class StudioService {
     const taskId = this.options.newId();
     // 先提交再分流：忙/闲的判定与提交之间没有 await，第二个请求拿到的分支由
     // **提交时**执行槽里的任务种类决定（studio-http.md §3 /api/publish 行）。
+    if (this.rollbackInFlight) {
+      return failureOf({
+        errorKind: 'precondition',
+        precondition: { reason: 'publish-in-progress' },
+      });
+    }
     const accepted = this.options.runner.submit(taskId, total, 'publish', async () => {
       const outcome = await runPublish(this.commandContext(), {
         global: { root, waitSeconds: 0, noCommit: true, quiet: true },
@@ -691,6 +701,27 @@ export class StudioService {
       return failureOf({ errorKind: 'locked', lock: null, lockReadable: false });
     }
     return { ok: true, value: { taskId } };
+  }
+
+  /** 与 startPublish/startBuild 互斥执行线上发布版本回退。 */
+  async runWithPublishRollbackGuard<T>(
+    fn: () => Promise<ServiceResult<T>>,
+  ): Promise<ServiceResult<T>> {
+    if (this.rollbackInFlight || this.options.runner.runningKind === 'publish') {
+      return failureOf({
+        errorKind: 'precondition',
+        precondition: { reason: 'publish-in-progress' },
+      });
+    }
+    if (this.options.runner.runningKind !== null) {
+      return failureOf({ errorKind: 'locked', lock: null, lockReadable: false });
+    }
+    this.rollbackInFlight = true;
+    try {
+      return await fn();
+    } finally {
+      this.rollbackInFlight = false;
+    }
   }
 
   private commandContext(): CommandContext {

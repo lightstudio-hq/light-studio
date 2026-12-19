@@ -91,6 +91,7 @@ export async function streamChunkToPartFile<TMeta extends ChunkSessionMetaBase>(
   readonly sessionDir: string;
   readonly readMeta: () => Promise<TMeta | null>;
   readonly committing: ReadonlySet<string>;
+  readonly activeChunkWrites?: Map<string, number>;
   readonly orphanMaxAgeMs: number;
   readonly nowMs: number;
   readonly req: IncomingMessage;
@@ -106,99 +107,129 @@ export async function streamChunkToPartFile<TMeta extends ChunkSessionMetaBase>(
     };
   }
   const index = Number(options.rawIndex);
-  const meta = await options.readMeta();
-  if (meta === null || options.nowMs - meta.updatedAtMs > options.orphanMaxAgeMs) {
-    return { kind: 'transport', failure: options.notFoundFailure() };
+  const writes = options.activeChunkWrites;
+  if (writes !== undefined) {
+    writes.set(options.sessionId, (writes.get(options.sessionId) ?? 0) + 1);
   }
-  if (!Number.isInteger(index) || index < 0 || index >= meta.totalChunks) {
-    return {
-      kind: 'envelope',
-      envelope: usageFailureOf('index', `0..${String(meta.totalChunks - 1)}`, options.rawIndex),
-    };
-  }
-
-  const expectedBytes =
-    index === meta.totalChunks - 1 ? meta.bytes - index * meta.chunkSize : meta.chunkSize;
-  const rawContentLength = options.req.headers['content-length'];
-  if (typeof rawContentLength === 'string') {
-    const declared = Number(rawContentLength);
-    if (!Number.isInteger(declared) || declared < 0 || declared > expectedBytes) {
-      options.req.resume();
+  try {
+    const meta = await options.readMeta();
+    if (
+      meta === null ||
+      options.committing.has(options.sessionId) ||
+      options.nowMs - meta.updatedAtMs > options.orphanMaxAgeMs
+    ) {
+      return { kind: 'transport', failure: options.notFoundFailure() };
+    }
+    if (!Number.isInteger(index) || index < 0 || index >= meta.totalChunks) {
       return {
         kind: 'envelope',
-        envelope: usageFailureOf('content-length', String(expectedBytes), rawContentLength),
+        envelope: usageFailureOf('index', `0..${String(meta.totalChunks - 1)}`, options.rawIndex),
       };
     }
-  }
 
-  await mkdir(options.sessionDir, { recursive: true });
-  const partTmpPath = join(
-    options.sessionDir,
-    `${String(index)}.part.tmp.${process.pid}.${randomBytes(4).toString('hex')}`,
-  );
-  const partPath = join(options.sessionDir, `${String(index)}.part`);
-
-  let writtenBytes = 0;
-  const limiter = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      writtenBytes += chunk.length;
-      if (writtenBytes > expectedBytes) {
-        callback(new Error('CHUNK_SIZE_EXCEEDED'));
-        return;
+    const expectedBytes =
+      index === meta.totalChunks - 1 ? meta.bytes - index * meta.chunkSize : meta.chunkSize;
+    const rawContentLength = options.req.headers['content-length'];
+    if (typeof rawContentLength === 'string') {
+      const declared = Number(rawContentLength);
+      if (!Number.isInteger(declared) || declared < 0 || declared > expectedBytes) {
+        options.req.resume();
+        return {
+          kind: 'envelope',
+          envelope: usageFailureOf('content-length', String(expectedBytes), rawContentLength),
+        };
       }
-      callback(null, chunk);
-    },
-  });
+    }
 
-  try {
-    await pipeline(options.req, limiter, createWriteStream(partTmpPath));
-  } catch (error) {
-    await rm(partTmpPath, { force: true }).catch(() => undefined);
-    if (error instanceof Error && error.message === 'CHUNK_SIZE_EXCEEDED') {
+    if (options.committing.has(options.sessionId)) {
+      options.req.resume();
+      return { kind: 'transport', failure: options.notFoundFailure() };
+    }
+    await mkdir(options.sessionDir, { recursive: true });
+    const partTmpPath = join(
+      options.sessionDir,
+      `${String(index)}.part.tmp.${process.pid}.${randomBytes(4).toString('hex')}`,
+    );
+    const partPath = join(options.sessionDir, `${String(index)}.part`);
+
+    let writtenBytes = 0;
+    const limiter = new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        writtenBytes += chunk.length;
+        if (writtenBytes > expectedBytes) {
+          callback(new Error('CHUNK_SIZE_EXCEEDED'));
+          return;
+        }
+        callback(null, chunk);
+      },
+    });
+
+    try {
+      await pipeline(options.req, limiter, createWriteStream(partTmpPath));
+    } catch (error) {
+      await rm(partTmpPath, { force: true }).catch(() => undefined);
+      if (error instanceof Error && error.message === 'CHUNK_SIZE_EXCEEDED') {
+        return {
+          kind: 'envelope',
+          envelope: usageFailureOf(
+            'chunk',
+            `${String(expectedBytes)} bytes`,
+            `>${String(expectedBytes)}`,
+          ),
+        };
+      }
+      return { kind: 'envelope', envelope: ioFailure(error) };
+    }
+
+    if (writtenBytes !== expectedBytes) {
+      await rm(partTmpPath, { force: true }).catch(() => undefined);
       return {
         kind: 'envelope',
         envelope: usageFailureOf(
           'chunk',
           `${String(expectedBytes)} bytes`,
-          `>${String(expectedBytes)}`,
+          `${String(writtenBytes)} bytes`,
         ),
       };
     }
-    return { kind: 'envelope', envelope: ioFailure(error) };
-  }
 
-  if (writtenBytes !== expectedBytes) {
-    await rm(partTmpPath, { force: true }).catch(() => undefined);
-    return {
-      kind: 'envelope',
-      envelope: usageFailureOf(
-        'chunk',
-        `${String(expectedBytes)} bytes`,
-        `${String(writtenBytes)} bytes`,
-      ),
-    };
-  }
-
-  try {
-    await rename(partTmpPath, partPath);
-  } catch (error) {
-    await rm(partTmpPath, { force: true }).catch(() => undefined);
-    return { kind: 'envelope', envelope: ioFailure(error) };
-  }
-
-  try {
-    const latest = await options.readMeta();
-    if (latest !== null) {
-      await writeJsonAtomic(join(options.sessionDir, 'meta.json'), {
-        ...latest,
-        updatedAtMs: options.nowMs,
-      });
+    if (options.committing.has(options.sessionId)) {
+      await rm(partTmpPath, { force: true }).catch(() => undefined);
+      return { kind: 'transport', failure: options.notFoundFailure() };
     }
-  } catch {
-    // 并发多路分片写盘时由同批其他分片刷新时间即可。
-  }
 
-  return { kind: 'ok', value: { index, bytes: writtenBytes } };
+    try {
+      await rename(partTmpPath, partPath);
+    } catch (error) {
+      await rm(partTmpPath, { force: true }).catch(() => undefined);
+      return { kind: 'envelope', envelope: ioFailure(error) };
+    }
+
+    if (!options.committing.has(options.sessionId)) {
+      try {
+        const latest = await options.readMeta();
+        if (latest !== null && !options.committing.has(options.sessionId)) {
+          await writeJsonAtomic(join(options.sessionDir, 'meta.json'), {
+            ...latest,
+            updatedAtMs: options.nowMs,
+          });
+        }
+      } catch {
+        // 并发多路分片写盘时由同批其他分片刷新时间即可。
+      }
+    }
+
+    return { kind: 'ok', value: { index, bytes: writtenBytes } };
+  } finally {
+    if (writes !== undefined) {
+      const next = (writes.get(options.sessionId) ?? 1) - 1;
+      if (next <= 0) {
+        writes.delete(options.sessionId);
+      } else {
+        writes.set(options.sessionId, next);
+      }
+    }
+  }
 }
 
 export async function verifyChunkPartsComplete(

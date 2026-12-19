@@ -78,16 +78,25 @@ check_secret_file_mode() {
 
 TMP_DIR="$(mktemp -d)"
 TMP_ARCHIVE=""
+COOKIE_JAR=""
+LOGGED_IN="false"
+MAX_TIME="${PSB_BACKUP_MAX_TIME:-900}"
 cleanup() {
+  if [ "$LOGGED_IN" = "true" ] && [ -n "$COOKIE_JAR" ] && [ -f "$COOKIE_JAR" ]; then
+    curl -fsS --connect-timeout 5 --max-time 15 \
+      -b "$COOKIE_JAR" \
+      -X POST \
+      -H "Origin: $ORIGIN" \
+      -H "Content-Type: application/json" \
+      -d '{}' \
+      "$BASE_URL/api/auth/logout" >/dev/null 2>&1 || true
+  fi
   if [ -n "$TMP_ARCHIVE" ] && [ -f "$TMP_ARCHIVE" ]; then
     rm -f "$TMP_ARCHIVE"
   fi
   rm -rf "$TMP_DIR"
 }
 trap cleanup EXIT INT TERM
-
-COOKIE_JAR=""
-LOGGED_IN="false"
 if [ -n "${PSB_BACKUP_COOKIE_FILE:-}" ]; then
   check_secret_file_mode "$PSB_BACKUP_COOKIE_FILE"
   COOKIE_JAR="$PSB_BACKUP_COOKIE_FILE"
@@ -103,8 +112,10 @@ elif [ -n "${PSB_BACKUP_PASSWORD_FILE:-}" ]; then
     echo "backup-cron: password file is empty" >&2
     exit 2
   fi
-  ESCAPED_PASSWORD="$(printf '%s' "$PASSWORD" | node -e "const s=require('fs').readFileSync(0,'utf8');process.stdout.write(JSON.stringify(s));" 2>/dev/null || printf '"%s"' "$(printf '%s' "$PASSWORD" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g')")"
+  TAB_CHAR="$(printf '\t')"
+  ESCAPED_PASSWORD="$(printf '%s' "$PASSWORD" | node -e "const s=require('fs').readFileSync(0,'utf8');process.stdout.write(JSON.stringify(s));" 2>/dev/null || printf '"%s"' "$(printf '%s' "$PASSWORD" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/${TAB_CHAR}/\\\\t/g")")"
   printf '{"password":%s}' "$ESCAPED_PASSWORD" | curl -fsS \
+    --connect-timeout 15 --max-time 60 \
     -c "$COOKIE_JAR" \
     -X POST \
     -H "Origin: $ORIGIN" \
@@ -125,7 +136,10 @@ STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 TARGET="$BACKUP_DIR/psb-project-backup-$STAMP.tar.gz"
 TMP_ARCHIVE="$TARGET.tmp.$$"
 
+HEADERS_FILE="$TMP_DIR/headers.txt"
 curl -fsS \
+  --connect-timeout 15 --max-time "$MAX_TIME" \
+  -D "$HEADERS_FILE" \
   -b "$COOKIE_JAR" \
   -X POST \
   -H "Origin: $ORIGIN" \
@@ -133,6 +147,16 @@ curl -fsS \
   -d "{\"includeGit\":$INCLUDE_GIT}" \
   -o "$TMP_ARCHIVE" \
   "$BASE_URL/api/backup/archive"
+
+RESP_CT="$(tr -d '\r' < "$HEADERS_FILE" | grep -i '^content-type:' | tail -n 1 || true)"
+case "$RESP_CT" in
+  *application/json*)
+    echo "backup-cron: server returned JSON error instead of archive:" >&2
+    cat "$TMP_ARCHIVE" >&2
+    echo "" >&2
+    exit 1
+    ;;
+esac
 
 if [ ! -s "$TMP_ARCHIVE" ]; then
   echo "backup-cron: downloaded backup archive is empty" >&2
@@ -143,16 +167,6 @@ gzip -t "$TMP_ARCHIVE"
 chmod 600 "$TMP_ARCHIVE"
 mv "$TMP_ARCHIVE" "$TARGET"
 TMP_ARCHIVE=""
-
-if [ "$LOGGED_IN" = "true" ]; then
-  curl -fsS \
-    -b "$COOKIE_JAR" \
-    -X POST \
-    -H "Origin: $ORIGIN" \
-    -H "Content-Type: application/json" \
-    -d '{}' \
-    "$BASE_URL/api/auth/logout" >/dev/null || true
-fi
 
 # 保留最新 KEEP 份备份，按文件名（UTC 时间戳）逆序删除多余旧归档（兼容目录含空格）。
 COUNT=0

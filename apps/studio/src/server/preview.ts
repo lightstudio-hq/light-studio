@@ -6,7 +6,7 @@
  * 把文件字节原样读出去。没有缓存协商——界面靠 `?v=<buildId>` 主动换 URL 刷新。
  */
 
-import { stat, readFile } from 'node:fs/promises';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 
@@ -51,6 +51,7 @@ export function resolvePreviewPath(
       segment.length === 0 ||
       segment === '.' ||
       segment === '..' ||
+      segment.includes('/') ||
       segment.includes('\\') ||
       segment.includes(':') ||
       segment.startsWith('.')
@@ -70,12 +71,23 @@ export function resolvePreviewPath(
  * 读出预览文件并写回。返回 `null` 表示「没有这个文件/目录」（调用方回 404）；
  * 目录请求自动落 `index.html`（`/api/preview/zh-CN/` 就是首页）。
  */
-export async function servePreviewFile(res: ServerResponse, target: string): Promise<boolean> {
+export async function servePreviewFile(
+  res: ServerResponse,
+  target: string,
+  previewBase?: string,
+): Promise<boolean> {
   let file = target;
   try {
     const info = await stat(file);
     if (info.isDirectory()) {
       file = join(file, 'index.html');
+    }
+    if (previewBase !== undefined) {
+      const [baseReal, fileReal] = await Promise.all([realpath(previewBase), realpath(file)]);
+      if (fileReal !== baseReal && !fileReal.startsWith(baseReal + sep)) {
+        return false;
+      }
+      file = fileReal;
     }
     const bytes = await readFile(file);
     const type = CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';

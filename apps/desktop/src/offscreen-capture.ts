@@ -588,6 +588,11 @@ function readJsonBody(
       finished = true;
       resolveBody({ ok: false, status: 400, error: '读取请求失败' });
     });
+    req.on('close', () => {
+      if (finished || req.complete) return;
+      finished = true;
+      resolveBody({ ok: false, status: 400, error: '读取请求中断' });
+    });
   });
 }
 
