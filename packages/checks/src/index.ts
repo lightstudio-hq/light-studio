@@ -433,6 +433,8 @@ export interface SeriesWorkSnapshot extends WorkBaseSnapshot {
   readonly coverAssetId: string | null;
   /** assetId → 现场备注。 */
   readonly sceneNotes?: Readonly<Record<string, string>>;
+  /** assetId → 多语言现场备注。 */
+  readonly sceneNotesLocalized?: Readonly<Record<string, LocalizedText>>;
 }
 
 export type WorkSnapshot = SingleWorkSnapshot | SeriesWorkSnapshot;
@@ -998,9 +1000,23 @@ function checkTitleLength(input: CheckInput): Diagnostic[] {
     const locales = Object.keys(localized).sort(compareText);
     for (const locale of locales) {
       const value = localized[locale];
-      if (typeof value === 'string' && value.trim().length > 0) {
-        checkOne(entityKind, entityId, value);
+      if (typeof value !== 'string' || value.trim().length === 0) {
+        continue;
       }
+      if (locale === input.project.site.sourceLocale) {
+        const primaryMatch =
+          entityKind === 'work'
+            ? input.works.find((item) => item.id === entityId)?.title
+            : entityKind === 'asset'
+              ? input.assets.find((item) => item.id === entityId)?.title
+              : entityKind === 'collection'
+                ? input.collections.find((item) => item.id === entityId)?.name
+                : input.pages.find((item) => item.id === entityId)?.title;
+        if (primaryMatch === value) {
+          continue;
+        }
+      }
+      checkOne(entityKind, entityId, value);
     }
   };
   for (const work of input.works) {
@@ -1166,8 +1182,10 @@ function checkDeletionSafety(input: CheckInput): Diagnostic[] {
       const citedByMembers = work.members.includes(deletion.id);
       const citedByCover = work.coverAssetId === deletion.id;
       const citedByNotes =
-        work.sceneNotes !== undefined &&
-        Object.prototype.hasOwnProperty.call(work.sceneNotes, deletion.id);
+        (work.sceneNotes !== undefined &&
+          Object.prototype.hasOwnProperty.call(work.sceneNotes, deletion.id)) ||
+        (work.sceneNotesLocalized !== undefined &&
+          Object.prototype.hasOwnProperty.call(work.sceneNotesLocalized, deletion.id));
       if (citedByMembers || citedByCover || citedByNotes) {
         workIds.push(work.id);
       }

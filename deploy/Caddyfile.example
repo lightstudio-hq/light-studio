@@ -73,8 +73,9 @@ photos.example.com {
 		}
 	}
 
-	# 5. 同域管理端入口 /admin/
-	handle /admin* {
+	# 5. 同域管理端入口 /admin/（精确匹配，避免劫持 /admin-notes/ 等公开页）
+	@admin path /admin /admin/*
+	handle @admin {
 		reverse_proxy psb-studio:4318 {
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
@@ -86,10 +87,10 @@ photos.example.com {
 	handle {
 		root * /srv/psb/web/current
 
-		@immutableAssets path /assets/*
+		@immutableAssets path /assets/* /*/assets/*
 		header @immutableAssets Cache-Control "public, max-age=31536000, immutable"
 
-		@htmlPages not path /assets/*
+		@htmlPages not path /assets/* /*/assets/*
 		header @htmlPages Cache-Control "no-cache"
 
 		file_server

@@ -131,6 +131,7 @@ export interface SafetyClient {
   scanImport(input: {
     readonly directory: string;
     readonly recursive?: boolean;
+    readonly append?: boolean;
   }): Promise<ApiResult<ImportScanPayload>>;
   getAssetReferences(assetId: string): Promise<ApiResult<AssetReferencesPayload>>;
   deleteAssetToTrash(assetId: string): Promise<DeleteAssetResult>;
@@ -173,6 +174,17 @@ export function createSafetyClient(options: SafetyClientOptions = {}): SafetyCli
       return { ok: false, errorKind: 'env' };
     }
     const parsed = await readJson(response);
+    if (
+      response.status === 401 &&
+      typeof window !== 'undefined' &&
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'precondition' in parsed &&
+      typeof (parsed as { precondition?: unknown }).precondition === 'object' &&
+      (parsed as { precondition?: { reason?: unknown } }).precondition?.reason === 'session'
+    ) {
+      window.dispatchEvent(new CustomEvent('psb:session-expired'));
+    }
     if (isEnvelope<T>(parsed)) {
       return parsed;
     }

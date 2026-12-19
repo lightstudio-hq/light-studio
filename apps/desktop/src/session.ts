@@ -2,8 +2,9 @@
  * 最近项目（ADR-0028 / D-146）：`userData/recent.json`，壳的私有状态——只帮
  * 「双击直接进上次项目」，不是任何契约的一部分；读写失败一律静默降级。
  */
-import { readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
 
 export interface RecentEntry {
   readonly root: string;
@@ -33,12 +34,38 @@ function sortRecent(entries: readonly RecentEntry[]): RecentEntry[] {
   });
 }
 
-function trimRecent(entries: readonly RecentEntry[]): RecentEntry[] {
+function normalizeRecentKey(root: string): string {
+  const normalized = resolve(root).replace(/[\\/]+$/u, '');
+  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+async function writeJsonAtomic(filePath: string, payload: unknown): Promise<void> {
+  const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+  await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+  try {
+    await rename(tmpPath, filePath);
+  } catch (error) {
+    await rm(tmpPath, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+function trimRecent(entries: readonly RecentEntry[], keepRootKey?: string): RecentEntry[] {
   const sorted = sortRecent(entries);
   if (sorted.length <= RECENT_LIMIT) {
     return sorted;
   }
-  return sorted.slice(0, RECENT_LIMIT);
+  const sliced = sorted.slice(0, RECENT_LIMIT);
+  if (
+    keepRootKey !== undefined &&
+    !sliced.some((entry) => normalizeRecentKey(entry.root) === keepRootKey)
+  ) {
+    const mustKeep = sorted.find((entry) => normalizeRecentKey(entry.root) === keepRootKey);
+    if (mustKeep !== undefined) {
+      return sortRecent([...sliced.slice(0, RECENT_LIMIT - 1), mustKeep]);
+    }
+  }
+  return sliced;
 }
 
 /**
@@ -49,29 +76,32 @@ export function addRecent(
   root: string,
   now: () => Date = () => new Date(),
 ): RecentEntry[] {
-  const existing = entries.find((entry) => entry.root === root);
-  const rest = entries.filter((entry) => entry.root !== root);
+  const targetKey = normalizeRecentKey(root);
+  const existing = entries.find((entry) => normalizeRecentKey(entry.root) === targetKey);
+  const rest = entries.filter((entry) => normalizeRecentKey(entry.root) !== targetKey);
   const nextEntry: RecentEntry = {
     root,
     openedAt: now().toISOString(),
     ...(existing?.pinned === true ? { pinned: true } : {}),
   };
-  return trimRecent([nextEntry, ...rest]);
+  return trimRecent([nextEntry, ...rest], targetKey);
 }
 
 /** 移除指定最近项目（纯函数）。 */
 export function removeRecent(entries: readonly RecentEntry[], root: string): RecentEntry[] {
-  return entries.filter((entry) => entry.root !== root);
+  const targetKey = normalizeRecentKey(root);
+  return entries.filter((entry) => normalizeRecentKey(entry.root) !== targetKey);
 }
 
 /** 切换指定最近项目的置顶状态并重新排序（纯函数）。 */
 export function togglePinRecent(entries: readonly RecentEntry[], root: string): RecentEntry[] {
-  const exists = entries.some((entry) => entry.root === root);
+  const targetKey = normalizeRecentKey(root);
+  const exists = entries.some((entry) => normalizeRecentKey(entry.root) === targetKey);
   if (!exists) {
     return [...entries];
   }
   const updated = entries.map((entry) => {
-    if (entry.root !== root) {
+    if (normalizeRecentKey(entry.root) !== targetKey) {
       return entry;
     }
     if (entry.pinned === true) {
@@ -124,7 +154,7 @@ export async function readRecentFile(dir: string): Promise<RecentEntry[]> {
 
 /** 写失败抛给调用方（main 里忽略）：磁盘只读等情况不该挡住启动。 */
 export async function writeRecentFile(dir: string, entries: readonly RecentEntry[]): Promise<void> {
-  await writeFile(join(dir, 'recent.json'), `${JSON.stringify(entries, null, 2)}\n`, 'utf8');
+  await writeJsonAtomic(join(dir, 'recent.json'), entries);
 }
 
 /** 解析 window-bounds.json：任何字段无效或损坏均返回 null。 */
@@ -171,5 +201,5 @@ export async function readWindowBounds(dir: string): Promise<WindowBounds | null
 }
 
 export async function writeWindowBounds(dir: string, bounds: WindowBounds): Promise<void> {
-  await writeFile(join(dir, 'window-bounds.json'), `${JSON.stringify(bounds, null, 2)}\n`, 'utf8');
+  await writeJsonAtomic(join(dir, 'window-bounds.json'), bounds);
 }

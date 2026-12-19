@@ -408,7 +408,17 @@ jobs:
             const notesPath = path.join(uploadDir, "release-notes.md");
             fs.writeFileSync(notesPath, notes, "utf8");
 
-            const assets = [...filesByName.values(), sumsPath];
+            const tagName = (process.env.GITHUB_REF_NAME || `v${firstMeta.version ?? "0.0.0"}`).trim();
+            const repoName = (process.env.GITHUB_REPOSITORY || "lightstudio-hq/light-studio").trim();
+            const updateManifest = {
+              latest: firstMeta.version ?? tagName.replace(/^v/u, ""),
+              notes: `Light Studio ${tagName} (${firstMeta.commit?.short ?? "unknown"})`,
+              url: `https://github.com/${repoName}/releases/tag/${tagName}`,
+            };
+            const updateManifestPath = path.join(uploadDir, "update-manifest.json");
+            fs.writeFileSync(updateManifestPath, `${JSON.stringify(updateManifest, null, 2)}\n`, "utf8");
+
+            const assets = [...filesByName.values(), sumsPath, updateManifestPath];
             const isTagPush = (process.env.GITHUB_REF || "").startsWith("refs/tags/v");
             const isDraft = isTagPush || process.env.INPUT_DRAFT !== "false";
 

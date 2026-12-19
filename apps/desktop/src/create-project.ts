@@ -345,6 +345,7 @@ export function buildInitInvocation(
   ];
 
   if (input.packaged) {
+    const resolvedGit = resolveDesktopGit(input, platform);
     return {
       command: process.execPath,
       args: [join(input.resourcesPath, 'kernel', 'server.mjs'), '--init-mode', ...initArgs],
@@ -357,7 +358,9 @@ export function buildInitInvocation(
         PSB_RUNTIME_VENDORS: join(input.resourcesPath, 'runtime-vendors'),
         ...(platform === 'win32'
           ? { PSB_GIT_EXECUTABLE: join(input.resourcesPath, 'git', 'cmd', 'git.exe') }
-          : {}),
+          : resolvedGit.available && resolvedGit.command !== 'git'
+            ? { PSB_GIT_EXECUTABLE: resolvedGit.command }
+            : {}),
       },
     };
   }
@@ -715,6 +718,18 @@ export async function runCreateSite(input: RunCreateSiteInput): Promise<CreateSi
   }
 
   const git = resolveDesktopGit(input);
+  if (!git.available) {
+    const detail =
+      process.platform === 'darwin'
+        ? `${m.bundledGitMissingPath(git.command)} (xcode-select --install)`
+        : m.bundledGitMissingPath(git.command);
+    return {
+      ok: false,
+      canceled: false,
+      code: 'git-unavailable',
+      message: detail,
+    };
+  }
   const timeoutMs = input.timeoutMs ?? CREATE_TIMEOUT_MS;
   const spawnStartedAt = Date.now();
   let process: InitProcess;

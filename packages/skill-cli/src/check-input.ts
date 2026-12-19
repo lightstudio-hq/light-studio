@@ -176,6 +176,10 @@ function toWorkSnapshot(work: Work) {
     createdAt: work.createdAt,
     members: work.members,
     coverAssetId: work.coverAssetId,
+    ...(work.sceneNotes === undefined ? {} : { sceneNotes: work.sceneNotes }),
+    ...(work.sceneNotesLocalized === undefined
+      ? {}
+      : { sceneNotesLocalized: work.sceneNotesLocalized }),
   };
 }
 

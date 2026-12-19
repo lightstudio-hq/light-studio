@@ -446,7 +446,7 @@ export const enMessages = {
     duplicateMark: 'Same as an existing asset',
     emptyTitle: 'No importable photos',
     emptyDescription:
-      'The folder has no jpg / jpeg / png / webp / avif photos, or they were all imported.',
+      'The folder has no jpg / jpeg / png / webp / heic / raw photos, or they were all imported.',
     done: 'Import finished: {added} added, {skipped} skipped.',
     skippedHeading: 'Skipped files',
     skipReasons: {

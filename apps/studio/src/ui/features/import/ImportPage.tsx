@@ -2032,19 +2032,44 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       if (uniqueDirs.length === 0) {
         return { ok: false, errorKind: 'usage' };
       }
-      const doSingleScan = (target: string) =>
-        useRecursive
-          ? safetyClient.scanImport({ directory: target, recursive: true })
+      const doSingleScan = (target: string, append: boolean) =>
+        useRecursive || append
+          ? safetyClient.scanImport({
+              directory: target,
+              ...(useRecursive ? { recursive: true } : {}),
+              ...(append ? { append: true } : {}),
+            })
           : client.importScan({ directory: target });
 
-      if (uniqueDirs.length === 1) {
-        return doSingleScan(uniqueDirs[0]!);
+      const pruneNestedDirs = (rawList: readonly string[]): string[] => {
+        if (!useRecursive) {
+          return [...rawList];
+        }
+        const sorted = [...rawList].sort((a, b) => a.length - b.length);
+        const roots: string[] = [];
+        for (const item of sorted) {
+          const norm = normalizePathKey(item).replace(/[\\/]+$/u, '');
+          const isChild = roots.some((parent) => {
+            const pNorm = normalizePathKey(parent).replace(/[\\/]+$/u, '');
+            return norm.startsWith(`${pNorm}/`) || norm.startsWith(`${pNorm}\\`);
+          });
+          if (!isChild) {
+            roots.push(item);
+          }
+        }
+        return roots;
+      };
+
+      const dirsToScan = pruneNestedDirs(uniqueDirs);
+      if (dirsToScan.length === 1) {
+        return doSingleScan(dirsToScan[0]!, false);
       }
 
       const candidateMap = new Map<string, ImportCandidateView>();
       let total = 0;
-      for (const dirItem of uniqueDirs) {
-        const res = await doSingleScan(dirItem);
+      for (let idx = 0; idx < dirsToScan.length; idx += 1) {
+        const dirItem = dirsToScan[idx]!;
+        const res = await doSingleScan(dirItem, idx > 0);
         if (!res.ok) {
           return { ok: false, errorKind: res.errorKind };
         }
@@ -2056,9 +2081,9 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       return {
         ok: true,
         value: {
-          directory: uniqueDirs[0]!,
+          directory: dirsToScan[0]!,
           candidates: [...candidateMap.values()],
-          total,
+          total: Math.max(total, candidateMap.size),
         },
       };
     },
@@ -2070,6 +2095,7 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       dirs: readonly string[],
       options?: {
         readonly restrictToPaths?: readonly string[];
+        readonly explicitDirectories?: readonly string[];
         readonly recursiveOverride?: boolean;
       },
     ) => {
@@ -2089,12 +2115,42 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
           setScan({ phase: 'failed', errorKind: result.errorKind });
           return;
         }
-        setScan({ phase: 'ready', payload: result.value });
         const restrictToPaths = options?.restrictToPaths;
+        const explicitDirs = options?.explicitDirectories;
+        let visiblePayload = result.value;
+        if (
+          explicitDirs !== undefined &&
+          explicitDirs.length > 0 &&
+          restrictToPaths !== undefined &&
+          restrictToPaths.length > 0
+        ) {
+          const wantedLoose = new Set(restrictToPaths.map(normalizePathKey));
+          const explicitNorms = explicitDirs.map((d) =>
+            normalizePathKey(d).replace(/[\\/]+$/u, ''),
+          );
+          const filteredCandidates = result.value.candidates.filter((candidate) => {
+            const cKey = normalizePathKey(candidate.path);
+            if (wantedLoose.has(cKey)) {
+              return true;
+            }
+            return explicitNorms.some(
+              (eNorm) => cKey.startsWith(`${eNorm}/`) || cKey.startsWith(`${eNorm}\\`),
+            );
+          });
+          visiblePayload = {
+            ...result.value,
+            candidates: filteredCandidates,
+            total: Math.max(filteredCandidates.length, 0),
+          };
+          setScan({ phase: 'ready', payload: visiblePayload });
+          setSelected(defaultSelection(filteredCandidates));
+          return;
+        }
+        setScan({ phase: 'ready', payload: visiblePayload });
         if (restrictToPaths !== undefined && restrictToPaths.length > 0) {
           const wanted = new Set(restrictToPaths.map(normalizePathKey));
           setSelected(
-            result.value.candidates
+            visiblePayload.candidates
               .filter(
                 (candidate) =>
                   candidate.duplicateOf === null && wanted.has(normalizePathKey(candidate.path)),
@@ -2102,7 +2158,7 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
               .map((candidate) => candidate.path),
           );
         } else {
-          setSelected(defaultSelection(result.value.candidates));
+          setSelected(defaultSelection(visiblePayload.candidates));
         }
       });
     },
@@ -2203,6 +2259,8 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
     (resolved: {
       readonly directory: string;
       readonly directories?: readonly string[];
+      readonly explicitDirectories?: readonly string[];
+      readonly looseFiles?: readonly string[];
       readonly files?: readonly string[];
       readonly hasDirectories?: boolean;
     }) => {
@@ -2212,6 +2270,36 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
           ? resolved.directories
           : [resolved.directory];
       setDirectory(dirs[0] ?? resolved.directory);
+      const explicitDirs = resolved.explicitDirectories;
+      const looseFiles = resolved.looseFiles;
+      if (
+        explicitDirs !== undefined &&
+        explicitDirs.length > 0 &&
+        looseFiles !== undefined &&
+        looseFiles.length > 0
+      ) {
+        const explicitNorms = explicitDirs.map((d) => normalizePathKey(d).replace(/[\\/]+$/u, ''));
+        const dirsWithLoose = new Set(
+          looseFiles.map((f) => {
+            const sep = Math.max(f.lastIndexOf('/'), f.lastIndexOf('\\'));
+            return sep > 0 ? f.slice(0, sep) : resolved.directory;
+          }),
+        );
+        const looseDirs = [...dirsWithLoose].filter((ld) => {
+          const lNorm = normalizePathKey(ld).replace(/[\\/]+$/u, '');
+          return !explicitNorms.some(
+            (eNorm) =>
+              lNorm === eNorm || lNorm.startsWith(`${eNorm}/`) || lNorm.startsWith(`${eNorm}\\`),
+          );
+        });
+        const allDirs = [...explicitDirs, ...looseDirs];
+        runScanDirectories(allDirs, {
+          restrictToPaths: looseFiles,
+          explicitDirectories: explicitDirs,
+          recursiveOverride: true,
+        });
+        return;
+      }
       const restrictToPaths =
         resolved.hasDirectories === false &&
         resolved.files !== undefined &&

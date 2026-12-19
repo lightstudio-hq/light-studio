@@ -4,7 +4,7 @@
 #   - 方式 A：PSB_BACKUP_COOKIE_FILE=/path/to/cookies.txt（已含 psb_session 的 Netscape cookie 文件）
 #   - 方式 B：PSB_BACKUP_PASSWORD_FILE=/path/to/admin-password（仅一行站长口令；脚本登录获取临时会话并自动清理）
 # 必填环境变量：
-#   - PSB_BACKUP_URL=https://photos.example.com（或内网地址 http://127.0.0.1:4318）
+#   - PSB_BACKUP_URL=https://photos.example.com（若服务端配置了 https PSB_ADMIN_ORIGIN，必须走公网 HTTPS 入口）
 # 可选环境变量：
 #   - PSB_ADMIN_ORIGIN（默认同 PSB_BACKUP_URL，用于同源 Origin 校验）
 #   - PSB_BACKUP_DIR（默认 ./backups）
@@ -30,6 +30,12 @@ if [ -z "$BASE_URL" ]; then
 fi
 BASE_URL="${BASE_URL%/}"
 ORIGIN="${PSB_ADMIN_ORIGIN:-$BASE_URL}"
+case "$BASE_URL:$ORIGIN" in
+  http://*:https://*)
+    echo "backup-cron: PSB_BACKUP_URL uses http:// while PSB_ADMIN_ORIGIN requires https:// — point PSB_BACKUP_URL at the HTTPS reverse-proxy URL" >&2
+    exit 2
+    ;;
+esac
 BACKUP_DIR="${PSB_BACKUP_DIR:-./backups}"
 KEEP="${PSB_BACKUP_KEEP:-7}"
 INCLUDE_GIT="${PSB_BACKUP_INCLUDE_GIT:-true}"
@@ -97,8 +103,8 @@ elif [ -n "${PSB_BACKUP_PASSWORD_FILE:-}" ]; then
     echo "backup-cron: password file is empty" >&2
     exit 2
   fi
-  ESCAPED_PASSWORD="$(printf '%s' "$PASSWORD" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g')"
-  printf '{"password":"%s"}' "$ESCAPED_PASSWORD" | curl -fsS \
+  ESCAPED_PASSWORD="$(printf '%s' "$PASSWORD" | node -e "const s=require('fs').readFileSync(0,'utf8');process.stdout.write(JSON.stringify(s));" 2>/dev/null || printf '"%s"' "$(printf '%s' "$PASSWORD" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g')")"
+  printf '{"password":%s}' "$ESCAPED_PASSWORD" | curl -fsS \
     -c "$COOKIE_JAR" \
     -X POST \
     -H "Origin: $ORIGIN" \
@@ -148,13 +154,21 @@ if [ "$LOGGED_IN" = "true" ]; then
     "$BASE_URL/api/auth/logout" >/dev/null || true
 fi
 
-# 保留最新 KEEP 份备份，按文件名（UTC 时间戳）逆序删除多余旧归档。
+# 保留最新 KEEP 份备份，按文件名（UTC 时间戳）逆序删除多余旧归档（兼容目录含空格）。
 COUNT=0
-for file in $(ls -1r "$BACKUP_DIR"/psb-project-backup-*.tar.gz 2>/dev/null || true); do
-  COUNT=$((COUNT + 1))
-  if [ "$COUNT" -gt "$KEEP" ]; then
-    rm -f "$file"
-  fi
-done
+OLD_IFS="$IFS"
+IFS='
+'
+set -- "$BACKUP_DIR"/psb-project-backup-*.tar.gz
+if [ -e "$1" ]; then
+  SORTED_FILES="$(printf '%s\n' "$@" | LC_ALL=C sort -r)"
+  for file in $SORTED_FILES; do
+    COUNT=$((COUNT + 1))
+    if [ "$COUNT" -gt "$KEEP" ]; then
+      rm -f "$file"
+    fi
+  done
+fi
+IFS="$OLD_IFS"
 
 echo "backup-cron: saved $TARGET (kept up to $KEEP archives)"

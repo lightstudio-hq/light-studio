@@ -337,10 +337,6 @@ export function createMainWindow(
     },
   });
 
-  if (validatedBounds?.maximized === true) {
-    win.maximize();
-  }
-
   let boundsTimer: ReturnType<typeof setTimeout> | null = null;
   const emitBounds = (): void => {
     if (handlers.onBoundsChange === undefined || win.isDestroyed() || win.isMinimized()) {
@@ -390,6 +386,9 @@ export function createMainWindow(
   });
 
   win.once('ready-to-show', () => {
+    if (validatedBounds?.maximized === true) {
+      win.maximize();
+    }
     win.show();
   });
 

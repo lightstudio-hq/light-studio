@@ -2021,18 +2021,28 @@ export async function handleRequest(
           );
           return;
         }
+        const append = isRecord(body) ? body['append'] : undefined;
+        if (append !== undefined && typeof append !== 'boolean') {
+          sendEnvelope(res, usageFailure('append', 'boolean | undefined', describeType(append)));
+          return;
+        }
         const result = await scanDirectory(deps.service.root, {
           directory,
           ...(recursive === undefined ? {} : { recursive }),
         });
         if (result.ok) {
-          // 缩略图会话只保留最近一次成功扫描（studio-http.md §3 的 thumb 行）。
-          deps.media.replaceScan(
-            result.value.candidates.map((candidate): readonly [string, ScanSessionEntry] => [
+          const scanEntries = result.value.candidates.map(
+            (candidate): readonly [string, ScanSessionEntry] => [
               candidate.sha256,
               { path: candidate.path, width: candidate.width, height: candidate.height },
-            ]),
+            ],
           );
+          if (append === true) {
+            deps.media.mergeScan(scanEntries);
+          } else {
+            // 默认保留最近一次成功扫描（studio-http.md §3 的 thumb 行）。
+            deps.media.replaceScan(scanEntries);
+          }
         }
         sendEnvelope(res, result);
       });

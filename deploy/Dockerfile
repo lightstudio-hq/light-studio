@@ -44,6 +44,7 @@ COPY --from=builder /app/apps/studio/dist-server/server.mjs /app/server/server.m
 COPY --from=builder /app/apps/studio/dist-server/images /app/server/images
 COPY --from=builder /app/apps/studio/dist-server/node_modules /app/server/node_modules
 COPY --from=builder /app/apps/studio/dist /app/ui
+COPY --from=builder /app/apps/studio/scripts/server-password.mjs /app/apps/studio/scripts/server-password.mjs
 COPY --from=builder /app/apps/site-runtime/style-families /app/style-families
 COPY --from=builder /app/apps/site-runtime/runtime-vendors /app/runtime-vendors
 COPY --from=builder /app/.agents /app/.agents

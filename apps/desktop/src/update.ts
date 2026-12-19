@@ -107,7 +107,7 @@ export async function checkUpdateFrom(
   fetchImpl: typeof fetch,
 ): Promise<UpdateCheckResult> {
   const targetUrl =
-    rawUrl === undefined || (typeof rawUrl === 'string' && rawUrl.trim() === '')
+    rawUrl === undefined || rawUrl === null || (typeof rawUrl === 'string' && rawUrl.trim() === '')
       ? DEFAULT_UPDATE_MANIFEST_URL
       : rawUrl;
   if (!isManifestUrl(targetUrl)) {

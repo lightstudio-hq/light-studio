@@ -74,6 +74,8 @@ describe('resolveImportPaths（拖拽路径 → 支持项目内外文件与多�
       ok: true,
       directory: photos,
       directories: [photos],
+      explicitDirectories: [photos],
+      looseFiles: [],
       files: [],
       hasDirectories: true,
     });
@@ -84,6 +86,8 @@ describe('resolveImportPaths（拖拽路径 → 支持项目内外文件与多�
       ok: true,
       directory: photos,
       directories: [photos],
+      explicitDirectories: [],
+      looseFiles: [file],
       files: [file],
       hasDirectories: false,
     });
@@ -94,6 +98,8 @@ describe('resolveImportPaths（拖拽路径 → 支持项目内外文件与多�
       ok: true,
       directory: externalDir,
       directories: [externalDir],
+      explicitDirectories: [externalDir],
+      looseFiles: [],
       files: [],
       hasDirectories: true,
     });
@@ -101,6 +107,8 @@ describe('resolveImportPaths（拖拽路径 → 支持项目内外文件与多�
       ok: true,
       directory: externalDir,
       directories: [externalDir],
+      explicitDirectories: [],
+      looseFiles: [externalFile],
       files: [externalFile],
       hasDirectories: false,
     });
@@ -112,6 +120,8 @@ describe('resolveImportPaths（拖拽路径 → 支持项目内外文件与多�
       ok: true,
       directory: photos,
       directories: [photos, other, externalDir],
+      explicitDirectories: [photos, other],
+      looseFiles: [externalFile],
       files: [externalFile],
       hasDirectories: true,
     });
@@ -129,6 +139,8 @@ describe('resolveImportPaths（拖拽路径 → 支持项目内外文件与多�
       ok: true,
       directory: photos,
       directories: [photos],
+      explicitDirectories: [],
+      looseFiles: [file, second],
       files: [file, second],
       hasDirectories: false,
     });

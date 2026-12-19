@@ -141,6 +141,32 @@ export function localized(
 }
 
 /**
+ * 仅在目标语言（含 BCP-47 同源标签）内查找译文，不回退到源语言。
+ */
+export function matchLocalizedTargetOnly(
+  value: Readonly<Record<string, string | undefined>> | undefined,
+  locale: string,
+): string {
+  if (value === undefined) {
+    return '';
+  }
+  const direct = Object.prototype.hasOwnProperty.call(value, locale) ? value[locale] : undefined;
+  if (typeof direct === 'string' && direct.trim().length > 0) {
+    return direct;
+  }
+  const entries: ComposeLocalizedEntry[] = [];
+  for (const [rawKey, rawVal] of Object.entries(value)) {
+    if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
+      entries.push({
+        normKey: rawKey.trim().replace(/_/g, '-').toLowerCase(),
+        value: rawVal,
+      });
+    }
+  }
+  return matchComposeTag(entries, locale) ?? '';
+}
+
+/**
  * 解析实体多语言标题 / 名称 / 场景补充说明（ADR-0117 / D-318）。
  *
  * 与 `@psb/i18n` 的 `resolveEntityTitle` 同口径：按 BCP-47 精确键 → 同源语言标签 → `sourceLocale`

@@ -1126,9 +1126,31 @@ function buildComposedSite(input: ComposeInput): Result<ComposedSite> {
   const navigation: ComposedNavEntry[] = project.navigation
     .flatMap((entry) => {
       const page = pageById.get(entry.pageId);
-      return page === undefined
-        ? []
-        : [{ pageId: entry.pageId, label: entry.label, order: entry.order, path: page.path }];
+      if (page === undefined) {
+        return [];
+      }
+      const sourcePage = input.pages.find((item) => item.id === entry.pageId);
+      const mergedLabel: Record<string, string> = {};
+      if (sourcePage?.titleLocalized !== undefined) {
+        for (const [loc, val] of Object.entries(sourcePage.titleLocalized)) {
+          if (typeof val === 'string' && val.trim().length > 0) {
+            mergedLabel[loc] = val;
+          }
+        }
+      }
+      for (const [loc, val] of Object.entries(entry.label)) {
+        if (typeof val === 'string' && val.trim().length > 0) {
+          if (loc !== sourceLocale || mergedLabel[loc] === undefined) {
+            mergedLabel[loc] = val;
+          }
+        }
+      }
+      // Keep explicit source-locale nav label authoritative for sourceLocale.
+      const sourceEntry = entry.label[sourceLocale];
+      if (typeof sourceEntry === 'string' && sourceEntry.trim().length > 0) {
+        mergedLabel[sourceLocale] = sourceEntry;
+      }
+      return [{ pageId: entry.pageId, label: mergedLabel, order: entry.order, path: page.path }];
     })
     .sort((left, right) => left.order - right.order);
 

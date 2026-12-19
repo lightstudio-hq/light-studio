@@ -18,7 +18,11 @@ import {
   resolveLocaleSwitcherMode,
 } from '@psb/core-schema';
 import { computeSourceFingerprints } from './fingerprints.js';
-import { localized as resolveLocalizedValue, resolveEntityTitle } from './block-inputs.js';
+import {
+  localized as resolveLocalizedValue,
+  matchLocalizedTargetOnly,
+  resolveEntityTitle,
+} from './block-inputs.js';
 import { blockPageArtifactInputs } from './page-artifact.js';
 
 export interface BlockPageView {
@@ -107,6 +111,8 @@ export function createBlockPageView(
           : [
               {
                 label:
+                  matchLocalizedTargetOnly(item.label, locale) ||
+                  matchLocalizedTargetOnly(target.titleLocalized, locale) ||
                   localized(item.label) ||
                   resolveEntityTitle(
                     target.title,

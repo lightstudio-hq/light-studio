@@ -229,4 +229,44 @@ describe('compose multi-locale titles & sceneNotes (ADR-0117)', () => {
       expect(composedWork.work.sceneNotes[IDS.assetA]).toBe('Early morning');
     }
   });
+
+  it('prefers target-locale Page.titleLocalized over source-locale nav label fallback', () => {
+    const base = snapshot();
+    const snap = {
+      ...base,
+      project: {
+        ...base.project,
+        site: {
+          ...base.project.site,
+          sourceLocale: 'zh-CN',
+          locales: ['zh-CN', 'en'],
+        },
+        navigation: [{ pageId: base.pages[0]!.id, label: { 'zh-CN': '作品' }, order: 1 }],
+        addresses: {
+          'zh-CN': { [base.pages[0]!.id]: 'works' },
+          en: { [base.pages[0]!.id]: 'works' },
+        },
+      },
+      pages: [
+        {
+          ...base.pages[0]!,
+          title: '作品',
+          titleLocalized: { 'zh-CN': '作品', en: 'Works' },
+        },
+      ],
+    };
+    const resolvedEn = resolvePageBlocks(snap.pages[0]!, snap, {
+      locale: 'en',
+      purpose: 'review',
+      sha256Hex: hash,
+    });
+    expect(createBlockPageView(snap, resolvedEn).navigation[0]?.label).toBe('Works');
+
+    const resolvedZh = resolvePageBlocks(snap.pages[0]!, snap, {
+      locale: 'zh-CN',
+      purpose: 'review',
+      sha256Hex: hash,
+    });
+    expect(createBlockPageView(snap, resolvedZh).navigation[0]?.label).toBe('作品');
+  });
 });

@@ -1497,13 +1497,6 @@
       var res = await b.switchProject(root);
       if (res && !res.ok) {
         showStatus(res.message || m.openFailedFallback);
-        if (recentSearchInput) {
-          recentSearchInput.addEventListener('input', function () {
-            recentSearchQuery = recentSearchInput.value || '';
-            renderRecentList(cachedRecentEntries);
-          });
-        }
-
         void refreshRecent();
       }
     } catch (error) {

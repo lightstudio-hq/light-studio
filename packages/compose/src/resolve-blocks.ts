@@ -19,6 +19,7 @@ import {
   acknowledgementContentSnapshot,
   legacyCatalogMetadata,
   localized,
+  matchLocalizedTargetOnly,
   resolveBinding,
   resolveEntityTitle,
   resolveLinkTarget,
@@ -534,6 +535,8 @@ export function resolvePageBlocks(
           {
             pageId: item.pageId,
             label:
+              matchLocalizedTargetOnly(item.label, options.locale) ||
+              matchLocalizedTargetOnly(target.titleLocalized, options.locale) ||
               localized(item.label, options.locale, snapshot.project.site.sourceLocale) ||
               resolveEntityTitle(
                 target.title,

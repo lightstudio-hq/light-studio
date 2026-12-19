@@ -184,6 +184,8 @@ let running: { api: ChildProcess; ui: ChildProcess | null } | null = null;
 let session: DesktopSession | null = null;
 /** 主动退出时置位：子进程 exit 监听只在意外退出时弹窗，避免退出途中自我触发。 */
 let quitting = false;
+/** 崩溃对话框防重入标记：避免开发态 API/UI 双进程先后退出时弹出叠加对话框。 */
+let crashDialogOpen = false;
 /** 会话代数：重启项目时自增，旧子进程的崩溃监听随之失效。 */
 let generation = 0;
 /** 起会话进行中（防重入：openProject 与启动流程并发时后者直接拒绝）。 */
@@ -453,8 +455,15 @@ async function resolveProjectRoot(): Promise<string | null> {
     }
     return abs;
   }
-  for (const entry of await readValidRecent()) {
-    return entry.root; // 最近列表读取时已校验，第一条就是「上次打开的项目」。
+  const validRecent = await readValidRecent();
+  if (validRecent.length > 0) {
+    let latest = validRecent[0]!;
+    for (const entry of validRecent.slice(1)) {
+      if (entry.openedAt.localeCompare(latest.openedAt) > 0) {
+        latest = entry;
+      }
+    }
+    return latest.root;
   }
   return null;
 }
@@ -1397,7 +1406,18 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
     stopRunning();
     session = null;
     for (const win of BrowserWindow.getAllWindows()) {
-      if (win !== launcherWindow) {
+      if (win !== launcherWindow && !win.isDestroyed()) {
+        if (!win.isMinimized()) {
+          const maximized = win.isMaximized();
+          const rect = maximized ? win.getNormalBounds() : win.getBounds();
+          void writeWindowBounds(app.getPath('userData'), {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            maximized,
+          }).catch(() => undefined);
+        }
         win.destroy();
       }
     }
@@ -1454,42 +1474,48 @@ function watchForCrash(
 ): void {
   const mine = generation;
   child.once('exit', (code) => {
-    if (quitting || mine !== generation) {
-      return; // 主动退出或重启换代的退出都不算事故。
+    if (quitting || mine !== generation || crashDialogOpen) {
+      return; // 主动退出、重启换代或已弹出故障对话框时不再重复弹窗。
     }
+    crashDialogOpen = true;
+    stopRunning();
     void (async () => {
-      const m = getDesktopMessages(getActiveLocale());
-      const label = m.processLabels[labelKey];
-      await appendDesktopLog(`${labelKey} exited unexpectedly with code ${String(code)}`);
-      for (;;) {
-        const result = await dialog.showMessageBox({
-          type: 'error',
-          title: m.errors.processExitedTitle(label),
-          message: m.errors.processExitedTitle(label),
-          detail: m.errors.processExitedBody(label, code),
-          buttons: [
-            m.errors.processRestartButton,
-            m.errors.processOpenLogsButton,
-            m.errors.processQuitButton,
-          ],
-          defaultId: 0,
-          cancelId: 2,
-          noLink: true,
-        });
-        if (result.response === 1) {
-          await openLogsFolder();
-          continue;
-        }
-        if (result.response === 0) {
-          if (state.projectRoot !== null) {
-            await restartSession(state.projectRoot);
-          } else {
-            showLauncher();
+      try {
+        const m = getDesktopMessages(getActiveLocale());
+        const label = m.processLabels[labelKey];
+        await appendDesktopLog(`${labelKey} exited unexpectedly with code ${String(code)}`);
+        for (;;) {
+          const result = await dialog.showMessageBox({
+            type: 'error',
+            title: m.errors.processExitedTitle(label),
+            message: m.errors.processExitedTitle(label),
+            detail: m.errors.processExitedBody(label, code),
+            buttons: [
+              m.errors.processRestartButton,
+              m.errors.processOpenLogsButton,
+              m.errors.processQuitButton,
+            ],
+            defaultId: 0,
+            cancelId: 2,
+            noLink: true,
+          });
+          if (result.response === 1) {
+            await openLogsFolder();
+            continue;
           }
+          if (result.response === 0) {
+            if (state.projectRoot !== null) {
+              await restartSession(state.projectRoot);
+            } else {
+              showLauncher();
+            }
+            return;
+          }
+          app.quit();
           return;
         }
-        app.quit();
-        return;
+      } finally {
+        crashDialogOpen = false;
       }
     })();
   });

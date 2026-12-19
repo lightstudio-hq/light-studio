@@ -2884,7 +2884,7 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
 
   const runCheck = (): void => {
     const target = url.trim();
-    if (target === '' || checking) {
+    if (checking) {
       return;
     }
     setChecking(true);
@@ -2940,7 +2940,7 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
             <button
               className="btn btn-sm"
               data-testid="settings-update-check"
-              disabled={url.trim() === '' || checking}
+              disabled={checking}
               onClick={runCheck}
               type="button"
             >

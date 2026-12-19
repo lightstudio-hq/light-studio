@@ -5,6 +5,8 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        PSB_UI_BASE: '${PSB_UI_BASE:-/admin/}'
     restart: unless-stopped
     security_opt:
       - no-new-privileges:true

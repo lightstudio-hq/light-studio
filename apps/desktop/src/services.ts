@@ -24,7 +24,7 @@ import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { InitInvocation, InitProcess } from './create-project.js';
+import { resolveDesktopGit, type InitInvocation, type InitProcess } from './create-project.js';
 import { DEFAULT_DESKTOP_LOCALE, getDesktopMessages, type DesktopLocale } from './i18n.js';
 
 /**
@@ -324,8 +324,11 @@ export async function startPackagedApi(
           PSB_DESKTOP_CAPTURE_TOKEN: captureBridge.token,
         }),
   };
+  const resolvedGit = resolveDesktopGit({ packaged: true, resourcesPath });
   if (layout.gitExecutable.length > 0) {
     env['PSB_GIT_EXECUTABLE'] = layout.gitExecutable;
+  } else if (resolvedGit.available && resolvedGit.command !== 'git') {
+    env['PSB_GIT_EXECUTABLE'] = resolvedGit.command;
   }
   const child = spawn(
     process.execPath,
@@ -1435,6 +1438,8 @@ export type ResolveImportPathsResult =
       readonly ok: true;
       readonly directory: string;
       readonly directories: readonly string[];
+      readonly explicitDirectories?: readonly string[];
+      readonly looseFiles?: readonly string[];
       readonly files: readonly string[];
       readonly hasDirectories: boolean;
     }
@@ -1459,6 +1464,8 @@ export async function resolveImportPaths(
     return { ok: false, reason: 'empty' };
   }
   const directories = new Map<string, string>();
+  const explicitDirectories = new Map<string, string>();
+  const looseFiles = new Map<string, string>();
   const files = new Map<string, string>();
   let hasDirectories = false;
   let sawCandidate = false;
@@ -1476,10 +1483,16 @@ export async function resolveImportPaths(
         if (!directories.has(key)) {
           directories.set(key, abs);
         }
+        if (!explicitDirectories.has(key)) {
+          explicitDirectories.set(key, abs);
+        }
       } else if (info.isFile()) {
         const fileKey = pathDedupeKey(abs);
         if (!files.has(fileKey)) {
           files.set(fileKey, abs);
+        }
+        if (!looseFiles.has(fileKey)) {
+          looseFiles.set(fileKey, abs);
         }
         const dir = dirname(abs);
         const dirKey = pathDedupeKey(dir);
@@ -1502,6 +1515,8 @@ export async function resolveImportPaths(
     ok: true,
     directory: directoryList[0]!,
     directories: directoryList,
+    explicitDirectories: [...explicitDirectories.values()],
+    looseFiles: [...looseFiles.values()],
     files: fileList,
     hasDirectories,
   };

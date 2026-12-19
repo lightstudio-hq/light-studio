@@ -114,4 +114,25 @@ describe('CHK-04 多语言实体标题长度校验（ADR-0117 / R2-B）', () => 
     );
     expect(diags).toHaveLength(0);
   });
+
+  it('sourceLocale 的 titleLocalized 与主值完全相同时不重复报两条 work.title_too_long', () => {
+    const tooLong = '字'.repeat(21);
+    const diags = rule.fn(
+      makeInput({
+        works: [
+          {
+            id: '01ARZ3NDEKTSV4RRFFQ69G5W03',
+            kind: 'single',
+            title: tooLong,
+            titleLocalized: {
+              'zh-CN': tooLong,
+            },
+            assetId: '01ARZ3NDEKTSV4RRFFQ69G5A03',
+          },
+        ],
+      }),
+    );
+    expect(diags).toHaveLength(1);
+    expect(diags[0]?.code).toBe('work.title_too_long');
+  });
 });
