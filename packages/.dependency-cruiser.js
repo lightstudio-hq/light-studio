@@ -371,7 +371,7 @@ export default {
     // 两者里的跨包 import 都不代表产品依赖面；只排除这两层冻结证据，证据目录里的
     // 报告与脚本继续受检（W16 F1-02 修复批起）。
     exclude: {
-      path: 'node_modules|/dist/|/review-assets/[^/]+/00-round-start/tracked-copy/|/review-assets/[^/]+/preimages/|package\\.json$',
+      path: 'node_modules|/dist/|/dist-server/|/review-assets/[^/]+/00-round-start/tracked-copy/|/review-assets/[^/]+/preimages/|package\\.json$',
     },
     enhancedResolveOptions: {
       exportsFields: ['exports'],
