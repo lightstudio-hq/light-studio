@@ -24,6 +24,7 @@ import {
   originalsDirPath,
   pagesDirPath,
   projectFilePath,
+  publicDirPath,
   trashAssetsDirPath,
   trashDirPath,
   trashManifestPath,
@@ -505,11 +506,24 @@ export async function moveAssetToTrash(
     changedPaths.push(GITIGNORE_FILE_NAME);
   }
 
+  const remaining = rawAssetsResult.items.filter((_, itemIndex) => itemIndex !== index);
+  const sharedOriginal = remaining.some((item) => {
+    if (!isRecord(item)) {
+      return false;
+    }
+    const otherOriginal =
+      typeof item['originalPath'] === 'string'
+        ? normalizeOriginalRelativePath(item['originalPath'])
+        : null;
+    return otherOriginal === normalizedOriginal;
+  });
+
   const trashAssetDir = join(trashAssetsDirPath(root), assetId);
   const trashFileAbs = join(trashAssetDir, fileName);
-  const trashRelative = fileMissing ? '' : toPosix(relative(root, trashFileAbs));
+  const shouldMoveFile = !fileMissing && !sharedOriginal;
+  const trashRelative = shouldMoveFile ? toPosix(relative(root, trashFileAbs)) : '';
 
-  if (!fileMissing) {
+  if (shouldMoveFile) {
     try {
       await mkdir(trashAssetDir, { recursive: true });
       const trashAssetsReal = await realpath(trashAssetsDirPath(root));
@@ -526,12 +540,11 @@ export async function moveAssetToTrash(
     }
   }
 
-  const remaining = rawAssetsResult.items.filter((_, itemIndex) => itemIndex !== index);
   const assetsRel = toPosix(relative(root, assetsIndexFilePath(root)));
   try {
     await writeTextAtomic(assetsIndexFilePath(root), canonicalJson(remaining));
   } catch (error) {
-    if (!fileMissing) {
+    if (shouldMoveFile) {
       await renameWithRetry(trashFileAbs, sourceAbs).catch(() => undefined);
     }
     return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
@@ -562,10 +575,10 @@ export async function moveAssetToTrash(
     await writeTextAtomic(assetsIndexFilePath(root), canonicalJson(rawAssetsResult.items)).catch(
       () => undefined,
     );
-    if (!fileMissing) {
+    if (shouldMoveFile) {
       await renameWithRetry(trashFileAbs, sourceAbs).catch(() => undefined);
     }
-    throw error;
+    return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
   }
 
   const subject = `psb ${ASSET_TRASH_COMMAND}: ${asset.title.trim() === '' ? asset.id : asset.title.trim()}`;
@@ -664,7 +677,11 @@ export async function restoreAssetFromTrash(
       ...(rawAssetsResult.detail === undefined ? {} : { detail: rawAssetsResult.detail }),
     };
   }
-  if (rawAssetsResult.items.some((item) => isRecord(item) && item['id'] === assetId)) {
+  if (
+    rawAssetsResult.items.some(
+      (item) => isRecord(item) && (item['id'] === assetId || item['sha256'] === asset.sha256),
+    )
+  ) {
     return { ok: false, reason: 'already-exists' };
   }
 
@@ -792,7 +809,7 @@ export async function restoreAssetFromTrash(
       () => undefined,
     );
     await renameWithRetry(originalAbs, trashFileAbs).catch(() => undefined);
-    throw error;
+    return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
   }
 
   await rmdir(trashAssetDir).catch(() => undefined);
@@ -886,8 +903,57 @@ export async function purgeTrashedAsset(root: string, assetId: string): Promise<
     }
   }
 
+  const purgedEntry = manifest[entryIndex]!;
   const nextManifest = manifest.filter((_, idx) => idx !== entryIndex);
-  await writeTextAtomic(trashManifestPath(root), canonicalJson(nextManifest));
+  try {
+    await writeTextAtomic(trashManifestPath(root), canonicalJson(nextManifest));
+  } catch (error) {
+    return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
+  }
+
+  // 安全清理孤儿派生图目录 assets/public/<sha256>/（仅在无其他活体或回收站条目引用同一 sha256 时执行）
+  const purgedSha = purgedEntry.assetSnapshot?.sha256;
+  if (typeof purgedSha === 'string' && /^[0-9a-f]{64}$/u.test(purgedSha)) {
+    const liveAssets = await readRawAssets(root);
+    const referencedByLive =
+      !liveAssets.ok ||
+      liveAssets.items.some((item) => isRecord(item) && item['sha256'] === purgedSha);
+    const referencedByTrash = nextManifest.some(
+      (item) =>
+        item.kind === 'asset' && item.restored !== true && item.assetSnapshot?.sha256 === purgedSha,
+    );
+    if (!referencedByLive && !referencedByTrash) {
+      const publicRoot = publicDirPath(root);
+      const derivedDir = join(publicRoot, purgedSha);
+      if (isStrictlyWithin(publicRoot, derivedDir)) {
+        try {
+          const publicReal = await realpath(publicRoot);
+          const derivedInfo = await lstat(derivedDir);
+          if (!derivedInfo.isSymbolicLink() && derivedInfo.isDirectory()) {
+            const derivedReal = await realpath(derivedDir);
+            if (isStrictlyWithin(publicReal, derivedReal) && basename(derivedReal) === purgedSha) {
+              const files = await readdir(derivedReal);
+              let canRemoveDir = true;
+              for (const name of files) {
+                const fileAbs = join(derivedReal, name);
+                const info = await lstat(fileAbs);
+                if (info.isSymbolicLink() || info.isDirectory()) {
+                  canRemoveDir = false;
+                  continue;
+                }
+                await unlink(fileAbs);
+              }
+              if (canRemoveDir) {
+                await rmdir(derivedReal).catch(() => undefined);
+              }
+            }
+          }
+        } catch {
+          // 派生目录不存在或清理失败时不阻断已完成的回收站清理。
+        }
+      }
+    }
+  }
 
   return { ok: true, id: assetId, removedFile };
 }

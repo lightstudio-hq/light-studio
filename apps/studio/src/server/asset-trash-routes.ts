@@ -9,6 +9,15 @@
  * 所有 POST 写路由自动受 `session-routes.ts` 的 HTTP 423 AI 会话锁守卫保护。
  */
 
+import { existsSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import {
+  formatCommitMessage,
+  gitCommitPathsIsolated,
+  GitIsolatedCommitError,
+} from '@psb/git-service';
 import {
   ID_PATTERN,
   findAssetReferences,
@@ -77,6 +86,37 @@ function broadcastStateChanged(
     path,
   });
   ctx.deps.hub.broadcast({ type: 'file.changed', path });
+}
+
+async function commitAssetTrashHistory(
+  root: string,
+  changedPaths: readonly string[],
+  command: string,
+  summary: string,
+): Promise<void> {
+  if (changedPaths.length === 0 || !existsSync(join(root, '.git'))) {
+    return;
+  }
+  const tempDir = join(root, '.txn', 'studio-asset-trash');
+  const uniquePaths = Array.from(new Set(changedPaths));
+  try {
+    await gitCommitPathsIsolated(root, {
+      message: formatCommitMessage({
+        command,
+        summary,
+        details: { paths: uniquePaths.join(', ') },
+      }),
+      paths: uniquePaths,
+      indexFile: join(tempDir, 'git-index'),
+    });
+  } catch (error) {
+    if (error instanceof GitIsolatedCommitError) {
+      throw error;
+    }
+    throw error;
+  } finally {
+    await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 function decodeIdOrNull(raw: string | undefined): string | null {
@@ -209,6 +249,19 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
                 };
             }
           }
+          try {
+            await commitAssetTrashHistory(
+              root,
+              moved.record.changedPaths,
+              'asset trash',
+              `移出原片 ${id} 至回收站`,
+            );
+          } catch (error) {
+            if (!(error instanceof GitIsolatedCommitError && error.headUpdated)) {
+              await restoreAssetFromTrash(root, id).catch(() => undefined);
+            }
+            return { ok: false, failure: ioFailure(error) };
+          }
           return { ok: true, value: moved.record };
         },
       );
@@ -221,6 +274,7 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
         sendEnvelope(ctx.res, inner.failure);
         return;
       }
+      ctx.deps.service.bumpRevision();
       ctx.deps.service.importDeps.onFilesWritten(inner.value.changedPaths);
       broadcastStateChanged(ctx, 'asset.deleted', inner.value.id, 'content/assets.json');
       sendEnvelope(ctx.res, {
@@ -349,6 +403,21 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
                 };
             }
           }
+          try {
+            await commitAssetTrashHistory(
+              root,
+              restored.changedPaths,
+              'asset restore',
+              `从回收站恢复原片 ${id}`,
+            );
+          } catch (error) {
+            if (!(error instanceof GitIsolatedCommitError && error.headUpdated)) {
+              await moveAssetToTrash(root, id, {
+                deletedAt: ctx.deps.service.importDeps.now().toISOString(),
+              }).catch(() => undefined);
+            }
+            return { ok: false, failure: ioFailure(error) };
+          }
           return {
             ok: true,
             value: { asset: restored.asset, changedPaths: restored.changedPaths },
@@ -364,6 +433,7 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
         sendEnvelope(ctx.res, inner.failure);
         return;
       }
+      ctx.deps.service.bumpRevision();
       ctx.deps.service.importDeps.onFilesWritten(inner.value.changedPaths);
       broadcastStateChanged(ctx, 'asset.restored', inner.value.asset.id, 'content/assets.json');
       sendEnvelope(ctx.res, inner);

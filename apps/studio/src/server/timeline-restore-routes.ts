@@ -199,6 +199,8 @@ export async function handleTimelineRestoreRoutes(ctx: AiRouteContext): Promise<
         return;
       }
 
+      ctx.deps.service.bumpRevision();
+      ctx.deps.service.importDeps.onFilesWritten(['project.json', 'content/assets.json']);
       await ctx.deps.service.state();
       ctx.deps.hub.broadcast({
         type: 'state.changed',

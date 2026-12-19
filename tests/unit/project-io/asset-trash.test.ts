@@ -37,9 +37,10 @@ const INSTANCE_ID = '01J9Z6Q8V3XK2M4N5P7R9T1W9A';
 const DELETED_AT = '2026-12-19T06:00:00.000Z';
 
 function sampleAsset(id: string, originalPath: string, title = '海雾'): Asset {
+  const fill = id.endsWith('B') ? 'c' : 'a';
   return {
     id,
-    sha256: 'a'.repeat(64),
+    sha256: fill.repeat(64),
     bytes: 12,
     mime: 'image/jpeg',
     width: 1200,
@@ -323,5 +324,35 @@ describe('asset trash double-insurance primitives (ADR-0118)', () => {
     expect(corruptOutcome.ok).toBe(false);
     if (!corruptOutcome.ok) expect(corruptOutcome.reason).toBe('unreadable');
     expect(existsSync(join(root, 'assets', 'originals', 'safe.jpg'))).toBe(true);
+  });
+
+  it('keeps shared originals intact, blocks duplicate sha256 restore, and cleans orphaned derived files on purge', async () => {
+    const root = await makeTempDir('asset-trash-shared-derived', dirs);
+    const sharedSha = 'b'.repeat(64);
+    const assetA = { ...sampleAsset(ASSET_ID_1, 'assets/originals/shared.jpg'), sha256: sharedSha };
+    const assetB = { ...sampleAsset(ASSET_ID_2, 'assets/originals/shared.jpg'), sha256: sharedSha };
+    await seedProjectWithAssets(root, [assetA, assetB]);
+    const derivedDir = join(root, 'assets', 'public', sharedSha);
+    await mkdir(derivedDir, { recursive: true });
+    await writeFile(join(derivedDir, '960.webp'), 'derived-960', 'utf8');
+
+    // Deleting assetA while assetB still shares the same originalPath/sha256 keeps the live file and derived dir
+    const movedA = await moveAssetToTrash(root, ASSET_ID_1, { deletedAt: DELETED_AT });
+    expect(movedA.ok).toBe(true);
+    expect(existsSync(join(root, 'assets', 'originals', 'shared.jpg'))).toBe(true);
+    expect(existsSync(join(derivedDir, '960.webp'))).toBe(true);
+
+    // Restoring assetA while assetB with same sha256 is live must be rejected as already-exists
+    const dupRestore = await restoreAssetFromTrash(root, ASSET_ID_1);
+    expect(dupRestore).toEqual({ ok: false, reason: 'already-exists' });
+
+    // Purging assetA must NOT clean derived dir while assetB is still live
+    expect((await purgeTrashedAsset(root, ASSET_ID_1)).ok).toBe(true);
+    expect(existsSync(join(derivedDir, '960.webp'))).toBe(true);
+
+    // Deleting and purging the last live asset B cleans orphaned assets/public/<sha256>/
+    expect((await moveAssetToTrash(root, ASSET_ID_2, { deletedAt: DELETED_AT })).ok).toBe(true);
+    expect((await purgeTrashedAsset(root, ASSET_ID_2)).ok).toBe(true);
+    expect(existsSync(derivedDir)).toBe(false);
   });
 });

@@ -37,6 +37,8 @@ const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const IP_MAX_FAILURES = 5;
 const GLOBAL_MAX_FAILURES = 15;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const MAX_IP_BUCKETS = 4096;
 const DEFAULT_FAIL_DELAYS_MS: readonly number[] = [300, 800, 1500];
 const MAX_PASSWORD_LENGTH = 1024;
 
@@ -82,6 +84,7 @@ export interface AuthActionResponse {
 interface FailureBucket {
   failures: number;
   lockedUntil: number;
+  lastFailureAt?: number;
 }
 
 interface FileStamp {
@@ -236,14 +239,17 @@ function isLoopbackHost(rawHost: string): boolean {
  * 仅信任直接环回反代的单一 `X-Real-IP` 请求头（严禁盲信可伪造多段的 `X-Forwarded-For`）。
  */
 export function extractTrustedClientIp(req: IncomingMessage): string {
-  const realIp = req.headers['x-real-ip'];
-  if (typeof realIp === 'string') {
-    const trimmed = realIp.trim();
-    if (trimmed.length > 0) {
-      return trimmed;
+  const remoteAddr = req.socket?.remoteAddress;
+  if (remoteAddr !== undefined && isLoopbackIp(remoteAddr)) {
+    const realIp = req.headers['x-real-ip'];
+    if (typeof realIp === 'string') {
+      const trimmed = realIp.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
     }
   }
-  return req.socket?.remoteAddress ?? 'unknown';
+  return remoteAddr ?? 'unknown';
 }
 
 function headerFirstToken(value: string | string[] | undefined): string | undefined {
@@ -717,7 +723,9 @@ export class ServerAuthManager {
     }
 
     this.resetFailureBuckets(ip);
-    const cookieHeader = await this.issueSessionCookie(credential, nowMs, cookieSecurity.secure);
+    const cookieHeader = await this.runSetupSerialized(() =>
+      this.issueSessionCookie(credential, nowMs, cookieSecurity.secure),
+    );
     return {
       status: 200,
       envelope: { ok: true, value: { authenticated: true } },
@@ -726,29 +734,31 @@ export class ServerAuthManager {
   }
 
   async logout(req: IncomingMessage): Promise<AuthActionResponse> {
-    const session = await this.authenticateRequest(req);
-    if (session !== null) {
-      const current = await this.readSessionsRecord();
-      const nowSec = Math.floor(this.options.now().getTime() / 1000);
-      const nextSessions = current.sessions
-        .filter((entry) => entry.exp > nowSec)
-        .map((entry) => (entry.sid === session.sid ? { ...entry, revoked: true } : entry));
-      await writePrivateJsonAtomic(this.sessionsFilePath, {
-        version: 1,
-        sessions: nextSessions,
-      } satisfies SessionsFileRecord);
-      await this.readSessionsRecord();
-    }
-    const secureFlag =
-      headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase() === 'https';
-    const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax${
-      secureFlag ? '; Secure' : ''
-    }; Max-Age=0`;
-    return {
-      status: 200,
-      envelope: { ok: true, value: { authenticated: false } },
-      headers: { 'set-cookie': clearCookie },
-    };
+    return this.runSetupSerialized(async () => {
+      const session = await this.authenticateRequest(req);
+      if (session !== null) {
+        const current = await this.readSessionsRecord();
+        const nowSec = Math.floor(this.options.now().getTime() / 1000);
+        const nextSessions = current.sessions
+          .filter((entry) => entry.exp > nowSec)
+          .map((entry) => (entry.sid === session.sid ? { ...entry, revoked: true } : entry));
+        await writePrivateJsonAtomic(this.sessionsFilePath, {
+          version: 1,
+          sessions: nextSessions,
+        } satisfies SessionsFileRecord);
+        await this.readSessionsRecord();
+      }
+      const secureFlag =
+        headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase() === 'https';
+      const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax${
+        secureFlag ? '; Secure' : ''
+      }; Max-Age=0`;
+      return {
+        status: 200,
+        envelope: { ok: true, value: { authenticated: false } },
+        headers: { 'set-cookie': clearCookie },
+      };
+    });
   }
 
   async changePassword(req: IncomingMessage, body: unknown): Promise<AuthActionResponse> {
@@ -995,6 +1005,42 @@ export class ServerAuthManager {
     if (bucket.lockedUntil > 0 && nowMs >= bucket.lockedUntil) {
       bucket.lockedUntil = 0;
       bucket.failures = 0;
+      delete bucket.lastFailureAt;
+      return;
+    }
+    if (
+      bucket.lockedUntil === 0 &&
+      bucket.lastFailureAt !== undefined &&
+      nowMs - bucket.lastFailureAt >= FAILURE_WINDOW_MS
+    ) {
+      bucket.failures = 0;
+      delete bucket.lastFailureAt;
+    }
+  }
+
+  private sweepIpBuckets(nowMs: number): void {
+    for (const [key, bucket] of this.ipBuckets.entries()) {
+      this.pruneExpiredBucket(bucket, nowMs);
+      if (bucket.failures === 0 && bucket.lockedUntil === 0) {
+        this.ipBuckets.delete(key);
+      }
+    }
+    if (this.ipBuckets.size <= MAX_IP_BUCKETS) {
+      return;
+    }
+    const dropCount = this.ipBuckets.size - MAX_IP_BUCKETS;
+    let removed = 0;
+    for (const [key, bucket] of this.ipBuckets.entries()) {
+      if (bucket.lockedUntil <= nowMs) {
+        this.ipBuckets.delete(key);
+        removed += 1;
+        if (removed >= dropCount) return;
+      }
+    }
+    for (const key of this.ipBuckets.keys()) {
+      this.ipBuckets.delete(key);
+      removed += 1;
+      if (removed >= dropCount) break;
     }
   }
 
@@ -1019,9 +1065,14 @@ export class ServerAuthManager {
     if (ipBucket === undefined) {
       ipBucket = { failures: 0, lockedUntil: 0 };
       this.ipBuckets.set(ip, ipBucket);
+      if (this.ipBuckets.size > MAX_IP_BUCKETS) {
+        this.sweepIpBuckets(nowMs);
+      }
     }
     ipBucket.failures += 1;
+    ipBucket.lastFailureAt = nowMs;
     this.globalBucket.failures += 1;
+    this.globalBucket.lastFailureAt = nowMs;
 
     if (this.failDelaysMs.length > 0) {
       const idx = Math.min(ipBucket.failures - 1, this.failDelaysMs.length - 1);

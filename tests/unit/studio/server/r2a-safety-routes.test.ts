@@ -415,4 +415,42 @@ describe('R2-A 安全与对称路由', () => {
     });
     expect(okNew.status).toBe(200);
   });
+
+  it('commits asset-trash changes cleanly so subsequent POST /api/import/apply does not hit path-dirty', async () => {
+    const started = await startServerOnV2Site('r2a-trash-then-import', { git: true });
+    cleanups.push(() => stopServer(started.server, started.root));
+    const { server, root } = started;
+    const opened = await api(server, 'POST', '/api/open', { body: { root } });
+    expect(opened.json()).toMatchObject({ ok: true });
+    await seedV2Assets(root);
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-m', 'seed assets'], { cwd: root });
+
+    const del = await api(server, 'POST', `/api/content/asset/${UNREF_ID}/delete`, {
+      body: { confirm: true },
+    });
+    expect(del.json()).toMatchObject({ ok: true });
+
+    // Next photo import must succeed without content/assets.json being dirty
+    const dropDir = await freshDir('r2a-import-drop');
+    cleanups.push(() => rm(dropDir, { recursive: true, force: true }));
+    const newImg = join(dropDir, 'fresh.png');
+    await writeFile(newImg, makePng(12, 12, 200));
+    const scanned = await api(server, 'POST', '/api/import/scan', { body: { directory: dropDir } });
+    const scanBody = scanned.json() as {
+      ok: boolean;
+      value?: { candidates: Array<{ path: string }> };
+    };
+    expect(scanBody.ok).toBe(true);
+    const candidatePath = scanBody.value?.candidates[0]?.path;
+    expect(candidatePath).toBeTruthy();
+    const applied = await api(server, 'POST', '/api/import/apply', {
+      body: {
+        directory: dropDir,
+        files: [candidatePath],
+        createWorks: false,
+      },
+    });
+    expect(applied.json()).toMatchObject({ ok: true });
+  });
 });

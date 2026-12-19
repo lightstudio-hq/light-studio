@@ -173,14 +173,17 @@ function parseIpv4Octets(ip: string): readonly [number, number, number, number] 
 }
 
 function isBlockedPrivateIpv4(octets: readonly [number, number, number, number]): boolean {
-  const [a, b] = octets;
+  const [a, b, c] = octets;
   if (a === 0) return true; // 0.0.0.0/8
   if (a === 10) return true; // 10.0.0.0/8
   if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
   if (a === 127) return true; // 127.0.0.0/8 (loopback)
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 (IETF protocol)
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmark)
+  if (a >= 224) return true; // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
   return false;
 }
 
@@ -262,8 +265,25 @@ export function isBlockedPrivateAddress(rawIp: string): boolean {
   if (isLoopback) return true; // ::1
 
   const first = hextets[0]!;
+  const second = hextets[1]!;
+  const third = hextets[2]!;
   if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 (ULA)
   if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 (link-local)
+  if ((first & 0xffc0) === 0xfec0) return true; // fec0::/10 (deprecated site-local)
+  if ((first & 0xff00) === 0xff00) return true; // ff00::/8 (multicast)
+  if (first === 0x0100 && second === 0 && third === 0 && hextets[3] === 0) return true; // 100::/64 (discard)
+  if (first === 0x2001 && second === 0x0db8) return true; // 2001:db8::/32 (documentation)
+  if (first === 0x2001 && second === 0) return true; // 2001::/32 (Teredo)
+  if (first === 0x2002) return true; // 2002::/16 (6to4)
+  if (first === 0x0064 && second === 0xff9b && third === 0) return true; // 64:ff9b::/96 (NAT64)
+  if (first === 0x0064 && second === 0xff9b && third === 1) return true; // 64:ff9b:1::/48 (local-use NAT64)
+
+  // IPv4-compatible IPv6 (::/96)
+  if (hextets.slice(0, 6).every((h) => h === 0)) return true;
+  // IPv4-translated IPv6 (::ffff:0:0:0/96)
+  if (hextets.slice(0, 4).every((h) => h === 0) && hextets[4] === 0xffff && hextets[5] === 0) {
+    return true;
+  }
 
   // IPv4-mapped IPv6 (::ffff:0:0/96)，同时拦截点分（::ffff:127.0.0.1）与十六进制（::ffff:7f00:0001）写法。
   const isIpv4Mapped = hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff;
@@ -285,6 +305,38 @@ function isBlockedPrivateHostname(rawHostname: string): boolean {
     normalized.endsWith('.local') ||
     normalized.endsWith('.internal')
   );
+}
+
+const MAX_PROBE_BODY_BYTES = 2 * 1024 * 1024;
+
+async function readResponseTextBounded(res: Response, maxBytes: number): Promise<string> {
+  if (res.body === null || typeof res.body.getReader !== 'function') {
+    const raw = await res.text();
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+      throw new Error(`响应体超过安全上限（${String(maxBytes)} 字节）`);
+    }
+    return raw;
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value !== undefined) {
+        totalBytes += value.byteLength;
+        if (totalBytes > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error(`响应体超过安全上限（${String(maxBytes)} 字节）`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))).toString('utf8');
 }
 
 async function defaultLookupAddresses(hostname: string): Promise<readonly string[]> {
@@ -504,7 +556,7 @@ async function fetchResource(
       const contentDisposition = res.headers.get('content-disposition');
       let bodyText: string | undefined;
       if (readBody) {
-        bodyText = await res.text();
+        bodyText = await readResponseTextBounded(res, MAX_PROBE_BODY_BYTES);
       } else {
         await res.body?.cancel().catch(() => undefined);
       }

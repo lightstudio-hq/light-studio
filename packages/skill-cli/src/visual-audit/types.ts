@@ -30,7 +30,12 @@ export const STANDARD_AUDIT_VIEWPORTS: readonly VisualCaptureViewport[] = [
 export interface VisualCaptureRequest {
   /** 自包含 HTML 文档或仅限 127.0.0.1 的环回 http(s) URL。 */
   readonly target:
-    | { readonly kind: 'html'; readonly html: string; readonly baseUrl?: string }
+    | {
+        readonly kind: 'html';
+        readonly html: string;
+        readonly baseUrl?: string;
+        readonly csp?: string;
+      }
     | { readonly kind: 'url'; readonly url: string };
   readonly viewports: readonly VisualCaptureViewport[];
   readonly format?: VisualCaptureFormat;

@@ -17,6 +17,67 @@ import { gitIndexLockPath, runGit, throwForFailure } from './run.js';
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
 const DEFAULT_MAX_DIFF_BYTES = 256 * 1024;
+const SNAPSHOT_EXCLUDED_EXACT = new Set(['.lock']);
+const SNAPSHOT_EXCLUDED_PREFIXES = [
+  '.studio/',
+  '.drafts/',
+  '.txn/',
+  '.trash/',
+  '.preview/',
+  '.git/',
+  'dist/',
+  'exports/',
+  'assets/originals/',
+  'assets/public/',
+  'checks/',
+] as const;
+
+function normalizePorcelainPath(raw: string): string {
+  return raw.replace(/\\/gu, '/').replace(/^\.\//u, '');
+}
+
+function isExcludedSnapshotPath(rawPath: string): boolean {
+  const normalized = normalizePorcelainPath(rawPath);
+  if (normalized === '' || SNAPSHOT_EXCLUDED_EXACT.has(normalized)) {
+    return true;
+  }
+  return SNAPSHOT_EXCLUDED_PREFIXES.some(
+    (prefix) => normalized === prefix.slice(0, -1) || normalized.startsWith(prefix),
+  );
+}
+
+/**
+ * 解析 `git status --porcelain=v1 --untracked-files=all -z` 输出，
+ * 过滤掉内部运行态与派生缓存目录（兼容重命名/复制的双路径格式）。
+ */
+function parseAllowedSnapshotPaths(porcelainStdout: string): string[] {
+  const tokens = porcelainStdout.split('\0');
+  const allowed: string[] = [];
+  const seen = new Set<string>();
+  const pushIfAllowed = (candidate: string | undefined): void => {
+    if (candidate === undefined || candidate.length === 0) {
+      return;
+    }
+    if (!isExcludedSnapshotPath(candidate) && !seen.has(candidate)) {
+      seen.add(candidate);
+      allowed.push(candidate);
+    }
+  };
+  for (let i = 0; i < tokens.length; i += 1) {
+    const entry = tokens[i];
+    if (entry === undefined || entry.length < 4) {
+      continue;
+    }
+    const xy = entry.slice(0, 2);
+    const firstPath = entry.slice(3);
+    pushIfAllowed(firstPath);
+    if (xy.includes('R') || xy.includes('C')) {
+      i += 1;
+      pushIfAllowed(tokens[i]);
+    }
+  }
+  return allowed;
+}
 
 export interface CommitDiffResult {
   readonly commit: string;
@@ -184,6 +245,15 @@ export async function gitRestoreCommitForward(
   }
   const previousCommitId = headVerify.stdout.trim();
 
+  const symbolicHead = await runGit(root, ['symbolic-ref', '-q', 'HEAD']);
+  if (symbolicHead.exitCode !== 0) {
+    return {
+      ok: false,
+      reason: 'git-failed',
+      detail: 'detached-head',
+    };
+  }
+
   const shortHash = targetCommitId.slice(0, 7);
   const resolvedIdentity = identity ?? (await resolveCommitIdentity(root)) ?? APP_GIT_IDENTITY;
   const commitEnv: NodeJS.ProcessEnv = {
@@ -198,7 +268,7 @@ export async function gitRestoreCommitForward(
     ['user.email', resolvedIdentity.email],
   ];
 
-  // 检查是否存在未提交改动（含未跟踪的非忽略文件），如有则先自动另存快照。
+  // 检查是否存在未提交改动（含未跟踪的非忽略文件），如有则先自动另存快照（严格排除运行态与派生目录）。
   let parentHead = previousCommitId;
   let snapshotCommitId: string | null = null;
   const statusResult = await runGit(root, [
@@ -211,30 +281,37 @@ export async function gitRestoreCommitForward(
     return { ok: false, reason: 'git-failed', detail: statusResult.stderr.trim() };
   }
   if (statusResult.stdout.length > 0) {
-    const addResult = await runGit(root, ['add', '--all']);
-    if (addResult.exitCode !== 0) {
-      return { ok: false, reason: 'git-failed', detail: addResult.stderr.trim() };
-    }
-    const stagedDiff = await runGit(root, ['diff', '--cached', '--quiet']);
-    if (stagedDiff.exitCode !== 0 && stagedDiff.exitCode !== 1) {
-      return { ok: false, reason: 'git-failed', detail: stagedDiff.stderr.trim() };
-    }
-    if (stagedDiff.exitCode === 1) {
-      const snapshotMessage = `chore(snapshot): auto-save before restore to ${shortHash}\n`;
-      const snapshotCommit = await runGit(root, ['commit', '--quiet', '--file', '-'], {
-        define: commitDefine,
-        env: commitEnv,
-        input: snapshotMessage,
-      });
-      if (snapshotCommit.exitCode !== 0) {
-        return { ok: false, reason: 'git-failed', detail: snapshotCommit.stderr.trim() };
+    const allowedPaths = parseAllowedSnapshotPaths(statusResult.stdout);
+    if (allowedPaths.length > 0) {
+      const addResult = await runGit(
+        root,
+        ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'],
+        { input: `${allowedPaths.join('\0')}\0` },
+      );
+      if (addResult.exitCode !== 0) {
+        return { ok: false, reason: 'git-failed', detail: addResult.stderr.trim() };
       }
-      const nextHead = await runGit(root, ['rev-parse', '--verify', 'HEAD']);
-      if (nextHead.exitCode !== 0) {
-        return { ok: false, reason: 'git-failed', detail: nextHead.stderr.trim() };
+      const stagedDiff = await runGit(root, ['diff', '--cached', '--quiet']);
+      if (stagedDiff.exitCode !== 0 && stagedDiff.exitCode !== 1) {
+        return { ok: false, reason: 'git-failed', detail: stagedDiff.stderr.trim() };
       }
-      snapshotCommitId = nextHead.stdout.trim();
-      parentHead = snapshotCommitId;
+      if (stagedDiff.exitCode === 1) {
+        const snapshotMessage = `chore(snapshot): auto-save before restore to ${shortHash}\n`;
+        const snapshotCommit = await runGit(root, ['commit', '--quiet', '--file', '-'], {
+          define: commitDefine,
+          env: commitEnv,
+          input: snapshotMessage,
+        });
+        if (snapshotCommit.exitCode !== 0) {
+          return { ok: false, reason: 'git-failed', detail: snapshotCommit.stderr.trim() };
+        }
+        const nextHead = await runGit(root, ['rev-parse', '--verify', 'HEAD']);
+        if (nextHead.exitCode !== 0) {
+          return { ok: false, reason: 'git-failed', detail: nextHead.stderr.trim() };
+        }
+        snapshotCommitId = nextHead.stdout.trim();
+        parentHead = snapshotCommitId;
+      }
     }
   }
 
@@ -259,6 +336,7 @@ export async function gitRestoreCommitForward(
   // 两树合并同步索引与工作区：删除新版新增文件、恢复旧版删除文件、保留 .gitignore 忽略文件零改动。
   const readTree = await runGit(root, ['read-tree', '-m', '-u', parentHead, restoredCommitId]);
   if (readTree.exitCode !== 0) {
+    await runGit(root, ['update-ref', 'HEAD', parentHead, restoredCommitId]);
     return { ok: false, reason: 'git-failed', detail: readTree.stderr.trim() };
   }
 

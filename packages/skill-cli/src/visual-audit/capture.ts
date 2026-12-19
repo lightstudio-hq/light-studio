@@ -78,11 +78,18 @@ export function isLoopbackCaptureUrl(rawUrl: string): URL | null {
   return parsed;
 }
 
-function isAllowedCaptureNetworkUrl(rawUrl: string): boolean {
+function isAllowedCaptureNetworkUrl(rawUrl: string, allowedOrigin?: string): boolean {
   if (rawUrl === 'about:blank' || rawUrl.startsWith('data:') || rawUrl.startsWith('blob:')) {
     return true;
   }
-  return isLoopbackCaptureUrl(rawUrl) !== null;
+  const parsed = isLoopbackCaptureUrl(rawUrl);
+  if (parsed === null) {
+    return false;
+  }
+  if (allowedOrigin !== undefined && allowedOrigin.length > 0) {
+    return parsed.origin === allowedOrigin;
+  }
+  return true;
 }
 
 export function readDesktopCapturePointer(
@@ -413,6 +420,7 @@ function injectBaseTagIfLoopback(html: string, baseUrl: string | undefined): str
 async function startEphemeralHtmlServer(
   html: string,
   baseUrl?: string,
+  csp?: string,
 ): Promise<{ readonly url: string; close(): Promise<void> }> {
   const docBytes = Buffer.from(injectBaseTagIfLoopback(html, baseUrl), 'utf8');
   const server: HttpServer = createHttpServer((req, res) => {
@@ -422,6 +430,7 @@ async function startEphemeralHtmlServer(
         'content-type': 'text/html; charset=utf-8',
         'content-length': String(docBytes.byteLength),
         'cache-control': 'no-store',
+        ...(csp === undefined || csp.length === 0 ? {} : { 'content-security-policy': csp }),
       });
       res.end(docBytes);
       return;
@@ -796,8 +805,10 @@ async function captureWithCdpBinary(
         : ((htmlServer = await startEphemeralHtmlServer(
             request.target.html,
             request.target.baseUrl,
+            request.target.csp,
           )),
           htmlServer.url);
+    const allowedOrigin = isLoopbackCaptureUrl(targetUrl)?.origin;
 
     const launched = await launchCdpBrowser(executablePath, userDataDir, opts.timeoutMs);
     proc = launched.proc;
@@ -828,7 +839,7 @@ async function captureWithCdpBinary(
         const reqUrl = typeof reqObj?.['url'] === 'string' ? reqObj['url'] : '';
         const requestId = typeof params['requestId'] === 'string' ? params['requestId'] : '';
         if (requestId.length > 0) {
-          if (isAllowedCaptureNetworkUrl(reqUrl)) {
+          if (isAllowedCaptureNetworkUrl(reqUrl, allowedOrigin)) {
             void client
               ?.send('Fetch.continueRequest', { requestId }, sessionId)
               .catch(() => undefined);
@@ -1136,8 +1147,10 @@ async function captureWithPlaywrightFallback(
         : ((htmlServer = await startEphemeralHtmlServer(
             request.target.html,
             request.target.baseUrl,
+            request.target.csp,
           )),
           htmlServer.url);
+    const allowedOrigin = isLoopbackCaptureUrl(targetUrl)?.origin;
 
     const launched = (await chromium.launch({ headless: true })) as PlaywrightBrowserLike;
     browser = launched;
@@ -1148,7 +1161,7 @@ async function captureWithPlaywrightFallback(
       reducedMotion: opts.reducedMotion ? 'reduce' : 'no-preference',
     });
     await context.route('**/*', async (route: PlaywrightRouteLike) => {
-      if (isAllowedCaptureNetworkUrl(route.request().url())) {
+      if (isAllowedCaptureNetworkUrl(route.request().url(), allowedOrigin)) {
         await route.continue();
       } else {
         await route.abort();

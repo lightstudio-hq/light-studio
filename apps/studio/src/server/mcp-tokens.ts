@@ -204,6 +204,7 @@ export type IssueTokenOutcome =
       readonly ok: false;
       readonly reason: string;
       readonly code?: 'invalid-input' | 'token-limit';
+      readonly field?: 'label' | 'scope' | 'expiresAt';
     };
 
 export type RevokeTokenOutcome =
@@ -232,7 +233,7 @@ export class McpTokenManager {
   ): Promise<IssueTokenOutcome> {
     const checked = normalizeLabel(rawLabel);
     if (!checked.ok) {
-      return { ok: false, reason: checked.reason, code: 'invalid-input' };
+      return { ok: false, reason: checked.reason, code: 'invalid-input', field: 'label' };
     }
 
     let scope: McpTokenScope = DEFAULT_MCP_TOKEN_SCOPE;
@@ -242,6 +243,7 @@ export class McpTokenManager {
           ok: false,
           reason: 'scope 必须是 read-only 或 read-write',
           code: 'invalid-input',
+          field: 'scope',
         };
       }
       scope = options.scope;
@@ -256,6 +258,7 @@ export class McpTokenManager {
           ok: false,
           reason: 'expiresAt 必须是未来的 ISO 时间字符串',
           code: 'invalid-input',
+          field: 'expiresAt',
         };
       }
       const parsedMs = Date.parse(options.expiresAt);
@@ -264,6 +267,7 @@ export class McpTokenManager {
           ok: false,
           reason: 'expiresAt 必须是未来的 ISO 时间字符串',
           code: 'invalid-input',
+          field: 'expiresAt',
         };
       }
       expiresAt = new Date(parsedMs).toISOString();
@@ -288,6 +292,7 @@ export class McpTokenManager {
           ok: false,
           reason: 'expiresAt 必须是未来的 ISO 时间字符串',
           code: 'invalid-input',
+          field: 'expiresAt',
         };
       }
 

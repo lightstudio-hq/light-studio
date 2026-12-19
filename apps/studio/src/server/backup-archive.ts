@@ -268,7 +268,7 @@ export async function streamProjectBackupArchive(
 
   const projectDoc = await readProjectDocument(root).catch(() => null);
   if (projectDoc === null || !projectDoc.ok) {
-    sendEnvelope(res, preconditionFailure('not-a-project', root));
+    sendEnvelope(res, preconditionFailure('not-a-project', 'project.json'));
     return;
   }
 

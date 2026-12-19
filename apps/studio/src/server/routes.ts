@@ -319,7 +319,8 @@ export async function handleRequest(
           });
           return;
         }
-        sendEnvelope(res, usageFailure('label', issued.reason, describeType(body['label'])));
+        const badField = issued.field ?? 'label';
+        sendEnvelope(res, usageFailure(badField, issued.reason, describeType(body[badField])));
         return;
       }
       sendEnvelope(res, {

@@ -206,4 +206,53 @@ describe('gitRestoreCommitForward', () => {
     expect(locked.ok).toBe(false);
     if (!locked.ok) expect(locked.reason).toBe('index-lock');
   });
+
+  it('excludes derived/runtime/sensitive paths from auto-snapshot even without .gitignore and rejects detached HEAD', async () => {
+    const root = await initRepo('snapshot-exclusions');
+    await writeFile(join(root, 'page.md'), 'v1\n', 'utf8');
+    const c1 = await rawCommit(root, 'feat: v1');
+
+    await writeFile(join(root, 'page.md'), 'v2\n', 'utf8');
+    await rawCommit(root, 'feat: v2');
+
+    // No .gitignore: create sensitive/derived/runtime untracked files alongside a real content edit
+    await writeFile(join(root, 'page.md'), 'dirty content\n', 'utf8');
+    await mkdir(join(root, 'assets', 'public', 'a'.repeat(64)), { recursive: true });
+    await writeFile(join(root, 'assets', 'public', 'a'.repeat(64), '960.webp'), 'WEBP', 'utf8');
+    await mkdir(join(root, 'exports'), { recursive: true });
+    await writeFile(join(root, 'exports', 'site.zip'), 'ZIP', 'utf8');
+    await writeFile(join(root, '.lock'), '{"pid":1}', 'utf8');
+    await mkdir(join(root, '.studio'), { recursive: true });
+    await writeFile(join(root, '.studio', 'auth.json'), '{"secret":"x"}', 'utf8');
+
+    const outcome = await gitRestoreCommitForward(root, c1);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    // Runtime & derived files survive intact on disk
+    expect(existsSync(join(root, 'assets', 'public', 'a'.repeat(64), '960.webp'))).toBe(true);
+    expect(existsSync(join(root, 'exports', 'site.zip'))).toBe(true);
+    expect(existsSync(join(root, '.lock'))).toBe(true);
+    expect(existsSync(join(root, '.studio', 'auth.json'))).toBe(true);
+    // And were never committed into the auto-snapshot
+    const snapTree = await runGit(root, [
+      'ls-tree',
+      '-r',
+      '--name-only',
+      outcome.snapshotCommitId!,
+    ]);
+    expect(snapTree.stdout).toContain('page.md');
+    expect(snapTree.stdout).not.toContain('assets/public');
+    expect(snapTree.stdout).not.toContain('exports/site.zip');
+    expect(snapTree.stdout).not.toContain('.lock');
+    expect(snapTree.stdout).not.toContain('.studio/auth.json');
+
+    // Detached HEAD must be rejected cleanly
+    await runGit(root, ['checkout', '--detach', c1]);
+    const detached = await gitRestoreCommitForward(root, c1);
+    expect(detached.ok).toBe(false);
+    if (!detached.ok) {
+      expect(detached.detail).toContain('detached-head');
+    }
+  });
 });

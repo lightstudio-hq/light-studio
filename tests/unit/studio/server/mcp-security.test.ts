@@ -457,4 +457,36 @@ describe('POST /api/mcp 与人工提案箱端到端集成守卫', () => {
     expect(auditText).toContain('scope-denied');
     expect(auditText).toContain('auth-locked');
   });
+
+  it('extractTrustedClientIp 仅在环回代理来源时采信 x-real-ip，并正确归因 scope 校验错误字段', async () => {
+    const { extractTrustedClientIp } =
+      await import('../../../../apps/studio/src/server/server-auth.js');
+    expect(
+      extractTrustedClientIp({
+        headers: { 'x-real-ip': '203.0.113.9' },
+        socket: { remoteAddress: '127.0.0.1' },
+      } as never),
+    ).toBe('203.0.113.9');
+    expect(
+      extractTrustedClientIp({
+        headers: { 'x-real-ip': '203.0.113.9' },
+        socket: { remoteAddress: '198.51.100.42' },
+      } as never),
+    ).toBe('198.51.100.42');
+
+    const { server, cookie } = await startServerSite();
+    const badScopeRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ label: 'test-token', scope: 'admin-all' }),
+    });
+    const badScope = (await badScopeRes.json()) as {
+      ok: boolean;
+      errorKind?: string;
+      usage?: { arg: string };
+    };
+    expect(badScope.ok).toBe(false);
+    expect(badScope.errorKind).toBe('usage');
+    expect(badScope.usage?.arg).toBe('scope');
+  });
 });

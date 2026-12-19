@@ -745,8 +745,15 @@ async function handlePreviewAndAudit(
       if (html.trim().length === 0) {
         return errorResult('target=html 时必须提供非空 html 字符串');
       }
+      if (Buffer.byteLength(html, 'utf8') > 512 * 1024) {
+        return errorResult('target=html 的 html 字节数超过 512 KiB 安全上限');
+      }
       captureRequest = {
-        target: { kind: 'html', html },
+        target: {
+          kind: 'html',
+          html,
+          csp: "default-src 'none'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; script-src 'none'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'",
+        },
         viewports: vpResolved.viewports,
         format: 'webp',
         quality: 82,

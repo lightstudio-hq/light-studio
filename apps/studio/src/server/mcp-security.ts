@@ -25,6 +25,7 @@ export const HEAVY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'psb_build_or_publish',
   'psb_preview_and_audit',
   'psb_publish_and_deploy',
+  'psb_deploy_check',
 ]);
 
 export const MCP_AUDIT_FILE_NAME = 'mcp-audit.jsonl';
@@ -128,12 +129,37 @@ export function isMcpCallAllowedForScope(
   return { allowed: false, toolName };
 }
 
-function pruneMapIfLarge<V>(map: Map<string, V>): void {
+function pruneMapIfLarge<V>(
+  map: Map<string, V>,
+  isExpired?: (val: V) => boolean,
+  isProtected?: (val: V) => boolean,
+): void {
   if (map.size <= MAX_TRACKED_KEYS) {
     return;
   }
+  if (isExpired !== undefined) {
+    for (const [key, val] of map.entries()) {
+      if (isExpired(val)) {
+        map.delete(key);
+      }
+    }
+    if (map.size <= MAX_TRACKED_KEYS) {
+      return;
+    }
+  }
   const dropCount = map.size - MAX_TRACKED_KEYS;
   let removed = 0;
+  if (isProtected !== undefined) {
+    for (const [key, val] of map.entries()) {
+      if (!isProtected(val)) {
+        map.delete(key);
+        removed += 1;
+        if (removed >= dropCount) {
+          return;
+        }
+      }
+    }
+  }
   for (const key of map.keys()) {
     map.delete(key);
     removed += 1;
@@ -197,7 +223,13 @@ export class McpSecurityGuard {
     if (state === undefined) {
       state = { failures: [], lockedUntil: 0 };
       this.authFailures.set(ip, state);
-      pruneMapIfLarge(this.authFailures);
+      pruneMapIfLarge(
+        this.authFailures,
+        (entry) =>
+          (entry.lockedUntil > 0 && nowMs >= entry.lockedUntil) ||
+          (entry.lockedUntil === 0 && entry.failures.every((ts) => ts <= cutoff)),
+        (entry) => entry.lockedUntil > nowMs,
+      );
     }
     if (state.lockedUntil > nowMs) {
       return {
@@ -248,7 +280,7 @@ export class McpSecurityGuard {
     }
     active.push(nowMs);
     map.set(key, active);
-    pruneMapIfLarge(map);
+    pruneMapIfLarge(map, (timestamps) => timestamps.every((ts) => ts <= cutoff));
     return { allowed: true };
   }
 

@@ -467,4 +467,44 @@ describe('psb deploy-check SSRF 防护与重定向逐跳复验', () => {
     expect(parsed.status).toBe('failed');
     expect(parsed.items.some((i) => i.code === 'live.ssrf_blocked')).toBe(true);
   });
+
+  it('拦截 IPv4 兼容/NAT64/保留 IPv6 与组播/保留 IPv4，并限制超大响应体', async () => {
+    for (const ip of [
+      '::127.0.0.1',
+      '::ffff:0:127.0.0.1',
+      '64:ff9b::127.0.0.1',
+      '2002:7f00:1::1',
+      '2001:db8::1',
+      'fec0::1',
+      'ff02::1',
+      '224.0.0.1',
+      '240.0.0.1',
+      '198.18.0.1',
+      '192.0.0.1',
+    ]) {
+      expect(isBlockedPrivateAddress(ip), `should block ${ip}`).toBe(true);
+    }
+    expect(isBlockedPrivateAddress('93.184.216.34')).toBe(false);
+    expect(isBlockedPrivateAddress('2606:2800:220:1:248:1893:25c8:1946')).toBe(false);
+
+    const hugeFetch: typeof fetch = () =>
+      Promise.resolve(
+        new Response('a'.repeat(2 * 1024 * 1024 + 64), {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+      );
+    const mockDns = () => Promise.resolve(['93.184.216.34']);
+    const hugeRes = await runDeployCheck(
+      { cwd: process.cwd(), deps: makeDeps(process.cwd()).deps, json: true },
+      {
+        global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
+        deployCheck: { platform: 'generic', url: 'https://huge.example/', timeoutMs: 2000 },
+      },
+      { fetchImpl: hugeFetch, lookupAddresses: mockDns },
+    );
+    const hugeVal = hugeRes.value as DeployCheckValue;
+    expect(hugeVal.status).toBe('failed');
+    expect(hugeVal.liveDeploy?.root.error).toContain('安全上限');
+  });
 });
