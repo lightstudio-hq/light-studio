@@ -250,7 +250,7 @@ test('renders neutral states and moved history from a real isolated v2 write', a
       expect(await page.content()).not.toContain('assets/originals');
     }
     const link = await page.getByRole('link', { name: '前往新地址' }).getAttribute('href');
-    expect(link).toBe('/photos/new/index.html');
+    expect(link).toBe('/photos/zh-CN/new/index.html');
     expect((await request.get(states.origin + link)).status()).toBe(200);
   } finally {
     await states.close();
