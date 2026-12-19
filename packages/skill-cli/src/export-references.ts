@@ -32,6 +32,8 @@ export interface ReferenceScanOptions {
   /** 页面相对语言目录的路径，来自 manifest 的 `pages[].path`。 */
   readonly pagePath: string;
   readonly basePath: string;
+  /** 多语言布局下带 `basePath` 的链接必须包含语言目录前缀。 */
+  readonly multiLocale?: boolean;
   /** dist 内全部文件的 POSIX 相对路径（含语言目录前缀）。 */
   readonly files: ReadonlySet<string>;
 }
@@ -170,19 +172,39 @@ export function scanHtmlReferences(
         // 去掉查询串与片段后才是文件路径。
         const clean = url.split(/[?#]/u, 1)[0] ?? '';
         if (clean === '') continue;
-        let relative = decodeURIComponent(clean);
+        let relative: string;
+        try {
+          relative = decodeURIComponent(clean);
+        } catch {
+          findings.push({
+            kind: image ? 'missing-local-image' : 'broken-local-link',
+            from: options.pagePath,
+            target: url,
+            detail: '非法的百分号编码',
+          });
+          continue;
+        }
         if (options.basePath !== '' && relative.startsWith(options.basePath + '/')) {
           relative = relative.slice(options.basePath.length + 1);
           const resolvedLocal = normalizePosix(`${options.locale}/${relative}`);
           const resolvedCross = normalizePosix(relative);
           const targetLocal = directoryIndex(resolvedLocal);
           const targetCross = directoryIndex(resolvedCross);
-          if (!options.files.has(targetLocal) && !options.files.has(targetCross))
+          const exists = options.multiLocale
+            ? options.files.has(targetCross)
+            : options.files.has(targetLocal) || options.files.has(targetCross);
+          if (!exists)
             findings.push({
               kind: image ? 'missing-local-image' : 'broken-local-link',
               from: options.pagePath,
               target: url,
-              ...(targetLocal === resolvedLocal ? {} : { detail: '目录首页 → ' + targetLocal }),
+              ...(options.multiLocale
+                ? targetCross === resolvedCross
+                  ? {}
+                  : { detail: '目录首页 → ' + targetCross }
+                : targetLocal === resolvedLocal
+                  ? {}
+                  : { detail: '目录首页 → ' + targetLocal }),
             });
           continue;
         }

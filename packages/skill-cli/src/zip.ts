@@ -110,8 +110,8 @@ export function createZip(entries: readonly ZipEntryInput[]): ZipArchive {
   let count = 0;
 
   for (const entry of entries) {
-    assertSafeName(entry.name);
-    const nameBytes = new TextEncoder().encode(entry.name);
+    const safeName = assertSafeName(entry.name);
+    const nameBytes = new TextEncoder().encode(safeName);
     const crc = crc32(entry.data);
     // 小文件 deflate 可能反而变大：变大就退回仅存储（method 0）。
     const deflated = entry.data.length > 0 ? deflateRawSync(entry.data) : new Uint8Array();
@@ -174,7 +174,7 @@ export function createZip(entries: readonly ZipEntryInput[]): ZipArchive {
   };
 }
 
-function assertSafeName(name: string): void {
+function assertSafeName(name: string): string {
   const normalized = name.replaceAll('\\', '/');
   if (
     normalized === '' ||
@@ -184,6 +184,7 @@ function assertSafeName(name: string): void {
   ) {
     throw new Error(`zip: unsafe entry name: ${name}`);
   }
+  return normalized;
 }
 
 /** Date → DOS 日期/时间（ZIP 的本地时字段，秒精度 2 秒步进）。 */

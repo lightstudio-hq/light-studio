@@ -781,6 +781,8 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
     let pinchStartZoom = 1;
     let suppressBackdropClose = false;
     let wasPinching = false;
+    let pointerDownTarget = null;
+    let pointerCaptured = false;
 
     const getPinchDistance = () => {
       const pts = [...pointers.values()];
@@ -793,6 +795,8 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
         if (event.target.closest('button, a')) return;
       }
       if (event.pointerType === 'mouse' && event.button !== 0) return;
+      pointerDownTarget = event.target;
+      pointerCaptured = false;
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       suppressBackdropClose = false;
       if (pointers.size === 2) {
@@ -811,19 +815,20 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
           stage.dataset.dragging = 'true';
         }
       }
-      try {
-        if (typeof stage.setPointerCapture === 'function') {
-          stage.setPointerCapture(event.pointerId);
-        }
-      } catch {
-        // Ignore unsupported pointer capture in synthetic test DOMs
-      }
     });
 
     stage.addEventListener('pointermove', (event) => {
       if (!pointers.has(event.pointerId)) return;
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
       if (pointers.size >= 2 && pinchStartDist > 8) {
+        if (!pointerCaptured && typeof stage.setPointerCapture === 'function') {
+          try {
+            stage.setPointerCapture(event.pointerId);
+            pointerCaptured = true;
+          } catch {
+            // Ignore unsupported pointer capture
+          }
+        }
         suppressBackdropClose = true;
         const dist = getPinchDistance();
         if (dist > 0) {
@@ -831,9 +836,19 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
         }
         return;
       }
+      const dx = event.clientX - dragStartX;
+      const dy = event.clientY - dragStartY;
+      if (pointers.size === 1 && Math.hypot(dx, dy) > 6 && !pointerCaptured) {
+        if (typeof stage.setPointerCapture === 'function') {
+          try {
+            stage.setPointerCapture(event.pointerId);
+            pointerCaptured = true;
+          } catch {
+            // Ignore unsupported pointer capture
+          }
+        }
+      }
       if (pointers.size === 1 && zoom > 1.01) {
-        const dx = event.clientX - dragStartX;
-        const dy = event.clientY - dragStartY;
         if (Math.hypot(dx, dy) > 4) {
           suppressBackdropClose = true;
         }
@@ -849,6 +864,7 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
       const dy = event.clientY - swipeStartY;
       pointers.delete(event.pointerId);
       stage.dataset.dragging = 'false';
+      pointerCaptured = false;
       try {
         if (
           typeof stage.hasPointerCapture === 'function' &&
@@ -878,8 +894,16 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
     stage.addEventListener('pointercancel', onPointerEnd);
 
     overlay.addEventListener('click', (event) => {
+      const startedOnMedia =
+        pointerDownTarget && typeof mediaWrap.contains === 'function'
+          ? mediaWrap.contains(pointerDownTarget)
+          : false;
+      pointerDownTarget = null;
       if (suppressBackdropClose) {
         suppressBackdropClose = false;
+        return;
+      }
+      if (startedOnMedia) {
         return;
       }
       if (
@@ -996,7 +1020,7 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
       return;
     }
     const control = target.closest('button, input, select, textarea, summary, [role="button"]');
-    if (control && !control.querySelector('img')) {
+    if (control && control.tagName !== 'IMG' && !control.querySelector('img')) {
       return;
     }
 
@@ -1026,16 +1050,62 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
     openLightbox(items, startIndex, triggerEl);
   };
 
+  for (const section of sections) {
+    const items = extractSectionLightboxItems(section);
+    for (const item of items) {
+      const img = item.img;
+      const hasInteractiveParent =
+        typeof img.closest === 'function' &&
+        Boolean(img.closest('a[href], button, [role="button"]'));
+      if (!hasInteractiveParent) {
+        if (!img.hasAttribute('tabindex')) img.setAttribute('tabindex', '0');
+        if (!img.hasAttribute('role')) img.setAttribute('role', 'button');
+        if (!img.hasAttribute('aria-label')) {
+          img.setAttribute('aria-label', item.caption || item.alt || 'Open image');
+        }
+      }
+    }
+  }
+
+  const onDocumentKeyDown = (event) => {
+    if (state || event.defaultPrevented) return;
+    if (event.key !== 'Enter' && event.key !== ' ') return;
+    const target = event.target;
+    if (!target || target.tagName !== 'IMG' || typeof target.closest !== 'function') return;
+    if (target.closest('a[href], button')) return;
+    const section = target.closest('section[data-psb-lightbox="1"]');
+    if (!section) return;
+    const items = extractSectionLightboxItems(section);
+    const startIndex = items.findIndex((entry) => entry.img === target);
+    if (startIndex === -1) return;
+    event.preventDefault();
+    openLightbox(items, startIndex, target);
+  };
+
   doc.addEventListener('click', onDocumentClick);
+  doc.addEventListener('keydown', onDocumentKeyDown);
 
   const cleanup = () => {
     closeLightbox();
     doc.removeEventListener('click', onDocumentClick);
+    doc.removeEventListener('keydown', onDocumentKeyDown);
+  };
+  const onPageHide = (event) => {
+    if (event && event.persisted) {
+      closeLightbox();
+      return;
+    }
+    cleanup();
   };
   if (win && typeof win.addEventListener === 'function') {
-    win.addEventListener('pagehide', cleanup, { once: true });
+    win.addEventListener('pagehide', onPageHide);
   }
-  return cleanup;
+  return () => {
+    if (win && typeof win.removeEventListener === 'function') {
+      win.removeEventListener('pagehide', onPageHide);
+    }
+    cleanup();
+  };
 }
 
 if (typeof document !== 'undefined') {

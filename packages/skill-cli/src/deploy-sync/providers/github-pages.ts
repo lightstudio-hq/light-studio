@@ -1,4 +1,5 @@
 import type { CommandContext } from '../../types.js';
+import { fetchWithTimeoutAndRetry } from '../http.js';
 import {
   MANAGED_MANIFEST_FILE,
   PROTECTED_REMOTE_FILES,
@@ -28,6 +29,8 @@ export interface GitHubProviderOptions {
   readonly now?: () => Date;
   readonly pollIntervalMs?: number;
   readonly maxPollAttempts?: number;
+  readonly requestTimeoutMs?: number;
+  readonly retryBaseMs?: number;
 }
 
 interface GitHubTreeItem {
@@ -82,7 +85,7 @@ async function ghFetch<T>(
   if (init?.body !== undefined && typeof init.body === 'string' && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
-  const res = await fetchImpl(url, {
+  const res = await fetchWithTimeoutAndRetry(fetchImpl, url, {
     ...init,
     headers,
   });

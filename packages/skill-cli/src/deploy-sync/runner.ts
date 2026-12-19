@@ -160,6 +160,7 @@ export async function planDeploySync(
   options: DeploySyncRunnerOptions = {},
 ): Promise<DeploySyncPlan> {
   const secrets = extractCredentialSecrets(credentials);
+  let safeErrMsg: string | undefined;
   try {
     if (target.platform === 'cloudflare-pages') {
       return await planCloudflarePages(
@@ -189,10 +190,9 @@ export async function planDeploySync(
       ...(options.now === undefined ? {} : { now: options.now }),
     });
   } catch (err) {
-    throw new Error(sanitizeSecretText(err instanceof Error ? err.message : String(err), secrets), {
-      cause: err,
-    });
+    safeErrMsg = sanitizeSecretText(err instanceof Error ? err.message : String(err), secrets);
   }
+  throw new Error(safeErrMsg);
 }
 
 export async function executeDeploySync(

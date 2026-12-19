@@ -56,6 +56,7 @@ export function clearTransitionStyles(el) {
   el.style.opacity = '';
   el.style.filter = '';
   el.style.position = '';
+  el.style.top = '';
   el.style.bottom = '';
   el.style.zIndex = '';
 }
@@ -79,6 +80,28 @@ export function initScrollTransitions(doc = typeof document !== 'undefined' ? do
   }
 
   let raf = 0;
+  const lastShiftY = new WeakMap();
+  const getLayoutViewportTop = (el, rect) => {
+    if (el.offsetParent !== null || (typeof el.offsetTop === 'number' && el.offsetTop > 0)) {
+      let top = 0;
+      let cur = el;
+      while (cur) {
+        top += cur.offsetTop || 0;
+        cur = cur.offsetParent;
+      }
+      const scrollY = win?.scrollY || doc.documentElement?.scrollTop || 0;
+      return top - scrollY;
+    }
+    return rect.top - (lastShiftY.get(el) || 0);
+  };
+  const estimateShiftY = (transform, height) => {
+    if (!transform) return 0;
+    const pxMatch = /translateY\((-?\d+(?:\.\d+)?)px\)/.exec(transform);
+    if (pxMatch) return Number(pxMatch[1]) || 0;
+    const pctMatch = /translateY\((-?\d+(?:\.\d+)?)%\)/.exec(transform);
+    if (pctMatch) return ((Number(pctMatch[1]) || 0) / 100) * (height || 0);
+    return 0;
+  };
   const update = () => {
     raf = 0;
     const vh = Math.max(1, win?.innerHeight || doc.documentElement?.clientHeight || 800);
@@ -88,9 +111,11 @@ export function initScrollTransitions(doc = typeof document !== 'undefined' ? do
     for (const el of sections) {
       const prev = el.previousElementSibling;
       const rect = el.getBoundingClientRect();
-      const rawProgress = (vh - rect.top) / (vh * 0.72);
+      const layoutTop = getLayoutViewportTop(el, rect);
+      const rawProgress = (vh - layoutTop) / (vh * 0.72);
       const p = Math.max(0, Math.min(1, rawProgress));
       if (p >= 1) {
+        lastShiftY.delete(el);
         settle(el);
         if (prev && prev.dataset && prev.dataset.transitionState === 'docking') {
           prev.dataset.transitionState = '';
@@ -103,7 +128,8 @@ export function initScrollTransitions(doc = typeof document !== 'undefined' ? do
         if (prevRect.height > vh && prevRect.bottom <= vh && p > 0) {
           prev.dataset.transitionState = 'docking';
           prev.style.position = 'sticky';
-          prev.style.bottom = '0px';
+          prev.style.top = Math.round(vh - prevRect.height) + 'px';
+          prev.style.bottom = '';
           prev.style.zIndex = '1';
         } else if (prev.dataset.transitionState === 'docking') {
           prev.dataset.transitionState = '';
@@ -116,6 +142,8 @@ export function initScrollTransitions(doc = typeof document !== 'undefined' ? do
       el.style.transform = frame.transform;
       el.style.opacity = frame.opacity;
       el.style.filter = frame.filter;
+      el.style.zIndex = '2';
+      lastShiftY.set(el, estimateShiftY(frame.transform, rect.height));
     }
   };
 
@@ -135,8 +163,15 @@ export function initScrollTransitions(doc = typeof document !== 'undefined' ? do
     win?.removeEventListener('scroll', schedule);
     win?.removeEventListener('resize', schedule);
   };
-  win?.addEventListener('pagehide', cleanup, { once: true });
-  return cleanup;
+  const onPageHide = (event) => {
+    if (event && event.persisted) return;
+    cleanup();
+  };
+  win?.addEventListener('pagehide', onPageHide);
+  return () => {
+    win?.removeEventListener('pagehide', onPageHide);
+    cleanup();
+  };
 }
 
 if (typeof document !== 'undefined') {

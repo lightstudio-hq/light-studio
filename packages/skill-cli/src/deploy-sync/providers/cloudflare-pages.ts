@@ -4,6 +4,7 @@ import {
 } from '../../commands/deploy-check.js';
 import type { CommandContext } from '../../types.js';
 import { cloudflareAssetHash } from '../blake3.js';
+import { fetchWithTimeoutAndRetry } from '../http.js';
 import { collectDeployReadyBundle } from '../manifest.js';
 import {
   sanitizeSecretText,
@@ -26,6 +27,8 @@ export interface CloudflareProviderOptions {
   readonly apiBaseUrl?: string;
   readonly pollIntervalMs?: number;
   readonly maxPollAttempts?: number;
+  readonly requestTimeoutMs?: number;
+  readonly retryBaseMs?: number;
 }
 
 interface CfEnvelope<T> {
@@ -64,18 +67,21 @@ async function cfJson<T>(
   if (init?.body !== undefined && typeof init.body === 'string' && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
-  const res = await fetchImpl(url, {
+  const res = await fetchWithTimeoutAndRetry(fetchImpl, url, {
     ...init,
     headers,
   });
-  let parsed: CfEnvelope<T>;
+  let parsed: CfEnvelope<T> | undefined;
+  let parseErrMsg = '';
   try {
     parsed = (await res.json()) as CfEnvelope<T>;
   } catch (err) {
-    const msg = sanitizeSecretText(err instanceof Error ? err.message : String(err), secrets);
-    throw new Error(`Cloudflare 接口返回非 JSON 响应（HTTP ${String(res.status)}）：${msg}`, {
-      cause: err,
-    });
+    parseErrMsg = sanitizeSecretText(err instanceof Error ? err.message : String(err), secrets);
+  }
+  if (parsed === undefined) {
+    throw new Error(
+      `Cloudflare 接口返回非 JSON 响应（HTTP ${String(res.status)}）：${parseErrMsg}`,
+    );
   }
   if (!res.ok || parsed.success !== true) {
     const firstErr = parsed.errors?.[0]?.message ?? `HTTP ${String(res.status)}`;

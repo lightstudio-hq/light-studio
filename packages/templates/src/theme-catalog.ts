@@ -84,7 +84,7 @@ export const SITE_PALETTES: readonly SitePaletteSpec[] = [
     bgAlt: '#EFECE4',
     ink: '#1E1D1B',
     muted: '#645F55',
-    accent: '#8B6D3B',
+    accent: '#7C5F2F',
     accentInk: '#FAF8F4',
     line: 'rgba(30, 29, 27, 0.13)',
     isLight: true,

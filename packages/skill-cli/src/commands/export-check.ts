@@ -157,6 +157,7 @@ export async function checkExportedSite(
         locale: locale.locale,
         pagePath,
         basePath: manifestBasePath(manifest),
+        multiLocale: formal.locales.length > 1,
         files,
       });
       checkedReferences += scanned.checked;

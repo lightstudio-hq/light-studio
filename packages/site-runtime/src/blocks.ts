@@ -1049,7 +1049,7 @@ export function renderBlockPage(input: {
       JSON.stringify(neutralMessage('ui.block.enhancement-failed', page.locale)) +
       '});const specs=' +
       JSON.stringify(scripts).replaceAll('<', '\\u003c') +
-      ';const roots=new Map();for(const spec of specs){const root=document.getElementById("block-"+spec.instanceId);if(root){roots.set(root,spec);controller.mount({...spec,root});}}const observer=new MutationObserver(()=>{for(const root of roots.keys())if(!root.isConnected){roots.delete(root);controller.unmount(root);}});observer.observe(document.getElementById("psb-main"),{childList:true,subtree:true});addEventListener("pagehide",()=>{observer.disconnect();controller.dispose();},{once:true});';
+      ';const roots=new Map();for(const spec of specs){const root=document.getElementById("block-"+spec.instanceId);if(root){roots.set(root,spec);controller.mount({...spec,root});}}const observer=new MutationObserver(()=>{for(const root of roots.keys())if(!root.isConnected){roots.delete(root);controller.unmount(root);}});observer.observe(document.getElementById("psb-main"),{childList:true,subtree:true});addEventListener("pagehide",(event)=>{if(!event.persisted){observer.disconnect();controller.dispose();}});';
     boot = outputFile('script', source, 'mjs', sha256Hex);
     use(boot);
   }
@@ -1093,6 +1093,8 @@ export function renderBlockPage(input: {
     "default-src 'none'; img-src 'self'; font-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-hashes' " +
     [...hashes].join(' ') +
     "; script-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+  const isFlatSingleLocale =
+    (page.locales?.length ?? 0) <= 1 && page.hreflangBasePath === undefined;
   const alternate = page.hreflang
     .map(
       (entry) =>
@@ -1100,14 +1102,22 @@ export function renderBlockPage(input: {
         escapeBlockText(entry.locale) +
         '" href="' +
         escapeBlockText(
-          resolveHref({
-            from: page.locale + '/' + page.path,
-            to:
-              entry.locale +
-              '/' +
-              (entry.address === 'index' ? 'index.html' : entry.address + '/index.html'),
-            basePath: page.hreflangBasePath ?? page.basePath,
-          }),
+          resolveHref(
+            isFlatSingleLocale
+              ? {
+                  from: page.path,
+                  to: entry.address === 'index' ? 'index.html' : entry.address + '/index.html',
+                  basePath: page.basePath,
+                }
+              : {
+                  from: page.locale + '/' + page.path,
+                  to:
+                    entry.locale +
+                    '/' +
+                    (entry.address === 'index' ? 'index.html' : entry.address + '/index.html'),
+                  basePath: page.hreflangBasePath ?? page.basePath,
+                },
+          ),
         ) +
         '">',
     )

@@ -108,10 +108,19 @@ export function initAntiTheft(doc = typeof document !== 'undefined' ? document :
     doc.removeEventListener('contextmenu', onContextMenu);
     doc.removeEventListener('dragstart', onDragStart);
   };
+  const onPageHide = (event) => {
+    if (event && event.persisted) return;
+    cleanup();
+  };
   if (win && win.addEventListener) {
-    win.addEventListener('pagehide', cleanup, { once: true });
+    win.addEventListener('pagehide', onPageHide);
   }
-  return cleanup;
+  return () => {
+    if (win && win.removeEventListener) {
+      win.removeEventListener('pagehide', onPageHide);
+    }
+    cleanup();
+  };
 }
 
 if (typeof document !== 'undefined') {

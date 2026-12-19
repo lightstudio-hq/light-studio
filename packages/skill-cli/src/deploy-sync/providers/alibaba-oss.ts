@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import type { CommandContext } from '../../types.js';
+import { fetchWithTimeoutAndRetry } from '../http.js';
 import {
   MANAGED_MANIFEST_FILE,
   PROTECTED_REMOTE_FILES,
@@ -27,6 +28,8 @@ export interface AlibabaOssProviderOptions {
   readonly endpointOriginOverride?: string;
   readonly now?: () => Date;
   readonly newId?: () => string;
+  readonly requestTimeoutMs?: number;
+  readonly retryBaseMs?: number;
 }
 
 interface OssManagedFileMeta {
@@ -177,7 +180,15 @@ async function fetchOssWebsiteCheck(
     });
   }
 
-  const res = await fetchImpl(signed.url, { method: 'GET', headers: signed.headers });
+  const res = await fetchWithTimeoutAndRetry(
+    fetchImpl,
+    signed.url,
+    { method: 'GET', headers: signed.headers },
+    {
+      ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
+      ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+    },
+  );
   if (res.status === 404) {
     notices.push({
       code: 'oss.website_not_configured',
@@ -225,7 +236,15 @@ async function fetchRemoteOssManifest(
       ? {}
       : { endpointOriginOverride: options.endpointOriginOverride }),
   });
-  const res = await fetchImpl(signed.url, { method: 'GET', headers: signed.headers });
+  const res = await fetchWithTimeoutAndRetry(
+    fetchImpl,
+    signed.url,
+    { method: 'GET', headers: signed.headers },
+    {
+      ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
+      ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+    },
+  );
   if (res.status === 404) {
     return null;
   }
@@ -401,11 +420,19 @@ async function applyFilesToOss(
         ? {}
         : { endpointOriginOverride: options.endpointOriginOverride }),
     });
-    const res = await fetchImpl(signed.url, {
-      method: 'PUT',
-      headers: signed.headers,
-      body: Buffer.from(file.bytes),
-    });
+    const res = await fetchWithTimeoutAndRetry(
+      fetchImpl,
+      signed.url,
+      {
+        method: 'PUT',
+        headers: signed.headers,
+        body: Buffer.from(file.bytes),
+      },
+      {
+        ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
+        ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+      },
+    );
     if (!res.ok) {
       const errBody = await res.text().catch(() => '');
       throw new Error(
@@ -414,32 +441,6 @@ async function applyFilesToOss(
     }
     uploadedDone += 1;
     onProgress?.({ phase: 'upload', done: uploadedDone, total: uploadPaths.length });
-  }
-
-  const manifestBytes = Buffer.from(serializeOssManagedManifest(files, now()), 'utf8');
-  const manifestSigned = signOssV4Request({
-    method: 'PUT',
-    bucket: target.bucket,
-    region: target.region,
-    objectKey: toOssObjectKey(prefix, MANAGED_MANIFEST_FILE),
-    headers: {
-      'content-type': 'application/json; charset=utf-8',
-      'cache-control': 'no-cache',
-    },
-    accessKeyId: creds.accessKeyId,
-    accessKeySecret: creds.accessKeySecret,
-    now: now(),
-    ...(options.endpointOriginOverride === undefined
-      ? {}
-      : { endpointOriginOverride: options.endpointOriginOverride }),
-  });
-  const manifestRes = await fetchImpl(manifestSigned.url, {
-    method: 'PUT',
-    headers: manifestSigned.headers,
-    body: manifestBytes,
-  });
-  if (!manifestRes.ok) {
-    throw new Error(`写入 OSS 受管清单失败（HTTP ${String(manifestRes.status)}）`);
   }
 
   if (diff.deleted.length > 0) {
@@ -470,16 +471,60 @@ async function applyFilesToOss(
           ? {}
           : { endpointOriginOverride: options.endpointOriginOverride }),
       });
-      const delRes = await fetchImpl(signedDelete.url, {
-        method: 'POST',
-        headers: signedDelete.headers,
-        body: xmlBytes,
-      });
+      const delRes = await fetchWithTimeoutAndRetry(
+        fetchImpl,
+        signedDelete.url,
+        {
+          method: 'POST',
+          headers: signedDelete.headers,
+          body: xmlBytes,
+        },
+        {
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { timeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+        },
+      );
       if (!delRes.ok) {
         throw new Error(`OSS 清理过期受管文件失败（HTTP ${String(delRes.status)}）`);
       }
     }
     onProgress?.({ phase: 'cleanup', done: diff.deleted.length, total: diff.deleted.length });
+  }
+
+  const manifestBytes = Buffer.from(serializeOssManagedManifest(files, now()), 'utf8');
+  const manifestSigned = signOssV4Request({
+    method: 'PUT',
+    bucket: target.bucket,
+    region: target.region,
+    objectKey: toOssObjectKey(prefix, MANAGED_MANIFEST_FILE),
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-cache',
+    },
+    accessKeyId: creds.accessKeyId,
+    accessKeySecret: creds.accessKeySecret,
+    now: now(),
+    ...(options.endpointOriginOverride === undefined
+      ? {}
+      : { endpointOriginOverride: options.endpointOriginOverride }),
+  });
+  const manifestRes = await fetchWithTimeoutAndRetry(
+    fetchImpl,
+    manifestSigned.url,
+    {
+      method: 'PUT',
+      headers: manifestSigned.headers,
+      body: manifestBytes,
+    },
+    {
+      ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
+      ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+    },
+  );
+  if (!manifestRes.ok) {
+    throw new Error(`写入 OSS 受管清单失败（HTTP ${String(manifestRes.status)}）`);
   }
 
   return {
@@ -517,6 +562,7 @@ export async function syncAlibabaOss(
   await fetchOssWebsiteCheck(target, creds, options);
 
   onProgress?.({ phase: 'diff', done: 0, total: collected.files.length });
+  const applied = await applyFilesToOss(target, creds, collected.files, options, onProgress);
   const snapshotId = newId();
   await saveDeploySnapshot(root, {
     snapshotId,
@@ -526,8 +572,6 @@ export async function syncAlibabaOss(
     files: collected.files,
     now,
   });
-
-  const applied = await applyFilesToOss(target, creds, collected.files, options, onProgress);
   return {
     ...applied,
     snapshotId,
@@ -554,6 +598,12 @@ export async function rollbackAlibabaOss(
   if (snapshot === null) {
     throw new Error(
       `找不到本地恢复快照（${snapshotId}），该快照可能已被清理或超出最近 3 版保留上限。`,
+    );
+  }
+  const expectedTargetKey = targetKeyForOss(target);
+  if (snapshot.meta.platform !== 'alibaba-oss' || snapshot.meta.targetKey !== expectedTargetKey) {
+    throw new Error(
+      `恢复快照目标不匹配：快照属于 ${snapshot.meta.platform}:${snapshot.meta.targetKey}，拒绝写入 ${expectedTargetKey}。`,
     );
   }
   const applied = await applyFilesToOss(target, creds, snapshot.files, options, onProgress);

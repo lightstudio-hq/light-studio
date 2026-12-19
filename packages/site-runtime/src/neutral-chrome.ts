@@ -42,10 +42,24 @@ export const LOCALE_SWITCHER_SCRIPT_SOURCE = String.raw`export function initLoca
     doc.removeEventListener('click', onDocClick);
     doc.removeEventListener('keydown', onKeyDown);
   };
+  const onPageHide = (event) => {
+    if (event && event.persisted) {
+      for (const menu of menus) {
+        if (menu.open) menu.open = false;
+      }
+      return;
+    }
+    cleanup();
+  };
   if (win && win.addEventListener) {
-    win.addEventListener('pagehide', cleanup, { once: true });
+    win.addEventListener('pagehide', onPageHide);
   }
-  return cleanup;
+  return () => {
+    if (win && win.removeEventListener) {
+      win.removeEventListener('pagehide', onPageHide);
+    }
+    cleanup();
+  };
 }
 
 if (typeof document !== 'undefined') {
@@ -167,7 +181,9 @@ function renderLocaleSwitcher(
       currentCode +
       '</span>' +
       CHEVRON_SVG +
-      '</summary><div class="psb-locale-popover" role="list">' +
+      '</summary><div class="psb-locale-popover" role="navigation" aria-label="' +
+      label +
+      '">' +
       optionsHtml +
       '</div></details>'
     );

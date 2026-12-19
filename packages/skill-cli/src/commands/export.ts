@@ -101,15 +101,14 @@ export async function runExport(
   // 输出文件是用户手边的产物，跟随执行目录更符合直觉。
   const outPath = isAbsoluteOut(ctx.cwd, input.exportArgs.out);
   try {
-    if ((await stat(outPath)).isFile()) {
-      return failed(
-        usageError({
-          arg: '--out',
-          expected: '不存在的输出路径（不静默覆盖）',
-          received: input.exportArgs.out,
-        }),
-      );
-    }
+    await stat(outPath);
+    return failed(
+      usageError({
+        arg: '--out',
+        expected: '不存在的输出路径（不静默覆盖）',
+        received: input.exportArgs.out,
+      }),
+    );
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
       return failed(envFailure(error));
@@ -205,6 +204,7 @@ export async function runExport(
     );
     addScaffoldEntry('.nojekyll', new Uint8Array(0));
     addScaffoldEntry('_headers', buildCloudflareHeaders('multi-locale'));
+    addScaffoldEntry('robots.txt', 'User-agent: *\nAllow: /\n');
   }
 
   let archive;

@@ -261,6 +261,9 @@ export async function collectDeployReadyBundle(
     });
     fileMap.set('index.html', new TextEncoder().encode(gatewayHtml));
   }
+  if (layout === 'multi-locale' && !fileMap.has('robots.txt')) {
+    fileMap.set('robots.txt', new TextEncoder().encode('User-agent: *\nAllow: /\n'));
+  }
 
   const sortedPaths = [...fileMap.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   const files: DeployBundleFile[] = [];
@@ -502,7 +505,10 @@ export function validateDeploySyncTarget(
   }
   const domain = checkCleanText('customDomain', rec['customDomain'], false, 160);
   if (!domain.ok) return domain;
-  const normalizedPrefix = prefix.value?.replace(/^\/+|\/+$/gu, '');
+  const normalizedPrefix = prefix.value?.replaceAll('\\', '/').replace(/^\/+|\/+$/gu, '');
+  if (normalizedPrefix !== undefined && normalizedPrefix.split('/').includes('..')) {
+    return { ok: false, error: 'prefix 不能包含 ..' };
+  }
   const target: AlibabaOssTarget = {
     platform: 'alibaba-oss',
     region: region.value!,
