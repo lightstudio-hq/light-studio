@@ -33,6 +33,7 @@
 
 import { mkdir, readFile, readdir, rename, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
+import type { Asset } from '@psb/core-schema';
 import { PageV2Schema } from '@psb/core-schema';
 
 import { errorMessage, writeTextAtomic } from './atomic.js';
@@ -50,8 +51,8 @@ import {
 import { ID_PATTERN } from './project.js';
 import { readProjectDocument, writeProject, writeProjectV2 } from './project-file.js';
 
-/** 删除实体的类别（ADR-0038 manifest 的 `kind`）。 */
-export type TrashKind = 'work' | 'collection' | 'page';
+/** 删除实体的类别（ADR-0038 manifest 的 `kind`；ADR-0118 扩展 `asset`）。 */
+export type TrashKind = 'work' | 'collection' | 'page' | 'asset';
 
 /**
  * 牵连清单（规划清单 §1.2「回收区路径 + 牵连清单」的可执行形状）。
@@ -146,6 +147,14 @@ export interface TrashManifestEntry {
   readonly trashPath: string;
   readonly detached: readonly string[];
   readonly references: TrashReferences;
+  /** 仅 `kind === 'asset'`：移入回收区时的完整 `Asset` 快照，用于一键恢复（ADR-0118 / D-319）。 */
+  readonly assetSnapshot?: Asset;
+  /** 仅 `kind === 'asset'`：移入回收区时原片文件已缺失，仅移除索引条目。 */
+  readonly fileMissing?: boolean;
+  /** 仅 `kind === 'asset'`：是否已从回收区恢复回项目。 */
+  readonly restored?: boolean;
+  /** 仅 `kind === 'asset'`：恢复时间（ISO 字符串，由调用方按需注入）。 */
+  readonly restoredAt?: string;
 }
 
 /** 删除命令名（提交 subject 与 manifest 的 `command`；页面删除不在命令面内，见手记）。 */
@@ -153,6 +162,7 @@ const COMMAND_BY_KIND: Readonly<Record<TrashKind, string>> = {
   work: 'content work delete',
   collection: 'content collection delete',
   page: 'content page delete',
+  asset: 'content asset delete',
 };
 
 function toPosix(path: string): string {

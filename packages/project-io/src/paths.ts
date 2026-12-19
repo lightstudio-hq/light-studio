@@ -197,6 +197,11 @@ export function trashManifestPath(root: string): string {
   return join(root, TRASH_DIR_NAME, 'manifest.json');
 }
 
+/** `<root>/.trash/assets`：原片回收区目录（ADR-0118 / D-319）。 */
+export function trashAssetsDirPath(root: string): string {
+  return join(root, TRASH_DIR_NAME, ASSETS_DIR_NAME);
+}
+
 /**
  * 回收区里保留「原相对路径结构」的落点（ADR-0038 §2.1）：
  * work / page → `.trash/content/<works|pages>/<id>.md`，collection 快照 →

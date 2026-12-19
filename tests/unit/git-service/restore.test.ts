@@ -1,0 +1,209 @@
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import { afterEach, describe, expect, it } from 'vitest';
+import {
+  APP_GIT_IDENTITY,
+  GitServiceError,
+  createGitService,
+  gitAdd,
+  gitInit,
+  gitLog,
+  gitRestoreCommitForward,
+  gitShowCommitDiff,
+  gitStatus,
+  runGit,
+} from '../../../packages/git-service/src/index.js';
+import { makeOutsideRepoDir, removeOutsideRepoDir } from '../../support/scene.js';
+
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const dir of dirs.splice(0)) {
+    await removeOutsideRepoDir(dir);
+  }
+});
+
+async function initRepo(name: string): Promise<string> {
+  const dir = await makeOutsideRepoDir(`git-restore-${name}`);
+  dirs.push(dir);
+  await gitInit(dir, { initialBranch: 'main' });
+  await runGit(dir, ['config', 'user.name', 'Test Author']);
+  await runGit(dir, ['config', 'user.email', 'test@example.com']);
+  await runGit(dir, ['config', 'commit.gpgsign', 'false']);
+  await runGit(dir, ['config', 'core.autocrlf', 'false']);
+  return dir;
+}
+
+async function rawCommit(root: string, message: string): Promise<string> {
+  await gitAdd(root, []);
+  const res = await runGit(root, ['commit', '--quiet', '-m', message], {
+    define: [
+      ['user.name', 'Test Author'],
+      ['user.email', 'test@example.com'],
+      ['commit.gpgsign', 'false'],
+    ],
+  });
+  expect(res.exitCode).toBe(0);
+  const head = await runGit(root, ['rev-parse', 'HEAD']);
+  return head.stdout.trim();
+}
+
+describe('gitShowCommitDiff', () => {
+  it('shows diff and files cleanly for both root commit and subsequent commits, and truncates safely', async () => {
+    const root = await initRepo('show-diff');
+    await writeFile(join(root, 'alpha.txt'), '你好世界\nline 2\n', 'utf8');
+    await writeFile(join(root, 'beta.txt'), 'beta v1\n', 'utf8');
+    const c1 = await rawCommit(root, 'chore: initial commit');
+
+    const rootDiff = await gitShowCommitDiff(root, c1);
+    expect(rootDiff.commit).toBe(c1);
+    expect(rootDiff.files).toEqual(['alpha.txt', 'beta.txt']);
+    expect(rootDiff.diff).toContain('alpha.txt');
+    expect(rootDiff.diff).toContain('你好世界');
+    expect(rootDiff.truncated).toBe(false);
+
+    await writeFile(join(root, 'alpha.txt'), '你好世界\n'.repeat(200), 'utf8');
+    const c2 = await rawCommit(root, 'chore: expand alpha');
+    const truncatedDiff = await gitShowCommitDiff(root, c2.slice(0, 12), { maxBytes: 120 });
+    expect(truncatedDiff.commit).toBe(c2);
+    expect(truncatedDiff.files).toEqual(['alpha.txt']);
+    expect(truncatedDiff.truncated).toBe(true);
+    expect(Buffer.byteLength(truncatedDiff.diff, 'utf8')).toBeLessThanOrEqual(120);
+    expect(truncatedDiff.diff).not.toContain('\uFFFD');
+  });
+
+  it('rejects invalid and flag-like commit hashes', async () => {
+    const root = await initRepo('show-diff-invalid');
+    for (const badHash of ['', '--stat', '-n1', 'HEAD~1', 'main', '123456', 'zzzzzzz', 'abc;rm']) {
+      await expect(gitShowCommitDiff(root, badHash)).rejects.toBeInstanceOf(GitServiceError);
+    }
+  });
+});
+
+describe('gitRestoreCommitForward', () => {
+  it('restores tracked files forward on a clean tree without rewriting history or touching ignored files', async () => {
+    const root = await initRepo('clean');
+    await writeFile(join(root, '.gitignore'), 'assets/originals/\n.studio/\n', 'utf8');
+    await writeFile(join(root, 'a.txt'), 'v1\n', 'utf8');
+    await writeFile(join(root, 'c.txt'), 'keep me in v1\n', 'utf8');
+    const commit1 = await rawCommit(root, 'feat: v1');
+
+    // Ignored originals and studio state must stay 100% untouched.
+    await mkdir(join(root, 'assets', 'originals'), { recursive: true });
+    await writeFile(join(root, 'assets', 'originals', 'photo.jpg'), 'RAW-ORIGINAL-BYTES', 'utf8');
+    await mkdir(join(root, '.studio'), { recursive: true });
+    await writeFile(join(root, '.studio', 'session.json'), '{"ok":true}', 'utf8');
+
+    // Commit 2 modifies a.txt, adds b.txt, deletes c.txt.
+    await writeFile(join(root, 'a.txt'), 'v2\n', 'utf8');
+    await writeFile(join(root, 'b.txt'), 'added in v2\n', 'utf8');
+    const rmC = await runGit(root, ['rm', '--quiet', 'c.txt']);
+    expect(rmC.exitCode).toBe(0);
+    const commit2 = await rawCommit(root, 'feat: v2');
+
+    const service = createGitService(root);
+    const outcome = await service.restoreCommitForward(commit1, APP_GIT_IDENTITY);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.targetCommitId).toBe(commit1);
+    expect(outcome.previousCommitId).toBe(commit2);
+    expect(outcome.snapshotCommitId).toBeNull();
+    expect(outcome.restoredCommitId).not.toBe(commit1);
+    expect(outcome.restoredCommitId).not.toBe(commit2);
+
+    // History grew +1 forward commit; commit2 is preserved as parent.
+    const log = await gitLog(root, { limit: 10 });
+    expect(log.ok).toBe(true);
+    if (log.ok) {
+      expect(log.value.map((entry) => entry.id)).toEqual([
+        outcome.restoredCommitId,
+        commit2,
+        commit1,
+      ]);
+      expect(log.value[0]?.summary).toBe(
+        `chore(restore): restore content to ${commit1.slice(0, 7)}`,
+      );
+    }
+
+    // Tracked files match commit1 exactly.
+    expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('v1\n');
+    expect(await readFile(join(root, 'c.txt'), 'utf8')).toBe('keep me in v1\n');
+    expect(existsSync(join(root, 'b.txt'))).toBe(false);
+
+    // Ignored files untouched and status clean.
+    expect(await readFile(join(root, 'assets', 'originals', 'photo.jpg'), 'utf8')).toBe(
+      'RAW-ORIGINAL-BYTES',
+    );
+    expect(await readFile(join(root, '.studio', 'session.json'), 'utf8')).toBe('{"ok":true}');
+    const status = await gitStatus(root);
+    expect(status.ok && status.value.clean).toBe(true);
+  });
+
+  it('auto-snapshots dirty tracked and untracked files before forward restore', async () => {
+    const root = await initRepo('dirty');
+    await writeFile(join(root, '.gitignore'), 'assets/originals/\n', 'utf8');
+    await writeFile(join(root, 'page.md'), 'original v1\n', 'utf8');
+    const commit1 = await rawCommit(root, 'feat: v1');
+
+    await writeFile(join(root, 'page.md'), 'committed v2\n', 'utf8');
+    const commit2 = await rawCommit(root, 'feat: v2');
+
+    // Create dirty edits (modified tracked + untracked non-ignored) and ignored file.
+    await writeFile(join(root, 'page.md'), 'unsaved draft v3\n', 'utf8');
+    await writeFile(join(root, 'notes.md'), 'untracked note\n', 'utf8');
+    await mkdir(join(root, 'assets', 'originals'), { recursive: true });
+    await writeFile(join(root, 'assets', 'originals', 'raw.dng'), 'KEEP', 'utf8');
+
+    const outcome = await gitRestoreCommitForward(root, commit1, APP_GIT_IDENTITY);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.previousCommitId).toBe(commit2);
+    expect(outcome.snapshotCommitId).not.toBeNull();
+
+    // Auto-snapshot commit holds the user's unsaved edits!
+    const snapPage = await runGit(root, ['show', `${outcome.snapshotCommitId}:page.md`]);
+    const snapNote = await runGit(root, ['show', `${outcome.snapshotCommitId}:notes.md`]);
+    expect(snapPage.stdout).toBe('unsaved draft v3\n');
+    expect(snapNote.stdout).toBe('untracked note\n');
+
+    // Working tree restored cleanly to commit1; untracked note moved off disk into snapshot.
+    expect(await readFile(join(root, 'page.md'), 'utf8')).toBe('original v1\n');
+    expect(existsSync(join(root, 'notes.md'))).toBe(false);
+    expect(await readFile(join(root, 'assets', 'originals', 'raw.dng'), 'utf8')).toBe('KEEP');
+
+    // Full history: restore -> snapshot -> commit2 -> commit1.
+    const log = await gitLog(root, { limit: 10 });
+    expect(log.ok).toBe(true);
+    if (log.ok) {
+      expect(log.value.map((entry) => entry.id)).toEqual([
+        outcome.restoredCommitId,
+        outcome.snapshotCommitId,
+        commit2,
+        commit1,
+      ]);
+      expect(log.value[1]?.summary).toBe(
+        `chore(snapshot): auto-save before restore to ${commit1.slice(0, 7)}`,
+      );
+    }
+  });
+
+  it('rejects invalid hashes, nonexistent commits, and active index.lock', async () => {
+    const root = await initRepo('guards');
+    await writeFile(join(root, 'a.txt'), 'v1\n', 'utf8');
+    const c1 = await rawCommit(root, 'feat: v1');
+
+    expect((await gitRestoreCommitForward(root, '--hard')).ok).toBe(false);
+    expect(await gitRestoreCommitForward(root, 'deadbeef')).toEqual(
+      expect.objectContaining({ ok: false, reason: 'commit-not-found' }),
+    );
+
+    const lockFile = join(root, '.git', 'index.lock');
+    await writeFile(lockFile, 'busy', 'utf8');
+    const locked = await gitRestoreCommitForward(root, c1);
+    expect(locked.ok).toBe(false);
+    if (!locked.ok) expect(locked.reason).toBe('index-lock');
+  });
+});

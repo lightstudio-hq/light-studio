@@ -196,3 +196,29 @@
 | `POST` | `/api/deploy/rollback` | `{ target, credentials, remoteDeploymentId?, commitSha?, snapshotId?, editionTag? }` | `202 { taskId }`（同样走 `TaskRunner` `'deploy-sync'` 与 SSE，按平台原子恢复历史版本并执行公网巡检写回档案单） |
 | `GET` | `/api/deploy/status/:taskId` | — | `{ taskId, status: 'running' \| 'done', kind: 'sync' \| 'rollback', result? }`（返回无密钥同步/恢复执行摘要；未命中给 `precondition / not-found`） |
 | `POST` | `/api/deploy/snapshots/clear` | `{}` | `{ clearedCount, freedBytes }`（清理项目内 `.studio/deploy-snapshots/` 全部本地恢复快照） |
+
+## 8. 规划中：R2-A 原片回收站、Git 安全正向还原与 R2-B 多语言编辑契约（ADR-0117 / ADR-0118，待 R2-A / R2-B 接线）
+
+> 本节预先冻结 `R2-A` / `R2-B` 拟接线的 HTTP 端点契约；`R2-0` 仅交付 `@psb/core-schema`、`@psb/i18n`、`@psb/compose`、`@psb/project-io` 与 `@psb/git-service` 底层原语，尚未在 `apps/studio/` 注册以下路由。
+
+### 8.1 原片回收站路由（R2-A，调用 `.lock`）
+
+| 方法 | 路径 | 请求 | 成功载荷 / 语义 |
+| --- | --- | --- | --- |
+| `GET` | `/api/content/asset/:id/references` | — | `{ id, references: { kind: 'single-work' \| 'series-member' \| 'series-cover' \| 'page-catalog' \| 'page-block-binding' \| 'watermark-logo', id: string }[] }`（只读调用 `findAssetReferences`，不取锁） |
+| `POST` | `/api/content/asset/:id/delete` | `{ confirm: true }` | `{ id, trashPath, fileMissing? }`（锁内调用 `moveAssetToTrash`；存在引用返回 `precondition / referenced` 并附 `references`；原片移入 `.trash/assets/<id>/`） |
+| `GET` | `/api/trash/assets` | — | `{ items: TrashedAssetEntry[] }`（只读调用 `listTrashedAssets`，清单缺失/损坏回 `[]`） |
+| `POST` | `/api/trash/assets/:id/restore` | `{ confirm: true }` | `{ asset, changedPaths }`（锁内调用 `restoreAssetFromTrash`；ID 冲突回 `already-exists`、目标已占用回 `target-exists`、文件缺失回 `file-missing`） |
+| `POST` | `/api/trash/assets/:id/purge` | `{ confirm: true, permanent: true }` | `{ id, removedFile }`（锁内调用 `purgeTrashedAsset`；严格二次确认并限定 `<root>/.trash/assets/<ULID>` 围栏内单条清理） |
+
+### 8.2 Git 历史差异预览与安全正向还原路由（R2-A）
+
+| 方法 | 路径 | 请求 | 成功载荷 / 语义 |
+| --- | --- | --- | --- |
+| `GET` | `/api/timeline/:commit/diff` | — | `{ commit, files: string[], diff: string, truncated: boolean }`（只读调用 `gitShowCommitDiff`；非法哈希返回 `400 usage`；默认 `256 KiB` UTF-8 安全截断） |
+| `POST` | `/api/timeline/restore` | `{ commit: string, confirm: true }` | `{ restoredCommitId, targetCommitId, previousCommitId, snapshotCommitId: string \| null }`（锁内经 `GitService.restoreCommitForward` 串行队列执行：脏工作区先自动快照，再基于目标提交 tree 创建新的正向还原提交；严禁 `git reset --hard`；恢复后返回需提醒重新运行检查） |
+
+### 8.3 桌面整站备份导出与多语言保存扩展（R2-A / R2-B）
+
+- **桌面端开放 `POST /api/backup/archive`（R2-A）**：解除 §6.3 对桌面模式的封锁，允许桌面端同样导出完整 `.tar.gz` 站点备份包（与自托管模式同源）。
+- **多语言标题与站点语言列表保存（R2-B）**：`POST /api/save` 对 `kind: 'asset' | 'work' | 'collection' | 'page'` 接受可选 `titleLocalized`、`nameLocalized`、`sceneNotesLocalized` 补丁（均经 `@psb/core-schema` 校验，保留必填主值）；`kind: 'project'` 解锁受校验的 `site.locales` / `site.sourceLocale` 更新（校验 `locales` 非空且始终包含 `sourceLocale`）。

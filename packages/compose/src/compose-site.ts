@@ -42,6 +42,7 @@ import type {
 import { effectiveAssetDimensions, normalizeFocalPoint, pageArtifactPath } from '@psb/core-schema';
 import { pageDigest, scopeDigest } from '@psb/project-io';
 
+import { resolveEntityTitle } from './block-inputs.js';
 import {
   expandModule,
   expandWork,
@@ -72,11 +73,18 @@ export function composeBlockPages(
       !snapshot.project.addresses[options.locale]?.[work.id]
     )
       continue;
+    const detailTitle = resolveEntityTitle(
+      work.title,
+      work.titleLocalized,
+      options.locale,
+      snapshot.project.site.sourceLocale,
+    );
     const detail: PageV2 = {
       id: work.id,
       kind: 'detail-preset',
       parentId: null,
       title: work.title,
+      ...(work.titleLocalized === undefined ? {} : { titleLocalized: work.titleLocalized }),
       intro: {},
       inNavigation: false,
       order: 0,
@@ -95,7 +103,7 @@ export function composeBlockPages(
             bindings: {},
             legacyPayload: {
               type: 'gallery',
-              title: work.title,
+              title: detailTitle,
               source: { mode: 'fixed', workIds: [work.id] },
             },
           },
@@ -153,9 +161,40 @@ function artifactPathOf(asset: Asset, file: AssetArtifactFile): string {
   return `assets/${asset.sha256.slice(0, 12)}-${String(file.w)}.${file.format}`;
 }
 
-function toComposedImage(asset: Asset, assetFiles: ComposeContext['assetFiles']): ComposedImage {
+function projectLocalizedWork(work: Work, locale: string, sourceLocale: string): Work {
+  const title = resolveEntityTitle(work.title, work.titleLocalized, locale, sourceLocale);
+  if (work.kind === 'single') {
+    return title === work.title ? work : { ...work, title };
+  }
+  if (work.sceneNotesLocalized === undefined) {
+    return title === work.title ? work : { ...work, title };
+  }
+  const nextNotes: Record<string, string> = { ...work.sceneNotes };
+  let notesChanged = false;
+  for (const [assetId, localizedMap] of Object.entries(work.sceneNotesLocalized)) {
+    const primaryNote = work.sceneNotes[assetId];
+    const resolvedNote = resolveEntityTitle(primaryNote ?? '', localizedMap, locale, sourceLocale);
+    if (primaryNote === undefined && resolvedNote === '') {
+      continue;
+    }
+    if (nextNotes[assetId] !== resolvedNote) {
+      nextNotes[assetId] = resolvedNote;
+      notesChanged = true;
+    }
+  }
+  if (title === work.title && !notesChanged) {
+    return work;
+  }
+  return {
+    ...work,
+    title,
+    ...(notesChanged ? { sceneNotes: nextNotes } : {}),
+  };
+}
+
+function toComposedImage(asset: Asset, ctx: ComposeContext): ComposedImage {
   const dims = effectiveAssetDimensions(asset);
-  const files = [...(assetFiles?.[asset.id] ?? [])]
+  const files = [...(ctx.assetFiles?.[asset.id] ?? [])]
     .sort((left, right) => left.w - right.w || left.format.localeCompare(right.format))
     .map((file) => ({
       ...file,
@@ -174,7 +213,12 @@ function toComposedImage(asset: Asset, assetFiles: ComposeContext['assetFiles'])
     sha256: asset.sha256,
     width: dims.width,
     height: dims.height,
-    alt: asset.title,
+    alt: resolveEntityTitle(
+      asset.title,
+      asset.titleLocalized,
+      ctx.locale,
+      ctx.project.site.sourceLocale,
+    ),
     files,
     ...(asset.rotation === undefined ? {} : { rotation: asset.rotation }),
     ...(asset.focalPoint === undefined
@@ -189,7 +233,7 @@ function toComposedImage(asset: Asset, assetFiles: ComposeContext['assetFiles'])
 
 function imageOf(assetId: string, ctx: ComposeContext): ComposedImage | null {
   const asset = ctx.index.assets.get(assetId);
-  return asset === undefined ? null : toComposedImage(asset, ctx.assetFiles);
+  return asset === undefined ? null : toComposedImage(asset, ctx);
 }
 
 /** 一件作品在渲染期的视图；`assetIds` 是它在本次构建里实际用到的图（已去重升序）。 */
@@ -228,7 +272,7 @@ function composeWork(work: Work, ctx: ComposeContext): ComposedWorkView {
   );
   return {
     composed: {
-      work,
+      work: projectLocalizedWork(work, ctx.locale, ctx.project.site.sourceLocale),
       cover,
       images,
       detailAddress: publishedAddress,
@@ -564,7 +608,16 @@ function resolveDeletedWorkTarget(
       }
       const address = addressOf(work.id);
       if (address !== null) {
-        return { address, path: pageArtifactPath(address), title: work.title };
+        return {
+          address,
+          path: pageArtifactPath(address),
+          title: resolveEntityTitle(
+            work.title,
+            work.titleLocalized,
+            ctx.locale,
+            ctx.project.site.sourceLocale,
+          ),
+        };
       }
     }
   }
@@ -588,7 +641,16 @@ function resolveDeletedWorkTarget(
       }
       const address = addressOf(page.id);
       if (address !== null) {
-        return { address, path: pageArtifactPath(address), title: page.title };
+        return {
+          address,
+          path: pageArtifactPath(address),
+          title: resolveEntityTitle(
+            page.title,
+            page.titleLocalized,
+            ctx.locale,
+            ctx.project.site.sourceLocale,
+          ),
+        };
       }
     }
   }
@@ -732,7 +794,7 @@ function buildComposedSite(input: ComposeInput): Result<ComposedSite> {
         kind,
         address,
         path,
-        title: page.title,
+        title: resolveEntityTitle(page.title, page.titleLocalized, locale, sourceLocale),
         locale,
         sourceLocale,
         indexable: kind === 'page',
@@ -777,18 +839,19 @@ function buildComposedSite(input: ComposeInput): Result<ComposedSite> {
         },
         ctx,
       );
+      const projectedWork = projectLocalizedWork(work, locale, sourceLocale);
       const landing = withdrawnLandingPage(
         {
           id: work.id,
           address,
-          title: work.title,
+          title: projectedWork.title,
           layout: 'detail-preset',
           hreflang: hreflangEntries(project, work.id),
         },
         ctx,
         inputs,
         input.sha256Hex,
-        work,
+        projectedWork,
       );
       siteWorkIds.add(work.id);
       pageDrafts.push({ composed: landing, workIds: [], assetIds: [], hasFollow: false });
@@ -799,9 +862,10 @@ function buildComposedSite(input: ComposeInput): Result<ComposedSite> {
     // 参数开关（I-12 / M08-R05）：`settings.params.enabled === false` 时参数不进
     // 详情页数据面（渲染层既有的「空 fields 不输出容器」分支即生效），作品其余
     // 字段原样——开关此前没有任何运行时消费者（G-4）。
+    const projectedWork = projectLocalizedWork(work, locale, sourceLocale);
     const workProjection = ctx.project.settings.params.enabled
-      ? work
-      : { ...work, customFields: [] };
+      ? projectedWork
+      : { ...projectedWork, customFields: [] };
     const inputs = pickPageInputs(
       input.sourceFiles,
       {
@@ -824,7 +888,7 @@ function buildComposedSite(input: ComposeInput): Result<ComposedSite> {
         kind: 'detail',
         address,
         path: pageArtifactPath(address),
-        title: work.title,
+        title: projectedWork.title,
         locale,
         sourceLocale,
         indexable: true,

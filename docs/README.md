@@ -159,6 +159,8 @@ status: living
 - [ADR-0114 19 套双语建站技能卡 v4 升级与站点根目录 AGENTS.md 出厂注入](adr/0114-skill-v4-bilingual-upgrade-and-root-agents.md) —— 将终端用户站点技能卡全面升级为 19 对中英双语 v4（新增 psb-deploy 与 psb-prototype，清除 C2 水印、D1-D2 自动 EXIF 与 v2 换风格等过时否定表述，纳入协作冲突保护锁与三级安全把关），并在 psb init 幂等写入站点根目录 AGENTS.md。
 - [ADR-0115 远程 MCP 安全加固与令牌治理](adr/0115-remote-mcp-security-hardening-and-token-governance.md) —— 为公网自托管远程 MCP（POST /api/mcp）与在线探测工具（psb deploy-check）建立 SSRF 内网拦截与重定向逐跳复验、AI 提案人工审核门禁、Bearer 令牌权限作用域/有效期/上限 20 与 lastUsedAt 60 秒节流落盘、认证失败锁定、滑动窗口限流及脱敏审计日志，并校准远程传输协议标识为 http-json-rpc。
 - [ADR-0116 生产 Docker 精简内核、健康检查、多架构 CI 与 macOS Git 探测修复](adr/0116-production-docker-kernel-and-macos-git-probe.md) —— 引入单文件服务端打包脚本 build-server-bundle.mjs 与两阶段非 root Docker 镜像，补充多架构 CI 推前冒烟测试、反代加固、Paas 模板、定时备份脚本、扩展无敏感信息 /api/health、PSB_MEDIA_CONCURRENCY 并发环境变量、macOS /usr/bin/git 占位陷阱修复与默认只读更新清单地址。
+- [ADR-0117 向后兼容多语言实体标题与组照场景说明](adr/0117-multilocale-entity-titles-and-scene-notes.md) —— 在保留既有必填单字符串主值字段的前提下，为 Asset、Work、Collection、Page、PageV2 增加可选 titleLocalized / nameLocalized 与 SeriesWork.sceneNotesLocalized，提供 BCP-47 同源回退与主值兜底解析函数 resolveEntityTitle，并接入 compose 全链路读路径与同步修订冻结规格 data-model.md / data-model.en.md。
+- [ADR-0118 原片回收站双保险与 Git 安全正向还原契约](adr/0118-asset-trash-and-safe-forward-git-restore.md) —— 扩展 TrashKind 支持 asset 与 .trash/assets/<id>/ 路径围栏原语（引用阻断、移入、列出、恢复、单目标彻底清理），并在 git-service 新增提交差异预览 gitShowCommitDiff 与自动快照 + commit-tree 正向还原提交 gitRestoreCommitForward，严禁 git reset --hard 与历史改写。
 
 ## 开发与发布（dev/）
 
@@ -502,4 +504,5 @@ status: living
 - [Wave 2 AI 协作拓展合流与实机打包收口手记（feat/w2-closeout）](records/2026-12-18-ai-collab-closeout.md) —— 记录 Wave 2-0 至 Track 2A/2B/2C 合流联调、真实 VisualCaptureProvider 缩略图接线、全仓门禁、Windows 打包真机实测、仓外拆包复核、四张实机渲染截图抽查与文档收口。
 - [R1-A 远程 MCP 安全加固与令牌治理工作树手记](records/2026-12-19-r1a-工作树手记.md) —— 记录 Track R1-A 在隔离工作树 r1a-mcp-security 完成 SSRF 防护、AI 提案人工门禁、Bearer 令牌治理与节流写盘、认证锁定/限流/只读白名单/脱敏审计及传输协议标识校准的实施细节、验证结果与合流注意事项。
 - [2026-12-19 R1-B 工作树手记（生产 Docker 精简内核、健康检查与 macOS Git 探测修复）](records/2026-12-19-r1b-工作树手记.md)
+- [2026-12-19 R2-0 工作树手记（多语言标题契约与双保险安全原语）](records/2026-12-19-r2-0-工作树手记.md) —— 记录 R2-0 在 feat/r2-0-contracts 分支落地 ADR-0117（D-318）向后兼容多语言标题/名称/组照说明与 ADR-0118（D-319）原片回收站及 Git 安全正向还原原语的改动、验证结果与合流交接事项。
 - [记录层约定](records/README.md) —— docs/records/ 放什么、怎么命名、为什么只增不改；发布与治理变更记录的固定四项

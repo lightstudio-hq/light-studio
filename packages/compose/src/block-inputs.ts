@@ -140,6 +140,58 @@ export function localized(
   return matchComposeTag(entries, sourceLocale) ?? '';
 }
 
+/**
+ * 解析实体多语言标题 / 名称 / 场景补充说明（ADR-0117 / D-318）。
+ *
+ * 与 `@psb/i18n` 的 `resolveEntityTitle` 同口径：按 BCP-47 精确键 → 同源语言标签 → `sourceLocale`
+ * 匹配非空值，未命中时回退必填主值 `primary`（不做首条可用值回退，也不返回纯空白条目）。
+ */
+export function resolveEntityTitle(
+  primary: string,
+  localizedMap: Readonly<Record<string, string | undefined>> | undefined,
+  locale: string,
+  sourceLocale?: string,
+): string {
+  if (localizedMap === undefined) {
+    return primary;
+  }
+  const entries: ComposeLocalizedEntry[] = [];
+  for (const [rawKey, rawVal] of Object.entries(localizedMap)) {
+    if (typeof rawVal === 'string' && rawVal.trim().length > 0) {
+      entries.push({
+        normKey: rawKey.trim().replace(/_/g, '-').toLowerCase(),
+        value: rawVal,
+      });
+    }
+  }
+  if (entries.length === 0) {
+    return primary;
+  }
+  const direct = Object.prototype.hasOwnProperty.call(localizedMap, locale)
+    ? localizedMap[locale]
+    : undefined;
+  if (typeof direct === 'string' && direct.trim().length > 0) {
+    return direct;
+  }
+  const targetHit = matchComposeTag(entries, locale);
+  if (targetHit !== undefined) {
+    return targetHit;
+  }
+  if (typeof sourceLocale === 'string' && sourceLocale.trim() !== '') {
+    const sourceDirect = Object.prototype.hasOwnProperty.call(localizedMap, sourceLocale)
+      ? localizedMap[sourceLocale]
+      : undefined;
+    if (typeof sourceDirect === 'string' && sourceDirect.trim().length > 0) {
+      return sourceDirect;
+    }
+    const sourceHit = matchComposeTag(entries, sourceLocale);
+    if (sourceHit !== undefined) {
+      return sourceHit;
+    }
+  }
+  return primary;
+}
+
 function missing(context: BlockInputContext, kind: string, entityId: string): void {
   context.diagnostics.push(
     diagnostic(
@@ -234,6 +286,12 @@ function image(context: BlockInputContext, assetId: string): ComposedImage | nul
       path: `assets/${asset.sha256.slice(0, 12)}-${String(file.w)}.${file.format}`,
     }));
   const fullImage = selectFullImagePath(files);
+  const alt = resolveEntityTitle(
+    asset.title,
+    asset.titleLocalized,
+    context.options.locale,
+    context.snapshot.project.site.sourceLocale,
+  );
   const text = localized(
     asset.text,
     context.options.locale,
@@ -264,7 +322,7 @@ function image(context: BlockInputContext, assetId: string): ComposedImage | nul
     sha256: asset.sha256,
     width: dims.width,
     height: effectiveHeight,
-    alt: asset.title,
+    alt,
     files,
     text,
     ...(locationName === '' ? {} : { locationName }),
@@ -282,7 +340,7 @@ function image(context: BlockInputContext, assetId: string): ComposedImage | nul
     files,
     ...(asset.rotation === undefined ? {} : { rotation: asset.rotation }),
   });
-  context.dependencies.add('content', `content/assets/${asset.id}/alt`, asset.title);
+  context.dependencies.add('content', `content/assets/${asset.id}/alt`, alt);
   context.dependencies.add('content', `content/assets/${asset.id}/meta`, {
     text,
     locationName,
@@ -345,21 +403,33 @@ function workView(
       : (images.find((item) => item.assetId === coverId) ??
         (expand === 'members' ? image(context, coverId) : null));
   const { locale } = context.options;
+  const { sourceLocale } = context.snapshot.project.site;
   const customFields = context.snapshot.project.settings.params.enabled ? work.customFields : [];
+  const title = resolveEntityTitle(work.title, work.titleLocalized, locale, sourceLocale);
   const sceneNotes =
     work.kind === 'series'
       ? Object.fromEntries(
           ids.flatMap((memberId) => {
-            const note = work.sceneNotes[memberId];
-            return note === undefined ? [] : ([[memberId, note]] as const);
+            const primaryNote = work.sceneNotes[memberId];
+            const localizedNote = work.sceneNotesLocalized?.[memberId];
+            if (primaryNote === undefined && localizedNote === undefined) return [];
+            const resolvedNote = resolveEntityTitle(
+              primaryNote ?? '',
+              localizedNote,
+              locale,
+              sourceLocale,
+            );
+            return primaryNote === undefined && resolvedNote === ''
+              ? []
+              : ([[memberId, resolvedNote]] as const);
           }),
         )
       : undefined;
   const value: ResolvedBlockWork = {
     id: work.id,
     kind: work.kind,
-    title: work.title,
-    text: localized(work.text, locale, context.snapshot.project.site.sourceLocale),
+    title,
+    text: localized(work.text, locale, sourceLocale),
     customFields,
     images,
     cover,
@@ -489,13 +559,20 @@ function entityField(
     return [];
   const raw = (entity as unknown as Readonly<Record<string, unknown>>)[binding.field];
   const value =
-    typeof raw === 'object' && raw !== null && !Array.isArray(raw)
-      ? localized(
-          raw as Readonly<Record<string, string | undefined>>,
+    binding.entity !== 'site' && binding.field === 'title' && typeof raw === 'string'
+      ? resolveEntityTitle(
+          raw,
+          (entity as PageV2 | Work | Asset).titleLocalized,
           context.options.locale,
           snapshot.project.site.sourceLocale,
         )
-      : (raw ?? null);
+      : typeof raw === 'object' && raw !== null && !Array.isArray(raw)
+        ? localized(
+            raw as Readonly<Record<string, string | undefined>>,
+            context.options.locale,
+            snapshot.project.site.sourceLocale,
+          )
+        : (raw ?? null);
   context.dependencies.add(
     binding.entity === 'site' ? 'project' : 'content',
     `${binding.entity === 'site' ? 'project' : 'content'}/${binding.entity}/${entityId}/${binding.field}`,
@@ -880,6 +957,7 @@ export function acknowledgementContentSnapshot(
       height: dims.height,
       ...(asset.rotation === undefined ? {} : { rotation: asset.rotation }),
       title: asset.title,
+      ...(asset.titleLocalized === undefined ? {} : { titleLocalized: asset.titleLocalized }),
       text: asset.text,
       locationName: asset.locationName ?? {},
       exif: paramsEnabled ? publicExif(asset.exif) : null,
@@ -900,6 +978,7 @@ export function acknowledgementContentSnapshot(
       excluded: snapshot.exclude?.workIds.includes(work.id) ?? false,
       kind: work.kind,
       title: work.title,
+      ...(work.titleLocalized === undefined ? {} : { titleLocalized: work.titleLocalized }),
       text: work.text,
       customFields: paramsEnabled ? work.customFields : [],
       createdAt: work.createdAt,
@@ -909,6 +988,9 @@ export function acknowledgementContentSnapshot(
             coverAssetId: work.coverAssetId ?? null,
             members: work.members,
             sceneNotes: work.sceneNotes,
+            ...(work.sceneNotesLocalized === undefined
+              ? {}
+              : { sceneNotesLocalized: work.sceneNotesLocalized }),
           }),
     };
   });
@@ -948,6 +1030,7 @@ export function acknowledgementContentSnapshot(
       withdrawn: page.withdrawn,
       excluded: snapshot.exclude?.pageIds.includes(page.id) ?? false,
       title: page.title,
+      ...(page.titleLocalized === undefined ? {} : { titleLocalized: page.titleLocalized }),
       intro: page.intro,
     };
   });

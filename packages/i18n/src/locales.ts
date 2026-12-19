@@ -229,6 +229,30 @@ export function pickLocalizedText(
 }
 
 /**
+ * 解析实体多语言标题 / 名称 / 场景补充说明（ADR-0117 / D-318）。
+ *
+ * 复用 `pickLocalizedText` 的 BCP-47 精确键 → 同源语言标签 → `sourceLocale` 回退链，
+ * 禁用首条可用值回退并跳过空串/纯空白条目，未命中时返回必填主值 `primary`。
+ */
+export function resolveEntityTitle(
+  primary: string,
+  localized: Readonly<Record<string, string | undefined>> | undefined,
+  locale: string,
+  sourceLocale?: string,
+): string {
+  if (localized === undefined) {
+    return primary;
+  }
+  const picked = pickLocalizedText(localized, locale, {
+    sourceLocale,
+    allowEmpty: false,
+    trim: false,
+    fallbackToFirst: false,
+  });
+  return picked.trim().length > 0 ? picked : primary;
+}
+
+/**
  * 标准 BCP-47 语言协商（大小写不敏感、`zh-Hant`/`zh-HK`/`zh-MO` → `zh-TW`、`zh`/`zh-Hans`/`zh-CN` → `zh-CN`、`en-*` → `en`、`ja-*` → `ja`）。
  * 支持传入单个语言标签或浏览器优先级列表；未命中时返回 `fallback`（默认 `SOURCE_LOCALE`）。
  */

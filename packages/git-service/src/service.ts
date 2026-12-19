@@ -12,8 +12,16 @@
 import { formatCommitMessage } from './commit-message.js';
 import { gitCommit, gitLog, gitStatus } from './commands.js';
 import { GitServiceError } from './errors.js';
+import type { CommitIdentity } from './identity.js';
 import { createGitQueue } from './queue.js';
 import type { GitQueue } from './queue.js';
+import {
+  gitRestoreCommitForward,
+  gitShowCommitDiff,
+  type CommitDiffOptions,
+  type CommitDiffResult,
+  type RestoreCommitForwardOutcome,
+} from './restore.js';
 import type { CommitEntry, CommitResult, GitStatus, Result } from './types.js';
 
 export interface GitService {
@@ -22,6 +30,13 @@ export interface GitService {
   log(input?: { limit?: number }): Promise<Result<CommitEntry[]>>;
   /** 保护现场：把当前工作区整体留档成一次提交（原因写进正文）。 */
   restoreProtection(input: { reason: string }): Promise<Result<{ id: string }>>;
+  /** 只读预览指定提交的变更文件与 patch。 */
+  showCommitDiff(commitHash: string, options?: CommitDiffOptions): Promise<CommitDiffResult>;
+  /** 双保险正向还原提交（脏工作区先自动快照，再基于目标 tree 创建正向提交）。 */
+  restoreCommitForward(
+    targetCommitHash: string,
+    identity?: CommitIdentity,
+  ): Promise<RestoreCommitForwardOutcome>;
 }
 
 /**
@@ -64,5 +79,9 @@ export function createGitService(root: string, options: { queue?: GitQueue } = {
     commit: (input) => queue.run(key, () => gitCommit(root, input)),
     log: (input) => queue.run(key, () => gitLog(root, input)),
     restoreProtection: (input) => queue.run(key, () => restoreProtection(root, input)),
+    showCommitDiff: (commitHash, opts) =>
+      queue.run(key, () => gitShowCommitDiff(root, commitHash, opts)),
+    restoreCommitForward: (targetCommitHash, identity) =>
+      queue.run(key, () => gitRestoreCommitForward(root, targetCommitHash, identity)),
   };
 }

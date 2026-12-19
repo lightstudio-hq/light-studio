@@ -20,6 +20,7 @@ import {
   legacyCatalogMetadata,
   localized,
   resolveBinding,
+  resolveEntityTitle,
   resolveLinkTarget,
 } from './block-inputs.js';
 import { diagnostic } from './diagnostics.js';
@@ -478,7 +479,12 @@ export function resolvePageBlocks(
   dependencies.add('content', `content/pages/${page.id}/layout`, {
     id: page.id,
     kind: page.kind,
-    title: page.title,
+    title: resolveEntityTitle(
+      page.title,
+      page.titleLocalized,
+      options.locale,
+      snapshot.project.site.sourceLocale,
+    ),
     intro: localized(page.intro, options.locale, snapshot.project.site.sourceLocale),
     chrome: page.layout.chrome,
     ...(page.layout.pageHeading === undefined ? {} : { pageHeading: page.layout.pageHeading }),
@@ -529,7 +535,12 @@ export function resolvePageBlocks(
             pageId: item.pageId,
             label:
               localized(item.label, options.locale, snapshot.project.site.sourceLocale) ||
-              target.title,
+              resolveEntityTitle(
+                target.title,
+                target.titleLocalized,
+                options.locale,
+                snapshot.project.site.sourceLocale,
+              ),
             order: item.order,
             address,
           },

@@ -59,6 +59,8 @@ export const PageSchema = z.object({
   kind: PageKindSchema,
   parentId: zId.nullable(),
   title: z.string(),
+  /** 可选多语言标题映射（缺省或缺键回退 `title`，向后兼容 v1/v2，ADR-0117 / D-318）。 */
+  titleLocalized: zLocalized(z.string()).optional(),
   intro: zLocalized(z.string()),
   modules: z.array(ModuleSchema),
   inNavigation: z.boolean(),
@@ -104,6 +106,8 @@ export const PageV2Schema = z
     kind: PageKindSchema,
     parentId: zId.nullable(),
     title: z.string(),
+    /** 可选多语言标题映射（缺省或缺键回退 `title`，向后兼容 v1/v2，ADR-0117 / D-318）。 */
+    titleLocalized: zLocalized(z.string()).optional(),
     intro: zLocalized(z.string()),
     inNavigation: z.boolean(),
     order: z.number().int(),

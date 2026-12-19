@@ -77,3 +77,12 @@ export type { IndexAlignment, IndexAlignmentInput } from './index-align.js';
 
 export { createGitService } from './service.js';
 export type { GitService } from './service.js';
+
+export { gitRestoreCommitForward, gitShowCommitDiff } from './restore.js';
+export type {
+  CommitDiffOptions,
+  CommitDiffResult,
+  RestoreCommitForwardFailureReason,
+  RestoreCommitForwardOutcome,
+  RestoreCommitForwardResult,
+} from './restore.js';

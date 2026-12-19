@@ -145,6 +145,8 @@ export const AssetSchema = z.object({
   importedAt: z.iso.datetime(),
   /** 显示字符 ≤20 是校验器规则 I-03；这里只做契约字段表里的 200 字符上限。 */
   title: z.string().max(200),
+  /** 可选多语言标题映射（缺省或缺键回退 `title`，向后兼容 v1/v2，ADR-0117 / D-318）。 */
+  titleLocalized: zLocalized(z.string().max(200)).optional(),
   text: zLocalized(z.string()),
   /** 作者填写真实可读地点名（如 "Tokyo · Shibuya"）；不从 EXIF GPS 坐标反查，可选以向后兼容 v2。 */
   locationName: zLocalized(z.string()).optional(),

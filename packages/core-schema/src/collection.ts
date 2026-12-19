@@ -3,7 +3,7 @@
  * 成员是 work id 的引用，不复制；合集没有 path / slug（M05-R01）。
  */
 import { z } from 'zod';
-import { zId } from './primitives.js';
+import { zId, zLocalized } from './primitives.js';
 
 /** 合集；parentId=null 为根，删除父合集前先安置子合集属校验规则 G-04。 */
 export const CollectionSchema = z.object({
@@ -11,6 +11,8 @@ export const CollectionSchema = z.object({
   parentId: zId.nullable(),
   /** 显示字符 ≤20 是校验器规则 I-03。 */
   name: z.string(),
+  /** 可选多语言合集名映射（缺省或缺键回退 `name`，向后兼容 v1/v2，ADR-0117 / D-318）。 */
+  nameLocalized: zLocalized(z.string()).optional(),
   order: z.number().int(),
   workIds: z.array(zId),
   /**

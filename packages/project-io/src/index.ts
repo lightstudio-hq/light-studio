@@ -167,6 +167,7 @@ export {
   projectBlockDirPath,
   projectFilePath,
   publicDirPath,
+  trashAssetsDirPath,
   trashContentEntityPath,
   trashDirPath,
   trashManifestPath,
@@ -194,6 +195,29 @@ export {
   moveWorkToTrash,
   readTrashManifest,
 } from './trash.js';
+
+// —— 原片回收站双保险（ADR-0118 / D-319）——
+export type {
+  AssetReference,
+  AssetReferenceKind,
+  AssetTrashRecord,
+  MoveAssetToTrashFailureReason,
+  MoveAssetToTrashOptions,
+  MoveAssetToTrashOutcome,
+  PurgeAssetFailureReason,
+  PurgeAssetOutcome,
+  RestoreAssetFailureReason,
+  RestoreAssetOptions,
+  RestoreAssetOutcome,
+  TrashedAssetEntry,
+} from './asset-trash.js';
+export {
+  findAssetReferences,
+  listTrashedAssets,
+  moveAssetToTrash,
+  purgeTrashedAsset,
+  restoreAssetFromTrash,
+} from './asset-trash.js';
 
 // —— 撤下 / 取回的状态层（ADR-0037 §2.3 ⑪⑫；ADR-0041 §2.2 扩展到三类实体）——
 export type { WithdrawnOutcome } from './withdrawn.js';
