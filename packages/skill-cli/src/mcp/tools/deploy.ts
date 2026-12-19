@@ -88,7 +88,7 @@ async function handleBuildOrPublish(
   const allowPartial = args['allowPartial'] === true;
   const noCommit = args['noCommit'] === true;
   const cmdCtx = makeCommandContext(root, ctx.deps);
-  const global = makeGlobalArgs(root, true, noCommit);
+  const global = makeGlobalArgs(root, true, noCommit, ctx.sessionId);
 
   let outcome: CommandOutcome;
   if (mode === 'preview' || mode === 'build') {
@@ -467,7 +467,7 @@ async function handlePublishAndDeploy(
     : [];
   const noCommit = args['noCommit'] === true;
   const publishOutcome = await runPublish(cmdCtx, {
-    global: makeGlobalArgs(root, true, noCommit),
+    global: makeGlobalArgs(root, true, noCommit, ctx.sessionId),
     publish: {
       locales,
       excludes: [],

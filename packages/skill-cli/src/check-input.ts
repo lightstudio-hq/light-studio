@@ -82,6 +82,14 @@ export async function buildBlockCheckInput(
           title: asset.title,
           ...(titleLocalized === undefined ? {} : { titleLocalized }),
           originalPath: asset.originalPath,
+          ...(asset.exif === null
+            ? {}
+            : {
+                exif: {
+                  capturedAt: asset.exif.capturedAt,
+                  camera: asset.exif.camera,
+                },
+              }),
           ...(facts.root !== undefined && usedAssets.has(asset.id)
             ? { file: await assetFileFacts(facts.root, asset, facts.fullHash ?? false) }
             : {}),
@@ -402,6 +410,14 @@ export async function buildCheckInput(
         title: asset.title,
         ...(titleLocalized === undefined ? {} : { titleLocalized }),
         originalPath: asset.originalPath,
+        ...(asset.exif === null
+          ? {}
+          : {
+              exif: {
+                capturedAt: asset.exif.capturedAt,
+                camera: asset.exif.camera,
+              },
+            }),
         file: await assetFileFacts(root, asset, fullHash),
       };
     }),

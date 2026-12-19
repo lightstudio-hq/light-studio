@@ -163,9 +163,14 @@ async function handleManageProposals(
         typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
       const noCommit = args['noCommit'] === true;
 
+      const sessionId =
+        typeof args['sessionId'] === 'string' && args['sessionId'].trim() !== ''
+          ? args['sessionId'].trim()
+          : ctx.sessionId;
       const applied = await applyProposal(root, proposalId, itemIds, deps, {
         ...(expectedRevision === undefined ? {} : { expectedRevision }),
         noCommit,
+        ...(sessionId === undefined || sessionId === '' ? {} : { sessionId }),
       });
       if (!applied.ok) {
         return errorResult('采纳提案失败', applied.failure);

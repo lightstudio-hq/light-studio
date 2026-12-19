@@ -38,11 +38,21 @@ export function checkBlockDeletion(
   );
   const diagnostics: Diagnostic[] = [];
   if (deletion.kind === 'asset') {
-    const works = snapshot.works.filter((work) =>
-      work.kind === 'single'
-        ? work.assetId === deletion.id
-        : work.members.includes(deletion.id) || work.coverAssetId === deletion.id,
-    );
+    const works = snapshot.works.filter((work) => {
+      if (work.kind === 'single') {
+        return work.assetId === deletion.id;
+      }
+      if (work.members.includes(deletion.id) || work.coverAssetId === deletion.id) {
+        return true;
+      }
+      if (Object.hasOwn(work.sceneNotes, deletion.id)) {
+        return true;
+      }
+      return (
+        work.sceneNotesLocalized !== undefined &&
+        Object.hasOwn(work.sceneNotesLocalized, deletion.id)
+      );
+    });
     const ids = [
       ...new Set([
         ...works.map((work) => work.id),

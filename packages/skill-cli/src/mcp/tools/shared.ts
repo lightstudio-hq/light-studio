@@ -5,6 +5,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -79,6 +80,7 @@ export interface McpRuntimeContext {
   readonly deps: KernelDeps;
   readonly supportsElicitation?: boolean;
   readonly serverMode?: boolean;
+  sessionId?: string;
 }
 
 export type McpToolHandler = (
@@ -168,7 +170,7 @@ export function isServerMode(ctx: McpRuntimeContext): boolean {
 }
 
 const WINDOWS_DRIVE_PATH_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
 const WINDOWS_UNC_PATH_RE =
   /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
 const POSIX_HOST_PATH_RE =
@@ -200,6 +202,21 @@ export function redactHostPath(value: string, ctx: McpRuntimeContext): string {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
     const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
     redacted = redacted.replace(new RegExp(pattern, flags), '.');
+  }
+
+  const hostPrefixes = new Set<string>();
+  for (const base of [homedir(), tmpdir(), process.cwd()]) {
+    const trimmed = base.replace(/[\\/]+$/u, '');
+    if (trimmed.length > 2 && !/^[A-Za-z]:$/u.test(trimmed)) {
+      hostPrefixes.add(trimmed);
+      hostPrefixes.add(trimmed.replaceAll('\\', '/'));
+      hostPrefixes.add(trimmed.replaceAll('/', '\\'));
+    }
+  }
+  for (const prefix of [...hostPrefixes].sort((a, b) => b.length - a.length)) {
+    const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(prefix) ? 'giu' : 'gu';
+    const pattern = `${escapeRegExp(prefix)}(?:[\\\\/][^\\s"'\`,;)}\\]：，。、；（）【】「」『』《》“”‘’]*)?`;
+    redacted = redacted.replace(new RegExp(pattern, flags), '[redacted]');
   }
 
   redacted = redacted
@@ -242,12 +259,18 @@ export function targetRootOf(ctx: McpRuntimeContext, args: Record<string, unknow
   return ctx.root;
 }
 
-export function makeGlobalArgs(root: string, quiet: boolean, noCommit = false): GlobalArgs {
+export function makeGlobalArgs(
+  root: string,
+  quiet: boolean,
+  noCommit = false,
+  session?: string,
+): GlobalArgs {
   return {
     root,
     waitSeconds: 0,
     noCommit,
     quiet,
+    ...(session === undefined || session === '' ? {} : { session }),
   };
 }
 
@@ -413,7 +436,11 @@ export async function runWithV2WriteLock<T>(
   const locked = await withWriteLock(
     root,
     { appVersion: deps.appVersion },
-    { waitSeconds: 0, purpose: 'block-project' },
+    {
+      waitSeconds: 0,
+      purpose: 'block-project',
+      ...(ctx.sessionId === undefined || ctx.sessionId === '' ? {} : { sessionId: ctx.sessionId }),
+    },
     async () => {
       const sourceGate = await cliSourceWriteGate(root);
       if (sourceGate !== null) {

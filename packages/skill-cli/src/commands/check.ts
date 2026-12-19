@@ -130,7 +130,11 @@ export async function runCheck(
     });
 
     const levels = resolveLevels(check);
-    const checkInput = await buildCheckInput(layers.value, { root, templates: preset.snapshot });
+    const checkInput = await buildCheckInput(layers.value, {
+      root,
+      templates: preset.snapshot,
+      assetFullHash: levels.includes('publish'),
+    });
 
     // §5.2 末条：`--level publish` 时 dist 不存在不是错误，是「过期」。这条事实只有读盘层
     // 看得见（规则不许自己读盘，checks.md §8 第 6 条），所以在这里算一次、给 CHK-12 用。
@@ -279,6 +283,9 @@ async function runBlockProjectCheck(
     artifactPresent,
     ...(global.session === undefined ? {} : { session: global.session }),
   };
+  if (hasRuleCrashed(run)) {
+    return failed(internalError('check'));
+  }
   if (check.assertWritable && !writable) return failed(readonlyError());
   return run.exitCode === 1
     ? failed({ errorKind: 'diagnostics', diagnostics: blockingDiagnostics(run), value })

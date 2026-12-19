@@ -1202,13 +1202,16 @@ function checkDeletionSafety(input: CheckInput): Diagnostic[] {
     return diagnostics;
   }
   const pageIds: string[] = [];
+  const seenPageIds = new Set<string>();
   for (const page of input.pages) {
     for (const module of page.modules) {
       if (
         (module.type === 'gallery' || module.type === 'section') &&
         module.source.mode === 'follow' &&
-        module.source.collectionId === deletion.id
+        module.source.collectionId === deletion.id &&
+        !seenPageIds.has(page.id)
       ) {
+        seenPageIds.add(page.id);
         pageIds.push(page.id);
       }
     }
@@ -1267,7 +1270,12 @@ function checkWorkIntegrity(input: CheckInput): Diagnostic[] {
         );
       }
     }
-    const noteKeys = Object.keys(work.sceneNotes ?? {}).sort(compareText);
+    const noteKeys = [
+      ...new Set([
+        ...Object.keys(work.sceneNotes ?? {}),
+        ...Object.keys(work.sceneNotesLocalized ?? {}),
+      ]),
+    ].sort(compareText);
     for (const noteKey of noteKeys) {
       if (!assetIds.has(noteKey) && !reported.has(noteKey)) {
         reported.add(noteKey);
@@ -1506,10 +1514,18 @@ function checkSourceContract(input: CheckInput): Diagnostic[] {
           continue;
         }
         const location = `slots[${index}].name`;
-        if (!SLOT_NAMES.includes(slot.name) || seen.has(slot.name)) {
+        if (!SLOT_NAMES.includes(slot.name)) {
           diagnostics.push(
             emit(
               'template.slot_unknown',
+              { templateId, slot: slot.name, location },
+              templateTarget,
+            ),
+          );
+        } else if (seen.has(slot.name)) {
+          diagnostics.push(
+            emit(
+              'template.slot_duplicate',
               { templateId, slot: slot.name, location },
               templateTarget,
             ),

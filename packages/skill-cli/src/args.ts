@@ -14,7 +14,7 @@
  * `--help` / `--version` 在判值之前短路（契约说它们是唯二打纯文本到 stdout 的调用）。
  */
 
-import { isAbsolute, resolve } from 'node:path';
+import { resolve } from 'node:path';
 
 import { zId, zLocale } from '@psb/core-schema';
 import type { DiagnosticCategory } from '@psb/core-schema';
@@ -696,7 +696,7 @@ function parseRoot(raw: string | undefined, cwd: string): string | CliFailure {
   if (raw.trim() === '') {
     return usageError({ arg: '--root', expected: '非空路径', received: raw });
   }
-  const absolute = isAbsolute(raw) ? raw : resolve(cwd, raw);
+  const absolute = resolve(cwd, raw);
   if (absolute.length > 240) {
     return usageError({ arg: '--root', expected: '路径长度 ≤ 240', received: absolute });
   }

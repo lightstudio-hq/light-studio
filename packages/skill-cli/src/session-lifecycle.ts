@@ -25,7 +25,7 @@ import {
   isProjectRoot,
   lockFilePath,
   readLockInfo,
-  readProjectDocument,
+  readSchemaVersion,
   resolveWritePermission,
   writeTextAtomic,
   type LockInfo,
@@ -100,10 +100,22 @@ function isExcludedInternalPath(rawPath: string): boolean {
     posix.startsWith('.drafts/') ||
     posix === '.txn' ||
     posix.startsWith('.txn/') ||
+    posix === '.trash' ||
+    posix.startsWith('.trash/') ||
+    posix === '.preview' ||
+    posix.startsWith('.preview/') ||
     posix === '.git' ||
     posix.startsWith('.git/') ||
     posix === 'dist' ||
-    posix.startsWith('dist/')
+    posix.startsWith('dist/') ||
+    posix === 'exports' ||
+    posix.startsWith('exports/') ||
+    posix === 'checks' ||
+    posix.startsWith('checks/') ||
+    posix === 'assets/originals' ||
+    posix.startsWith('assets/originals/') ||
+    posix === 'assets/public' ||
+    posix.startsWith('assets/public/')
   );
 }
 
@@ -257,9 +269,8 @@ export async function beginAiSession(
     return { ok: false, failure: preconditionError('not-a-project', root) };
   }
 
-  const doc = await readProjectDocument(root);
-  const purpose =
-    doc.ok && doc.value.kind === 'v2' ? ('block-project' as const) : ('project' as const);
+  const schemaVersion = await readSchemaVersion(root);
+  const purpose = schemaVersion === 2 ? ('block-project' as const) : ('project' as const);
   if (purpose !== 'block-project') {
     const gate = await versionGate(root);
     if (gate !== null) {

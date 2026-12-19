@@ -27,7 +27,7 @@
  */
 
 import { open, readdir, readFile, stat, unlink } from 'node:fs/promises';
-import { join, sep } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 
 import {
   LATEST_SCHEMA_VERSION,
@@ -273,6 +273,5 @@ async function walk(
 
 /** `--out` 相对路径按 cwd 解析（`--root` 才按项目根；§3.1 只对 `--root` 做绝对化）。 */
 function isAbsoluteOut(cwd: string, raw: string): string {
-  const normalized = raw.replaceAll(sep, '/');
-  return /^[a-zA-Z]:\//u.test(normalized) || normalized.startsWith('/') ? raw : join(cwd, raw);
+  return resolve(cwd, raw);
 }

@@ -108,6 +108,7 @@ async function handleSessionControl(
       if (!begun.ok) {
         return errorResult('开启 AI 协作会话失败', begun.failure);
       }
+      ctx.sessionId = begun.value.sessionId;
       return okResult(begun.value);
     }
 
@@ -124,6 +125,9 @@ async function handleSessionControl(
       });
       if (!ended.ok) {
         return errorResult('结束 AI 协作会话失败', ended.failure);
+      }
+      if (ctx.sessionId === sessionId) {
+        delete ctx.sessionId;
       }
       return okResult(ended.value);
     }

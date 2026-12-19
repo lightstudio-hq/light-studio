@@ -277,6 +277,11 @@ export const PROTOTYPE_TOOL_ENTRIES: readonly McpToolEntry[] = [
           ...(addToPageId === undefined ? {} : { addToPageId: addToPageId.trim() }),
           dryRun: args['dryRun'] === true,
           noCommit: args['noCommit'] === true,
+          ...(typeof args['sessionId'] === 'string' && args['sessionId'].trim() !== ''
+            ? { sessionId: args['sessionId'].trim() }
+            : ctx.sessionId === undefined
+              ? {}
+              : { sessionId: ctx.sessionId }),
         },
         deps,
       );

@@ -31,12 +31,12 @@
  * 是 `errorKind: 'precondition'`（无诊断 code），所以这里返回可判别的 union，不伪造 code。
  */
 
-import { mkdir, readFile, readdir, rename, stat } from 'node:fs/promises';
+import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { Asset } from '@psb/core-schema';
 import { PageV2Schema } from '@psb/core-schema';
 
-import { errorMessage, writeTextAtomic } from './atomic.js';
+import { errorMessage, renameWithRetry, writeTextAtomic } from './atomic.js';
 import { canonicalJson } from './canonical.js';
 import { readFrontMatter } from './frontmatter.js';
 import {
@@ -408,10 +408,11 @@ export async function moveWorkToTrash(root: string, input: TrashInput): Promise<
   const targetFile = join(trashDir, `${input.id}.md`);
   try {
     await mkdir(trashDir, { recursive: true });
-    await rename(sourceFile, targetFile);
+    await renameWithRetry(sourceFile, targetFile);
   } catch (error) {
     return { ok: false, reason: 'unreadable', path: sourceRelative, ...detail(error) };
   }
+  changedPaths.push(sourceRelative);
 
   if (owningCollections.length > 0) {
     const owningIds = new Set(owningCollections.map((entry) => entry.id));
@@ -625,10 +626,11 @@ export async function movePageToTrash(root: string, input: TrashInput): Promise<
   const targetFile = join(trashDir, `${input.id}.md`);
   try {
     await mkdir(trashDir, { recursive: true });
-    await rename(sourceFile, targetFile);
+    await renameWithRetry(sourceFile, targetFile);
   } catch (error) {
     return { ok: false, reason: 'unreadable', path: sourceRelative, ...detail(error) };
   }
+  changedPaths.push(sourceRelative);
 
   if (navigationSlots.length > 0) {
     try {

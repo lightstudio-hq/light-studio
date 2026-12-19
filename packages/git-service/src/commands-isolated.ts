@@ -619,8 +619,9 @@ export async function gitCommitPathsIsolated(
 
   // 成功路径的三向校验：HEAD / 真实 index / 工作目录必须对同一份字节。
   // 任何一边不一致都不能报成功，否则后续提交会把幻影改动一起带走。
-  const staged = await runGit(root, ['diff', '--cached', '--quiet', '--', ...paths]);
-  const unstaged = await runGit(root, ['diff', '--quiet', '--', ...paths]);
+  const gitEnvOpt = input.env === undefined ? {} : { env: input.env };
+  const staged = await runGit(root, ['diff', '--cached', '--quiet', '--', ...paths], gitEnvOpt);
+  const unstaged = await runGit(root, ['diff', '--quiet', '--', ...paths], gitEnvOpt);
   if (staged.exitCode !== 0 || unstaged.exitCode !== 0) {
     throw new GitIsolatedCommitError(
       'verify-failed',
@@ -633,14 +634,14 @@ export async function gitCommitPathsIsolated(
   // 自验证：差异路径是传入路径的子集（防止临时 index 状态异常）。
   const diffTree = await runGit(
     root,
-    ['diff-tree', '--no-commit-id', '--name-only', '-r', commitId],
-    { ...(input.env === undefined ? {} : { env: input.env }) },
+    ['diff-tree', '-z', '--no-commit-id', '--name-only', '-r', commitId],
+    gitEnvOpt,
   );
   if (diffTree.exitCode !== 0) {
     throw new GitIsolatedCommitError('verify-failed', 'diff-tree', diffTree.stderr, committedState);
   }
   const changed = diffTree.stdout
-    .split('\n')
+    .split('\0')
     .filter((line) => line !== '')
     .sort();
   const outside = changed.filter((path) => !paths.includes(path));
@@ -680,14 +681,11 @@ async function readTreeEntry(
   path: string,
   env: NodeJS.ProcessEnv,
 ): Promise<GitIndexEntry | null> {
-  const tree = await runGit(root, ['ls-tree', commitish, '--', path], { env });
+  const tree = await runGit(root, ['ls-tree', '-z', commitish, '--', path], { env });
   if (tree.exitCode !== 0) {
     throw new GitIsolatedCommitError('git-failed', `ls-tree ${commitish} -- ${path}`, tree.stderr);
   }
-  const entry = tree.stdout
-    .split('\n')
-    .map((line) => line.trim())
-    .find((line) => line !== '');
+  const entry = tree.stdout.split('\0').find((line) => line !== '');
   if (entry === undefined) return null;
   const matched = /^(\d{6}) blob ([0-9a-f]+)\t/.exec(entry);
   if (matched === null) {

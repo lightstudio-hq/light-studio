@@ -91,10 +91,13 @@ function verdictOf(
   diagnostics: readonly Diagnostic[],
 ): Conclusion['verdict'] {
   const hasError = diagnostics.some((item) => item.severity === 'error');
+  if (hasError) {
+    return 'fail';
+  }
   if (rule.level === 'publish' && diagnostics.some((item) => item.code === 'build.stale')) {
     return 'stale';
   }
-  return hasError ? 'fail' : 'pass';
+  return 'pass';
 }
 
 /** 跑一组规则，产出一组结论（顺序 = `RULES` 顺序 = `checks.md` §7 的执行顺序）。 */

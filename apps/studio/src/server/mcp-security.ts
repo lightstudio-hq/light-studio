@@ -8,10 +8,10 @@
  * 4. 审计日志 `<root>/.studio/mcp-audit.jsonl`（权限 `0600`，2 MiB 轮转保留 `.1`）严禁记录明文令牌、Cookie、原始参数或宿主绝对路径。
  */
 
-import { appendFile, chmod, mkdir, rename, rm, stat } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
-import type { McpTokenScope } from '@psb/project-io';
+import { renameWithRetry, type McpTokenScope } from '@psb/project-io';
 
 export const MCP_AUTH_FAIL_WINDOW_MS = 15 * 60 * 1000;
 export const MCP_AUTH_FAIL_MAX = 5;
@@ -336,7 +336,8 @@ export function scrubSourceForAudit(rawIp: string): string {
 const AUDIT_SECRET_RE = /\bpsb_mcp_[0-9a-f]+\b/giu;
 const AUDIT_BEARER_RE = /\bBearer\s+[^\s"'`]+/giu;
 const AUDIT_COOKIE_RE = /\bpsb_session=[^;\s"'`]+/giu;
-const AUDIT_WIN_DRIVE_RE = /[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]]*/gu;
+const AUDIT_WIN_DRIVE_RE =
+  /[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]]*(?:\\|\/)[^\s"'`,;)}\]]*|[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]]*/gu;
 const AUDIT_WIN_UNC_RE = /\\\\[^\s"'`,;)}\]]+/gu;
 const AUDIT_POSIX_PATH_RE =
   /\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]]*)?/gu;
@@ -430,7 +431,7 @@ export async function appendMcpAuditEvent(
       }
       if (currentSize > 0 && currentSize + lineBytes > maxBytes) {
         await rm(rotatedPath, { force: true }).catch(() => undefined);
-        await rename(filePath, rotatedPath);
+        await renameWithRetry(filePath, rotatedPath);
       }
       await appendFile(filePath, line, { encoding: 'utf8', mode: 0o600 });
       await chmod(filePath, 0o600).catch(() => undefined);

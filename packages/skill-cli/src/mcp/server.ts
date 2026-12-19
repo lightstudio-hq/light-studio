@@ -25,6 +25,7 @@ import {
 } from './protocol.js';
 import { MCP_RESOURCES, readMcpResource } from './resources.js';
 import { MCP_TOOLS, callMcpTool, type McpRuntimeContext } from './tools.js';
+import { redactHostPath } from './tools/shared.js';
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'] as const;
 const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
@@ -231,12 +232,13 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
           );
       }
     } catch (error) {
-      const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-      logStderr(`internal error on ${request.method}: ${detail}`);
+      const rawDetail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      const safeDetail = redactHostPath(rawDetail, ctx);
+      logStderr(`internal error on ${request.method}: ${safeDetail}`);
       if (isNotification) {
         return null;
       }
-      return formatJsonRpcError(id, JSON_RPC_ERRORS.INTERNAL_ERROR, detail);
+      return formatJsonRpcError(id, JSON_RPC_ERRORS.INTERNAL_ERROR, safeDetail);
     }
   };
 

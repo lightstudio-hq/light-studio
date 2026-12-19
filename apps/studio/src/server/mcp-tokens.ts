@@ -9,11 +9,12 @@
  */
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 
 import {
   mcpTokensFilePath,
+  renameWithRetry,
   type McpTokenRecord,
   type McpTokenScope,
   type McpTokenSummary,
@@ -66,7 +67,7 @@ async function writePrivateJsonAtomic(filePath: string, data: unknown): Promise<
   });
   await chmod(tmpPath, 0o600).catch(() => undefined);
   try {
-    await rename(tmpPath, filePath);
+    await renameWithRetry(tmpPath, filePath);
     await chmod(filePath, 0o600).catch(() => undefined);
   } catch (error) {
     await rm(tmpPath, { force: true }).catch(() => undefined);
