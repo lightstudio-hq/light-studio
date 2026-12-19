@@ -198,7 +198,7 @@ const ZH_CN: AiHubCopy = {
   downloadBundleBtn: '下载扩展包',
   downloadingBundleBtn: '正在下载',
   remoteEndpointLabel: '远程地址',
-  remoteAuthLabel: '鉴权请求头',
+  remoteAuthLabel: '验证请求头',
   tokenLabelField: '令牌用途',
   tokenLabelPlaceholder: '例如 Cursor 或 Claude',
   issueTokenBtn: '签发令牌',
