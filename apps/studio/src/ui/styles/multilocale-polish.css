@@ -1,0 +1,194 @@
+/*
+ * R2-B 多语言编辑、站点语言管理、多语言页脚与编辑进度指示样式。
+ * 遵循深浅双主题令牌与清晰交互线索（边框、底色、图标、聚焦轮廓）。
+ */
+
+.psb-locales-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+}
+
+.psb-locales-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.psb-locales-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm, 6px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.12));
+  background: var(--surface-high, rgba(255, 255, 255, 0.03));
+}
+
+.psb-locales-item.is-source {
+  border-color: var(--accent, #5c9cff);
+  background: rgba(92, 156, 255, 0.08);
+}
+
+.psb-locales-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.psb-locales-code {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted, #98a2b3);
+}
+
+.psb-locales-name {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text, #e6e8ed);
+}
+
+.psb-locales-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.psb-locales-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.psb-locales-add-row .field-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.psb-locale-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  border-radius: var(--r-sm, 6px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  background: var(--surface-sub, rgba(255, 255, 255, 0.02));
+}
+
+.psb-locale-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.psb-locale-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--r-sm, 6px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: var(--surface-high, rgba(255, 255, 255, 0.03));
+  color: var(--text-muted, #98a2b3);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.psb-locale-pill:hover:not(:disabled) {
+  border-color: var(--line-strong, rgba(255, 255, 255, 0.28));
+  color: var(--text, #e6e8ed);
+}
+
+.psb-locale-pill:focus-visible {
+  outline: 2px solid var(--accent, #5c9cff);
+  outline-offset: 1px;
+}
+
+.psb-locale-pill.is-active,
+.psb-locale-pill[aria-pressed='true'] {
+  border-color: var(--accent, #5c9cff);
+  background: rgba(92, 156, 255, 0.14);
+  color: var(--text, #e6e8ed);
+}
+
+.psb-locale-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line-strong, rgba(255, 255, 255, 0.28));
+  flex-shrink: 0;
+}
+
+.psb-locale-dot.is-filled {
+  background: var(--ok, #34d399);
+}
+
+.psb-locale-progress {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted, #98a2b3);
+  white-space: nowrap;
+}
+
+.psb-footer-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.psb-icon-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: var(--r-sm, 6px);
+  border: 1px solid var(--line-strong, rgba(255, 255, 255, 0.16));
+  background: var(--surface-high, rgba(255, 255, 255, 0.04));
+  color: var(--text, #e6e8ed);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.psb-icon-action-btn:hover:not(:disabled) {
+  border-color: var(--accent, #5c9cff);
+  background: var(--surface-highest, rgba(255, 255, 255, 0.08));
+}
+
+.psb-icon-action-btn:focus-visible {
+  outline: 2px solid var(--accent, #5c9cff);
+  outline-offset: 1px;
+}
+
+.psb-icon-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.psb-icon-action-btn.is-danger {
+  border-color: rgba(248, 113, 113, 0.38);
+  color: var(--danger, #f87171);
+}

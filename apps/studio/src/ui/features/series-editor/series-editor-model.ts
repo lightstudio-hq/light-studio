@@ -17,12 +17,16 @@ export interface SeriesCustomField {
 /** 组照编辑的一份草稿（当前值）；`saved` 是上次落盘值，脏标记 = 两者不等。 */
 export interface SeriesDraft {
   readonly title: string;
+  /** 可选多语言标题映射（ADR-0117）：`Record<locale, string>`。 */
+  readonly titleLocalized?: Readonly<Record<string, string>>;
   /** 成员 assetId，有序（展示顺序即此顺序）。 */
   readonly members: readonly string[];
   /** null = 跟随首张（data-model.md §5 的 M04-R02）。 */
   readonly coverAssetId: string | null;
   /** 逐张分镜说明：`Record<assetId, string>`（纯 string，非 Localized）。 */
   readonly sceneNotes?: Readonly<Record<string, string>>;
+  /** 可选多语言逐张分镜说明（ADR-0117）：`Record<assetId, Record<locale, string>>`。 */
+  readonly sceneNotesLocalized?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   /** 自定义文字字段：`Array<{ key, label, value }>`。 */
   readonly customFields?: readonly SeriesCustomField[];
   /** 整组简短文字（Localized）与长故事正文（Markdown 正文）。 */
@@ -79,6 +83,20 @@ function readTextMap(raw: unknown): Record<string, string> {
   return out;
 }
 
+function readSceneNotesLocalized(raw: unknown): Record<string, Record<string, string>> {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return {};
+  }
+  const out: Record<string, Record<string, string>> = {};
+  for (const [assetId, locMap] of Object.entries(raw as Record<string, unknown>)) {
+    const cleaned = readTextMap(locMap);
+    if (Object.keys(cleaned).length > 0) {
+      out[assetId] = cleaned;
+    }
+  }
+  return out;
+}
+
 /** 从 `GET /api/content/work/:id` 的 frontmatter 读草稿；不是组照（kind ≠ series）回 null。 */
 export function draftFromFrontmatter(
   frontmatter: Readonly<Record<string, unknown>>,
@@ -92,15 +110,19 @@ export function draftFromFrontmatter(
     ? rawMembers.filter((id): id is string => typeof id === 'string')
     : [];
   const rawCover = frontmatter['coverAssetId'];
+  const titleLocalized = readTextMap(frontmatter['titleLocalized']);
   const sceneNotes = readSceneNotes(frontmatter['sceneNotes']);
+  const sceneNotesLocalized = readSceneNotesLocalized(frontmatter['sceneNotesLocalized']);
   const customFields = readCustomFields(frontmatter['customFields']);
   const textMap = readTextMap(frontmatter['text']);
   const withdrawn = frontmatter['withdrawn'] === true;
   return {
     title: typeof frontmatter['title'] === 'string' ? frontmatter['title'] : '',
+    ...(Object.keys(titleLocalized).length > 0 ? { titleLocalized } : {}),
     members,
     coverAssetId: typeof rawCover === 'string' ? rawCover : null,
     ...(Object.keys(sceneNotes).length > 0 ? { sceneNotes } : {}),
+    ...(Object.keys(sceneNotesLocalized).length > 0 ? { sceneNotesLocalized } : {}),
     ...(customFields.length > 0 ? { customFields } : {}),
     ...(Object.keys(textMap).length > 0 ? { text: textMap } : {}),
     ...(body !== undefined && body.length > 0 ? { body } : {}),
@@ -140,19 +162,33 @@ export function removeMember(draft: SeriesDraft, id: string): SeriesDraft {
   }
   const nextMembers = draft.members.filter((member) => member !== id);
   const nextCover = draft.coverAssetId === id ? null : draft.coverAssetId;
-  if (draft.sceneNotes === undefined || !(id in draft.sceneNotes)) {
+  const hasNote = draft.sceneNotes !== undefined && id in draft.sceneNotes;
+  const hasLocNote = draft.sceneNotesLocalized !== undefined && id in draft.sceneNotesLocalized;
+  if (!hasNote && !hasLocNote) {
     return {
       ...draft,
       members: nextMembers,
       coverAssetId: nextCover,
     };
   }
-  const { [id]: _removed, ...restNotes } = draft.sceneNotes;
+  let nextSceneNotes = draft.sceneNotes;
+  if (hasNote && draft.sceneNotes !== undefined) {
+    const { [id]: _removed, ...restNotes } = draft.sceneNotes;
+    nextSceneNotes = restNotes;
+  }
+  let nextSceneNotesLocalized = draft.sceneNotesLocalized;
+  if (hasLocNote && draft.sceneNotesLocalized !== undefined) {
+    const { [id]: _removedLoc, ...restLocNotes } = draft.sceneNotesLocalized;
+    nextSceneNotesLocalized = restLocNotes;
+  }
   return {
     ...draft,
     members: nextMembers,
     coverAssetId: nextCover,
-    sceneNotes: restNotes,
+    ...(nextSceneNotes === undefined ? {} : { sceneNotes: nextSceneNotes }),
+    ...(nextSceneNotesLocalized === undefined
+      ? {}
+      : { sceneNotesLocalized: nextSceneNotesLocalized }),
   };
 }
 
@@ -179,6 +215,46 @@ export function setSceneNote(draft: SeriesDraft, assetId: string, note: string):
     next[assetId] = note;
   }
   return { ...draft, sceneNotes: next };
+}
+
+/** 更新组照某语言标题（ADR-0117）。 */
+export function setSeriesTitleLocalized(
+  draft: SeriesDraft,
+  locale: string,
+  value: string,
+): SeriesDraft {
+  const next: Record<string, string> = { ...(draft.titleLocalized ?? {}) };
+  if (value.trim().length === 0) {
+    delete next[locale];
+  } else {
+    next[locale] = value;
+  }
+  return { ...draft, titleLocalized: next };
+}
+
+/** 更新某张成员照片的指定语言分镜说明（ADR-0117）。 */
+export function setSeriesSceneNoteLocalized(
+  draft: SeriesDraft,
+  assetId: string,
+  locale: string,
+  note: string,
+): SeriesDraft {
+  const nextAll: Record<string, Record<string, string>> = {};
+  for (const [id, map] of Object.entries(draft.sceneNotesLocalized ?? {})) {
+    nextAll[id] = { ...map };
+  }
+  const currentOne = { ...(nextAll[assetId] ?? {}) };
+  if (note.trim().length === 0) {
+    delete currentOne[locale];
+  } else {
+    currentOne[locale] = note;
+  }
+  if (Object.keys(currentOne).length === 0) {
+    delete nextAll[assetId];
+  } else {
+    nextAll[assetId] = currentOne;
+  }
+  return { ...draft, sceneNotesLocalized: nextAll };
 }
 
 /** 追加成员照片（自动跳过已在组内的成员）。 */
@@ -257,12 +333,44 @@ function customFieldsDiffer(
   );
 }
 
+function normalizeSceneNotesLocalized(
+  notes: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
+): Record<string, Record<string, string>> {
+  if (notes === undefined) {
+    return {};
+  }
+  const out: Record<string, Record<string, string>> = {};
+  for (const [assetId, locMap] of Object.entries(notes)) {
+    const cleaned = normalizeSceneNotes(locMap);
+    if (Object.keys(cleaned).length > 0) {
+      out[assetId] = cleaned;
+    }
+  }
+  return out;
+}
+
+function sceneNotesLocalizedDiffer(
+  a: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
+  b: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
+): boolean {
+  const na = normalizeSceneNotesLocalized(a);
+  const nb = normalizeSceneNotesLocalized(b);
+  const idsA = Object.keys(na);
+  const idsB = Object.keys(nb);
+  if (idsA.length !== idsB.length) {
+    return true;
+  }
+  return idsA.some((assetId) => sceneNotesDiffer(na[assetId], nb[assetId]));
+}
+
 export function isDirty(draft: SeriesDraft, saved: SeriesDraft): boolean {
   return (
     draft.title !== saved.title ||
+    sceneNotesDiffer(draft.titleLocalized, saved.titleLocalized) ||
     draft.coverAssetId !== saved.coverAssetId ||
     membersDiffer(draft.members, saved.members) ||
     sceneNotesDiffer(draft.sceneNotes, saved.sceneNotes) ||
+    sceneNotesLocalizedDiffer(draft.sceneNotesLocalized, saved.sceneNotesLocalized) ||
     sceneNotesDiffer(draft.text, saved.text) ||
     (draft.body ?? '') !== (saved.body ?? '') ||
     (draft.withdrawn === true) !== (saved.withdrawn === true) ||
@@ -275,10 +383,35 @@ function membersDiffer(a: readonly string[], b: readonly string[]): boolean {
 }
 
 /** 保存补丁：只带相对 `saved` 真正改过的键（顶层字段替换语义下，未改的键不覆盖）。 */
-export function buildPatch(draft: SeriesDraft, saved: SeriesDraft): Record<string, unknown> {
+export function buildPatch(
+  draft: SeriesDraft,
+  saved: SeriesDraft,
+  sourceLocale?: string,
+): Record<string, unknown> {
   const patch: Record<string, unknown> = {};
   if (draft.title !== saved.title) {
     patch['title'] = draft.title;
+  }
+  if (sceneNotesDiffer(draft.titleLocalized, saved.titleLocalized)) {
+    const cleanedTitleLoc: Record<string, string> = {};
+    for (const [loc, val] of Object.entries(draft.titleLocalized ?? {})) {
+      const trimmed = val.trim();
+      if (trimmed.length > 0) {
+        cleanedTitleLoc[loc] = trimmed;
+      }
+    }
+    if (Object.keys(cleanedTitleLoc).length === 0) {
+      patch['titleLocalized'] = null;
+    } else {
+      if (sourceLocale !== undefined) {
+        if (draft.title.trim().length > 0) {
+          cleanedTitleLoc[sourceLocale] = draft.title.trim();
+        } else {
+          delete cleanedTitleLoc[sourceLocale];
+        }
+      }
+      patch['titleLocalized'] = Object.keys(cleanedTitleLoc).length === 0 ? null : cleanedTitleLoc;
+    }
   }
   if (draft.coverAssetId !== saved.coverAssetId) {
     patch['coverAssetId'] = draft.coverAssetId;
@@ -286,8 +419,21 @@ export function buildPatch(draft: SeriesDraft, saved: SeriesDraft): Record<strin
   if (membersDiffer(draft.members, saved.members)) {
     patch['members'] = [...draft.members];
   }
-  if (sceneNotesDiffer(draft.sceneNotes, saved.sceneNotes)) {
+  const notesChanged = sceneNotesDiffer(draft.sceneNotes, saved.sceneNotes);
+  const notesLocChanged = sceneNotesLocalizedDiffer(
+    draft.sceneNotesLocalized,
+    saved.sceneNotesLocalized,
+  );
+  if (notesChanged) {
     patch['sceneNotes'] = normalizeSceneNotes(draft.sceneNotes);
+  }
+  if (notesLocChanged) {
+    const cleanedAll = normalizeSceneNotesLocalized(draft.sceneNotesLocalized);
+    if (Object.keys(cleanedAll).length === 0) {
+      patch['sceneNotesLocalized'] = null;
+    } else {
+      patch['sceneNotesLocalized'] = cleanedAll;
+    }
   }
   if (sceneNotesDiffer(draft.text, saved.text)) {
     patch['text'] = normalizeSceneNotes(draft.text);

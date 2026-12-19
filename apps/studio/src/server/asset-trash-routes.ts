@@ -23,7 +23,7 @@ import { withWriteLock } from '@psb/skill-cli';
 import { isRecord, notFound, sendEnvelope, sendTransportFailure, usageFailure } from './http.js';
 import type { AiRouteContext } from './routes-ai/types.js';
 import { failureOf, ioFailure, preconditionFailure } from './state.js';
-import type { StudioEnvelope, StudioEvent, StudioFailure } from './types.js';
+import type { StudioEnvelope, StudioFailure } from './types.js';
 
 async function v2WriteGateFailure(root: string, rejectPath: string): Promise<StudioFailure | null> {
   let document: Awaited<ReturnType<typeof readProjectDocument>>;
@@ -75,7 +75,7 @@ function broadcastStateChanged(
     reason,
     id,
     path,
-  } as unknown as StudioEvent);
+  });
   ctx.deps.hub.broadcast({ type: 'file.changed', path });
 }
 

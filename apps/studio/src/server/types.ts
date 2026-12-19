@@ -87,6 +87,14 @@ export interface ProposalResolvedEvent {
   readonly status: 'applied' | 'partially-applied' | 'discarded';
 }
 
+export interface StateChangedEvent {
+  readonly type: 'state.changed';
+  readonly reason: string;
+  readonly id?: string;
+  readonly path?: string;
+  readonly commit?: string;
+}
+
 export type StudioEvent =
   | TaskProgressEvent
   | TaskDoneEvent
@@ -95,7 +103,8 @@ export type StudioEvent =
   | SessionLockedEvent
   | SessionReleasedEvent
   | ProposalCreatedEvent
-  | ProposalResolvedEvent;
+  | ProposalResolvedEvent
+  | StateChangedEvent;
 
 /** `.studio/session.json` 的形状（studio-http.md §1；git 忽略由 init 侧负责，本服务不碰 .gitignore）。 */
 export interface SessionRecord {

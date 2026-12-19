@@ -223,4 +223,4 @@
 
 - **桌面端开放 `POST /api/backup/archive`（R2-A）**：`desktop` 与 `server` 双模式均支持导出完整 `.tar.gz` 站点备份包（`/api/backup/restore/*` 仍仅限 `server` 模式）。
 - **自托管应用内改密 `POST /api/auth/change-password`（R2-A）**：仅 `server` 模式且已登录会话可用，校验旧口令、重写 `auth.json`（`0600`）、吊销其余会话并签发新 Cookie。
-- **多语言标题与站点语言列表保存（R2-B）**：`POST /api/save` 对 `kind: 'asset' | 'work' | 'collection' | 'page'` 接受可选 `titleLocalized`、`nameLocalized`、`sceneNotesLocalized` 补丁（均经 `@psb/core-schema` 校验，保留必填主值）；`kind: 'project'` 解锁受校验的 `site.locales` / `site.sourceLocale` 更新（校验 `locales` 非空且始终包含 `sourceLocale`）。
+- **多语言标题与站点语言列表保存（R2-B，已接线）**：`POST /api/save` 对 `kind: 'asset' | 'work' | 'collection' | 'page'` 接受可选 `titleLocalized`、`nameLocalized`、`sceneNotesLocalized` 补丁（均经 `@psb/core-schema` 校验，保留必填主值并在源语言下双向同步）；`kind: 'project'` 已解锁受校验的 `site.locales` / `site.sourceLocale` / `site.footer` 更新（校验 `locales` 非空、无重复且始终包含 `sourceLocale`，新增语言自动补齐首页 `index` 地址且移除语言保留既有翻译与地址）。

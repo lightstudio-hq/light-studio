@@ -134,27 +134,13 @@ function buildFallbackPrompt(
   const tierMeta = copy.tiers.find((item) => item.id === tier) ?? copy.tiers[1]!;
   if (isServerMode) {
     const endpoint = presets?.remoteEndpointUrl ?? '/api/mcp';
-    return [
-      '请帮我把远程摄影工作台接入你的 MCP 工具环境，完成后告诉我检查结果：',
-      `1. 远程连接地址：${endpoint}`,
-      '2. 连接方式与口令：使用 HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
-      '3. 请勿使用本机命令行或宿主目录参数，直接通过远程地址读写当前站点',
-      `4. 当前安全把关档位：${tierMeta.title}`,
-      '5. 接入后先调用 tools/list 与 psb_site_overview 确认连通',
-    ].join('\n');
+    return copy.buildFallbackPromptRemote(endpoint, tierMeta.title);
   }
   const entryCmd =
     presets !== null && presets.command.length > 0
       ? `${presets.command} ${presets.args.join(' ')}`
       : 'psb mcp --follow-active';
-  return [
-    '请帮我把本地摄影工作台接入你的工具环境，完成后告诉我检查结果：',
-    `1. 全局连接入口：${entryCmd}`,
-    '2. 站点定位方式：默认自动跟随工作台当前打开的站点，支持多站点切换，无需写死站点路径',
-    `3. 若使用命令行工具，请在目标站点目录内运行 ${DEFAULT_FALLBACK_CLI}`,
-    `4. 当前安全把关档位：${tierMeta.title}`,
-    '5. 请按你所在客户端的配置文件位置写入入口，写入前先备份原文件，接入后执行一次连通检查',
-  ].join('\n');
+  return copy.buildFallbackPromptDesktop(entryCmd, DEFAULT_FALLBACK_CLI, tierMeta.title);
 }
 
 function TierIcon(props: { readonly tier: SafetyTierView }): ReactElement {

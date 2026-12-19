@@ -100,6 +100,13 @@
   background: var(--surface-highest, #242933);
 }
 
+.psb-proposals-item-btn:focus-visible,
+.psb-proposals-seg-btn:focus-visible,
+.psb-proposals-btn:focus-visible {
+  outline: 2px solid var(--accent, #5c9cff);
+  outline-offset: 2px;
+}
+
 .psb-proposals-item-btn.is-active {
   border-color: var(--accent, #5c9cff);
   background: rgba(92, 156, 255, 0.12);
@@ -243,24 +250,37 @@
   z-index: 3;
 }
 
+.psb-wipe-label-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--r-sm, 6px);
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  background: var(--surface-sub, #171a21);
+}
+
 .psb-wipe-tag {
-  position: absolute;
-  top: 10px;
-  z-index: 4;
-  padding: 3px 8px;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
   border-radius: 999px;
-  background: rgba(0, 0, 0, 0.72);
-  color: #ffffff;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
+  background: var(--surface-high, #12151b);
+  color: var(--text, #e6e8ed);
   font-size: 11px;
-  pointer-events: none;
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 .psb-wipe-tag--left {
-  left: 10px;
+  border-color: rgba(92, 156, 255, 0.45);
+  color: var(--accent, #5c9cff);
 }
 
 .psb-wipe-tag--right {
-  right: 10px;
+  color: var(--text-muted, #98a2b3);
 }
 
 .psb-wipe-slider {

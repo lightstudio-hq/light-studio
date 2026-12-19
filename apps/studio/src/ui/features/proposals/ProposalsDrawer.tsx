@@ -3,6 +3,7 @@ import type { ReactElement } from 'react';
 
 import '../../styles/proposals.css';
 
+import { useUiLanguage } from '../../app/messages.js';
 import {
   createProposalsClient,
   type ProposalPreviewPayload,
@@ -11,6 +12,7 @@ import {
   type ProposalsApiFailure,
   type ProposalsClient,
 } from '../../data/proposals-client.js';
+import { getProposalsCopy, type ProposalsCopy } from './proposals-copy.js';
 
 export interface ProposalsDrawerProps {
   readonly open?: boolean;
@@ -28,16 +30,16 @@ export interface ProposalsDrawerProps {
 type DiffMode = 'wipe' | 'split';
 type PreviewViewport = 'desktop' | 'mobile';
 
-function statusTextOf(status: ProposalStatusView): string {
+function statusTextOf(status: ProposalStatusView, copy: ProposalsCopy): string {
   switch (status) {
     case 'pending':
-      return '待审';
+      return copy.statusPending;
     case 'applied':
-      return '已采纳';
+      return copy.statusApplied;
     case 'partially-applied':
-      return '部分采纳';
+      return copy.statusPartiallyApplied;
     case 'discarded':
-      return '已丢弃';
+      return copy.statusDiscarded;
   }
 }
 
@@ -51,17 +53,17 @@ function statusPillClass(status: ProposalStatusView): string {
   return 'psb-proposals-tag';
 }
 
-function formatFailureMessage(failure: ProposalsApiFailure): string {
+function formatFailureMessage(failure: ProposalsApiFailure, copy: ProposalsCopy): string {
   if (failure.precondition?.reason === 'revision-conflict') {
-    return '内容已变更，请刷新提案后重试';
+    return copy.errRevisionConflict;
   }
   if (failure.errorKind === 'locked') {
-    return '站点当前已锁定，请稍后重试';
+    return copy.errLocked;
   }
   if (failure.errorKind === 'diagnostics' || failure.errorKind === 'schema') {
-    return '提案校验未通过，未写入正式文件';
+    return copy.errValidation;
   }
-  return '操作未能完成，请重试';
+  return copy.errGeneric;
 }
 
 function isItemApplied(
@@ -93,6 +95,8 @@ function initialSelectionMap(proposals: readonly ProposalRecordView[]): Record<s
 }
 
 export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | null {
+  const uiLang = useUiLanguage();
+  const copy = useMemo(() => getProposalsCopy(uiLang), [uiLang]);
   const isOpen = props.open !== false;
   const client = useMemo(() => props.client ?? createProposalsClient(), [props.client]);
   const [proposals, setProposals] = useState<readonly ProposalRecordView[]>(
@@ -140,7 +144,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     const res = await client.listProposals();
     setLoadingList(false);
     if (!res.ok) {
-      setErrorText(formatFailureMessage(res));
+      setErrorText(formatFailureMessage(res, copy));
       return;
     }
     setProposals(res.value.proposals);
@@ -165,7 +169,24 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
       }
       return res.value.proposals[0]?.id ?? null;
     });
-  }, [client]);
+  }, [client, copy]);
+
+  const onCloseCallback = props.onClose;
+  useEffect(() => {
+    if (!isOpen || onCloseCallback === undefined || typeof window === 'undefined') {
+      return;
+    }
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseCallback();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen, onCloseCallback]);
 
   useEffect(() => {
     if (!isOpen || props.initialProposals !== undefined) {
@@ -180,7 +201,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
         }
         setLoadingList(false);
         if (!res.ok) {
-          setErrorText(formatFailureMessage(res));
+          setErrorText(formatFailureMessage(res, copy));
           return;
         }
         setProposals(res.value.proposals);
@@ -210,7 +231,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     return () => {
       cancelled = true;
     };
-  }, [client, isOpen, props.initialProposals]);
+  }, [client, copy, isOpen, props.initialProposals]);
 
   useEffect(() => {
     if (!isOpen || activeProposal === null) {
@@ -272,7 +293,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     );
     setSubmitting(false);
     if (!res.ok) {
-      setErrorText(formatFailureMessage(res));
+      setErrorText(formatFailureMessage(res, copy));
       return;
     }
     const updated = res.value.proposal;
@@ -295,7 +316,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     const res = await client.discardProposal(activeProposal.id);
     setSubmitting(false);
     if (!res.ok) {
-      setErrorText(formatFailureMessage(res));
+      setErrorText(formatFailureMessage(res, copy));
       return;
     }
     const updated = res.value.proposal;
@@ -324,13 +345,13 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     <section
       className={rootClassName}
       data-psb="proposals-drawer"
-      aria-label="提案箱"
+      aria-label={copy.drawerAria}
       role={shellMode === 'drawer' ? 'dialog' : undefined}
     >
       <div className="psb-proposals-three-pane">
         <aside className="psb-proposals-pane psb-proposals-pane--left">
           <div className="psb-proposals-pane-head">
-            <h2>待审提案</h2>
+            <h2>{copy.listHeading}</h2>
             <button
               type="button"
               className="psb-proposals-btn psb-proposals-btn--sm"
@@ -338,12 +359,12 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               disabled={loadingList || submitting}
               data-psb="proposals-refresh"
             >
-              <span>刷新</span>
+              <span>{copy.refreshBtn}</span>
             </button>
           </div>
           <div className="psb-proposals-list">
             {proposals.length === 0 ? (
-              <div className="psb-proposals-empty">暂无待审提案</div>
+              <div className="psb-proposals-empty">{copy.emptyList}</div>
             ) : (
               proposals.map((proposal) => {
                 const active = activeProposal?.id === proposal.id;
@@ -371,7 +392,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     </svg>
                     <span className="psb-proposals-item-name">{proposal.title}</span>
                     <span className={statusPillClass(proposal.status)}>
-                      {statusTextOf(proposal.status)}
+                      {statusTextOf(proposal.status, copy)}
                     </span>
                   </button>
                 );
@@ -382,7 +403,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
 
         <section className="psb-proposals-pane psb-proposals-pane--center">
           <div className="psb-proposals-stage-bar">
-            <div className="psb-proposals-seg-group" role="group" aria-label="对比模式">
+            <div className="psb-proposals-seg-group" role="group" aria-label={copy.modeGroupAria}>
               <button
                 type="button"
                 className={`psb-proposals-seg-btn${diffMode === 'wipe' ? ' is-active' : ''}`}
@@ -402,7 +423,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                   <rect x="3" y="3" width="18" height="18" rx="2" />
                   <line x1="12" y1="3" x2="12" y2="21" />
                 </svg>
-                <span>卷帘</span>
+                <span>{copy.modeWipe}</span>
               </button>
               <button
                 type="button"
@@ -423,12 +444,16 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                   <rect x="3" y="3" width="8" height="18" rx="1" />
                   <rect x="13" y="3" width="8" height="18" rx="1" />
                 </svg>
-                <span>并排</span>
+                <span>{copy.modeSplit}</span>
               </button>
             </div>
 
             <div className="psb-proposals-bar-group">
-              <div className="psb-proposals-seg-group" role="group" aria-label="视口宽度">
+              <div
+                className="psb-proposals-seg-group"
+                role="group"
+                aria-label={copy.viewportGroupAria}
+              >
                 <button
                   type="button"
                   className={`psb-proposals-seg-btn${viewport === 'desktop' ? ' is-active' : ''}`}
@@ -447,7 +472,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                   >
                     <rect x="2" y="3" width="20" height="14" rx="2" />
                   </svg>
-                  <span>桌面</span>
+                  <span>{copy.viewportDesktop}</span>
                 </button>
                 <button
                   type="button"
@@ -467,7 +492,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                   >
                     <rect x="5" y="2" width="14" height="20" rx="2" />
                   </svg>
-                  <span>手机</span>
+                  <span>{copy.viewportMobile}</span>
                 </button>
               </div>
 
@@ -478,7 +503,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                   onClick={props.onClose}
                   data-psb="proposals-close"
                 >
-                  <span>关闭</span>
+                  <span>{copy.closeBtn}</span>
                 </button>
               ) : null}
             </div>
@@ -486,19 +511,23 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
 
           <div className="psb-proposals-stage-scroll">
             {activeProposal === null ? (
-              <div className="psb-proposals-empty">请选择左侧提案查看前后对比</div>
+              <div className="psb-proposals-empty">{copy.selectPrompt}</div>
             ) : loadingPreview && activePreview === null ? (
-              <div className="psb-proposals-empty">正在生成页面对比预览</div>
+              <div className="psb-proposals-empty">{copy.loadingPreview}</div>
             ) : diffMode === 'wipe' ? (
               <div
                 className={`psb-diff-shell${viewport === 'mobile' ? ' is-mobile' : ''}`}
                 data-psb="diff-wipe-shell"
               >
+                <div className="psb-wipe-label-strip" data-psb="diff-wipe-label-strip">
+                  <span className="psb-wipe-tag psb-wipe-tag--left">{copy.afterTitle}</span>
+                  <span className="psb-wipe-tag psb-wipe-tag--right">{copy.beforeTitle}</span>
+                </div>
                 <div className="psb-wipe-frame">
                   <div className="psb-wipe-layer">
                     <iframe
                       className="psb-proposal-iframe"
-                      title="当前线上"
+                      title={copy.beforeTitle}
                       srcDoc={beforeHtml}
                       sandbox="allow-same-origin"
                     />
@@ -510,7 +539,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                   >
                     <iframe
                       className="psb-proposal-iframe"
-                      title="改后预览"
+                      title={copy.afterTitle}
                       srcDoc={afterHtml}
                       sandbox="allow-same-origin"
                     />
@@ -520,8 +549,6 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     style={{ left: `${String(wipePercent)}%` }}
                     aria-hidden="true"
                   />
-                  <span className="psb-wipe-tag psb-wipe-tag--left">改后预览</span>
-                  <span className="psb-wipe-tag psb-wipe-tag--right">当前线上</span>
                 </div>
                 <input
                   type="range"
@@ -529,7 +556,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                   max={100}
                   value={wipePercent}
                   className="psb-wipe-slider"
-                  aria-label="对比滑杆"
+                  aria-label={copy.sliderAria}
                   onChange={(e) => setWipePercent(Number(e.target.value))}
                   data-psb="diff-wipe-slider"
                 />
@@ -541,19 +568,19 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               >
                 <div className="psb-split-grid">
                   <div className="psb-split-col">
-                    <div className="psb-split-label">当前线上</div>
+                    <div className="psb-split-label">{copy.beforeTitle}</div>
                     <iframe
                       className="psb-proposal-iframe"
-                      title="当前线上"
+                      title={copy.beforeTitle}
                       srcDoc={beforeHtml}
                       sandbox="allow-same-origin"
                     />
                   </div>
                   <div className="psb-split-col">
-                    <div className="psb-split-label">改后预览</div>
+                    <div className="psb-split-label">{copy.afterTitle}</div>
                     <iframe
                       className="psb-proposal-iframe"
-                      title="改后预览"
+                      title={copy.afterTitle}
                       srcDoc={afterHtml}
                       sandbox="allow-same-origin"
                     />
@@ -566,16 +593,16 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
 
         <aside className="psb-proposals-pane psb-proposals-pane--right">
           <div className="psb-proposals-pane-head">
-            <h2>改动清单</h2>
+            <h2>{copy.changesHeading}</h2>
             {activeProposal !== null ? (
               <span className={statusPillClass(activeProposal.status)}>
-                {statusTextOf(activeProposal.status)}
+                {statusTextOf(activeProposal.status, copy)}
               </span>
             ) : null}
           </div>
           <div className="psb-proposals-check-stack">
             {activeProposal === null ? (
-              <div className="psb-proposals-empty">暂无改动项</div>
+              <div className="psb-proposals-empty">{copy.emptyItems}</div>
             ) : (
               activeProposal.items.map((item) => {
                 const applied = isItemApplied(activeProposal, item);
@@ -583,9 +610,9 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 const checked = !applied && checkedIds.includes(item.id);
                 const baseMeta = item.meta ?? item.targetKind;
                 const statusSuffix = applied
-                  ? ' · 已采纳'
+                  ? ` · ${copy.statusApplied}`
                   : item.status === 'discarded'
-                    ? ' · 已丢弃'
+                    ? ` · ${copy.statusDiscarded}`
                     : '';
                 return (
                   <label key={item.id} className="psb-check-card">
@@ -631,7 +658,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               >
                 <polyline points="20 6 9 17 4 12" />
               </svg>
-              <span>采纳</span>
+              <span>{copy.applyBtn}</span>
               <span className="psb-proposals-btn-count">{checkedCount}</span>
             </button>
             <button
@@ -653,7 +680,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 <line x1="18" y1="6" x2="6" y2="18" />
                 <line x1="6" y1="6" x2="18" y2="18" />
               </svg>
-              <span>丢弃</span>
+              <span>{copy.discardBtn}</span>
             </button>
           </div>
         </aside>

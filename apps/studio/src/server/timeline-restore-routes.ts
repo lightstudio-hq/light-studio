@@ -12,7 +12,7 @@ import { withWriteLock } from '@psb/skill-cli';
 import { isRecord, notFound, sendEnvelope, sendTransportFailure, usageFailure } from './http.js';
 import type { AiRouteContext } from './routes-ai/types.js';
 import { failureOf, ioFailure, preconditionFailure } from './state.js';
-import type { StudioEnvelope, StudioEvent, StudioFailure } from './types.js';
+import type { StudioEnvelope, StudioFailure } from './types.js';
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/iu;
 const sharedRestoreQueue = createGitQueue();
@@ -204,7 +204,7 @@ export async function handleTimelineRestoreRoutes(ctx: AiRouteContext): Promise<
         type: 'state.changed',
         reason: 'timeline.restored',
         commit: inner.value.restoredCommitId,
-      } as unknown as StudioEvent);
+      });
       ctx.deps.hub.broadcast({ type: 'file.changed', path: 'project.json' });
       sendEnvelope(ctx.res, inner);
     });

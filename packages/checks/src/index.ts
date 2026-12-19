@@ -407,6 +407,7 @@ export interface AssetSnapshot {
   readonly width: number;
   readonly height: number;
   readonly title: string;
+  readonly titleLocalized?: LocalizedText;
   /** 相对项目根的原图路径（用于报告「原图不见了」）。 */
   readonly originalPath: string;
   readonly exif?: AssetExifSnapshot;
@@ -417,6 +418,7 @@ export interface AssetSnapshot {
 interface WorkBaseSnapshot {
   readonly id: string;
   readonly title: string;
+  readonly titleLocalized?: LocalizedText;
   readonly createdAt?: string;
 }
 
@@ -439,6 +441,7 @@ export interface CollectionSnapshot {
   readonly id: string;
   readonly parentId: string | null;
   readonly name: string;
+  readonly nameLocalized?: LocalizedText;
   readonly order?: number;
   readonly workIds?: readonly string[];
 }
@@ -504,6 +507,7 @@ export interface PageSnapshot {
   readonly kind: PageKind;
   readonly parentId: string | null;
   readonly title: string;
+  readonly titleLocalized?: LocalizedText;
   readonly modules: readonly ModuleSnapshot[];
   readonly inNavigation?: boolean;
   readonly order?: number;
@@ -964,7 +968,7 @@ function checkAddressDuplicates(input: CheckInput): Diagnostic[] {
   return diagnostics;
 }
 
-/** CHK-04：标题字素数 ≤ 20（work / asset / collection / page）。 */
+/** CHK-04：标题字素数 ≤ 20（work / asset / collection / page，含非空多语言译名）。 */
 function checkTitleLength(input: CheckInput): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const checkOne = (
@@ -983,17 +987,37 @@ function checkTitleLength(input: CheckInput): Diagnostic[] {
       );
     }
   };
+  const checkLocalized = (
+    entityKind: 'work' | 'asset' | 'collection' | 'page',
+    entityId: string,
+    localized: LocalizedText | undefined,
+  ): void => {
+    if (localized === undefined) {
+      return;
+    }
+    const locales = Object.keys(localized).sort(compareText);
+    for (const locale of locales) {
+      const value = localized[locale];
+      if (typeof value === 'string' && value.trim().length > 0) {
+        checkOne(entityKind, entityId, value);
+      }
+    }
+  };
   for (const work of input.works) {
     checkOne('work', work.id, work.title);
+    checkLocalized('work', work.id, work.titleLocalized);
   }
   for (const asset of input.assets) {
     checkOne('asset', asset.id, asset.title);
+    checkLocalized('asset', asset.id, asset.titleLocalized);
   }
   for (const collection of input.collections) {
     checkOne('collection', collection.id, collection.name);
+    checkLocalized('collection', collection.id, collection.nameLocalized);
   }
   for (const page of input.pages) {
     checkOne('page', page.id, page.title);
+    checkLocalized('page', page.id, page.titleLocalized);
   }
   return diagnostics;
 }
