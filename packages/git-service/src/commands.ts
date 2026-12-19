@@ -243,7 +243,7 @@ export async function gitDiff(
   root: string,
   input: { staged?: boolean; path?: string } = {},
 ): Promise<Result<string>> {
-  const args = ['diff', '--no-color'];
+  const args = ['diff', '--no-ext-diff', '--no-color'];
   if (input.staged === true) args.push('--cached');
   if (input.path !== undefined) args.push('--', input.path);
 

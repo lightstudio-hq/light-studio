@@ -66,6 +66,7 @@ const EXTERNAL_GIT_ENV_KEYS = [
   'GIT_COMMITTER_NAME',
   'GIT_COMMITTER_EMAIL',
   'GIT_COMMITTER_DATE',
+  'GIT_EXTERNAL_DIFF',
 ] as const;
 
 function isFile(path: string): boolean {
@@ -129,8 +130,6 @@ export async function runGit(
     'core.fsmonitor=false',
     '-c',
     'core.sshCommand=false',
-    '-c',
-    'diff.external=',
   );
   for (const [key, value] of options.define ?? []) argv.push('-c', `${key}=${value}`);
   argv.push(...args);

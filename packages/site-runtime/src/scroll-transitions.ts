@@ -82,7 +82,7 @@ export function initScrollTransitions(doc = typeof document !== 'undefined' ? do
   let raf = 0;
   const lastShiftY = new WeakMap();
   const getLayoutViewportTop = (el, rect) => {
-    if (el.offsetParent !== null || (typeof el.offsetTop === 'number' && el.offsetTop > 0)) {
+    if (el.offsetParent != null || (typeof el.offsetTop === 'number' && el.offsetTop > 0)) {
       let top = 0;
       let cur = el;
       while (cur) {

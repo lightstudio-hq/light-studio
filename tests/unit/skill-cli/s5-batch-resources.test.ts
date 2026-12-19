@@ -445,7 +445,7 @@ describe('S5 v2 resource closure and snapshot protection', () => {
     // page.resources 里的每一条都真的出现在该页 HTML 里（不是清单自说自话）。
     for (const page of manifest.pages)
       for (const path of page.resources)
-        expect(htmls.get(page.id), `${page.id} → ${path}`).toContain(`/photos/${path}`);
+        expect(htmls.get(page.id), `${page.id} → ${path}`).toContain(`/photos/zh-CN/${path}`);
 
     // usedBy 必须等于真实 HTML 引用该资源的页面集合。
     for (const resource of manifest.resources) {
@@ -453,7 +453,7 @@ describe('S5 v2 resource closure and snapshot protection', () => {
       expect(resource.path.startsWith('assets/')).toBe(true);
       expect(resource.usedBy.length, resource.path).toBeGreaterThan(0);
       const referencedBy = manifest.pages
-        .filter((page) => htmls.get(page.id)?.includes(`/photos/${resource.path}`) === true)
+        .filter((page) => htmls.get(page.id)?.includes(`/photos/zh-CN/${resource.path}`) === true)
         .map((page) => page.id)
         .sort();
       expect([...resource.usedBy].sort(), resource.path).toEqual(referencedBy);

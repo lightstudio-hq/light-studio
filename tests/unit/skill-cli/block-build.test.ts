@@ -117,7 +117,7 @@ describe('S5 real v2 build dispatch', () => {
       const html = await readFile(join(root, 'dist', locale, 'index.html'), 'utf8');
       expect(html).toContain('i-' + S5_INSTANCES[0] + '--card');
       expect(html).toContain('i-' + S5_INSTANCES[1] + '--card');
-      expect(html).toContain('/photos/assets/');
+      expect(html).toContain('/photos/' + locale + '/assets/');
       expect(html).not.toContain('originals');
     }
     const page = (await readPageDocuments(root)).find((item) => item.value.id === S5_PAGE);

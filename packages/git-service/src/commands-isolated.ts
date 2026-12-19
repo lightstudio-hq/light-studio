@@ -464,16 +464,22 @@ export async function gitPreflightIsolatedCommit(
         }
         continue; // 真不存在：空站首次导入，允许
       }
-      const staged = await runGit(root, ['diff', '--cached', '--quiet', '--', path], {
-        env: diffEnv,
-      });
+      const staged = await runGit(
+        root,
+        ['diff', '--no-ext-diff', '--cached', '--quiet', '--', path],
+        {
+          env: diffEnv,
+        },
+      );
       if (staged.exitCode === 1) {
         throw new GitIsolatedCommitError('path-dirty', `${path}（已暂存改动）`);
       }
       if (staged.exitCode !== 0) {
         throw new GitIsolatedCommitError('git-failed', `diff --cached -- ${path}`, staged.stderr);
       }
-      const unstaged = await runGit(root, ['diff', '--quiet', '--', path], { env: diffEnv });
+      const unstaged = await runGit(root, ['diff', '--no-ext-diff', '--quiet', '--', path], {
+        env: diffEnv,
+      });
       if (unstaged.exitCode === 1) {
         throw new GitIsolatedCommitError('path-dirty', `${path}（工作目录改动）`);
       }
@@ -620,8 +626,16 @@ export async function gitCommitPathsIsolated(
   // 成功路径的三向校验：HEAD / 真实 index / 工作目录必须对同一份字节。
   // 任何一边不一致都不能报成功，否则后续提交会把幻影改动一起带走。
   const gitEnvOpt = input.env === undefined ? {} : { env: input.env };
-  const staged = await runGit(root, ['diff', '--cached', '--quiet', '--', ...paths], gitEnvOpt);
-  const unstaged = await runGit(root, ['diff', '--quiet', '--', ...paths], gitEnvOpt);
+  const staged = await runGit(
+    root,
+    ['diff', '--no-ext-diff', '--cached', '--quiet', '--', ...paths],
+    gitEnvOpt,
+  );
+  const unstaged = await runGit(
+    root,
+    ['diff', '--no-ext-diff', '--quiet', '--', ...paths],
+    gitEnvOpt,
+  );
   if (staged.exitCode !== 0 || unstaged.exitCode !== 0) {
     throw new GitIsolatedCommitError(
       'verify-failed',
@@ -755,9 +769,13 @@ export async function gitAlignIndexToCommit(root: string, input: AlignIndexInput
   if (sameIndexEntry(current, headEntry)) {
     // 已对齐（或用户暂存的内容恰好就是 HEAD）：只验证暂存区干净，不做写操作。
     // 外部提交即使随后改过该路径，只要 index 已与 HEAD 一致，待对齐状态就已解除。
-    const staged = await runGit(root, ['diff', '--cached', '--quiet', '--', path], {
-      env: readOnlyEnv,
-    });
+    const staged = await runGit(
+      root,
+      ['diff', '--no-ext-diff', '--cached', '--quiet', '--', path],
+      {
+        env: readOnlyEnv,
+      },
+    );
     if (staged.exitCode !== 0) {
       throw new GitIsolatedCommitError(
         'verify-failed',
@@ -815,7 +833,7 @@ export async function gitAlignIndexToCommit(root: string, input: AlignIndexInput
     env: readOnlyEnv,
   });
 
-  const staged = await runGit(root, ['diff', '--cached', '--quiet', '--', path], {
+  const staged = await runGit(root, ['diff', '--no-ext-diff', '--cached', '--quiet', '--', path], {
     env: readOnlyEnv,
   });
   if (staged.exitCode !== 0) {

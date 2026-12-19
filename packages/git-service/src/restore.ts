@@ -171,7 +171,7 @@ export async function gitShowCommitDiff(
     }
   }
 
-  const diffArgs = ['show', '--no-color', '--stat', '--patch', fullCommit];
+  const diffArgs = ['show', '--no-ext-diff', '--no-color', '--stat', '--patch', fullCommit];
   const diffResult = await runGit(root, diffArgs);
   if (diffResult.exitCode !== 0) {
     throw throwForFailure(diffArgs, diffResult);
@@ -291,7 +291,7 @@ export async function gitRestoreCommitForward(
       if (addResult.exitCode !== 0) {
         return { ok: false, reason: 'git-failed', detail: addResult.stderr.trim() };
       }
-      const stagedDiff = await runGit(root, ['diff', '--cached', '--quiet']);
+      const stagedDiff = await runGit(root, ['diff', '--no-ext-diff', '--cached', '--quiet']);
       if (stagedDiff.exitCode !== 0 && stagedDiff.exitCode !== 1) {
         return { ok: false, reason: 'git-failed', detail: stagedDiff.stderr.trim() };
       }

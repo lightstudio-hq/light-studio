@@ -129,7 +129,7 @@ describe('B1-1 official script channel & offline Three.js vendor injection', () 
     expect(code, out.join('')).toBe(0);
 
     const html = await readFile(join(root, 'dist', 'zh-CN', 'index.html'), 'utf8');
-    const threeTag = `<script defer src="/photos/assets/${EXPECTED_THREE_SHA}.js"></script>`;
+    const threeTag = `<script defer src="/photos/zh-CN/assets/${EXPECTED_THREE_SHA}.js"></script>`;
     expect(html.split(threeTag)).toHaveLength(2);
     expect(html.indexOf(threeTag)).toBeLessThan(html.indexOf('<script type="module"'));
     expect(html).not.toContain("'unsafe-inline'");
