@@ -270,6 +270,7 @@ export {
 // === Wave 2-0 exports ===
 export type {
   McpTokenRecord,
+  McpTokenScope,
   McpTokenSummary,
   McpTokensStore,
   PrototypeFileName,

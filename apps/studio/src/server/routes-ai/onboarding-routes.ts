@@ -116,7 +116,7 @@ function buildDynamicAiPrompt(options: {
       '请帮我把远程摄影工作台接入你的 MCP 工具环境，完成后告诉我检查结果：',
       remoteSiteLine,
       `1. 远程连接地址：${endpoint}`,
-      '2. 连接方式与口令：使用 Streamable HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
+      '2. 连接方式与口令：使用 HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
       '3. 请勿使用本机命令行或宿主目录参数，直接通过远程地址读写当前站点',
       `4. 当前安全把关档位：${tierName}`,
       '5. 接入后先调用 tools/list 与 psb_site_overview 确认连通',

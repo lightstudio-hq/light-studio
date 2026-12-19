@@ -257,6 +257,9 @@ export interface PrototypeWorkspace {
   readonly path: string;
 }
 
+/** 自托管远程 MCP 独立 Bearer 令牌权限作用域（ADR-0115 / D-316）。 */
+export type McpTokenScope = 'read-only' | 'read-write';
+
 /** 自托管远程 MCP 独立 Bearer 令牌持久化记录（`<root>/.studio/mcp-tokens.json`，Wave 2-0 / Track 2C）。 */
 export interface McpTokenRecord {
   readonly tokenId: string;
@@ -267,6 +270,8 @@ export interface McpTokenRecord {
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly revokedAt?: string;
+  readonly scope?: McpTokenScope;
+  readonly expiresAt?: string;
 }
 
 /** `.studio/mcp-tokens.json` 存储结构。 */
@@ -283,5 +288,8 @@ export interface McpTokenSummary {
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly revokedAt?: string;
+  readonly scope?: McpTokenScope;
+  readonly expiresAt?: string;
+  readonly expired?: boolean;
   readonly active: boolean;
 }

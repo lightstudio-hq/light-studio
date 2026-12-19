@@ -176,6 +176,8 @@ export { runPublish } from './commands/publish.js';
 /** 旧记录 `blocking[].origin` 的全仓唯一推断（ADR-0054 §2.2-4）：Studio 投影等读取方共用。 */
 export { inferBlockingOrigin } from './commands/publish.js';
 export type { BlockingOrigin } from './commands/publish.js';
+export { applyProposal, discardProposal } from './proposal-engine.js';
+export type { ApplyProposalOptions, ApplyProposalResult } from './proposal-engine.js';
 export { runSession } from './commands/session.js';
 export { runContent } from './commands/content.js';
 export { runLinkSet } from './commands/link.js';
@@ -184,6 +186,8 @@ export {
   CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES,
   CLOUDFLARE_MAX_FILE_BYTES,
   DEFAULT_LIVE_PROBE_TIMEOUT_MS,
+  MAX_LIVE_PROBE_REDIRECTS,
+  isBlockedPrivateAddress,
   runDeployCheck,
 } from './commands/deploy-check.js';
 export type {
@@ -191,6 +195,7 @@ export type {
   DeployCheckOptions,
   DeployCheckSeverity,
   DeployCheckValue,
+  DnsLookupFn,
   LiveDeployProbe,
   LiveProbeResourceResult,
   PreDeploySummary,

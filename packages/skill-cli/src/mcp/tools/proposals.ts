@@ -5,11 +5,9 @@
 import {
   computeContentRevision,
   isProjectRoot,
-  isSafetyTier,
   listProposals,
   readAiPolicy,
   readProposal,
-  writeAiPolicy,
 } from '@psb/project-io';
 
 import { applyProposal, discardProposal } from '../../proposal-engine.js';
@@ -88,24 +86,9 @@ async function handleManageProposals(
     }
 
     case 'set_policy': {
-      const safetyTier = args['safetyTier'];
-      if (!isSafetyTier(safetyTier)) {
-        return errorResult('safetyTier 必须是 auto | tiered | staging', {
-          errorKind: 'usage',
-          usage: {
-            arg: 'safetyTier',
-            expected: 'auto | tiered | staging',
-            received: String(safetyTier),
-          },
-        });
-      }
-      const written = await writeAiPolicy(root, safetyTier, deps.now);
-      if (!written.ok) {
-        return errorResult('保存 AI 安全策略失败', written.diagnostics);
-      }
-      return okResult({
-        root,
-        policy: written.value,
+      return errorResult('AI 安全档位只能由人类在工作台界面中修改', {
+        errorKind: 'precondition',
+        precondition: { reason: 'human-only-policy', path: '.studio/ai-policy.json' },
       });
     }
 
@@ -152,6 +135,23 @@ async function handleManageProposals(
     }
 
     case 'apply': {
+      const policy = await readAiPolicy(root, deps.now);
+      if (!policy.ok) {
+        return errorResult('无法读取 AI 安全策略配置，已禁止自动采纳提案', {
+          errorKind: 'precondition',
+          precondition: { reason: 'human-approval-required', path: '.studio/ai-policy.json' },
+        });
+      }
+      if (policy.value.safetyTier !== 'auto') {
+        return errorResult('当前安全档位下必须由人类在工作台提案箱确认采纳', {
+          errorKind: 'precondition',
+          precondition: {
+            reason: 'human-approval-required',
+            path: '.studio/ai-policy.json',
+            safetyTier: policy.value.safetyTier,
+          },
+        });
+      }
       const proposalId = typeof args['proposalId'] === 'string' ? args['proposalId'] : '';
       if (proposalId === '') {
         return missingProposalIdResult(ctx, root, 'apply');
@@ -216,7 +216,7 @@ export const PROPOSALS_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_manage_proposals',
       description:
-        '查询或切换 AI 写入安全档位（auto / tiered / staging），并列出、检查、选择性采纳或丢弃 `.studio/ai-proposals` 中的待审变更提案。',
+        '查询 AI 写入安全档位（auto / tiered / staging），并列出、检查、丢弃 `.studio/ai-proposals` 中的待审变更提案；set_policy 仅限人类在工作台修改，非 auto 档位的 apply 须由人类在工作台提案箱确认。',
       annotations: {
         title: '管理 AI 变更提案与安全把关档位',
         readOnlyHint: false,
@@ -246,7 +246,7 @@ export const PROPOSALS_TOOL_ENTRIES: readonly McpToolEntry[] = [
           safetyTier: {
             type: 'string',
             enum: ['auto', 'tiered', 'staging'],
-            description: 'set_policy 时目标安全把关档位。',
+            description: '仅保留参数占位：MCP 禁止调用 set_policy 修改安全档位。',
           },
           noCommit: { type: 'boolean', default: false },
         },

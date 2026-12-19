@@ -25,6 +25,8 @@ export interface McpProbeResultView {
   readonly error?: string;
 }
 
+export type McpTokenScopeView = 'read-only' | 'read-write';
+
 export interface AiOnboardingPromptView {
   readonly safetyTier: SafetyTierView;
   readonly prompt: string;
@@ -32,7 +34,7 @@ export interface AiOnboardingPromptView {
   readonly args: readonly string[];
   readonly cliCommand: string;
   readonly remoteEndpointUrl?: string;
-  readonly remoteTransport?: 'streamable-http' | 'json-rpc-http';
+  readonly remoteTransport?: 'http-json-rpc';
   readonly bearerHeaderName?: 'Authorization';
 }
 
@@ -43,6 +45,9 @@ export interface McpTokenSummaryView {
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly revokedAt?: string;
+  readonly scope?: McpTokenScopeView;
+  readonly expiresAt?: string;
+  readonly expired?: boolean;
   readonly active: boolean;
 }
 
@@ -78,7 +83,10 @@ export interface OnboardingClient {
   getAiPolicy(): Promise<ApiResult<AiPolicyConfigView>>;
   setAiPolicy(safetyTier: SafetyTierView): Promise<ApiResult<AiPolicyConfigView>>;
   listMcpTokens(): Promise<ApiResult<McpTokensListPayload>>;
-  issueMcpToken(label: string): Promise<ApiResult<IssueMcpTokenPayload>>;
+  issueMcpToken(
+    label: string,
+    options?: { readonly scope?: McpTokenScopeView; readonly expiresAt?: string },
+  ): Promise<ApiResult<IssueMcpTokenPayload>>;
   revokeMcpToken(tokenId: string): Promise<ApiResult<RevokeMcpTokenPayload>>;
 }
 
@@ -231,11 +239,15 @@ export function createOnboardingClient(options: OnboardingClientOptions = {}): O
 
     listMcpTokens: () => requestJson<McpTokensListPayload>('/api/mcp/tokens'),
 
-    issueMcpToken: (label) =>
+    issueMcpToken: (label, tokenOptions) =>
       requestJson<IssueMcpTokenPayload>('/api/mcp/tokens', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label }),
+        body: JSON.stringify({
+          label,
+          ...(tokenOptions?.scope === undefined ? {} : { scope: tokenOptions.scope }),
+          ...(tokenOptions?.expiresAt === undefined ? {} : { expiresAt: tokenOptions.expiresAt }),
+        }),
       }),
 
     revokeMcpToken: (tokenId) =>

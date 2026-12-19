@@ -8,8 +8,10 @@
  *   图片类型与缓存策略），并在当前目录存在正式产物时顺手核对本地盘面。
  */
 
+import { lookup } from 'node:dns/promises';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 
 import {
@@ -34,6 +36,7 @@ import { failed, succeeded, type CommandContext, type CommandOutcome } from '../
 export const CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES = 1000;
 export const CLOUDFLARE_MAX_FILE_BYTES = 25 * 1024 * 1024;
 export const DEFAULT_LIVE_PROBE_TIMEOUT_MS = 10_000;
+export const MAX_LIVE_PROBE_REDIRECTS = 5;
 
 export type DeployCheckSeverity = 'error' | 'warning' | 'info';
 
@@ -89,8 +92,12 @@ export interface DeployCheckValue {
   readonly summary: string;
 }
 
+export type DnsLookupFn = (hostname: string) => Promise<readonly string[]>;
+
 export interface DeployCheckOptions {
   readonly fetchImpl?: typeof fetch;
+  readonly lookupAddresses?: DnsLookupFn;
+  readonly blockPrivateNetwork?: boolean;
 }
 
 function normalizeCheckBasePath(raw: string): string {
@@ -149,6 +156,208 @@ function parseMaxAgeSeconds(cacheControl: string | null): number | null {
   const match = /(?:^|[,\s])max-age=(\d+)/iu.exec(cacheControl);
   if (match === null) return null;
   return Number.parseInt(match[1] ?? '', 10);
+}
+
+function parseIpv4Octets(ip: string): readonly [number, number, number, number] | null {
+  const parts = ip.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/u.test(part)) return null;
+    const value = Number.parseInt(part, 10);
+    if (!Number.isInteger(value) || value < 0 || value > 255) return null;
+    if (part.length > 1 && part.startsWith('0')) return null;
+    octets.push(value);
+  }
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+}
+
+function isBlockedPrivateIpv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b] = octets;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // 100.64.0.0/10 (CGNAT)
+  if (a === 127) return true; // 127.0.0.0/8 (loopback)
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  return false;
+}
+
+function expandIpv6Hextets(rawIpv6: string): readonly number[] | null {
+  let working = rawIpv6;
+  const lastColon = working.lastIndexOf(':');
+  if (lastColon >= 0 && working.includes('.')) {
+    const tailIpv4 = parseIpv4Octets(working.slice(lastColon + 1));
+    if (tailIpv4 === null) return null;
+    const high = ((tailIpv4[0] << 8) | tailIpv4[1]).toString(16);
+    const low = ((tailIpv4[2] << 8) | tailIpv4[3]).toString(16);
+    working = `${working.slice(0, lastColon)}:${high}:${low}`;
+  }
+
+  const dblParts = working.split('::');
+  if (dblParts.length > 2) return null;
+
+  const parseGroups = (segment: string): number[] | null => {
+    if (segment === '') return [];
+    const groups = segment.split(':');
+    const out: number[] = [];
+    for (const g of groups) {
+      if (!/^[0-9a-f]{1,4}$/iu.test(g)) return null;
+      out.push(Number.parseInt(g, 16));
+    }
+    return out;
+  };
+
+  if (dblParts.length === 1) {
+    const all = parseGroups(dblParts[0]!);
+    return all !== null && all.length === 8 ? all : null;
+  }
+
+  const left = parseGroups(dblParts[0]!);
+  const right = parseGroups(dblParts[1]!);
+  if (left === null || right === null) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...Array.from({ length: missing }, () => 0), ...right];
+}
+
+function stripIpv6BracketsAndZone(raw: string): string {
+  let cleaned = raw.trim().toLowerCase();
+  if (cleaned.startsWith('[') && cleaned.endsWith(']')) {
+    cleaned = cleaned.slice(1, -1);
+  }
+  const zoneIdx = cleaned.indexOf('%');
+  if (zoneIdx >= 0) {
+    cleaned = cleaned.slice(0, zoneIdx);
+  }
+  return cleaned;
+}
+
+/**
+ * 判断单个 IP 字面量（IPv4 或 IPv6，含 IPv4 映射 IPv6 点分/十六进制形式）是否属于本机/内网/保留地址。
+ */
+export function isBlockedPrivateAddress(rawIp: string): boolean {
+  const cleaned = stripIpv6BracketsAndZone(rawIp);
+  if (cleaned === '') return false;
+
+  const v4 = parseIpv4Octets(cleaned);
+  if (v4 !== null) {
+    return isBlockedPrivateIpv4(v4);
+  }
+
+  if (isIP(cleaned) !== 6) {
+    return false;
+  }
+
+  const hextets = expandIpv6Hextets(cleaned);
+  if (hextets === null) {
+    return true;
+  }
+
+  const allZero = hextets.every((h) => h === 0);
+  if (allZero) return true; // ::
+
+  const isLoopback = hextets.slice(0, 7).every((h) => h === 0) && hextets[7] === 1;
+  if (isLoopback) return true; // ::1
+
+  const first = hextets[0]!;
+  if ((first & 0xfe00) === 0xfc00) return true; // fc00::/7 (ULA)
+  if ((first & 0xffc0) === 0xfe80) return true; // fe80::/10 (link-local)
+
+  // IPv4-mapped IPv6 (::ffff:0:0/96)，同时拦截点分（::ffff:127.0.0.1）与十六进制（::ffff:7f00:0001）写法。
+  const isIpv4Mapped = hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff;
+  if (isIpv4Mapped) {
+    const h6 = hextets[6]!;
+    const h7 = hextets[7]!;
+    return isBlockedPrivateIpv4([(h6 >> 8) & 0xff, h6 & 0xff, (h7 >> 8) & 0xff, h7 & 0xff]);
+  }
+
+  return false;
+}
+
+function isBlockedPrivateHostname(rawHostname: string): boolean {
+  const normalized = stripIpv6BracketsAndZone(rawHostname).replace(/\.+$/u, '');
+  if (normalized === '') return true;
+  return (
+    normalized === 'localhost' ||
+    normalized.endsWith('.localhost') ||
+    normalized.endsWith('.local') ||
+    normalized.endsWith('.internal')
+  );
+}
+
+async function defaultLookupAddresses(hostname: string): Promise<readonly string[]> {
+  const records = await lookup(hostname, { all: true, verbatim: true });
+  return records.map((record) => record.address);
+}
+
+async function validateProbeTargetUrl(
+  rawUrl: string,
+  guard: { readonly blockPrivateNetwork: boolean; readonly lookupAddresses: DnsLookupFn },
+): Promise<
+  | { readonly ok: true; readonly url: URL }
+  | { readonly ok: false; readonly blockedBySsrf: boolean; readonly error: string }
+> {
+  const parsed = validateHttpUrl(rawUrl);
+  if (parsed === null) {
+    return {
+      ok: false,
+      blockedBySsrf: true,
+      error: '仅允许探测合法的 http 或 https 网址（不含账号密码）',
+    };
+  }
+  if (!guard.blockPrivateNetwork) {
+    return { ok: true, url: parsed };
+  }
+
+  const host = stripIpv6BracketsAndZone(parsed.hostname);
+  if (isBlockedPrivateHostname(host)) {
+    return {
+      ok: false,
+      blockedBySsrf: true,
+      error: `已拦截本机或内网保留域名（${host}）`,
+    };
+  }
+
+  if (isIP(host) !== 0) {
+    if (isBlockedPrivateAddress(host)) {
+      return {
+        ok: false,
+        blockedBySsrf: true,
+        error: `已拦截本机或内网保留地址（${host}）`,
+      };
+    }
+    return { ok: true, url: parsed };
+  }
+
+  let resolvedAddresses: readonly string[];
+  try {
+    resolvedAddresses = await guard.lookupAddresses(host);
+  } catch {
+    return {
+      ok: false,
+      blockedBySsrf: true,
+      error: `域名解析失败，已中止探测（${host}）`,
+    };
+  }
+  if (resolvedAddresses.length === 0) {
+    return {
+      ok: false,
+      blockedBySsrf: true,
+      error: `域名未返回可用 IP 地址，已中止探测（${host}）`,
+    };
+  }
+  for (const addr of resolvedAddresses) {
+    if (isBlockedPrivateAddress(addr)) {
+      return {
+        ok: false,
+        blockedBySsrf: true,
+        error: `目标域名解析到本机或内网保留地址，已拦截（${host} -> ${addr}）`,
+      };
+    }
+  }
+  return { ok: true, url: parsed };
 }
 
 function validateHttpUrl(raw: string): URL | null {
@@ -215,47 +424,115 @@ async function fetchResource(
   timeoutMs: number,
   fetchImpl: typeof fetch,
   readBody: boolean,
-): Promise<{ readonly result: LiveProbeResourceResult; readonly bodyText?: string }> {
-  try {
-    const res = await fetchImpl(targetUrl, {
-      method: 'GET',
-      cache: 'no-store',
-      redirect: 'follow',
-      headers: { 'cache-control': 'no-cache' },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    const contentType = res.headers.get('content-type');
-    const cacheControl = res.headers.get('cache-control');
-    const contentDisposition = res.headers.get('content-disposition');
-    let bodyText: string | undefined;
-    if (readBody) {
-      bodyText = await res.text();
-    } else {
-      await res.body?.cancel().catch(() => undefined);
+  guard: { readonly blockPrivateNetwork: boolean; readonly lookupAddresses: DnsLookupFn },
+): Promise<{
+  readonly result: LiveProbeResourceResult;
+  readonly bodyText?: string;
+  readonly blockedBySsrf?: boolean;
+}> {
+  let currentUrl = targetUrl;
+  let hops = 0;
+
+  while (true) {
+    const validated = await validateProbeTargetUrl(currentUrl, guard);
+    if (!validated.ok) {
+      return {
+        blockedBySsrf: validated.blockedBySsrf,
+        result: {
+          url: targetUrl,
+          ...(currentUrl === targetUrl ? {} : { finalUrl: currentUrl }),
+          status: null,
+          contentType: null,
+          cacheControl: null,
+          contentDisposition: null,
+          error: validated.error,
+        },
+      };
     }
-    return {
-      result: {
-        url: targetUrl,
-        finalUrl: res.url || targetUrl,
-        status: res.status,
-        contentType,
-        cacheControl,
-        contentDisposition,
-      },
-      ...(bodyText === undefined ? {} : { bodyText }),
-    };
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    return {
-      result: {
-        url: targetUrl,
-        status: null,
-        contentType: null,
-        cacheControl: null,
-        contentDisposition: null,
-        error: detail,
-      },
-    };
+
+    try {
+      const res = await fetchImpl(validated.url.toString(), {
+        method: 'GET',
+        cache: 'no-store',
+        redirect: 'manual',
+        headers: { 'cache-control': 'no-cache' },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        if (location !== null && location.trim() !== '') {
+          await res.body?.cancel().catch(() => undefined);
+          if (hops >= MAX_LIVE_PROBE_REDIRECTS) {
+            return {
+              result: {
+                url: targetUrl,
+                finalUrl: currentUrl,
+                status: null,
+                contentType: null,
+                cacheControl: null,
+                contentDisposition: null,
+                error: `重定向次数超过上限（${String(MAX_LIVE_PROBE_REDIRECTS)} 次）`,
+              },
+            };
+          }
+          let nextUrl: string;
+          try {
+            nextUrl = new URL(location.trim(), validated.url.toString()).toString();
+          } catch {
+            return {
+              blockedBySsrf: true,
+              result: {
+                url: targetUrl,
+                finalUrl: currentUrl,
+                status: null,
+                contentType: null,
+                cacheControl: null,
+                contentDisposition: null,
+                error: '重定向目标地址无效，已拦截',
+              },
+            };
+          }
+          currentUrl = nextUrl;
+          hops += 1;
+          continue;
+        }
+      }
+
+      const contentType = res.headers.get('content-type');
+      const cacheControl = res.headers.get('cache-control');
+      const contentDisposition = res.headers.get('content-disposition');
+      let bodyText: string | undefined;
+      if (readBody) {
+        bodyText = await res.text();
+      } else {
+        await res.body?.cancel().catch(() => undefined);
+      }
+      return {
+        result: {
+          url: targetUrl,
+          finalUrl: res.url || validated.url.toString(),
+          status: res.status,
+          contentType,
+          cacheControl,
+          contentDisposition,
+        },
+        ...(bodyText === undefined ? {} : { bodyText }),
+      };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        result: {
+          url: targetUrl,
+          ...(currentUrl === targetUrl ? {} : { finalUrl: currentUrl }),
+          status: null,
+          contentType: null,
+          cacheControl: null,
+          contentDisposition: null,
+          error: detail,
+        },
+      };
+    }
   }
 }
 
@@ -518,22 +795,34 @@ async function runLiveProbe(
   args: DeployCheckArgs,
   items: DeployCheckItem[],
   fetchImpl: typeof fetch,
+  guard: { readonly blockPrivateNetwork: boolean; readonly lookupAddresses: DnsLookupFn },
 ): Promise<LiveDeployProbe> {
-  const rootFetch = await fetchResource(url, args.timeoutMs, fetchImpl, true);
+  const rootFetch = await fetchResource(url, args.timeoutMs, fetchImpl, true, guard);
   const rootResult = rootFetch.result;
   let localeEntry: LiveProbeResourceResult | null = null;
   let sampleAsset: LiveProbeResourceResult | null = null;
 
   if (rootResult.status === null) {
-    items.push({
-      code: 'live.unreachable',
-      severity: 'error',
-      scope: 'live',
-      target: url,
-      message: `无法访问线上地址（${rootResult.error ?? '网络请求失败'}）。`,
-      action:
-        '请确认网址是否拼写正确、平台发布状态是否已完成（部分平台传完后需等待 15–60 秒生效），以及当前网络能否连上该域名。',
-    });
+    if (rootFetch.blockedBySsrf === true) {
+      items.push({
+        code: 'live.ssrf_blocked',
+        severity: 'error',
+        scope: 'live',
+        target: rootResult.finalUrl ?? url,
+        message: rootResult.error ?? '已拦截本机或内网保留地址。',
+        action: '请仅填入公开可访问的正式站点 http/https 网址。',
+      });
+    } else {
+      items.push({
+        code: 'live.unreachable',
+        severity: 'error',
+        scope: 'live',
+        target: url,
+        message: `无法访问线上地址（${rootResult.error ?? '网络请求失败'}）。`,
+        action:
+          '请确认网址是否拼写正确、平台发布状态是否已完成（部分平台传完后需等待 15–60 秒生效），以及当前网络能否连上该域名。',
+      });
+    }
     return { root: rootResult, localeEntry: null, sampleAsset: null };
   }
 
@@ -610,9 +899,24 @@ async function runLiveProbe(
         resolvedLocaleUrl = null;
       }
       if (resolvedLocaleUrl !== null) {
-        const localeFetch = await fetchResource(resolvedLocaleUrl, args.timeoutMs, fetchImpl, true);
+        const localeFetch = await fetchResource(
+          resolvedLocaleUrl,
+          args.timeoutMs,
+          fetchImpl,
+          true,
+          guard,
+        );
         localeEntry = localeFetch.result;
-        if (localeEntry.status !== 200) {
+        if (localeFetch.blockedBySsrf === true) {
+          items.push({
+            code: 'live.ssrf_blocked',
+            severity: 'error',
+            scope: 'live',
+            target: localeEntry.finalUrl ?? resolvedLocaleUrl,
+            message: localeEntry.error ?? '已拦截指向本机或内网的语言入口地址。',
+            action: '请检查首页跳转链接是否指向公开可访问的站点地址。',
+          });
+        } else if (localeEntry.status !== 200) {
           items.push({
             code: 'live.locale_http_status',
             severity: 'error',
@@ -645,9 +949,24 @@ async function runLiveProbe(
 
     const sampleAssetUrl = findSampleImageTarget(inspectionHtml, inspectionBaseUrl);
     if (sampleAssetUrl !== null) {
-      const assetFetch = await fetchResource(sampleAssetUrl, args.timeoutMs, fetchImpl, false);
+      const assetFetch = await fetchResource(
+        sampleAssetUrl,
+        args.timeoutMs,
+        fetchImpl,
+        false,
+        guard,
+      );
       sampleAsset = assetFetch.result;
-      if (sampleAsset.status !== 200) {
+      if (assetFetch.blockedBySsrf === true) {
+        items.push({
+          code: 'live.ssrf_blocked',
+          severity: 'error',
+          scope: 'live',
+          target: sampleAsset.finalUrl ?? sampleAssetUrl,
+          message: sampleAsset.error ?? '已拦截指向本机或内网的图片地址。',
+          action: '请检查页面图片引用是否指向公开可访问的站点地址。',
+        });
+      } else if (sampleAsset.status !== 200) {
         items.push({
           code: 'live.asset_http_status',
           severity: 'error',
@@ -742,7 +1061,11 @@ export async function runDeployCheck(
     }
 
     const fetchImpl = options?.fetchImpl ?? fetch;
-    liveDeploy = await runLiveProbe(parsedUrl.toString(), deployCheck, items, fetchImpl);
+    const guard = {
+      blockPrivateNetwork: options?.blockPrivateNetwork ?? true,
+      lookupAddresses: options?.lookupAddresses ?? defaultLookupAddresses,
+    };
+    liveDeploy = await runLiveProbe(parsedUrl.toString(), deployCheck, items, fetchImpl, guard);
   } else {
     try {
       const pre = await runPreDeployCheck(ctx, root, deployCheck, items);
