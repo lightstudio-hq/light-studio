@@ -177,7 +177,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
       return;
     }
     const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !event.defaultPrevented) {
         event.preventDefault();
         onCloseCallback();
       }

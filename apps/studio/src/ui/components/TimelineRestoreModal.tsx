@@ -149,6 +149,23 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
     };
   }, [client, copy.diffError, props.commitId]);
 
+  const onCloseCallback = props.onClose;
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !restoring) {
+        event.preventDefault();
+        onCloseCallback();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [onCloseCallback, restoring]);
+
   const handleRestore = async (): Promise<void> => {
     if (props.readOnly === true || props.isCurrent === true || restoring) {
       return;
@@ -171,6 +188,11 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
       aria-modal="true"
       className="psb-safety-backdrop"
       data-psb="timeline-restore-modal"
+      onClick={(event) => {
+        if (event.target === event.currentTarget && !restoring) {
+          props.onClose();
+        }
+      }}
       role="dialog"
     >
       <div className="psb-safety-dialog">

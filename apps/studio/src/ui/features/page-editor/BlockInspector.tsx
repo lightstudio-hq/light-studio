@@ -41,6 +41,7 @@ import type {
   PageSummaryView,
   WorkSummaryView,
 } from '../../data/types.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import { CullingCornerBadges } from '../media/CullingControls.js';
 import { BlockThumbImage } from './BlockThumbImage.js';
 import {
@@ -1143,7 +1144,7 @@ function BindingField(props: {
           ) : null}
           {declaredLocales.length > 1 ? (
             <div className="psb-locale-bar" data-psb={`text-locale-progress-${input.name}`}>
-              <span className="psb-locale-code num">{options.locale}</span>
+              <span className="psb-locales-code">{localeDisplayName(options.locale)}</span>
               <span className="psb-locale-progress num">
                 {`${countFilled(binding.value)}/${declaredLocales.length}`}
               </span>

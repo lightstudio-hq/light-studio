@@ -400,6 +400,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const [proposalCount, setProposalCount] = useState<number>(0);
   const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
+  const [restoreRevision, setRestoreRevision] = useState<number>(0);
+  const canOpenCommandPaletteRef = useRef<boolean>(false);
   const proposalsClient = useMemo(() => createProposalsClient(), []);
 
   useEffect(() => {
@@ -407,7 +409,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       return;
     }
     const onGlobalKeyDown = (event: KeyboardEvent): void => {
-      if (event.isComposing) {
+      if (event.isComposing || !canOpenCommandPaletteRef.current) {
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
@@ -444,7 +446,21 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     setCheckError(null);
     setProposalCount(0);
     setProposalsDrawerOpen(false);
+    setCommandPaletteOpen(false);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const onSessionExpired = (): void => {
+      handleSessionExpired();
+    };
+    window.addEventListener('psb:session-expired', onSessionExpired);
+    return () => {
+      window.removeEventListener('psb:session-expired', onSessionExpired);
+    };
+  }, [handleSessionExpired]);
 
   const client = useMemo(
     () => wrapClientWithSessionGuard(rawClient, handleSessionExpired),
@@ -544,6 +560,14 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     authBoot.status === 'ready' &&
     (authBoot.authMode !== 'server-session' ||
       (authBoot.authenticated && authBoot.projectInitialized));
+  const canOpenCommandPalette = canAccessWorkspace && snapshot.status === 'ready';
+  useEffect(() => {
+    canOpenCommandPaletteRef.current = canOpenCommandPalette;
+  }, [canOpenCommandPalette]);
+  const isMacPlatform =
+    typeof navigator !== 'undefined' &&
+    /mac|iphone|ipad|ipod/iu.test(navigator.platform || navigator.userAgent);
+  const cmdkShortcut = isMacPlatform ? '⌘K' : 'Ctrl+K';
 
   const refreshCollabStatus = useCallback((): void => {
     void fetchCollabStatus()
@@ -1144,10 +1168,12 @@ export function StudioApp(props: StudioAppProps): ReactElement {
 
   const handleProjectRestored = useCallback((): void => {
     imageStore.clear();
+    markPreviewStale();
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
     setPreview({ state: 'unknown' });
+    setRestoreRevision((prev) => prev + 1);
     fetchSnapshot();
   }, [fetchSnapshot, imageStore]);
 
@@ -1158,6 +1184,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
+    setProposalCount(0);
+    setProposalsDrawerOpen(false);
+    setCommandPaletteOpen(false);
     setAuthBoot((previous) => ({
       ...previous,
       status: 'ready',
@@ -1559,7 +1588,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                           className="psb-topbar-cmdk-btn"
                           data-psb="topbar-cmdk-trigger"
                           onClick={() => setCommandPaletteOpen(true)}
-                          title={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} Ctrl+K`}
+                          title={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} ${cmdkShortcut}`}
                           type="button"
                         >
                           <svg
@@ -1574,7 +1603,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                             <circle cx="7" cy="7" r="4.5" />
                             <path d="m10.5 10.5 3 3" strokeLinecap="round" />
                           </svg>
-                          <span className="num">⌘K</span>
+                          <span className="num">{cmdkShortcut}</span>
                         </button>
                         <LanguageSwitcher variant="menu" />
                         <button
@@ -1716,6 +1745,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       onBuild={buildPreview}
                       onRefresh={refreshPreview}
                       onRestored={handleProjectRestored}
+                      restoreRevision={restoreRevision}
                       theme={theme}
                       onThemeChange={setTheme}
                       sidebarCollapsed={sidebarCollapsed}
@@ -1752,7 +1782,11 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                 <CommandPalette
                   collections={snapshot.data.collections ?? []}
                   onClose={() => setCommandPaletteOpen(false)}
-                  onNavigate={navigateHash}
+                  onNavigate={(hash) => {
+                    setProposalsDrawerOpen(false);
+                    navigateHash(hash);
+                  }}
+                  onOpenProposals={() => setProposalsDrawerOpen(true)}
                   open={commandPaletteOpen}
                   pages={snapshot.data.pages ?? []}
                   works={snapshot.data.works ?? []}
@@ -1842,6 +1876,7 @@ function MainArea(props: {
   onBuild: () => void;
   onRefresh: () => void;
   onRestored: () => void;
+  restoreRevision: number;
   theme: ThemeName;
   onThemeChange: (next: ThemeName) => void;
   sidebarCollapsed: boolean;
@@ -1987,11 +2022,13 @@ function MainArea(props: {
               assets={data.assets ?? []}
               client={props.client}
               focusWorkId={props.worksFocusId}
+              locales={data.project.site.locales}
               onFocused={props.onWorksFocused}
               onImported={props.onImported}
               onOpenWork={props.onOpenWork}
               onTabChange={props.onMediaTabChange}
               readOnly={isAiTakeoverLocked}
+              sourceLocale={data.project.site.sourceLocale}
               totalWorks={data.counts.works}
               works={data.works ?? []}
             />
@@ -2030,6 +2067,8 @@ function MainArea(props: {
             collections={data.collections ?? []}
             works={data.works ?? []}
             assets={data.assets ?? []}
+            locales={data.project.site.locales}
+            sourceLocale={data.project.site.sourceLocale}
             onSaved={props.onWorkSaved}
           />
         </>
@@ -2155,6 +2194,7 @@ function MainArea(props: {
           {banner}
           <SettingsPage
             onRestored={props.onRestored}
+            restoreRevision={props.restoreRevision}
             site={data.project.site}
             schemaVersion={data.project.schemaVersion}
             onSave={props.saveProject}

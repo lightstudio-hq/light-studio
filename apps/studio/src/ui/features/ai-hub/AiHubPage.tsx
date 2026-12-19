@@ -378,7 +378,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   useEffect(() => {
     let alive = true;
-    void onboardingClient.getAiPrompt(safetyTier).then((result) => {
+    void onboardingClient.getAiPrompt(safetyTier, uiLang).then((result) => {
       if (!alive) {
         return;
       }
@@ -391,7 +391,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [onboardingClient, props.siteContext.projectRoot, safetyTier]);
+  }, [onboardingClient, props.siteContext.projectRoot, safetyTier, uiLang]);
 
   useEffect(() => {
     let alive = true;

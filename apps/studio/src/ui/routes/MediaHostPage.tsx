@@ -89,6 +89,8 @@ export interface MediaHostPageProps {
   readonly onTabChange: (tab: MediaTab) => void;
   readonly readOnly?: boolean;
   readonly isAiTakeoverLocked?: boolean;
+  readonly locales?: readonly string[];
+  readonly sourceLocale?: string;
 }
 
 interface NoticeBannerState {
@@ -178,6 +180,8 @@ interface MediaHostText {
   readonly trashCloseBtn: string;
   readonly trashDoneNotice: string;
   readonly trashErrorNotice: string;
+  readonly trashCheckError: string;
+  readonly trashRetryBtn: string;
   readonly trashRefKinds: Readonly<Record<AssetReferenceKindView, string>>;
 }
 
@@ -254,6 +258,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     trashCloseBtn: '关闭',
     trashDoneNotice: '原片已移入回收站',
     trashErrorNotice: '移入回收站失败',
+    trashCheckError: '引用检查失败，请重试后再移入回收站。',
+    trashRetryBtn: '重试检查',
     trashRefKinds: {
       'single-work': '单图作品',
       'series-member': '组照成员',
@@ -335,6 +341,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     trashCloseBtn: '關閉',
     trashDoneNotice: '原片已移入回收筒',
     trashErrorNotice: '移入回收筒失敗',
+    trashCheckError: '引用檢查失敗，請重試後再移入回收筒。',
+    trashRetryBtn: '重試檢查',
     trashRefKinds: {
       'single-work': '單圖作品',
       'series-member': '組照成員',
@@ -416,6 +424,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     trashCloseBtn: 'Close',
     trashDoneNotice: 'Asset moved to trash',
     trashErrorNotice: 'Failed to move asset to trash',
+    trashCheckError: 'Failed to check references. Retry before moving to trash.',
+    trashRetryBtn: 'Retry check',
     trashRefKinds: {
       'single-work': 'Single work',
       'series-member': 'Series member',
@@ -497,6 +507,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     trashCloseBtn: '閉じる',
     trashDoneNotice: '原版をゴミ箱へ移動しました',
     trashErrorNotice: 'ゴミ箱への移動に失敗しました',
+    trashCheckError: '参照チェックに失敗しました。再試行してください。',
+    trashRetryBtn: '再チェック',
     trashRefKinds: {
       'single-work': '単写真作品',
       'series-member': '組写真メンバー',
@@ -536,6 +548,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     Readonly<Record<string, readonly string[]>>
   >({});
   const [sourceLocale, setSourceLocale] = useState('zh-CN');
+  const [loadedLocales, setLoadedLocales] = useState<readonly string[]>(['zh-CN']);
   const [workMetaById, setWorkMetaById] = useState<Readonly<Record<string, WorkMetaCacheEntry>>>(
     {},
   );
@@ -603,9 +616,27 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     readonly title: string;
     readonly loading: boolean;
     readonly deleting: boolean;
+    readonly refsLoaded: boolean;
     readonly references: readonly AssetReferenceView[];
+    readonly checkError: string | null;
     readonly error: string | null;
   } | null>(null);
+
+  useEffect(() => {
+    if (trashTarget === null || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !trashTarget.deleting) {
+        event.preventDefault();
+        setTrashTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [trashTarget]);
 
   const canRevealInFolder =
     runtimeMode === 'desktop' &&
@@ -636,7 +667,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       nextCols = stateRes.value.collections ?? [];
       nextPages = stateRes.value.pages ?? [];
       setCollections(nextCols);
-      setSourceLocale(stateRes.value.project.site.sourceLocale);
+      const nextSource = stateRes.value.project.site.sourceLocale;
+      setSourceLocale(nextSource);
+      setLoadedLocales(stateRes.value.project.site.locales ?? [nextSource]);
     }
 
     if (typeof client.getPageContent === 'function' && nextPages.length > 0) {
@@ -682,7 +715,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       title,
       loading: true,
       deleting: false,
+      refsLoaded: false,
       references: [],
+      checkError: null,
       error: null,
     });
     const refsRes = await safetyClient.getAssetReferences(assetId);
@@ -690,19 +725,32 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       setTrashTarget((prev) =>
         prev === null || prev.assetId !== assetId
           ? prev
-          : { ...prev, loading: false, error: text.trashErrorNotice },
+          : { ...prev, loading: false, refsLoaded: false, checkError: text.trashCheckError },
       );
       return;
     }
     setTrashTarget((prev) =>
       prev === null || prev.assetId !== assetId
         ? prev
-        : { ...prev, loading: false, references: refsRes.value.references },
+        : {
+            ...prev,
+            loading: false,
+            refsLoaded: true,
+            checkError: null,
+            references: refsRes.value.references,
+          },
     );
   };
 
   const handleConfirmRawTrash = async (): Promise<void> => {
-    if (trashTarget === null || trashTarget.loading || trashTarget.deleting || readOnly) {
+    if (
+      trashTarget === null ||
+      trashTarget.loading ||
+      trashTarget.deleting ||
+      !trashTarget.refsLoaded ||
+      trashTarget.checkError !== null ||
+      readOnly
+    ) {
       return;
     }
     const targetId = trashTarget.assetId;
@@ -2099,9 +2147,10 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           onSaveWorkMeta={handleSaveWorkMeta}
           onToggleWorkCollection={handleToggleWorkCollection}
           onUpdateCulling={handleUpdateAssetCulling}
+          locales={props.locales ?? loadedLocales}
           pageTitleListByWork={pageTitleListByWork}
           readOnly={readOnly}
-          sourceLocale={sourceLocale}
+          sourceLocale={props.sourceLocale ?? sourceLocale}
           workMeta={
             activeItem?.work !== null && activeItem !== null
               ? (workMetaById[activeItem.work.id] ?? null)
@@ -2116,7 +2165,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
         />
       </div>
 
-      {activeItem?.itemType === 'raw' && activeItem.asset !== null ? (
+      {activeItem?.itemType === 'raw' &&
+      activeItem.asset !== null &&
+      validCheckedKeys.length === 0 ? (
         <div className="psb-media-raw-trash-bar" data-psb="media-raw-trash-bar">
           <span className="psb-media-raw-trash-info">{activeItem.title}</span>
           <button
@@ -2476,6 +2527,11 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           aria-modal="true"
           className="psb-safety-backdrop"
           data-psb="media-raw-trash-modal"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !trashTarget.deleting) {
+              setTrashTarget(null);
+            }
+          }}
           role="dialog"
         >
           <div className="psb-safety-dialog psb-safety-dialog--compact">
@@ -2498,6 +2554,24 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 <p className="st-hint" style={{ margin: 0 }}>
                   {text.trashCheckingRefs}
                 </p>
+              ) : trashTarget.checkError !== null ? (
+                <>
+                  <p className="st-inline-err" style={{ margin: 0 }} role="alert">
+                    {trashTarget.checkError}
+                  </p>
+                  <div>
+                    <button
+                      className="btn btn-sm"
+                      data-psb="media-raw-trash-retry"
+                      onClick={() =>
+                        void handleOpenRawTrash(trashTarget.assetId, trashTarget.title)
+                      }
+                      type="button"
+                    >
+                      {text.trashRetryBtn}
+                    </button>
+                  </div>
+                </>
               ) : trashTarget.references.length > 0 ? (
                 <>
                   <p className="st-inline-err" style={{ margin: 0 }} role="alert">
@@ -2512,11 +2586,11 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                     ))}
                   </ul>
                 </>
-              ) : (
+              ) : trashTarget.refsLoaded ? (
                 <p className="st-hint" style={{ margin: 0 }}>
                   {text.trashConfirmBody}
                 </p>
-              )}
+              ) : null}
               {trashTarget.error !== null ? (
                 <p className="st-inline-err" style={{ margin: 0 }} role="alert">
                   {trashTarget.error}
@@ -2532,7 +2606,10 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
               >
                 {text.trashCloseBtn}
               </button>
-              {!trashTarget.loading && trashTarget.references.length === 0 ? (
+              {!trashTarget.loading &&
+              trashTarget.refsLoaded &&
+              trashTarget.checkError === null &&
+              trashTarget.references.length === 0 ? (
                 <button
                   className="btn btn-danger btn-sm"
                   data-psb="media-raw-trash-confirm"

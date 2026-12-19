@@ -203,6 +203,9 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   const [pendingHash, setPendingHash] = useState<string | null>(null);
   const leaveTargetRef = useRef<string | null>(null);
   const skipRouteGuardRef = useRef(false);
+  const activeLocaleInitializedRef = useRef(false);
+  const sourceLocaleRef = useRef('zh-CN');
+  const userEditedTextRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -223,7 +226,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
       const loadedTextMap = readLocalizedMap(result.value.frontmatter);
       const loadedCustomFields = readCustomFields(result.value.frontmatter);
       const loadedWithdrawn = result.value.frontmatter['withdrawn'] === true;
-      const initialText = pickSourceText(loadedTextMap, 'zh-CN');
+      const initialText = pickSourceText(loadedTextMap, sourceLocaleRef.current);
       setAssetId(readAssetId(result.value.frontmatter));
       setTitleLocalizedMap(loadedTitleLocalized);
       setDraftTitleLocalizedMap(loadedTitleLocalized);
@@ -273,19 +276,24 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
       }
       const locale = result.value.project.site.sourceLocale;
       const nextLocales = result.value.project.site.locales ?? [locale];
+      const isInitialSourceSync = !activeLocaleInitializedRef.current;
+      activeLocaleInitializedRef.current = true;
+      sourceLocaleRef.current = locale;
       setLocales(nextLocales);
-      setActiveLocale(locale);
+      setActiveLocale((prev) =>
+        isInitialSourceSync || !nextLocales.includes(prev) ? locale : prev,
+      );
       setSourceLocale(locale);
       setStateAssets(result.value.assets ?? []);
       setState((current) => {
-        if (current.status !== 'ready') {
+        if (current.status !== 'ready' || !isInitialSourceSync || userEditedTextRef.current) {
           return current;
         }
         const resolved = pickLocalizedText(textMapRef.current, locale, {
           allowEmpty: true,
           fallbackToFirst: false,
         });
-        if (resolved !== '' && current.textValue === current.savedTextValue) {
+        if (current.textValue === current.savedTextValue && current.textValue !== resolved) {
           return {
             ...current,
             textValue: resolved,
@@ -325,6 +333,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   );
   const onTextChange = useCallback(
     (textValue: string): void => {
+      userEditedTextRef.current = true;
       setDraftTextMap((prev) => ({ ...prev, [activeLocale]: textValue }));
       patchReady((current) => ({ ...current, textValue }));
     },
@@ -513,6 +522,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
     return () => {
+      skipRouteGuardRef.current = false;
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
     };
@@ -570,7 +580,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     window.location.hash = target;
   }, [pendingHash]);
   const onLeaveSave = useCallback((): void => {
-    if (pendingHash === null) {
+    if (readOnly || pendingHash === null) {
       return;
     }
     if (
@@ -585,7 +595,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     }
     leaveTargetRef.current = pendingHash;
     onSave();
-  }, [draftTitleLocalizedMap, onSave, pendingHash, state]);
+  }, [draftTitleLocalizedMap, onSave, pendingHash, readOnly, state]);
 
   const mergedAssets = useMemo((): readonly AssetSummaryView[] => {
     const propAssets = props.assets ?? [];

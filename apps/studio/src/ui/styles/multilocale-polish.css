@@ -32,7 +32,7 @@
 
 .psb-locales-item.is-source {
   border-color: var(--accent, #5c9cff);
-  background: rgba(92, 156, 255, 0.08);
+  background: var(--gold-dim, rgba(92, 156, 255, 0.08));
 }
 
 .psb-locales-meta {
@@ -42,7 +42,8 @@
   min-width: 0;
 }
 
-.psb-locales-code {
+.psb-locales-code,
+.psb-locale-code {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted, #98a2b3);
@@ -125,7 +126,7 @@
 .psb-locale-pill.is-active,
 .psb-locale-pill[aria-pressed='true'] {
   border-color: var(--accent, #5c9cff);
-  background: rgba(92, 156, 255, 0.14);
+  background: var(--gold-dim, rgba(92, 156, 255, 0.14));
   color: var(--text, #e6e8ed);
 }
 
@@ -188,7 +189,18 @@
   cursor: not-allowed;
 }
 
+.psb-icon-action-btn[aria-pressed='true'] {
+  border-color: var(--accent, #5c9cff);
+  background: var(--gold-dim, rgba(92, 156, 255, 0.14));
+  color: var(--text, #e6e8ed);
+}
+
 .psb-icon-action-btn.is-danger {
   border-color: rgba(248, 113, 113, 0.38);
   color: var(--danger, #f87171);
+}
+
+.psb-icon-action-btn.is-danger:hover:not(:disabled) {
+  border-color: var(--danger, #f87171);
+  background: rgba(248, 113, 113, 0.14);
 }

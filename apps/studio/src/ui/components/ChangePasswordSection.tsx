@@ -18,6 +18,7 @@ interface PasswordCopy {
   readonly errMismatch: string;
   readonly errInvalidCurrent: string;
   readonly errLocked: string;
+  readonly errHttpsRequired: string;
   readonly errGeneric: string;
   readonly successNote: string;
 }
@@ -34,6 +35,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errMismatch: '两次输入的新口令不一致',
     errInvalidCurrent: '当前口令不正确',
     errLocked: '尝试失败次数过多，请稍后再试',
+    errHttpsRequired: '修改口令需通过 HTTPS 安全连接或本机访问',
     errGeneric: '更新口令失败',
     successNote: '口令已更新，其余会话已自动退出',
   },
@@ -48,6 +50,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errMismatch: '兩次輸入的新密碼不一致',
     errInvalidCurrent: '目前密碼不正確',
     errLocked: '嘗試失敗次數過多，請稍後再試',
+    errHttpsRequired: '修改密碼需透過 HTTPS 安全連線或本機存取',
     errGeneric: '更新密碼失敗',
     successNote: '密碼已更新，其餘工作階段已自動登出',
   },
@@ -62,6 +65,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errMismatch: 'New passwords do not match',
     errInvalidCurrent: 'Current password is incorrect',
     errLocked: 'Too many failed attempts. Try again later.',
+    errHttpsRequired: 'Changing password requires HTTPS or localhost access',
     errGeneric: 'Failed to update password',
     successNote: 'Password updated. All other sessions were signed out.',
   },
@@ -76,6 +80,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errMismatch: '新しいパスワードが一致しません',
     errInvalidCurrent: '現在のパスワードが正しくありません',
     errLocked: '失敗回数が多すぎます。しばらくしてから再試行してください',
+    errHttpsRequired: 'パスワード変更には HTTPS 接続またはローカルアクセスが必要です',
     errGeneric: 'パスワードの更新に失敗しました',
     successNote: 'パスワードを更新しました。他のセッションはログアウトされました',
   },
@@ -122,6 +127,8 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
         setErrorText(copy.errInvalidCurrent);
       } else if (reason === 'auth-locked') {
         setErrorText(copy.errLocked);
+      } else if (reason === 'https-required') {
+        setErrorText(copy.errHttpsRequired);
       } else {
         setErrorText(copy.errGeneric);
       }
@@ -149,6 +156,7 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
             data-psb="pwd-current-input"
             disabled={submitting || props.readOnly === true}
             id="psb-pwd-current"
+            maxLength={1024}
             onChange={(event) => setCurrentPassword(event.target.value)}
             type="password"
             value={currentPassword}
@@ -164,6 +172,7 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
             data-psb="pwd-new-input"
             disabled={submitting || props.readOnly === true}
             id="psb-pwd-new"
+            maxLength={1024}
             onChange={(event) => setNewPassword(event.target.value)}
             type="password"
             value={newPassword}
@@ -179,6 +188,7 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
             data-psb="pwd-confirm-input"
             disabled={submitting || props.readOnly === true}
             id="psb-pwd-confirm"
+            maxLength={1024}
             onChange={(event) => setConfirmPassword(event.target.value)}
             type="password"
             value={confirmPassword}

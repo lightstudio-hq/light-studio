@@ -41,7 +41,7 @@ import {
   IconZoomIn,
 } from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
-import { localeDisplayName } from '../../components/SiteLocalesEditor.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import { PhotoRotationBar } from '../media/MediaAdjustmentControls.js';
 import {
   focalPointToObjectPosition,
@@ -753,6 +753,7 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
               onDiscard={() => props.onLeaveDiscard?.()}
               onSave={() => props.onLeaveSave?.()}
               onStay={() => props.onLeaveStay?.()}
+              readOnly={props.readOnly === true}
             />,
             document.body,
           )
@@ -1709,6 +1710,7 @@ function SeriesLeaveDialog(props: {
   readonly onStay: () => void;
   readonly onDiscard: () => void;
   readonly onSave: () => void;
+  readonly readOnly?: boolean;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -1755,7 +1757,12 @@ function SeriesLeaveDialog(props: {
         <button className="btn btn-danger btn-sm" onClick={props.onDiscard} type="button">
           {props.extra.leaveDiscard}
         </button>
-        <button className="btn btn-primary btn-sm" onClick={props.onSave} type="button">
+        <button
+          className="btn btn-primary btn-sm"
+          disabled={props.readOnly === true}
+          onClick={props.onSave}
+          type="button"
+        >
           {props.extra.leaveSave}
         </button>
       </div>

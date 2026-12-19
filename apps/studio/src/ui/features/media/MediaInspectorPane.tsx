@@ -10,7 +10,7 @@ import {
   type Locale,
 } from '../../app/messages.js';
 import { BEFORE_ROUTE_CHANGE, workEditorHash } from '../../app/router.js';
-import { localeDisplayName } from '../../components/SiteLocalesEditor.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import { StudioClientContext } from '../../data/context.js';
 import type {
   AssetDetailPayload,
@@ -1185,6 +1185,7 @@ function WorkQuickInspector(props: {
     customFieldsDraft !== null;
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const commitSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
 
   const buildPatchFromCurrent = (overrides?: {
     readonly withdrawn?: boolean;
@@ -1246,6 +1247,10 @@ function WorkQuickInspector(props: {
     }
   };
 
+  useEffect(() => {
+    commitSaveRef.current = () => commitSave();
+  });
+
   // 自动防抖保存（对齐原型 mi-autosave-hint 即时落盘手感，同时有显式撤销和保存按钮）
   useEffect(() => {
     if (autoSaveTimerRef.current !== null) {
@@ -1257,7 +1262,7 @@ function WorkQuickInspector(props: {
     }
     autoSaveTimerRef.current = setTimeout(() => {
       autoSaveTimerRef.current = null;
-      void commitSave();
+      void commitSaveRef.current();
     }, 850);
     return () => {
       if (autoSaveTimerRef.current !== null) {
@@ -1265,7 +1270,18 @@ function WorkQuickInspector(props: {
         autoSaveTimerRef.current = null;
       }
     };
-  });
+  }, [
+    customFieldsDraft,
+    dirty,
+    props.readOnly,
+    props.workMetaLoading,
+    saving,
+    storyLocDraft,
+    titleDraft,
+    titleLocDraft,
+    titleOverLimit,
+    withdrawnDraft,
+  ]);
 
   const handleResetEdits = (): void => {
     if (autoSaveTimerRef.current !== null) {

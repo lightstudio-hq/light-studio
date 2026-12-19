@@ -112,6 +112,7 @@ export interface AssetTrashSectionProps {
   readonly readOnly?: boolean;
   readonly client?: SafetyClient;
   readonly onChanged?: () => void;
+  readonly refreshKey?: number;
 }
 
 export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
@@ -122,6 +123,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
 
   const [items, setItems] = useState<readonly TrashedAssetEntryView[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [pendingPurgeId, setPendingPurgeId] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
@@ -134,9 +136,12 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
     const result = await client.listTrashedAssets();
     setLoading(false);
     if (!result.ok) {
+      setLoadError(true);
       setNotice({ tone: 'err', text: copy.errorLoad });
       return;
     }
+    setLoadError(false);
+    setNotice((prev) => (prev?.tone === 'err' ? null : prev));
     setItems(result.value.items);
   }, [client, copy.errorLoad]);
 
@@ -147,14 +152,19 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
         return;
       }
       setLoading(false);
-      if (result.ok) {
-        setItems(result.value.items);
+      if (!result.ok) {
+        setLoadError(true);
+        setNotice({ tone: 'err', text: copy.errorLoad });
+        return;
       }
+      setLoadError(false);
+      setNotice((prev) => (prev?.tone === 'err' ? null : prev));
+      setItems(result.value.items);
     });
     return () => {
       alive = false;
     };
-  }, [client]);
+  }, [client, copy.errorLoad, props.refreshKey]);
 
   const handleRestore = async (assetId: string): Promise<void> => {
     if (readOnly || busyId !== null) {
@@ -236,7 +246,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
 
       {loading ? (
         <p className="st-hint">{copy.loading}</p>
-      ) : items.length === 0 ? (
+      ) : loadError ? null : items.length === 0 ? (
         <p className="st-hint" data-psb="trash-empty">
           {copy.empty}
         </p>
@@ -259,7 +269,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
                   <button
                     className="btn btn-sm btn-with-icon"
                     data-psb={`trash-restore-${item.id}`}
-                    disabled={readOnly || isBusy || item.fileMissing === true}
+                    disabled={readOnly || busyId !== null || item.fileMissing === true}
                     onClick={() => void handleRestore(item.id)}
                     type="button"
                   >
@@ -286,7 +296,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
                       <button
                         className="btn btn-danger btn-sm btn-with-icon"
                         data-psb={`trash-purge-confirm-${item.id}`}
-                        disabled={readOnly || isBusy}
+                        disabled={readOnly || busyId !== null}
                         onClick={() => void handlePurge(item.id)}
                         type="button"
                       >
@@ -309,7 +319,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
                       </button>
                       <button
                         className="btn btn-sm"
-                        disabled={isBusy}
+                        disabled={busyId !== null}
                         onClick={() => setPendingPurgeId(null)}
                         type="button"
                       >
@@ -320,7 +330,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
                     <button
                       className="btn btn-danger btn-sm btn-with-icon"
                       data-psb={`trash-purge-${item.id}`}
-                      disabled={readOnly || isBusy}
+                      disabled={readOnly || busyId !== null}
                       onClick={() => setPendingPurgeId(item.id)}
                       type="button"
                     >

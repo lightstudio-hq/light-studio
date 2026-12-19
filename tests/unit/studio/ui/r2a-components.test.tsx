@@ -12,9 +12,9 @@ import { AssetTrashSection } from '../../../../apps/studio/src/ui/components/Ass
 import { ChangePasswordSection } from '../../../../apps/studio/src/ui/components/ChangePasswordSection.js';
 import {
   buildCommandPaletteItems,
-  CommandPalette,
   filterCommandPaletteItems,
-} from '../../../../apps/studio/src/ui/components/CommandPalette.js';
+} from '../../../../apps/studio/src/ui/components/command-palette-model.js';
+import { CommandPalette } from '../../../../apps/studio/src/ui/components/CommandPalette.js';
 import { TimelineRestoreModal } from '../../../../apps/studio/src/ui/components/TimelineRestoreModal.js';
 import { RuntimeProvider } from '../../../../apps/studio/src/ui/data/runtime-context.js';
 import { PrototypeLabPage } from '../../../../apps/studio/src/ui/features/prototype-lab/PrototypeLabPage.js';

@@ -6,7 +6,7 @@
 .psb-proposals-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: var(--psb-z-dialog, 500);
   display: flex;
   flex-direction: column;
   background: var(--surface-shell, #1b1e25);
@@ -109,7 +109,7 @@
 
 .psb-proposals-item-btn.is-active {
   border-color: var(--accent, #5c9cff);
-  background: rgba(92, 156, 255, 0.12);
+  background: var(--gold-dim, rgba(92, 156, 255, 0.12));
 }
 
 .psb-proposals-item-name {
@@ -145,10 +145,12 @@
 }
 
 .psb-proposals-stage-bar {
-  height: 46px;
+  min-height: 46px;
+  height: auto;
   flex-shrink: 0;
-  padding: 0 14px;
+  padding: 6px 14px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -225,7 +227,7 @@
   border-radius: var(--r-md, 10px);
   overflow: hidden;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  background: #0d1016;
+  background: var(--surface-lowest, #0d1016);
   min-height: 540px;
 }
 
@@ -313,7 +315,7 @@
   height: 540px;
   border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
   border-radius: var(--r-md, 10px);
-  background: #0d1016;
+  background: var(--surface-lowest, #0d1016);
   display: block;
 }
 
@@ -468,12 +470,14 @@
   line-height: 1;
 }
 
-@media (max-width: 980px) {
-  .psb-proposals-three-pane {
+@media (max-width: 1180px) {
+  .psb-split-grid {
     grid-template-columns: 1fr;
   }
+}
 
-  .psb-split-grid {
+@media (max-width: 980px) {
+  .psb-proposals-three-pane {
     grid-template-columns: 1fr;
   }
 }

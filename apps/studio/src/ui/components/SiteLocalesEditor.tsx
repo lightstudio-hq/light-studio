@@ -5,15 +5,7 @@ import { useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
-
-export const SUPPORTED_SITE_LOCALES: readonly Locale[] = ['zh-CN', 'zh-TW', 'en', 'ja'];
-
-const LOCALE_NATIVE_NAMES: Readonly<Record<string, string>> = {
-  'zh-CN': '简体中文',
-  'zh-TW': '繁體中文',
-  en: 'English',
-  ja: '日本語',
-};
+import { localeDisplayName, SUPPORTED_SITE_LOCALES } from './site-locales-model.js';
 
 interface SiteLocalesEditorCopy {
   readonly listLabel: string;
@@ -84,10 +76,6 @@ export interface SiteLocalesEditorProps {
   readonly sourceLocale: string;
   readonly disabled?: boolean;
   readonly onChange: (next: { readonly locales: string[]; readonly sourceLocale: string }) => void;
-}
-
-export function localeDisplayName(locale: string): string {
-  return LOCALE_NATIVE_NAMES[locale] ?? locale;
 }
 
 export function SiteLocalesEditor(props: SiteLocalesEditorProps): ReactElement {

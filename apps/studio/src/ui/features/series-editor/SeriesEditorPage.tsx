@@ -327,6 +327,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
     return () => {
+      skipRouteGuardRef.current = false;
       window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
     };
@@ -384,7 +385,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
     window.location.hash = target;
   }, [pendingHash]);
   const onLeaveSave = useCallback((): void => {
-    if (pendingHash === null) {
+    if (readOnly || pendingHash === null) {
       return;
     }
     if (
@@ -399,7 +400,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
     }
     leaveTargetRef.current = pendingHash;
     onSave();
-  }, [onSave, pendingHash, state]);
+  }, [onSave, pendingHash, readOnly, state]);
 
   const onArmDissolve = useCallback(
     (): void =>

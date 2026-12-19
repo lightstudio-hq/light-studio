@@ -20,7 +20,7 @@ import {
   type Locale,
 } from '../../app/messages.js';
 import { workEditorHash } from '../../app/router.js';
-import { localeDisplayName } from '../../components/SiteLocalesEditor.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import type { ErrorKind, WorkSummaryView } from '../../data/types.js';
 import { u3Copy } from '../library/u3-copy.js';
 import {

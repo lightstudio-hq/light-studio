@@ -293,6 +293,22 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
     }
   };
 
+  useEffect(() => {
+    if (!confirmDeleteOpen || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setConfirmDeleteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [busy, confirmDeleteOpen]);
+
   const previewUrl =
     selected !== null
       ? `${client.buildPreviewUrl(selected.id, { tone, motion, photoSeed })}&rev=${String(previewRev)}`
@@ -584,6 +600,11 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
           aria-modal="true"
           className="psb-safety-backdrop"
           data-psb="proto-delete-confirm-modal"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !busy) {
+              setConfirmDeleteOpen(false);
+            }
+          }}
           role="dialog"
         >
           <div className="psb-safety-dialog psb-safety-dialog--compact">

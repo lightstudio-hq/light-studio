@@ -39,7 +39,8 @@ import { BEFORE_ROUTE_CHANGE, routeToHash } from '../app/router.js';
 import { AssetTrashSection } from '../components/AssetTrashSection.js';
 import { ChangePasswordSection } from '../components/ChangePasswordSection.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
-import { localeDisplayName, SiteLocalesEditor } from '../components/SiteLocalesEditor.js';
+import { localeDisplayName } from '../components/site-locales-model.js';
+import { SiteLocalesEditor } from '../components/SiteLocalesEditor.js';
 import { SiteThemePanel } from '../components/SiteThemePanel.js';
 import { TimelineRestoreModal } from '../components/TimelineRestoreModal.js';
 import { uploadAndRestoreBackup } from '../data/client.js';
@@ -97,6 +98,7 @@ type UpdateView =
 
 export interface SettingsPageProps {
   readonly onRestored?: () => void;
+  readonly restoreRevision?: number;
   readonly site: SiteView;
   readonly schemaVersion?: number;
   readonly onSave: (patch: Readonly<Record<string, unknown>>) => Promise<SaveOutcome>;
@@ -1024,7 +1026,28 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [props.client]);
+  }, [props.client, props.restoreRevision]);
+
+  const lastRestoreRevisionRef = useRef(props.restoreRevision);
+  useEffect(() => {
+    if (props.restoreRevision === lastRestoreRevisionRef.current) {
+      return;
+    }
+    lastRestoreRevisionRef.current = props.restoreRevision;
+    setEditedName(null);
+    setEditedAuthor(null);
+    setEditedBasePath(null);
+    setEditedLocales(null);
+    setEditedSourceLocale(null);
+    setEditedFooter(null);
+    setEditedTheme(null);
+    setEditedParamsEnabled(null);
+    setEditedDefaultLightbox(null);
+    setEditedLocaleSwitcher(null);
+    setEditedProtection(null);
+    setReapplyError(null);
+    setReapplySummary(null);
+  }, [props.restoreRevision]);
 
   const [dirCopied, setDirCopied] = useState(false);
   const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -1272,6 +1295,12 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     }
     setReapplyError(null);
     setReapplySummary(null);
+    if (siteDirty && hasValidationError) {
+      setStatus('failed');
+      setFailureKind('schema');
+      setReapplyError(errorKindLabels['schema']);
+      return;
+    }
     setReapplyingProtection(true);
     const normalized = normalizeMediaProtection(currentProtection);
     if (
@@ -1895,7 +1924,6 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                           const filled = (currentFooter[loc] ?? '').trim().length > 0;
                           return (
                             <button
-                              aria-pressed={footerActiveLoc === loc}
                               aria-selected={footerActiveLoc === loc}
                               className={`psb-locale-pill${footerActiveLoc === loc ? ' is-active' : ''}`}
                               data-psb={`settings-footer-locale-${loc}`}
@@ -2266,6 +2294,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                 <AssetTrashSection
                   readOnly={readOnly}
                   {...(props.onRestored === undefined ? {} : { onChanged: props.onRestored })}
+                  {...(props.restoreRevision === undefined
+                    ? {}
+                    : { refreshKey: props.restoreRevision })}
                 />
               ) : null}
             </section>

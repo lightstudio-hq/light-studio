@@ -43,6 +43,7 @@ import {
 } from '../../app/messages.js';
 import { diagnosticMessage } from '../../data/mapping.js';
 import { SiteThemePanel } from '../../components/SiteThemePanel.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import {
   DevicePreviewModal,
   type DevicePreviewAction,
@@ -998,7 +999,11 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   );
 
   const pageDirty = isPageDirty(draft, props.state.saved);
-  const dirty = pageDirty || props.siteThemeDirty === true;
+  const [footerDraftOverrides, setFooterDraftOverrides] = useState<Record<string, string>>({});
+  const footerDirty = Object.entries(footerDraftOverrides).some(
+    ([loc, val]) => val !== (props.site?.footer[loc] ?? ''),
+  );
+  const dirty = pageDirty || props.siteThemeDirty === true || footerDirty;
 
   // 核心工作台状态
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -1082,7 +1087,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   const [pageTreeBusy, setPageTreeBusy] = useState<boolean>(false);
   const [pageTreeAlert, setPageTreeAlert] = useState<string | null>(null);
-  const [footerDraftOverrides, setFooterDraftOverrides] = useState<Record<string, string>>({});
   const [footerNote, setFooterNote] = useState<string | null>(null);
   const [collectionBindNote, setCollectionBindNote] = useState<string | null>(null);
 
@@ -2339,12 +2343,14 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             <summary>{bt.topbarSiteFooter}</summary>
             <div className="ed-footer-body">
               <div className="insp-row">
-                <div className="psb-locale-bar" data-psb="builder-footer-locale-bar">
-                  <span className="insp-label">{`${bt.footerSummaryLabel} · ${editLocale}`}</span>
-                  <span className="psb-locale-progress num">
-                    {`${footerFilledCount}/${locales.length}`}
-                  </span>
-                </div>
+                {locales.length > 1 ? (
+                  <div className="psb-locale-bar" data-psb="builder-footer-locale-bar">
+                    <span className="psb-locales-name">{localeDisplayName(editLocale)}</span>
+                    <span className="psb-locale-progress num">
+                      {`${footerFilledCount}/${locales.length}`}
+                    </span>
+                  </div>
+                ) : null}
                 <label className="insp-label" htmlFor="builder-site-footer-input">
                   {bt.footerSummaryLabel}
                 </label>
@@ -3728,7 +3734,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   onClick={() => handleEditLocaleChange(loc)}
                   type="button"
                 >
-                  <span>{loc}</span>
+                  <span>{localeDisplayName(loc)}</span>
                 </button>
               ))}
             </div>
@@ -3740,7 +3746,29 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 onClick={() => setSyncPreviewOnEditLocale((prev) => !prev)}
                 type="button"
               >
-                <span>{text.preview}</span>
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  height="12"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                  viewBox="0 0 16 16"
+                  width="12"
+                >
+                  <path
+                    d="M6.5 9.5 9.5 6.5M5.2 10.8l-1.4 1.4a2.4 2.4 0 0 1-3.4-3.4l2.1-2.1a2.4 2.4 0 0 1 3.4 0M10.8 5.2l1.4-1.4a2.4 2.4 0 0 1 3.4 3.4l-2.1 2.1a2.4 2.4 0 0 1-3.4 0"
+                    strokeLinecap="round"
+                  />
+                </svg>
+                <span>
+                  {lang === 'en'
+                    ? 'Sync preview'
+                    : lang === 'ja'
+                      ? 'プレビュー連動'
+                      : lang === 'zh-TW'
+                        ? '同步預覽'
+                        : '同步预览'}
+                </span>
               </button>
             ) : null}
           </div>
