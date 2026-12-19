@@ -98,6 +98,15 @@ async function collectBackupEntries(root: string, includeGit: boolean): Promise<
       }
       const childAbs = join(realDir, child.name);
       const childRel = `${archivePrefix}/${child.name}`;
+      if (
+        childRel === '.git/hooks' ||
+        childRel === '.git/config' ||
+        childRel === '.git/modules' ||
+        childRel === '.git/info/grafts' ||
+        childRel === '.git/info/attributes'
+      ) {
+        continue;
+      }
       if (child.isDirectory()) {
         await walkDir(childRel, childAbs);
       } else if (child.isFile()) {
@@ -268,7 +277,7 @@ export async function streamProjectBackupArchive(
 
   const projectDoc = await readProjectDocument(root).catch(() => null);
   if (projectDoc === null || !projectDoc.ok) {
-    sendEnvelope(res, preconditionFailure('not-a-project', root));
+    sendEnvelope(res, preconditionFailure('not-a-project', 'project.json'));
     return;
   }
 

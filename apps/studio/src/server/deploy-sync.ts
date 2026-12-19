@@ -308,27 +308,51 @@ export function startDeploySyncForStudio(
 
   const taskId = options.newId();
   const accepted = runner.submitCustom(taskId, 'deploy-sync', async (report) => {
-    const res = await executeDeploySync(
-      root,
-      makeCommandContext(options),
-      {
-        target: parsed.target,
-        credentials: parsed.credentials,
-        ...(editionTag === undefined ? {} : { editionTag }),
-        ...(note === undefined ? {} : { note }),
-      },
-      {
-        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-        now: options.now,
-        newId: options.newId,
-      },
-      (p) => report(`deploy:${p.phase}`, p.done, Math.max(1, p.total)),
-    );
-    registry.set({ taskId, kind: 'sync', status: 'done', result: res });
-    if (res.ok) {
-      return { ok: true, artifacts: res.url === undefined ? [] : [res.url] };
+    try {
+      const res = await executeDeploySync(
+        root,
+        makeCommandContext(options),
+        {
+          target: parsed.target,
+          credentials: parsed.credentials,
+          ...(editionTag === undefined ? {} : { editionTag }),
+          ...(note === undefined ? {} : { note }),
+        },
+        {
+          ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+          now: options.now,
+          newId: options.newId,
+        },
+        (p) => report(`deploy:${p.phase}`, p.done, Math.max(1, p.total)),
+      );
+      registry.set({ taskId, kind: 'sync', status: 'done', result: res });
+      if (res.ok) {
+        return { ok: true, artifacts: res.url === undefined ? [] : [res.url] };
+      }
+      return { ok: false, errorKind: 'env' };
+    } catch (error) {
+      const secrets = Object.values(parsed.credentials).filter(
+        (v): v is string => typeof v === 'string' && v.length > 0,
+      );
+      const message = sanitizeSecretText(
+        error instanceof Error ? error.message : String(error),
+        secrets,
+      );
+      registry.set({
+        taskId,
+        kind: 'sync',
+        status: 'done',
+        result: {
+          ok: false,
+          platform: parsed.target.platform,
+          uploadedCount: 0,
+          deletedCount: 0,
+          skippedCount: 0,
+          error: `同步任务异常中断：${message}`,
+        },
+      });
+      return { ok: false, errorKind: 'internal' };
     }
-    return { ok: false, errorKind: 'env' };
   });
 
   if (!accepted) {
@@ -383,29 +407,52 @@ export function startDeployRollbackForStudio(
 
   const taskId = options.newId();
   const accepted = runner.submitCustom(taskId, 'deploy-sync', async (report) => {
-    const res = await rollbackDeploySync(
-      root,
-      makeCommandContext(options),
-      {
-        target: parsed.target,
-        credentials: parsed.credentials,
-        ...(remoteDeploymentId === undefined ? {} : { remoteDeploymentId }),
-        ...(commitSha === undefined ? {} : { commitSha }),
-        ...(snapshotId === undefined ? {} : { snapshotId }),
-        ...(editionTag === undefined ? {} : { editionTag }),
-      },
-      {
-        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
-        now: options.now,
-        newId: options.newId,
-      },
-      (p) => report(`deploy:${p.phase}`, p.done, Math.max(1, p.total)),
-    );
-    registry.set({ taskId, kind: 'rollback', status: 'done', result: res });
-    if (res.ok) {
-      return { ok: true, artifacts: res.url === undefined ? [] : [res.url] };
+    try {
+      const res = await rollbackDeploySync(
+        root,
+        makeCommandContext(options),
+        {
+          target: parsed.target,
+          credentials: parsed.credentials,
+          ...(remoteDeploymentId === undefined ? {} : { remoteDeploymentId }),
+          ...(commitSha === undefined ? {} : { commitSha }),
+          ...(snapshotId === undefined ? {} : { snapshotId }),
+          ...(editionTag === undefined ? {} : { editionTag }),
+        },
+        {
+          ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+          now: options.now,
+          newId: options.newId,
+        },
+        (p) => report(`deploy:${p.phase}`, p.done, Math.max(1, p.total)),
+      );
+      registry.set({ taskId, kind: 'rollback', status: 'done', result: res });
+      if (res.ok) {
+        return { ok: true, artifacts: res.url === undefined ? [] : [res.url] };
+      }
+      return { ok: false, errorKind: 'env' };
+    } catch (error) {
+      const secrets = Object.values(parsed.credentials).filter(
+        (v): v is string => typeof v === 'string' && v.length > 0,
+      );
+      const message = sanitizeSecretText(
+        error instanceof Error ? error.message : String(error),
+        secrets,
+      );
+      registry.set({
+        taskId,
+        kind: 'rollback',
+        status: 'done',
+        result: {
+          ok: false,
+          platform: parsed.target.platform,
+          uploadedCount: 0,
+          deletedCount: 0,
+          error: `回退任务异常中断：${message}`,
+        },
+      });
+      return { ok: false, errorKind: 'internal' };
     }
-    return { ok: false, errorKind: 'env' };
   });
 
   if (!accepted) {

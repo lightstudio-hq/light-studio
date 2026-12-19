@@ -17,7 +17,8 @@ import { parse, stringify } from 'yaml';
  * 结尾多吞**一个**空行：`---\n…\n---\n\n正文` 的正文是「正文」，不是「\n正文」——
  * `writeFrontMatter` 正是这么写的，读回时不能凭空多一个换行。
  */
-const FRONTMATTER = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?^---[ \t]*(?:\r?\n(?:[ \t]*\r?\n)?)?/mu;
+const FRONTMATTER =
+  /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n(?:[ \t]*\r?\n)?)?/u;
 
 /**
  * 取 frontmatter 里的对象。
@@ -49,7 +50,7 @@ export function readFrontMatter(text: string): unknown {
 /** 取正文（frontmatter 之后的部分）；没有 frontmatter 时原样返回。 */
 export function readFrontMatterBody(text: string): string {
   const match = FRONTMATTER.exec(text);
-  return match === null ? text : text.slice(match[0].length);
+  return match === null ? text : text.slice((match.index ?? 0) + match[0].length);
 }
 
 /**

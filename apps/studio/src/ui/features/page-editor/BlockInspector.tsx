@@ -41,6 +41,7 @@ import type {
   PageSummaryView,
   WorkSummaryView,
 } from '../../data/types.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import { CullingCornerBadges } from '../media/CullingControls.js';
 import { BlockThumbImage } from './BlockThumbImage.js';
 import {
@@ -754,11 +755,18 @@ function BindingField(props: {
   readonly onChange: (binding: Binding | null) => void;
   readonly onFallbackChange: (fallback: BlockFallbackView | null) => void;
   readonly serverAckDigest?: string;
+  readonly locales?: readonly string[];
+  readonly sourceLocale?: string;
 }): ReactElement {
   const uiLang = useUiLanguage();
   const text = blockText(uiLang);
   const rtDefaults = pickText(RICHTEXT_DEFAULTS, uiLang);
   const { input, binding, options, requirement } = props;
+  const declaredLocales =
+    props.locales !== undefined && props.locales.length > 0 ? props.locales : [options.locale];
+  const fallbackSourceLocale = props.sourceLocale ?? options.locale;
+  const countFilled = (map: Readonly<Record<string, string | undefined>> | undefined): number =>
+    declaredLocales.filter((loc) => (map?.[loc] ?? '').trim().length > 0).length;
   const [lastText, setLastText] = useState<string | undefined>(undefined);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [expandedOverrides, setExpandedOverrides] = useState<ReadonlySet<string>>(new Set());
@@ -1134,9 +1142,22 @@ function BindingField(props: {
               ) : null}
             </>
           ) : null}
+          {declaredLocales.length > 1 ? (
+            <div className="psb-locale-bar" data-psb={`text-locale-progress-${input.name}`}>
+              <span className="psb-locales-code">{localeDisplayName(options.locale)}</span>
+              <span className="psb-locale-progress num">
+                {`${countFilled(binding.value)}/${declaredLocales.length}`}
+              </span>
+            </div>
+          ) : null}
           <textarea
             ref={textareaRef}
             aria-label={input.name}
+            placeholder={
+              options.locale !== fallbackSourceLocale
+                ? binding.value[fallbackSourceLocale] || undefined
+                : undefined
+            }
             value={binding.value[options.locale] ?? ''}
             onChange={(event) =>
               props.onChange({
@@ -1492,9 +1513,19 @@ function BindingField(props: {
                               data-psb={`item-override-box-${itemId}`}
                             >
                               <label>
-                                {text.overrideTitle}
+                                <span>
+                                  {text.overrideTitle}
+                                  {declaredLocales.length > 1
+                                    ? ` · ${countFilled(override?.title)}/${declaredLocales.length}`
+                                    : ''}
+                                </span>
                                 <input
                                   type="text"
+                                  placeholder={
+                                    options.locale !== fallbackSourceLocale
+                                      ? override?.title?.[fallbackSourceLocale] || undefined
+                                      : undefined
+                                  }
                                   value={override?.title?.[options.locale] ?? ''}
                                   onChange={(event) => {
                                     const nextOverrides = updateItemOverride(
@@ -1513,9 +1544,19 @@ function BindingField(props: {
                                 />
                               </label>
                               <label>
-                                {text.overrideText}
+                                <span>
+                                  {text.overrideText}
+                                  {declaredLocales.length > 1
+                                    ? ` · ${countFilled(override?.text)}/${declaredLocales.length}`
+                                    : ''}
+                                </span>
                                 <input
                                   type="text"
+                                  placeholder={
+                                    options.locale !== fallbackSourceLocale
+                                      ? override?.text?.[fallbackSourceLocale] || undefined
+                                      : undefined
+                                  }
                                   value={override?.text?.[options.locale] ?? ''}
                                   onChange={(event) => {
                                     const nextOverrides = updateItemOverride(
@@ -1534,9 +1575,19 @@ function BindingField(props: {
                                 />
                               </label>
                               <label>
-                                {text.overrideLocation}
+                                <span>
+                                  {text.overrideLocation}
+                                  {declaredLocales.length > 1
+                                    ? ` · ${countFilled(override?.locationName)}/${declaredLocales.length}`
+                                    : ''}
+                                </span>
                                 <input
                                   type="text"
+                                  placeholder={
+                                    options.locale !== fallbackSourceLocale
+                                      ? override?.locationName?.[fallbackSourceLocale] || undefined
+                                      : undefined
+                                  }
                                   value={override?.locationName?.[options.locale] ?? ''}
                                   onChange={(event) => {
                                     const nextOverrides = updateItemOverride(
@@ -1675,6 +1726,11 @@ function BindingField(props: {
               <div key={index} className="psb-bi-link-entry">
                 <input
                   aria-label={text.linkLabel}
+                  placeholder={
+                    options.locale !== fallbackSourceLocale
+                      ? entry.label[fallbackSourceLocale] || undefined
+                      : undefined
+                  }
                   value={entry.label[options.locale] ?? ''}
                   onChange={(event) =>
                     props.onChange({
@@ -1690,6 +1746,11 @@ function BindingField(props: {
                     })
                   }
                 />
+                {declaredLocales.length > 1 ? (
+                  <span className="psb-locale-progress num">
+                    {`${countFilled(entry.label)}/${declaredLocales.length}`}
+                  </span>
+                ) : null}
                 <select
                   aria-label={text.linkTarget}
                   value={key}
@@ -2009,6 +2070,8 @@ export function BlockInspector(props: {
   readonly fallbackDigests?: Readonly<Record<string, string>>;
   readonly client?: StudioClient;
   readonly previewTone?: BlockPreviewTone;
+  readonly locales?: readonly string[];
+  readonly sourceLocale?: string;
 }): ReactElement {
   const uiLang = useUiLanguage();
   const text = blockText(uiLang);
@@ -2109,6 +2172,8 @@ export function BlockInspector(props: {
                 ? {}
                 : { serverAckDigest: props.fallbackDigests[input.name] })}
               options={{ ...props.options, manifests: props.manifests }}
+              {...(props.locales === undefined ? {} : { locales: props.locales })}
+              {...(props.sourceLocale === undefined ? {} : { sourceLocale: props.sourceLocale })}
               onChange={(binding) =>
                 emitChange(updateBlockBinding(props.block, input.name, binding))
               }

@@ -28,6 +28,7 @@ examples/local-photo-site/manifest/
 
 node_modules/
 dist/
+dist-server/
 coverage/
 tests/.tmp/
 

@@ -194,6 +194,7 @@ export class UploadManager {
   private readonly getAvailableDiskBytes: (dir: string) => Promise<number>;
   private readonly orphanMaxAgeMs: number;
   private readonly committing = new Set<string>();
+  private readonly activeChunkWrites = new Map<string, number>();
 
   constructor(private readonly options: UploadManagerOptions) {
     this.maxUploadFileBytes = options.maxUploadFileBytes ?? DEFAULT_MAX_UPLOAD_FILE_BYTES;
@@ -361,6 +362,7 @@ export class UploadManager {
       sessionDir,
       readMeta: () => this.readSessionMeta(sessionDir),
       committing: this.committing,
+      activeChunkWrites: this.activeChunkWrites,
       orphanMaxAgeMs: this.orphanMaxAgeMs,
       nowMs: this.options.now().getTime(),
       req,
@@ -395,7 +397,7 @@ export class UploadManager {
         precondition: { reason: 'upload-not-found' },
       });
     }
-    if (this.committing.has(uploadId)) {
+    if (this.committing.has(uploadId) || (this.activeChunkWrites.get(uploadId) ?? 0) > 0) {
       return failureOf({
         errorKind: 'precondition',
         precondition: { reason: 'upload-commit-in-progress' },

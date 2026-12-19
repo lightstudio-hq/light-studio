@@ -6,7 +6,7 @@
 
 import '../../styles/prototype-lab.css';
 
-import { type ReactElement, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import {
   createPrototypeClient,
@@ -17,13 +17,53 @@ import {
   type PrototypePreviewToneView,
 } from '../../data/prototype-client.js';
 import { useUiLanguage } from '../../i18n/locale-store.js';
+import type { Locale } from '../../app/messages.js';
 import { getPrototypeLabCopy } from './prototype-lab-copy.js';
+import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 
 export interface PrototypeLabPageProps {
   readonly client?: PrototypeClient;
+  readonly readOnly?: boolean;
   readonly onOpenProposals?: () => void;
   readonly onSnapshotChanged?: () => void;
 }
+
+const PROTO_SAFETY_COPY: Readonly<
+  Record<
+    Locale,
+    {
+      readonly confirmTitle: string;
+      readonly confirmBody: string;
+      readonly confirmBtn: string;
+      readonly cancelBtn: string;
+    }
+  >
+> = {
+  'zh-CN': {
+    confirmTitle: '确认删除原型草案',
+    confirmBody: '删除后该草案文件将从本地工作区移除。',
+    confirmBtn: '确认删除',
+    cancelBtn: '取消',
+  },
+  'zh-TW': {
+    confirmTitle: '確認刪除原型草案',
+    confirmBody: '刪除後該草案檔案將從本機工作區移除。',
+    confirmBtn: '確認刪除',
+    cancelBtn: '取消',
+  },
+  en: {
+    confirmTitle: 'Delete prototype draft',
+    confirmBody: 'This draft will be removed from the local workspace.',
+    confirmBtn: 'Delete',
+    cancelBtn: 'Cancel',
+  },
+  ja: {
+    confirmTitle: 'プロトタイプ草案を削除',
+    confirmBody: 'この草案はローカル作業領域から削除されます。',
+    confirmBtn: '削除確定',
+    cancelBtn: 'キャンセル',
+  },
+};
 
 type ViewportMode = 'desktop' | 'mobile';
 
@@ -42,9 +82,30 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   const client = useMemo(() => props.client ?? createPrototypeClient(), [props.client]);
   const uiLang = useUiLanguage();
   const copy = getPrototypeLabCopy(uiLang);
+  const safetyCopy = PROTO_SAFETY_COPY[uiLang] ?? PROTO_SAFETY_COPY['zh-CN'];
+  const readOnly = props.readOnly === true;
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const deleteModalRef = useRef<HTMLDivElement | null>(null);
+  useDialogFocus(deleteModalRef, confirmDeleteOpen);
+
+  useEffect(() => {
+    if (!confirmDeleteOpen || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setConfirmDeleteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [busy, confirmDeleteOpen]);
   const [prototypes, setPrototypes] = useState<readonly PrototypeManifestView[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
@@ -146,6 +207,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   );
 
   const handleCreate = async (): Promise<void> => {
+    if (readOnly) return;
     const newId = nextDraftId(prototypes, Date.now());
     setBusy(true);
     setFeedbackState(null);
@@ -163,7 +225,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   };
 
   const handleAutoFix = async (): Promise<void> => {
-    if (selected === null) return;
+    if (selected === null || readOnly) return;
     setBusy(true);
     setFeedbackState(null);
     const res = await client.autoFix(selected.id);
@@ -181,7 +243,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   };
 
   const handlePromote = async (): Promise<void> => {
-    if (selected === null) return;
+    if (selected === null || readOnly) return;
     setBusy(true);
     setFeedbackState(null);
     setStepByProto((prev) => ({ ...prev, [selected.id]: { active: 1, done: 0 } }));
@@ -210,7 +272,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   };
 
   const handleMountHome = async (): Promise<void> => {
-    if (selected === null) return;
+    if (selected === null || readOnly) return;
     setBusy(true);
     setFeedbackState(null);
     setStepByProto((prev) => ({ ...prev, [selected.id]: { active: 4, done: 3 } }));
@@ -239,15 +301,32 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   };
 
   const handleDelete = async (): Promise<void> => {
-    if (selected === null) return;
+    if (selected === null || readOnly) return;
     setBusy(true);
     const res = await client.remove(selected.id);
     setBusy(false);
+    setConfirmDeleteOpen(false);
     if (res.ok) {
       setFeedbackState(null);
       await loadList(null);
     }
   };
+
+  useEffect(() => {
+    if (!confirmDeleteOpen || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape' && !busy) {
+        event.preventDefault();
+        setConfirmDeleteOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [busy, confirmDeleteOpen]);
 
   const previewUrl =
     selected !== null
@@ -266,7 +345,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             type="button"
             className="proto-btn"
             data-psb="proto-new-btn"
-            disabled={busy}
+            disabled={readOnly || busy}
             onClick={() => void handleCreate()}
           >
             {copy.createButton}
@@ -281,7 +360,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             <button
               type="button"
               className="proto-btn proto-btn--primary"
-              disabled={busy}
+              disabled={readOnly || busy}
               onClick={() => void handleCreate()}
             >
               {copy.createButton}
@@ -485,7 +564,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             type="button"
             className="proto-btn"
             data-psb="proto-auto-fix"
-            disabled={selected === null || busy}
+            disabled={readOnly || selected === null || busy}
             onClick={() => void handleAutoFix()}
           >
             {copy.autoFixLabel}
@@ -495,7 +574,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             type="button"
             className="proto-btn proto-btn--primary"
             data-psb="proto-promote-btn"
-            disabled={selected === null || busy || report?.verdict === 'red'}
+            disabled={readOnly || selected === null || busy || report?.verdict === 'red'}
             onClick={() => void handlePromote()}
           >
             {copy.promoteLabel}
@@ -505,7 +584,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             type="button"
             className="proto-btn"
             data-psb="proto-mount-home"
-            disabled={selected === null || busy || report?.verdict === 'red'}
+            disabled={readOnly || selected === null || busy || report?.verdict === 'red'}
             onClick={() => void handleMountHome()}
           >
             {copy.mountHomeLabel}
@@ -526,13 +605,70 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             type="button"
             className="proto-btn proto-btn--danger"
             data-psb="proto-delete-btn"
-            disabled={selected === null || busy}
-            onClick={() => void handleDelete()}
+            disabled={readOnly || selected === null || busy}
+            onClick={() => setConfirmDeleteOpen(true)}
           >
             {copy.deleteButton}
           </button>
         </div>
       </aside>
+
+      {confirmDeleteOpen && selected !== null ? (
+        <div
+          ref={deleteModalRef}
+          aria-labelledby="proto-delete-confirm-title"
+          aria-modal="true"
+          className="psb-safety-backdrop"
+          data-psb="proto-delete-confirm-modal"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !busy) {
+              setConfirmDeleteOpen(false);
+            }
+          }}
+          role="dialog"
+        >
+          <div className="psb-safety-dialog psb-safety-dialog--compact">
+            <div className="psb-safety-dialog-head">
+              <h3 className="psb-safety-dialog-title" id="proto-delete-confirm-title">
+                {safetyCopy.confirmTitle}
+              </h3>
+              <button
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => setConfirmDeleteOpen(false)}
+                type="button"
+              >
+                {safetyCopy.cancelBtn}
+              </button>
+            </div>
+            <div className="psb-safety-dialog-body">
+              <span className="psb-trash-title">{selected.title}</span>
+              <p className="st-hint" style={{ margin: 0 }}>
+                {safetyCopy.confirmBody}
+              </p>
+            </div>
+            <div className="psb-safety-dialog-foot">
+              <button
+                className="btn btn-sm"
+                disabled={busy}
+                onClick={() => setConfirmDeleteOpen(false)}
+                type="button"
+              >
+                {safetyCopy.cancelBtn}
+              </button>
+              <button
+                className="btn btn-danger btn-sm"
+                data-psb="proto-delete-confirm-btn"
+                disabled={readOnly || busy}
+                onClick={() => void handleDelete()}
+                type="button"
+              >
+                {safetyCopy.confirmBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </section>
   );
 }

@@ -38,54 +38,111 @@ describe('isInside（项目根内/外）', () => {
   });
 });
 
-describe('resolveImportPaths（拖拽路径 → 单一来源目录）', () => {
+describe('resolveImportPaths（拖拽路径 → 支持项目内外文件与多目录）', () => {
+  let baseDir = '';
   let root = '';
   let photos = '';
   let other = '';
   let file = '';
+  let externalDir = '';
+  let externalFile = '';
 
   beforeAll(async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'psb-desktop-paths-'));
-    root = join(dir, 'project');
+    baseDir = await mkdtemp(join(tmpdir(), 'psb-desktop-paths-'));
+    root = join(baseDir, 'project');
     photos = join(root, 'photos');
     other = join(root, 'other');
     file = join(photos, 'a.png');
+    externalDir = join(baseDir, 'external-shoot');
+    externalFile = join(externalDir, 'ext.jpg');
     await mkdir(photos, { recursive: true });
     await mkdir(other, { recursive: true });
+    await mkdir(externalDir, { recursive: true });
     await writeFile(file, 'x');
     await writeFile(join(photos, 'b.png'), 'x');
+    await writeFile(externalFile, 'x');
   });
 
   afterAll(async () => {
-    if (root.length > 0) {
-      await rm(root, { recursive: true, force: true });
+    if (baseDir.length > 0) {
+      await rm(baseDir, { recursive: true, force: true });
     }
   });
 
-  it('项目内的目录 → 原样返回', async () => {
-    expect(await resolveImportPaths(root, [photos])).toEqual({ ok: true, directory: photos });
-  });
-
-  it('项目内的文件 → 取所在目录', async () => {
-    expect(await resolveImportPaths(root, [file])).toEqual({ ok: true, directory: photos });
-  });
-
-  it('根外 / 不存在的路径 → outside-root', async () => {
-    expect((await resolveImportPaths(root, [join(root, 'outside.png')])).ok).toBe(false);
-    expect((await resolveImportPaths(root, ['C:\\Windows\\notepad.exe'])).ok).toBe(false);
-    expect((await resolveImportPaths(root, [join(root, 'missing.png')])).ok).toBe(false);
-  });
-
-  it('两个不同目录 / 空列表 → expect-one-directory', async () => {
-    const result = await resolveImportPaths(root, [photos, other]);
-    expect(result).toEqual({ ok: false, reason: 'expect-one-directory' });
-    expect((await resolveImportPaths(root, [])).ok).toBe(false);
-  });
-
-  it('同一目录里的多个文件 → 收敛到该目录', async () => {
-    expect(await resolveImportPaths(root, [file, join(photos, 'b.png')])).toEqual({
+  it('项目内的目录 → 原样返回并标记 hasDirectories', async () => {
+    expect(await resolveImportPaths(root, [photos])).toEqual({
       ok: true,
       directory: photos,
+      directories: [photos],
+      explicitDirectories: [photos],
+      looseFiles: [],
+      files: [],
+      hasDirectories: true,
+    });
+  });
+
+  it('项目内的文件 → 取所在目录并保留文件列表', async () => {
+    expect(await resolveImportPaths(root, [file])).toEqual({
+      ok: true,
+      directory: photos,
+      directories: [photos],
+      explicitDirectories: [],
+      looseFiles: [file],
+      files: [file],
+      hasDirectories: false,
+    });
+  });
+
+  it('项目根外的目录与文件 → 同样放行（与选择器口径一致）', async () => {
+    expect(await resolveImportPaths(root, [externalDir])).toEqual({
+      ok: true,
+      directory: externalDir,
+      directories: [externalDir],
+      explicitDirectories: [externalDir],
+      looseFiles: [],
+      files: [],
+      hasDirectories: true,
+    });
+    expect(await resolveImportPaths(root, [externalFile])).toEqual({
+      ok: true,
+      directory: externalDir,
+      directories: [externalDir],
+      explicitDirectories: [],
+      looseFiles: [externalFile],
+      files: [externalFile],
+      hasDirectories: false,
+    });
+  });
+
+  it('多目录或多文件混合拖入 → 去重合并；空列表返回 empty，不存在路径返回 not-found', async () => {
+    const multi = await resolveImportPaths(root, [photos, other, externalFile, externalFile]);
+    expect(multi).toEqual({
+      ok: true,
+      directory: photos,
+      directories: [photos, other, externalDir],
+      explicitDirectories: [photos, other],
+      looseFiles: [externalFile],
+      files: [externalFile],
+      hasDirectories: true,
+    });
+    expect(await resolveImportPaths(root, [])).toEqual({ ok: false, reason: 'empty' });
+    expect(await resolveImportPaths(root, ['', '   '])).toEqual({ ok: false, reason: 'empty' });
+    expect(await resolveImportPaths(root, [join(root, 'missing.png')])).toEqual({
+      ok: false,
+      reason: 'not-found',
+    });
+  });
+
+  it('同一目录里的多个文件 → 收敛到该目录并保留所有文件', async () => {
+    const second = join(photos, 'b.png');
+    expect(await resolveImportPaths(root, [file, second])).toEqual({
+      ok: true,
+      directory: photos,
+      directories: [photos],
+      explicitDirectories: [],
+      looseFiles: [file, second],
+      files: [file, second],
+      hasDirectories: false,
     });
   });
 });

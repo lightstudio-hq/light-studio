@@ -320,13 +320,16 @@ async function closeServer(
   if (!server.listening) {
     return;
   }
-  await new Promise<void>((resolveClose, rejectClose) => {
-    server.close((error) => {
-      if (error === undefined) {
-        resolveClose();
-      } else {
-        rejectClose(error);
-      }
+  server.closeIdleConnections?.();
+  await new Promise<void>((resolveClose) => {
+    const timer = setTimeout(() => {
+      server.closeAllConnections?.();
+      resolveClose();
+    }, 4000);
+    timer.unref();
+    server.close(() => {
+      clearTimeout(timer);
+      resolveClose();
     });
   });
 }

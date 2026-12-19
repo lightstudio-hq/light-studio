@@ -49,6 +49,7 @@ import {
   addFixedWorks,
   buildPagePatch,
   duplicateModule,
+  extractPageAddresses,
   insertModule,
   insertModuleGroup,
   isPageDirty,
@@ -147,6 +148,12 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   const [preview, setPreview] = useState<PagePreviewState | undefined>(undefined);
   // S5 预览深化：预览语言（只影响预览地址）与自动构建的进行态。
   const [previewLocale, setPreviewLocale] = useState(props.sourceLocale);
+  const availableLocales = props.locales ?? [props.sourceLocale];
+  const effectivePreviewLocale = availableLocales.includes(previewLocale)
+    ? previewLocale
+    : props.sourceLocale;
+  // R2-B：页面与板块编辑语言（默认源语言，切换时同步影响标题、简介、板块文字、覆盖与页脚）。
+  const [editLocale, setEditLocale] = useState(props.sourceLocale);
   const [blockDiagnostics, setBlockDiagnostics] = useState<readonly AppDiagnostic[]>([]);
   const [fallbackDigests, setFallbackDigests] = useState<
     Readonly<Record<string, Readonly<Record<string, string>>>>
@@ -156,13 +163,13 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   const [building, setBuilding] = useState<BuildViewState>(initialBuildView);
   // 自动构建任务的认领 id：发布任务走同一条事件流，只认领自己发起的构建。
   const previewRequest = useRef(0);
-  const localeRef = useRef(previewLocale);
+  const localeRef = useRef(effectivePreviewLocale);
   useEffect(() => {
-    localeRef.current = previewLocale;
-  }, [previewLocale]);
+    localeRef.current = effectivePreviewLocale;
+  }, [effectivePreviewLocale]);
   // 当前页在预览语言下的地址（W16 F1-B M2 首败修正）：站点无首页时语言根探测恒
   // 404，预览面板要以「当前页地址」探测；地址随 props/语言变化时重探。
-  const previewAddress = props.addresses?.[previewLocale]?.[props.pageId] ?? '';
+  const previewAddress = props.addresses?.[effectivePreviewLocale]?.[props.pageId] ?? '';
   const previewAddressRef = useRef(previewAddress);
   useEffect(() => {
     previewAddressRef.current = previewAddress;
@@ -198,6 +205,19 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       })
       .catch(() => undefined);
   }, [client, props.siteTheme]);
+
+  const hasLocalMetaLock = projectMeta.lock !== null && props.readOnly !== true;
+  useEffect(() => {
+    if (!hasLocalMetaLock || typeof window === 'undefined') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void refreshProjectMeta();
+    }, 1500);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasLocalMetaLock, refreshProjectMeta]);
 
   useEffect(() => {
     let alive = true;
@@ -298,11 +318,11 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   );
 
   useEffect(() => {
-    refreshPreview(previewLocale);
+    refreshPreview(effectivePreviewLocale);
     return () => {
       previewRequest.current += 1;
     };
-  }, [previewLocale, previewAddress, refreshPreview]);
+  }, [effectivePreviewLocale, previewAddress, refreshPreview]);
 
   // S5 自动构建：进度走既有 SSE（/api/events 三帧事件）；preview.ready 落地后
   // 重新探测（buildId 变化 → iframe src 变 → 自动刷新）。失败只停状态，不回滚
@@ -850,6 +870,15 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         {...(projectMeta.site === undefined ? {} : { site: projectMeta.site })}
         {...(projectMeta.navigation === undefined ? {} : { navigation: projectMeta.navigation })}
         allAddresses={projectMeta.addresses ?? props.addresses ?? {}}
+        sourceLocale={props.sourceLocale}
+        editLocale={
+          (props.locales ?? [props.sourceLocale]).includes(editLocale)
+            ? editLocale
+            : props.sourceLocale
+        }
+        onEditLocaleChange={(nextLoc) => {
+          setEditLocale(nextLoc);
+        }}
         options={{
           pageId: props.pageId,
           locale: props.sourceLocale,
@@ -881,9 +910,9 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         }}
         onBuild={startAutoBuild}
         {...(preview === undefined ? {} : { previewState: preview })}
-        previewLocale={previewLocale}
+        previewLocale={effectivePreviewLocale}
         onPreviewLocaleChange={setPreviewLocale}
-        previewAddress={props.addresses?.[previewLocale]?.[props.pageId] ?? ''}
+        previewAddress={props.addresses?.[effectivePreviewLocale]?.[props.pageId] ?? ''}
         onOpenPreviewWindow={(url) => {
           if (typeof window !== 'undefined') {
             window.open(url, '_blank', 'noopener');
@@ -1005,9 +1034,9 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       onCatalogEntryMoveTo={onCatalogEntryMoveTo}
       onSave={onSave}
       locales={props.locales ?? [props.sourceLocale]}
-      previewLocale={previewLocale}
+      previewLocale={effectivePreviewLocale}
       onPreviewLocaleChange={setPreviewLocale}
-      previewAddress={props.addresses?.[previewLocale]?.[props.pageId] ?? ''}
+      previewAddress={props.addresses?.[effectivePreviewLocale]?.[props.pageId] ?? ''}
       pageAddresses={pageAddresses}
       onPageStructureChange={onPageStructureChange}
       onPageAddressSave={onPageAddressSave}
@@ -1020,28 +1049,10 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       }}
       {...(preview === undefined ? {} : { preview })}
       onRefreshPreview={() => {
-        refreshPreview(previewLocale);
+        refreshPreview(effectivePreviewLocale);
       }}
     />
   );
-}
-
-/** 从 `project.addresses`（`Record<locale, Record<pageId, slug>>`）提取指定页面的按语言地址切片。 */
-export function extractPageAddresses(
-  addresses: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
-  pageId: string,
-): Record<string, string> {
-  const result: Record<string, string> = {};
-  if (addresses === undefined) {
-    return result;
-  }
-  for (const [locale, localeMap] of Object.entries(addresses)) {
-    const slug = localeMap?.[pageId];
-    if (slug !== undefined) {
-      result[locale] = slug;
-    }
-  }
-  return result;
 }
 
 /** 只留字符串值的 intro 映射（非映射/非字符串值原样丢弃，编辑器不背坏数据）。 */

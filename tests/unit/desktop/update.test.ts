@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  DEFAULT_UPDATE_MANIFEST_URL,
   checkUpdateFrom,
   compareSemanticVersions,
   isManifestUrl,
@@ -50,6 +51,8 @@ describe('parseUpdateManifest（清单形状）', () => {
     expect(parseUpdateManifest({})).toBeNull();
     expect(parseUpdateManifest({ latest: 'not-semver' })).toBeNull();
     expect(parseUpdateManifest({ latest: '1.0.0', url: 'javascript:alert(1)' })).toBeNull();
+    expect(parseUpdateManifest({ latest: '1.0.0', url: 'https://example.com/\nfoo' })).toBeNull();
+    expect(parseUpdateManifest({ latest: '1.0.0', url: 'https://' })).toBeNull();
   });
 });
 
@@ -59,6 +62,8 @@ describe('isManifestUrl（清单地址）', () => {
     expect(isManifestUrl('http://127.0.0.1:9/latest.json')).toBe(true);
     expect(isManifestUrl('ftp://example.com/latest.json')).toBe(false);
     expect(isManifestUrl('file:///C:/latest.json')).toBe(false);
+    expect(isManifestUrl('https://example.com/a\u0000b.json')).toBe(false);
+    expect(isManifestUrl('https://')).toBe(false);
     expect(isManifestUrl('')).toBe(false);
     expect(isManifestUrl(123)).toBe(false);
   });
@@ -67,21 +72,50 @@ describe('isManifestUrl（清单地址）', () => {
 describe('checkUpdateFrom（注入 fetch 的离线链路）', () => {
   const CURRENT = '0.0.0';
 
-  it('未配置地址短路：不发请求直接 bad-input', async () => {
-    let called = 0;
-    const probe = (() => {
-      called += 1;
-      return Promise.resolve(new Response('{}', { status: 200 }));
+  it('未配置地址时回退默认只读清单地址；非法非空输入仍短路 bad-input', async () => {
+    const requestedUrls: string[] = [];
+    const probe = ((input: string | URL | Request) => {
+      const target =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(target);
+      return Promise.resolve(new Response(JSON.stringify({ latest: '0.1.0' }), { status: 200 }));
     }) as typeof fetch;
-    expect(await checkUpdateFrom(undefined, CURRENT, probe)).toEqual({
-      ok: false,
-      reason: 'bad-input',
+
+    expect(DEFAULT_UPDATE_MANIFEST_URL).toBe(
+      'https://github.com/lightstudio-hq/light-studio/releases/latest/download/update-manifest.json',
+    );
+    expect(await checkUpdateFrom(undefined, CURRENT, probe)).toMatchObject({
+      ok: true,
+      updateAvailable: true,
     });
+    expect(await checkUpdateFrom('', CURRENT, probe)).toMatchObject({
+      ok: true,
+      updateAvailable: true,
+    });
+    expect(await checkUpdateFrom('   ', CURRENT, probe)).toMatchObject({
+      ok: true,
+      updateAvailable: true,
+    });
+    expect(requestedUrls).toEqual([
+      DEFAULT_UPDATE_MANIFEST_URL,
+      DEFAULT_UPDATE_MANIFEST_URL,
+      DEFAULT_UPDATE_MANIFEST_URL,
+    ]);
+
+    const invalidCallsBefore = requestedUrls.length;
     expect(await checkUpdateFrom('not a url', CURRENT, probe)).toEqual({
       ok: false,
       reason: 'bad-input',
     });
-    expect(called).toBe(0);
+    expect(await checkUpdateFrom('ftp://example.com/latest.json', CURRENT, probe)).toEqual({
+      ok: false,
+      reason: 'bad-input',
+    });
+    expect(await checkUpdateFrom(123, CURRENT, probe)).toEqual({
+      ok: false,
+      reason: 'bad-input',
+    });
+    expect(requestedUrls.length).toBe(invalidCallsBefore);
   });
 
   it('有新版：清单 latest 高于当前 → updateAvailable=true 且带清单', async () => {
@@ -116,6 +150,27 @@ describe('checkUpdateFrom（注入 fetch 的离线链路）', () => {
     expect(await checkUpdateFrom('https://example.com/latest.json', CURRENT, notFound)).toEqual({
       ok: false,
       reason: 'unreachable',
+    });
+    const html200 = (() =>
+      Promise.resolve(
+        new Response('<html>error</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+      )) as unknown as typeof fetch;
+    expect(await checkUpdateFrom('https://example.com/latest.json', CURRENT, html200)).toEqual({
+      ok: false,
+      reason: 'bad-shape',
+    });
+    const oversized = (() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ latest: '1.0.0', notes: 'x'.repeat(70_000) }), {
+          status: 200,
+        }),
+      )) as unknown as typeof fetch;
+    expect(await checkUpdateFrom('https://example.com/latest.json', CURRENT, oversized)).toEqual({
+      ok: false,
+      reason: 'bad-shape',
     });
   });
 

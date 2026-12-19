@@ -587,4 +587,42 @@ describe('自托管模式 ①：双模切换、/admin/ 托管、认证限流、H
     });
     expect(preLoginOk.status).toBe(200);
   });
+
+  it('POST /api/auth/setup 连续输错 setupCode 5 次后触发 429 锁定', async () => {
+    const root = await createTypicalProject('setup-lockout');
+    dirs.push(root);
+    const server = await createStudioServer({
+      root,
+      appVersion: '0.0.0-test',
+      now: () => FIXED_NOW,
+      runtimeMode: 'server',
+      authMode: 'server-session',
+      setupCode: 'REAL-SETUP-CODE',
+      authFailDelaysMs: [],
+    });
+    servers.push(server);
+
+    for (let i = 1; i <= 4; i += 1) {
+      const failRes = await fetch(`${server.url}/api/auth/setup`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.77' },
+        body: JSON.stringify({ password: 'pw', setupCode: `BAD-${String(i)}` }),
+      });
+      expect(failRes.status).toBe(403);
+    }
+    const lockRes = await fetch(`${server.url}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.77' },
+      body: JSON.stringify({ password: 'pw', setupCode: 'BAD-5' }),
+    });
+    expect(lockRes.status).toBe(429);
+    expect(Number(lockRes.headers.get('retry-after'))).toBeGreaterThan(0);
+
+    const blockedGood = await fetch(`${server.url}/api/auth/setup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-real-ip': '203.0.113.77' },
+      body: JSON.stringify({ password: 'pw', setupCode: 'REAL-SETUP-CODE' }),
+    });
+    expect(blockedGood.status).toBe(429);
+  });
 });

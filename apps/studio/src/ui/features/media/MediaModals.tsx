@@ -16,12 +16,8 @@ import { fileNameOf } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
 import { IconCamera, IconCheck } from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
-import {
-  CullingToolbar,
-  matchCullingShortcut,
-  useAutoAdvancePreference,
-  type CullingPatch,
-} from './CullingControls.js';
+import { CullingToolbar, type CullingPatch } from './CullingControls.js';
+import { matchCullingShortcut, useAutoAdvancePreference } from './culling-model.js';
 import { PhotoRotationBar } from './MediaAdjustmentControls.js';
 
 interface MediaModalsExtraCopy {

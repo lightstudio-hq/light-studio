@@ -2,16 +2,17 @@
 title: Data Model (English Reference)
 summary: Entities, fields, 12 invariants (I-01 to I-12), v2 block/composition model, Stage 4 bindings/theme, 13 supported image MIMEs, and nondestructive rotation/focalPoint/ambientColors/defaultLightbox (G-01)
 status: living
-updated: 2026-12-13
+updated: 2026-12-19
 sources:
   - docs/specs/data-model.md
+  - docs/adr/0117-multilocale-entity-titles-and-scene-notes.md
 ---
 
 # Data Model (`G-01` · English Reference)
 
 > English reference mirror of [`data-model.md`](data-model.md). When in doubt, the frozen Simplified Chinese specification remains the single source of truth.
 
-**Status**: `data-model.md` was frozen on `2026-10-18` (with versioned supplements authorized via `ADR-0061`, `ADR-0093`, `ADR-0095`, `ADR-0098`, `ADR-0102`, `ADR-0104`). Any modification requires an accepted ADR under `docs/adr/`.
+**Status**: `data-model.md` was frozen on `2026-10-18` (with versioned supplements authorized via `ADR-0061`, `ADR-0093`, `ADR-0095`, `ADR-0098`, `ADR-0102`, `ADR-0104`, `ADR-0117`). Any modification requires an accepted ADR under `docs/adr/`.
 
 ## 1. Modeling Principles
 
@@ -198,3 +199,17 @@ All fields below are strictly optional so existing `v1` and `v2` projects load w
   - `mediaProtection?: { watermark?, exifFrame?, antiTheft? }` (`ADR-0102`, all disabled by default; `exifFrame` strictly excludes GPS coordinates).
   - `defaultLightbox?: boolean` (`ADR-0104`, defaults to `false`; enables site-wide lightbox zoom by default on blocks without an explicit `clickAction` override).
   - `localeSwitcher?: 'header-dropdown' | 'header-inline' | 'footer' | 'hidden'` (`ADR-0105` / `D-306`, defaults to `'header-dropdown'` via `resolveLocaleSwitcherMode`; controls neutral-chrome visitor language switcher placement and auto-hides when `<= 1` effective locale or set to `'hidden'`).
+
+## 12. Backward-Compatible Multi-Locale Entity Titles & Scene Notes (`ADR-0117`)
+
+Authorized by [`ADR-0117`](../adr/0117-multilocale-entity-titles-and-scene-notes.md) (`D-318`), all existing required primary string fields (`title`, `name`, `sceneNotes`) and invariants `I-01`–`I-12` remain intact while adding strictly optional localized maps:
+
+| Entity | Optional Field | Schema / Constraint | Fallback Semantics |
+| --- | --- | --- | --- |
+| `Asset` | `titleLocalized` | `Localized<string>` (each value `<= 200` chars) | Resolved via `resolveEntityTitle`; falls back to `Asset.title` |
+| `Work` (`single` / `series`) | `titleLocalized` | `Localized<string>` | Resolved via `resolveEntityTitle`; falls back to `Work.title` |
+| `SeriesWork` | `sceneNotesLocalized` | `Record<zId, Localized<string>>` (keyed by `assetId`) | Resolved via `resolveEntityTitle`; falls back to `SeriesWork.sceneNotes[assetId]` |
+| `Collection` | `nameLocalized` | `Localized<string>` | Resolved via `resolveEntityTitle`; falls back to `Collection.name` |
+| `Page` / `PageV2` | `titleLocalized` | `Localized<string>` | Resolved via `resolveEntityTitle`; falls back to `Page.title` / `PageV2.title` |
+
+`resolveEntityTitle(primary, localized, locale, sourceLocale?)` resolves by exact BCP-47 tag → cognate BCP-47 tag → `sourceLocale`, skipping blank/whitespace-only entries and disabling `fallbackToFirst`, returning `primary` when no non-empty match is found.

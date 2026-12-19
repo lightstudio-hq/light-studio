@@ -89,6 +89,30 @@ const ALLOWED_TOP_DIRS = new Set([
   '.agents',
 ]);
 const ALLOWED_EXACT_FILES = new Set(['project.json', '.gitignore', '.gitattributes']);
+const CLEAN_GIT_CONFIG =
+  '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n';
+
+function isSkippedGitArchiveEntry(rel: string, isDir: boolean): boolean {
+  if (isDir) {
+    return rel === '.git/hooks';
+  }
+  return rel === '.git/config' || (rel.startsWith('.git/hooks/') && rel.endsWith('.sample'));
+}
+
+function assertSafeGitArchiveEntry(rel: string, isDir: boolean, locale: DesktopLocale): void {
+  const m = getDesktopMessages(locale).restoreProject;
+  if (
+    rel === '.git/modules' ||
+    rel.startsWith('.git/modules/') ||
+    rel === '.git/info/grafts' ||
+    rel === '.git/info/attributes'
+  ) {
+    throw new RestoreArchiveError('invalid-archive-entry', m.illegalPath(rel));
+  }
+  if (!isDir && rel.startsWith('.git/hooks/') && !rel.endsWith('.sample')) {
+    throw new RestoreArchiveError('invalid-archive-entry', m.nonWhitelistedFile(rel));
+  }
+}
 
 export interface RestoreProjectInput {
   readonly archivePath: string;
@@ -244,6 +268,7 @@ function normalizeAndWhitelistEntryPath(
       ALLOWED_TOP_DIRS.has(joined) ||
       ALLOWED_DIR_PREFIXES.some((prefix) => joined.startsWith(prefix))
     ) {
+      assertSafeGitArchiveEntry(joined, true, locale);
       return joined;
     }
     throw new RestoreArchiveError('invalid-archive-entry', m.forbiddenDir(joined));
@@ -253,6 +278,7 @@ function normalizeAndWhitelistEntryPath(
     ALLOWED_EXACT_FILES.has(joined) ||
     ALLOWED_DIR_PREFIXES.some((prefix) => joined.startsWith(prefix))
   ) {
+    assertSafeGitArchiveEntry(joined, false, locale);
     return joined;
   }
   throw new RestoreArchiveError('invalid-archive-entry', m.nonWhitelistedFile(joined));
@@ -485,6 +511,14 @@ async function extractSafeTarGz(
 
       const isDir = typeFlag === '5';
       const rel = normalizeAndWhitelistEntryPath(effectivePath, isDir, locale);
+      if (isSkippedGitArchiveEntry(rel, isDir)) {
+        if (effectiveSize > 0) {
+          await reader.discardExact(
+            effectiveSize + ((TAR_BLOCK_SIZE - (effectiveSize % TAR_BLOCK_SIZE)) % TAR_BLOCK_SIZE),
+          );
+        }
+        continue;
+      }
       if (isDir) {
         if (effectiveSize > 0) {
           await reader.discardExact(
@@ -582,12 +616,24 @@ async function runDesktopGitCommand(
     env['GIT_COMMITTER_NAME'] = RESTORE_GIT_NAME;
     env['GIT_COMMITTER_EMAIL'] = RESTORE_GIT_EMAIL;
 
-    const child = spawn(gitCommand, [...args], {
-      cwd,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-    });
+    const child = spawn(
+      gitCommand,
+      [
+        '-c',
+        'core.fsmonitor=false',
+        '-c',
+        'core.sshCommand=false',
+        '-c',
+        'diff.external=',
+        ...args,
+      ],
+      {
+        cwd,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+      },
+    );
     let stdout = '';
     let stderr = '';
     child.stdout?.on('data', (chunk: Buffer) => {
@@ -776,6 +822,7 @@ export async function restoreProjectArchive(
     const hasExistingGit = gitDirInfo !== null && gitDirInfo.isDirectory();
 
     if (hasExistingGit) {
+      await writeFile(join(targetRoot, '.git', 'config'), CLEAN_GIT_CONFIG, 'utf8');
       const check = await runDesktopGitCommand(
         ['rev-list', '--count', 'HEAD'],
         targetRoot,

@@ -46,6 +46,7 @@ import {
 } from './content.js';
 import { exportSiteZip } from './export.js';
 import { checkExportedSiteForStudio } from './export-check.js';
+import { buildHealthPayload } from './health.js';
 import {
   clearDeploySnapshotsForStudio,
   DeployTaskRegistry,
@@ -96,7 +97,7 @@ import {
 import { duplicateTemplate, listTemplates, swapTemplate } from './template.js';
 import { blocksCatalog, compositionsCatalog } from './catalog.js';
 import type { EventHub } from './tasks.js';
-import { failureOf, preconditionFailure, type StudioService } from './state.js';
+import { preconditionFailure, type StudioService } from './state.js';
 import type {
   ReleaseLinkAdapter,
   StudioAuthMode,
@@ -116,7 +117,15 @@ import {
   isMcpClientId,
   type McpConfigEnv,
 } from './mcp-config.js';
+import {
+  appendMcpAuditEvent,
+  getMcpSecurityGuard,
+  isMcpCallAllowedForScope,
+} from './mcp-security.js';
 import { McpTokenManager } from './mcp-tokens.js';
+import { extractTrustedClientIp } from './server-auth.js';
+import { handleAssetTrashRoutes } from './asset-trash-routes.js';
+import { handleTimelineRestoreRoutes } from './timeline-restore-routes.js';
 import { handleOnboardingRoutes } from './routes-ai/onboarding-routes.js';
 import { handleProposalRoutes } from './routes-ai/proposal-routes.js';
 import { handlePrototypeRoutes } from './routes-ai/prototype-routes.js';
@@ -126,9 +135,24 @@ import type { AiRouteContext, AiRouteHandler } from './routes-ai/types.js';
 
 /** 事件流订阅：`/api/events`（token 照查——EventSource 带不了头，客户端用 fetch 流）。 */
 function openEventStream(res: ServerResponse, hub: EventHub): void {
+  if (hub.isFull) {
+    const payload = JSON.stringify({
+      ok: false,
+      errorKind: 'env',
+      env: { detail: 'SSE client limit reached' },
+    });
+    res.writeHead(503, {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'content-length': String(Buffer.byteLength(payload)),
+    });
+    res.end(payload);
+    return;
+  }
   res.writeHead(200, {
     'content-type': 'text/event-stream; charset=utf-8',
     'cache-control': 'no-store',
+    'x-accel-buffering': 'no',
   });
   res.write('retry: 3000\n\n');
   hub.add(res);
@@ -183,6 +207,8 @@ const fallbackDeployTasks = new DeployTaskRegistry();
 
 const AI_ROUTE_HANDLERS: readonly AiRouteHandler[] = [
   handleSessionRoutes,
+  handleAssetTrashRoutes,
+  handleTimelineRestoreRoutes,
   handleOnboardingRoutes,
   handleProposalRoutes,
   handleTasteRoutes,
@@ -286,14 +312,30 @@ export async function handleRequest(
         sendEnvelope(res, usageFailure('body', 'object', describeType(body)));
         return;
       }
-      const extra = Object.keys(body).filter((key) => key !== 'label');
+      const allowedKeys = new Set(['label', 'scope', 'expiresAt']);
+      const extra = Object.keys(body).filter((key) => !allowedKeys.has(key));
       if (extra.length > 0) {
-        sendEnvelope(res, usageFailure(extra[0]!, 'only label is allowed', 'unexpected-field'));
+        sendEnvelope(
+          res,
+          usageFailure(extra[0]!, 'only label, scope, expiresAt are allowed', 'unexpected-field'),
+        );
         return;
       }
-      const issued = await tokenManager.issueToken(deps.service.root, body['label']);
+      const issued = await tokenManager.issueToken(deps.service.root, body['label'], {
+        ...(Object.hasOwn(body, 'scope') ? { scope: body['scope'] } : {}),
+        ...(Object.hasOwn(body, 'expiresAt') ? { expiresAt: body['expiresAt'] } : {}),
+      });
       if (!issued.ok) {
-        sendEnvelope(res, usageFailure('label', issued.reason, describeType(body['label'])));
+        if (issued.code === 'token-limit') {
+          sendEnvelope(res, {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'token-limit' },
+          });
+          return;
+        }
+        const badField = issued.field ?? 'label';
+        sendEnvelope(res, usageFailure(badField, issued.reason, describeType(body[badField])));
         return;
       }
       sendEnvelope(res, {
@@ -1358,6 +1400,19 @@ export async function handleRequest(
         sendAuthActionResponse(res, await deps.serverAuth.logout(req));
       });
       return;
+    case '/api/auth/change-password':
+      if (
+        runtimeMode !== 'server' ||
+        authMode !== 'server-session' ||
+        deps.serverAuth === undefined
+      ) {
+        sendTransportFailure(res, notFound(`${method} ${pathname}`));
+        return;
+      }
+      await respondWrite(res, req, method, pathname, async (body) => {
+        sendAuthActionResponse(res, await deps.serverAuth!.changePassword(req, body));
+      });
+      return;
     case '/api/upload/init':
       if (runtimeMode !== 'server' || deps.uploadManager === undefined) {
         sendTransportFailure(res, notFound(`${method} ${pathname}`));
@@ -1409,36 +1464,20 @@ export async function handleRequest(
           }
           targetPublishId = rawTarget;
         }
-        if (deps.service.runningTaskKind === 'publish') {
-          sendEnvelope(
-            res,
-            failureOf({
-              errorKind: 'precondition',
-              precondition: { reason: 'publish-in-progress' },
-            }),
-          );
-          return;
-        }
-        if (deps.service.runningTaskKind !== null) {
-          sendEnvelope(res, failureOf({ errorKind: 'locked', lock: null, lockReadable: false }));
-          return;
-        }
         sendEnvelope(
           res,
-          await rollbackWebRelease({
-            webRoot: deps.webRoot,
-            ...(targetPublishId === undefined ? {} : { targetPublishId }),
-            now: deps.service.importDeps.now,
-            linkAdapter: deps.releaseLinkAdapter ?? createPosixReleaseLinkAdapter(),
-          }),
+          await deps.service.runWithPublishRollbackGuard(() =>
+            rollbackWebRelease({
+              webRoot: deps.webRoot!,
+              ...(targetPublishId === undefined ? {} : { targetPublishId }),
+              now: deps.service.importDeps.now,
+              linkAdapter: deps.releaseLinkAdapter ?? createPosixReleaseLinkAdapter(),
+            }),
+          ),
         );
       });
       return;
     case '/api/backup/archive':
-      if (runtimeMode !== 'server') {
-        sendTransportFailure(res, notFound(`${method} ${pathname}`));
-        return;
-      }
       await respondWrite(res, req, method, pathname, async (body) => {
         await streamProjectBackupArchive(res, deps.service.root, body, {
           now: deps.service.importDeps.now,
@@ -1501,14 +1540,10 @@ export async function handleRequest(
       }
       return;
     case '/api/health':
-      await respondRead(res, method, pathname, () => {
+      await respondRead(res, method, pathname, async () => {
         sendEnvelope(res, {
           ok: true,
-          value: {
-            version: deps.version,
-            appVersion: deps.service.appVersion,
-            startedAt: deps.startedAt,
-          },
+          value: await buildHealthPayload(deps),
         });
       });
       return;
@@ -1981,15 +2016,36 @@ export async function handleRequest(
           sendEnvelope(res, usageFailure('directory', 'string', describeType(directory)));
           return;
         }
-        const result = await scanDirectory(deps.service.root, { directory });
+        const recursive = isRecord(body) ? body['recursive'] : undefined;
+        if (recursive !== undefined && typeof recursive !== 'boolean') {
+          sendEnvelope(
+            res,
+            usageFailure('recursive', 'boolean | undefined', describeType(recursive)),
+          );
+          return;
+        }
+        const append = isRecord(body) ? body['append'] : undefined;
+        if (append !== undefined && typeof append !== 'boolean') {
+          sendEnvelope(res, usageFailure('append', 'boolean | undefined', describeType(append)));
+          return;
+        }
+        const result = await scanDirectory(deps.service.root, {
+          directory,
+          ...(recursive === undefined ? {} : { recursive }),
+        });
         if (result.ok) {
-          // 缩略图会话只保留最近一次成功扫描（studio-http.md §3 的 thumb 行）。
-          deps.media.replaceScan(
-            result.value.candidates.map((candidate): readonly [string, ScanSessionEntry] => [
+          const scanEntries = result.value.candidates.map(
+            (candidate): readonly [string, ScanSessionEntry] => [
               candidate.sha256,
               { path: candidate.path, width: candidate.width, height: candidate.height },
-            ]),
+            ],
           );
+          if (append === true) {
+            deps.media.mergeScan(scanEntries);
+          } else {
+            // 默认保留最近一次成功扫描（studio-http.md §3 的 thumb 行）。
+            deps.media.replaceScan(scanEntries);
+          }
         }
         sendEnvelope(res, result);
       });
@@ -2645,7 +2701,12 @@ async function servePreview(
     return;
   }
   const target = resolvePreviewPath(root, locale, segments);
-  if (target === null || !(await servePreviewFile(res, target))) {
+  const previewBase = resolvePreviewPath(root, locale, []);
+  if (
+    target === null ||
+    previewBase === null ||
+    !(await servePreviewFile(res, target, previewBase))
+  ) {
     sendTransportFailure(res, notFound(`/api/preview/${locale}/${rest}`));
   }
 }
@@ -2745,7 +2806,7 @@ function serverOnlyFailure() {
 }
 
 const REMOTE_WINDOWS_DRIVE_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
 const REMOTE_WINDOWS_UNC_RE =
   /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
 const REMOTE_POSIX_HOST_RE =
@@ -2869,30 +2930,126 @@ async function handleRemoteMcpRoute(
     return;
   }
 
+  const startedMs = Date.now();
+  const nowDate = deps.service.importDeps.now();
+  const nowMs = nowDate.getTime();
+  const nowIso = nowDate.toISOString();
+  const clientIp = extractTrustedClientIp(req);
+  const guard = getMcpSecurityGuard(deps.service);
+  const tokenRoot = deps.service.root ?? deps.pinnedProjectRoot;
+
+  const writeAudit = async (entry: {
+    readonly tokenId: string | null;
+    readonly label: string | null;
+    readonly method: string;
+    readonly tool?: string;
+    readonly outcome: string;
+    readonly status: number;
+  }): Promise<void> => {
+    if (tokenRoot === undefined) {
+      return;
+    }
+    await appendMcpAuditEvent(tokenRoot, {
+      ts: nowIso,
+      tokenId: entry.tokenId,
+      label: entry.label,
+      source: clientIp,
+      method: entry.method,
+      ...(entry.tool === undefined ? {} : { tool: entry.tool }),
+      outcome: entry.outcome,
+      status: entry.status,
+      durationMs: Math.max(0, Date.now() - startedMs),
+    });
+  };
+
+  const lockout = guard.checkAuthLockout(clientIp, nowMs);
+  if (!lockout.allowed) {
+    const retryAfterSec = lockout.retryAfterSec ?? 60;
+    await writeAudit({
+      tokenId: null,
+      label: null,
+      method: 'auth',
+      outcome: 'auth-locked',
+      status: 429,
+    });
+    sendTransportFailure(res, {
+      status: 429,
+      body: {
+        ok: false,
+        errorKind: 'precondition',
+        reason: 'rate-limited',
+        retryAfterSec,
+      },
+      headers: { 'retry-after': String(retryAfterSec) },
+    });
+    return;
+  }
+
   const tokenManager = new McpTokenManager({
     now: deps.service.importDeps.now,
     newId: deps.service.importDeps.newId,
   });
-  const tokenRoot = deps.service.root ?? deps.pinnedProjectRoot;
   const verified =
     tokenRoot === undefined
       ? { ok: false as const, reason: 'missing' as const }
       : await tokenManager.verifyBearerHeader(tokenRoot, req.headers['authorization']);
   if (!verified.ok) {
+    const failureState = guard.recordAuthFailure(clientIp, nowMs);
+    if (failureState.locked) {
+      const retryAfterSec = failureState.retryAfterSec ?? 60;
+      await writeAudit({
+        tokenId: null,
+        label: null,
+        method: 'auth',
+        outcome: `auth-locked-${verified.reason}`,
+        status: 429,
+      });
+      sendTransportFailure(res, {
+        status: 429,
+        body: {
+          ok: false,
+          errorKind: 'precondition',
+          reason: 'rate-limited',
+          retryAfterSec,
+        },
+        headers: { 'retry-after': String(retryAfterSec) },
+      });
+      return;
+    }
+    await writeAudit({
+      tokenId: null,
+      label: null,
+      method: 'auth',
+      outcome: `auth-${verified.reason}`,
+      status: 401,
+    });
     sendTransportFailure(res, {
       status: 401,
       body: {
         ok: false,
         errorKind: 'precondition',
-        reason: 'mcp-token',
-        precondition: { reason: 'mcp-token' },
+        reason: verified.reason === 'expired' ? 'mcp-token-expired' : 'mcp-token',
+        precondition: {
+          reason: verified.reason === 'expired' ? 'mcp-token-expired' : 'mcp-token',
+        },
       },
       headers: { 'www-authenticate': 'Bearer' },
     });
     return;
   }
+  guard.recordAuthSuccess(clientIp);
+  const tokenMeta = verified.token;
+  const tokenScope = tokenMeta.scope ?? 'read-write';
+  const rateLimitKey = tokenMeta.tokenId || clientIp;
 
   if (deps.service.root === null) {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: 'http',
+      outcome: 'no-project-open',
+      status: 409,
+    });
     sendRawJson(res, 409, {
       ok: false,
       errorKind: 'precondition',
@@ -2906,6 +3063,13 @@ async function handleRemoteMcpRoute(
     typeof contentType !== 'string' ||
     !contentType.toLowerCase().startsWith('application/json')
   ) {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: 'http',
+      outcome: 'unsupported-media-type',
+      status: 415,
+    });
     sendRawJson(res, 415, {
       ok: false,
       errorKind: 'usage',
@@ -2921,6 +3085,13 @@ async function handleRemoteMcpRoute(
   const body = await readJsonBody(req);
   if (!body.ok) {
     if (body.reason === 'too-large') {
+      await writeAudit({
+        tokenId: tokenMeta.tokenId,
+        label: tokenMeta.label,
+        method: 'http',
+        outcome: 'payload-too-large',
+        status: 413,
+      });
       sendRawJson(res, 413, {
         jsonrpc: '2.0',
         id: null,
@@ -2928,6 +3099,13 @@ async function handleRemoteMcpRoute(
       });
       return;
     }
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: 'http',
+      outcome: 'parse-error',
+      status: 400,
+    });
     sendRawJson(res, 400, {
       jsonrpc: '2.0',
       id: null,
@@ -2938,6 +3116,13 @@ async function handleRemoteMcpRoute(
 
   const rawBody = body.value;
   if (!isRecord(rawBody)) {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: 'http',
+      outcome: 'invalid-request',
+      status: 400,
+    });
     sendRawJson(res, 400, {
       jsonrpc: '2.0',
       id: null,
@@ -2956,10 +3141,70 @@ async function handleRemoteMcpRoute(
   const id: string | number | null =
     rawId === null || typeof rawId === 'string' || typeof rawId === 'number' ? rawId : null;
   if (!validId || rawBody['jsonrpc'] !== '2.0' || typeof rawBody['method'] !== 'string') {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: 'http',
+      outcome: 'invalid-request',
+      status: 400,
+    });
     sendRawJson(res, 400, {
       jsonrpc: '2.0',
       id,
       error: { code: -32600, message: 'Invalid Request: invalid JSON-RPC 2.0 envelope' },
+    });
+    return;
+  }
+
+  const rpcMethod = rawBody['method'];
+  const rpcParams = Object.hasOwn(rawBody, 'params') ? rawBody['params'] : undefined;
+  const toolName =
+    rpcMethod === 'tools/call' && isRecord(rpcParams) && typeof rpcParams['name'] === 'string'
+      ? rpcParams['name']
+      : undefined;
+
+  const rateDecision = guard.consumeRpcQuota(rateLimitKey, nowMs, toolName);
+  if (!rateDecision.allowed) {
+    const retryAfterSec = rateDecision.retryAfterSec ?? 60;
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: rpcMethod,
+      ...(toolName === undefined ? {} : { tool: toolName }),
+      outcome: rateDecision.bucket === 'heavy-tool' ? 'heavy-rate-limited' : 'rate-limited',
+      status: 429,
+    });
+    sendRawJson(
+      res,
+      429,
+      {
+        ok: false,
+        errorKind: 'precondition',
+        reason: 'rate-limited',
+        retryAfterSec,
+      },
+      { 'retry-after': String(retryAfterSec) },
+    );
+    return;
+  }
+
+  const scopeCheck = isMcpCallAllowedForScope(tokenScope, rpcMethod, rpcParams);
+  if (!scopeCheck.allowed) {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: rpcMethod,
+      ...(toolName === undefined ? {} : { tool: toolName }),
+      outcome: 'scope-denied',
+      status: 403,
+    });
+    sendRawJson(res, 403, {
+      jsonrpc: '2.0',
+      id,
+      error: {
+        code: -32003,
+        message: 'Forbidden: read-only token cannot call mutating MCP tools',
+      },
     });
     return;
   }
@@ -2973,11 +3218,19 @@ async function handleRemoteMcpRoute(
   const rpcResponse = await mcpServer.handleRequest({
     jsonrpc: '2.0',
     ...(hasId ? { id } : {}),
-    method: rawBody['method'],
-    ...(Object.hasOwn(rawBody, 'params') ? { params: rawBody['params'] } : {}),
+    method: rpcMethod,
+    ...(Object.hasOwn(rawBody, 'params') ? { params: rpcParams } : {}),
   });
 
   if (rpcResponse === null) {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: rpcMethod,
+      ...(toolName === undefined ? {} : { tool: toolName }),
+      outcome: 'ok',
+      status: 202,
+    });
     if (!res.writableEnded) {
       res.writeHead(202, {
         'cache-control': 'no-store',
@@ -2987,6 +3240,21 @@ async function handleRemoteMcpRoute(
     }
     return;
   }
+
+  const isRpcError = 'error' in rpcResponse;
+  const isToolError =
+    !isRpcError &&
+    'result' in rpcResponse &&
+    isRecord(rpcResponse.result) &&
+    rpcResponse.result['isError'] === true;
+  await writeAudit({
+    tokenId: tokenMeta.tokenId,
+    label: tokenMeta.label,
+    method: rpcMethod,
+    ...(toolName === undefined ? {} : { tool: toolName }),
+    outcome: isRpcError ? 'rpc-error' : isToolError ? 'tool-error' : 'ok',
+    status: 200,
+  });
 
   sendRawJson(res, 200, redactRemoteRpcValue(rpcResponse, deps.service.root));
 }

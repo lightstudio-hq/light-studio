@@ -24,7 +24,7 @@ import { StarterTemplatePicker } from './StarterTemplatePicker.js';
 import { uploadAndRestoreBackup } from '../data/client.js';
 import type { StudioClient } from '../data/client.js';
 import type { BackupRestoreProgress } from '../data/types.js';
-import { formatBytes } from '../features/import/ImportPage.js';
+import { formatBytes } from '../features/import/import-model.js';
 
 export interface ServerOnboardingGateProps {
   readonly client: StudioClient;

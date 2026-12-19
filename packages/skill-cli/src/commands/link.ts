@@ -142,7 +142,7 @@ async function linkWork(
     .filter((entry) => entry.workIds.includes(workId))
     .map((entry) => entry.id);
 
-  if (!before.includes(targetId)) {
+  if (before.length !== 1 || before[0] !== targetId) {
     try {
       const file = collectionsFilePath(root);
       const raw = await readRawCollectionsOrThrow(file);

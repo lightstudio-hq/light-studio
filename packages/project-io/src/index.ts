@@ -87,7 +87,7 @@ export type { ScopeDigestEntry, Sha256Hex } from './scope-digest.js';
 export { pageDigest, scopeDigest } from './scope-digest.js';
 
 // —— 单文件原子写（ARCHITECTURE.md §11.4、testing.md §7.1）——
-export { writeTextAtomic } from './atomic.js';
+export { renameWithRetry, writeTextAtomic } from './atomic.js';
 export { writeAssetsIndex } from './assets-index.js';
 
 // —— 读不出来 / 形状不合法（没有对应诊断 code，走类型化异常）——
@@ -167,6 +167,7 @@ export {
   projectBlockDirPath,
   projectFilePath,
   publicDirPath,
+  trashAssetsDirPath,
   trashContentEntityPath,
   trashDirPath,
   trashManifestPath,
@@ -194,6 +195,29 @@ export {
   moveWorkToTrash,
   readTrashManifest,
 } from './trash.js';
+
+// —— 原片回收站双保险（ADR-0118 / D-319）——
+export type {
+  AssetReference,
+  AssetReferenceKind,
+  AssetTrashRecord,
+  MoveAssetToTrashFailureReason,
+  MoveAssetToTrashOptions,
+  MoveAssetToTrashOutcome,
+  PurgeAssetFailureReason,
+  PurgeAssetOutcome,
+  RestoreAssetFailureReason,
+  RestoreAssetOptions,
+  RestoreAssetOutcome,
+  TrashedAssetEntry,
+} from './asset-trash.js';
+export {
+  findAssetReferences,
+  listTrashedAssets,
+  moveAssetToTrash,
+  purgeTrashedAsset,
+  restoreAssetFromTrash,
+} from './asset-trash.js';
 
 // —— 撤下 / 取回的状态层（ADR-0037 §2.3 ⑪⑫；ADR-0041 §2.2 扩展到三类实体）——
 export type { WithdrawnOutcome } from './withdrawn.js';
@@ -270,6 +294,7 @@ export {
 // === Wave 2-0 exports ===
 export type {
   McpTokenRecord,
+  McpTokenScope,
   McpTokenSummary,
   McpTokensStore,
   PrototypeFileName,

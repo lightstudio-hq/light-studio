@@ -5,7 +5,16 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        PSB_UI_BASE: '${PSB_UI_BASE:-/admin/}'
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     environment:
       PSB_RUNTIME_MODE: 'server'
       PSB_AUTH_MODE: 'server-session'
@@ -15,10 +24,12 @@ services:
       PSB_WEB_ROOT: '/srv/psb/web'
       PSB_ADMIN_ORIGIN: '${PSB_ADMIN_ORIGIN}'
       PSB_UI_BASE: '${PSB_UI_BASE:-/admin/}'
-      PSB_UI_DIR: '/app/apps/studio/dist'
+      PSB_UI_DIR: '/app/ui'
       PSB_KEEP_RELEASES: '${PSB_KEEP_RELEASES:-3}'
       PSB_MAX_UPLOAD_FILE_BYTES: '${PSB_MAX_UPLOAD_FILE_BYTES:-104857600}'
       PSB_MAX_STORAGE_BYTES: '${PSB_MAX_STORAGE_BYTES:-}'
+      PSB_MEDIA_CONCURRENCY: '${PSB_MEDIA_CONCURRENCY:-1}'
+      PSB_TRUSTED_PROXIES: '${PSB_TRUSTED_PROXIES:-loopback,private}'
       PSB_SETUP_CODE: '${PSB_SETUP_CODE:-}'
       PSB_INIT_PASSWORD_HASH: '${PSB_INIT_PASSWORD_HASH:-}'
     volumes:
@@ -41,6 +52,13 @@ services:
   nginx:
     image: nginx:1.27-alpine
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: '10m'
+        max-file: '3'
     depends_on:
       psb-studio:
         condition: service_healthy

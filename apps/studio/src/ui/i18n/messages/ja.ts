@@ -445,7 +445,7 @@ export const jaMessages = {
     duplicateMark: '既存素材と一致',
     emptyTitle: 'インポート可能な写真がありません',
     emptyDescription:
-      'jpg / jpeg / png / webp / avif 写真が見つからないか、すでにすべて取り込まれています。',
+      'jpg / jpeg / png / webp / heic / raw 写真が見つからないか、すでにすべて取り込まれています。',
     done: 'インポート完了：追加 {added} 枚、スキップ {skipped} 枚。',
     skippedHeading: 'スキップされたファイル',
     skipReasons: {

@@ -10,7 +10,7 @@
 import { useCallback, useState } from 'react';
 import type { DragEvent, ReactElement } from 'react';
 
-import { messages } from '../../app/messages.js';
+import { messages, useUiLanguage } from '../../app/messages.js';
 import { useRuntimeContext } from '../../data/runtime-context.js';
 
 type DropState =
@@ -28,6 +28,7 @@ export interface DropZoneProps {
 }
 
 export function DropZone(props: DropZoneProps): ReactElement | null {
+  useUiLanguage();
   const { runtimeMode } = useRuntimeContext();
   const [state, setState] = useState<DropState>({ phase: 'idle' });
 

@@ -14,12 +14,16 @@
  * 项目同时只有一个写者；如果哪天要在锁外写，临时名必须改成唯一名。
  */
 
+import { randomBytes } from 'node:crypto';
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 
-/** 与目标同目录的临时文件。不能放系统临时目录——`rename` 跨卷会退化成复制，失去原子性。 */
+/** 与目标同目录的唯一临时文件（兼容锁外并发调用，且避免跨卷退化为复制）。 */
 function tempPathFor(target: string): string {
-  return join(dirname(target), `${basename(target)}.tmp`);
+  return join(
+    dirname(target),
+    `${basename(target)}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`,
+  );
 }
 
 /**
@@ -53,7 +57,7 @@ function sleep(ms: number): Promise<void> {
  * 有界重试 rename：只吞 Windows 杀毒/索引服务的**瞬时**句柄（EPERM/EBUSY/EACCES），
  * 最多 5 次、每次间隔 50ms。界外或非瞬态错误照常抛出，不掩盖真实的权限/路径问题。
  */
-async function renameWithRetry(from: string, to: string): Promise<void> {
+export async function renameWithRetry(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
     try {
       await rename(from, to);

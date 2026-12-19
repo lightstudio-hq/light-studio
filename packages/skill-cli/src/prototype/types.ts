@@ -73,6 +73,7 @@ export interface PrototypePromoteInput {
   readonly addToPageId?: string;
   readonly dryRun?: boolean;
   readonly noCommit?: boolean;
+  readonly sessionId?: string;
 }
 
 export interface PrototypePromoteResult {

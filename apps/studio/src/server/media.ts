@@ -81,6 +81,12 @@ export class MediaSession {
     this.scan = new Map(entries);
   }
 
+  mergeScan(entries: Iterable<readonly [string, ScanSessionEntry]>): void {
+    for (const [sha, entry] of entries) {
+      this.scan.set(sha, entry);
+    }
+  }
+
   scanEntry(sha: string): ScanSessionEntry | undefined {
     return this.scan.get(sha);
   }

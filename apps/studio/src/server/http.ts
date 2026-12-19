@@ -21,41 +21,52 @@ export function readJsonBody(req: IncomingMessage): Promise<JsonBodyResult> {
   return new Promise((resolvePromise) => {
     const chunks: Buffer[] = [];
     let size = 0;
-    let failed: JsonBodyResult | null = null;
+    let settled = false;
+
+    const finish = (result: JsonBodyResult): void => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      resolvePromise(result);
+    };
 
     req.on('data', (chunk: Buffer) => {
-      if (failed !== null) {
+      if (settled) {
         return;
       }
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        failed = { ok: false, reason: 'too-large' };
-        req.destroy();
+        chunks.length = 0;
+        req.resume();
+        finish({ ok: false, reason: 'too-large' });
         return;
       }
       chunks.push(chunk);
     });
     req.on('error', () => {
-      if (failed === null) {
-        failed = { ok: false, reason: 'not-json' };
+      finish({ ok: false, reason: 'not-json' });
+    });
+    req.on('close', () => {
+      if (!req.complete) {
+        finish({ ok: false, reason: 'not-json' });
       }
     });
     req.on('end', () => {
-      if (failed !== null) {
-        resolvePromise(failed);
+      if (settled) {
         return;
       }
       const text = Buffer.concat(chunks).toString('utf8');
       if (text.trim() === '') {
         // 空 body = 「没带载荷」（studio-http.md §3 /api/publish 行「body 可省略」）：
         // 返回 undefined 让路由自己决定收不收；要载荷的路由的 isRecord 守卫会照常拒收。
-        resolvePromise({ ok: true, value: undefined });
+        finish({ ok: true, value: undefined });
         return;
       }
       try {
-        resolvePromise({ ok: true, value: JSON.parse(text) as unknown });
+        finish({ ok: true, value: JSON.parse(text) as unknown });
       } catch {
-        resolvePromise({ ok: false, reason: 'not-json' });
+        finish({ ok: false, reason: 'not-json' });
       }
     });
   });
@@ -75,6 +86,7 @@ function writeJson(
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'content-length': String(Buffer.byteLength(payload)),
+    ...(status === 413 ? { connection: 'close' } : {}),
   };
   if (extraHeaders !== undefined) {
     for (const [key, value] of Object.entries(extraHeaders)) {

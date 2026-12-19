@@ -41,6 +41,7 @@ import {
   IconZoomIn,
 } from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import { PhotoRotationBar } from '../media/MediaAdjustmentControls.js';
 import {
   focalPointToObjectPosition,
@@ -108,6 +109,7 @@ export interface SeriesEditorViewProps {
   readonly leaveOpen?: boolean;
   readonly readOnly?: boolean;
   readonly onTitleChange: (title: string) => void;
+  readonly onTitleLocalizedChange?: (locale: string, value: string) => void;
   readonly onMoveMember: (id: string, direction: MemberMove) => void;
   readonly onReorderMembers?: ((nextMembers: readonly string[]) => void) | undefined;
   readonly onSaveAssetPatch?:
@@ -489,8 +491,23 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
 
   const ready = props.state.status === 'ready' ? props.state : null;
   const dirty = ready !== null && isDirty(ready.draft, ready.saved);
-  const titleLength = ready !== null ? countGraphemes(ready.draft.title) : 0;
-  const overLimit = titleLength > TITLE_LIMIT;
+  const isEditingSource = activeLocale === sourceLocale;
+  const activeTitleValue =
+    ready === null
+      ? ''
+      : isEditingSource
+        ? ready.draft.title
+        : (ready.draft.titleLocalized?.[activeLocale] ?? '');
+  const titleLength = countGraphemes(activeTitleValue);
+  const localizedTitleOverLimit =
+    ready !== null &&
+    Object.values(ready.draft.titleLocalized ?? {}).some(
+      (val) => val.trim().length > 0 && countGraphemes(val) > TITLE_LIMIT,
+    );
+  const overLimit =
+    titleLength > TITLE_LIMIT ||
+    (ready !== null && countGraphemes(ready.draft.title) > TITLE_LIMIT) ||
+    localizedTitleOverLimit;
   const saving = ready?.saving ?? false;
   const canSave = ready !== null && !readOnly && dirty && !overLimit && !saving;
 
@@ -660,6 +677,7 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
           onSetCover={props.onSetCover}
           onTextChange={props.onTextChange}
           onTitleChange={props.onTitleChange}
+          onTitleLocalizedChange={props.onTitleLocalizedChange}
           onWithdrawnChange={props.onWithdrawnChange}
           overLimit={overLimit}
           readOnly={readOnly}
@@ -735,6 +753,7 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
               onDiscard={() => props.onLeaveDiscard?.()}
               onSave={() => props.onLeaveSave?.()}
               onStay={() => props.onLeaveStay?.()}
+              readOnly={props.readOnly === true}
             />,
             document.body,
           )
@@ -760,6 +779,7 @@ function ReadySeriesBody(props: {
   readonly overLimit: boolean;
   readonly rescanningExif: boolean;
   readonly onTitleChange: (title: string) => void;
+  readonly onTitleLocalizedChange?: ((locale: string, value: string) => void) | undefined;
   readonly onMoveMember: (id: string, direction: MemberMove) => void;
   readonly onReorderMembers?: ((nextMembers: readonly string[]) => void) | undefined;
   readonly onSaveAssetPatch?:
@@ -921,7 +941,15 @@ function ReadySeriesBody(props: {
               const label = memberLabel(props.assets, memberId);
               const isCover = effectiveCoverId === memberId;
               const removable = canRemoveMember(draft.members) && !props.readOnly;
-              const noteValue = draft.sceneNotes?.[memberId] ?? '';
+              const isEditingSource = props.activeLocale === props.sourceLocale;
+              const primaryNote = draft.sceneNotes?.[memberId] ?? '';
+              const noteValue = isEditingSource
+                ? primaryNote
+                : (draft.sceneNotesLocalized?.[memberId]?.[props.activeLocale] ?? '');
+              const notePlaceholder =
+                !isEditingSource && primaryNote.length > 0
+                  ? primaryNote
+                  : copy.editors.sceneNotePlaceholder;
               const canDrag = !props.readOnly && draft.members.length > 1;
               const dropPos =
                 dropHint !== null && dropHint.targetId === memberId && draggedMemberId !== memberId
@@ -1025,7 +1053,7 @@ function ReadySeriesBody(props: {
                       onChange={(event: ChangeEvent<HTMLInputElement>) =>
                         props.onSceneNoteChange?.(memberId, event.target.value)
                       }
-                      placeholder={copy.editors.sceneNotePlaceholder}
+                      placeholder={notePlaceholder}
                       value={noteValue}
                     />
                   ) : null}
@@ -1106,6 +1134,44 @@ function ReadySeriesBody(props: {
       </div>
 
       <aside className="ed-inspector">
+        {props.locales.length > 1 && props.onLocaleChange !== undefined ? (
+          <div className="psb-locale-bar" data-psb="series-locale-bar">
+            <div className="psb-locale-pills" role="tablist">
+              {props.locales.map((loc) => {
+                const isSource = loc === props.sourceLocale;
+                const filledTitle = isSource
+                  ? draft.title.trim().length > 0
+                  : (draft.titleLocalized?.[loc] ?? '').trim().length > 0;
+                const filledCaption = (draft.text?.[loc] ?? '').trim().length > 0;
+                const filled = filledTitle || filledCaption;
+                return (
+                  <button
+                    aria-selected={props.activeLocale === loc}
+                    className={`psb-locale-pill${props.activeLocale === loc ? ' is-active' : ''}`}
+                    data-psb={`series-locale-tab-${loc}`}
+                    key={loc}
+                    onClick={() => props.onLocaleChange?.(loc)}
+                    role="tab"
+                    type="button"
+                  >
+                    <span className={`psb-locale-dot${filled ? ' is-filled' : ''}`} />
+                    <span>{localeDisplayName(loc)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="psb-locale-progress num" data-psb="series-locale-progress">
+              {`${
+                props.locales.filter((loc) =>
+                  loc === props.sourceLocale
+                    ? draft.title.trim().length > 0
+                    : (draft.titleLocalized?.[loc] ?? '').trim().length > 0,
+                ).length
+              }/${props.locales.length}`}
+            </span>
+          </div>
+        ) : null}
+
         <div className="ed-section">
           <label className="ed-field">
             <span className="ed-field-label">
@@ -1119,10 +1185,19 @@ function ReadySeriesBody(props: {
               className="field-input"
               data-psb="series-title-input"
               disabled={props.readOnly}
-              onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                props.onTitleChange(event.target.value)
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                if (props.activeLocale === props.sourceLocale) {
+                  props.onTitleChange(event.target.value);
+                } else {
+                  props.onTitleLocalizedChange?.(props.activeLocale, event.target.value);
+                }
+              }}
+              placeholder={props.activeLocale !== props.sourceLocale ? draft.title : undefined}
+              value={
+                props.activeLocale === props.sourceLocale
+                  ? draft.title
+                  : (draft.titleLocalized?.[props.activeLocale] ?? '')
               }
-              value={draft.title}
             />
           </label>
           {props.overLimit ? (
@@ -1151,21 +1226,11 @@ function ReadySeriesBody(props: {
           <div className="ed-field-label">
             <h2 className="ed-section-title">{copy.editors.storySection}</h2>
             {props.locales.length > 1 && props.onLocaleChange !== undefined ? (
-              <div className="ed-locale-tabs" role="tablist">
-                {props.locales.map((loc) => (
-                  <button
-                    aria-selected={props.activeLocale === loc}
-                    className="ed-locale-tab"
-                    data-active={props.activeLocale === loc ? 'true' : 'false'}
-                    key={loc}
-                    onClick={() => props.onLocaleChange?.(loc)}
-                    role="tab"
-                    type="button"
-                  >
-                    {loc}
-                  </button>
-                ))}
-              </div>
+              <span className="psb-locale-progress num" data-psb="series-caption-locale-progress">
+                {`${
+                  props.locales.filter((loc) => (draft.text?.[loc] ?? '').trim().length > 0).length
+                }/${props.locales.length}`}
+              </span>
             ) : null}
           </div>
 
@@ -1645,6 +1710,7 @@ function SeriesLeaveDialog(props: {
   readonly onStay: () => void;
   readonly onDiscard: () => void;
   readonly onSave: () => void;
+  readonly readOnly?: boolean;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -1691,7 +1757,12 @@ function SeriesLeaveDialog(props: {
         <button className="btn btn-danger btn-sm" onClick={props.onDiscard} type="button">
           {props.extra.leaveDiscard}
         </button>
-        <button className="btn btn-primary btn-sm" onClick={props.onSave} type="button">
+        <button
+          className="btn btn-primary btn-sm"
+          disabled={props.readOnly === true}
+          onClick={props.onSave}
+          type="button"
+        >
           {props.extra.leaveSave}
         </button>
       </div>

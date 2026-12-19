@@ -22,7 +22,6 @@ import {
   lockFilePath,
   readLockInfo,
   readSchemaVersion,
-  readProjectDocument,
   resolveWritePermission,
   writeTextAtomic,
   type LockInfo,
@@ -76,19 +75,18 @@ export async function runSession(
 async function runBegin(ctx: CommandContext, input: SessionInput): Promise<CommandOutcome> {
   const root = input.global.root;
 
-  // §4.2 第 1 步：版本门先于一切（退出码 6）。schema 比程序新时拒绝写入，否则会写坏别人的项目。
-  const document = await readProjectDocument(root);
-  const purpose =
-    document.ok && document.value.kind === 'v2' ? ('block-project' as const) : undefined;
-  const gate = purpose === undefined ? await versionGate(root) : null;
-  if (gate !== null) {
-    return failed(gate);
-  }
-
   // §4.3 的前置只要求 `project.json` **存在**；内容合法不合法归 `check` 管（§5.2），
   // 在这里另立一道「顺便校验一下」的门只会让两个命令对同一件事给出不同结论。
   if (!(await isProjectRoot(root))) {
     return failed(preconditionError('not-a-project', root));
+  }
+
+  // §4.2 第 1 步：版本门先于一切（退出码 6）。schema 比程序新时拒绝写入，否则会写坏别人的项目。
+  const schemaVersion = await readSchemaVersion(root);
+  const purpose = schemaVersion === 2 ? ('block-project' as const) : undefined;
+  const gate = purpose === undefined ? await versionGate(root) : null;
+  if (gate !== null) {
+    return failed(gate);
   }
 
   // §4.6：`--wait` 只对写命令有效，等待期间只读锁。等锁只有 `waitForWritable` 一份实现，
@@ -154,11 +152,9 @@ async function runStatus(ctx: CommandContext, input: SessionInput): Promise<Comm
   // `lock` 恒为 null，直接拿它当锁快照会把真实存在的 `.lock` 报成「没有锁」（§4.5 只输出事实）。
   // 反过来「可写性」仍然只听它的（§3.5），本文件不自己推 §4.2 的顺序。
   const lockRead = await readLockInfo(root);
-  const document = await readProjectDocument(root);
-  const purpose =
-    document.ok && document.value.kind === 'v2' ? ('block-project' as const) : ('project' as const);
-  const permission = await resolveWritePermission(root, sessionId, purpose);
   const schemaVersion = await readSchemaVersion(root);
+  const purpose = schemaVersion === 2 ? ('block-project' as const) : ('project' as const);
+  const permission = await resolveWritePermission(root, sessionId, purpose);
 
   const lock = lockRead.ok ? lockRead.value : null;
   // 锁读不出来就按有锁处理（§4.2 第 4 步），但那是写命令的退出码纪律；status 不改退出码，

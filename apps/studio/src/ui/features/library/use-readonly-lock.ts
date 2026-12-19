@@ -70,6 +70,19 @@ export function useReadOnlyLock(
     };
   }, [client]);
 
+  const hasLocalLock = client !== null && lock !== null && !externalReadOnly;
+  useEffect(() => {
+    if (!hasLocalLock || typeof window === 'undefined') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void refreshLock();
+    }, 1500);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasLocalLock, refreshLock]);
+
   const effectiveLock = client === null ? null : lock;
   return {
     locked: externalReadOnly || effectiveLock !== null,

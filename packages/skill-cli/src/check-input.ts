@@ -57,28 +57,44 @@ export async function buildBlockCheckInput(
         label: toLocalizedText(item.label) ?? {},
       })),
     },
-    pages: snapshot.pages.map((page) => ({
-      id: page.id,
-      kind: page.kind,
-      parentId: page.parentId,
-      title: page.title,
-      modules: [],
-      inNavigation: page.inNavigation,
-      order: page.order,
-    })),
+    pages: snapshot.pages.map((page) => {
+      const titleLocalized = toLocalizedText(page.titleLocalized);
+      return {
+        id: page.id,
+        kind: page.kind,
+        parentId: page.parentId,
+        title: page.title,
+        ...(titleLocalized === undefined ? {} : { titleLocalized }),
+        modules: [],
+        inNavigation: page.inNavigation,
+        order: page.order,
+      };
+    }),
     works: snapshot.works.map(toWorkSnapshot),
     assets: await Promise.all(
-      snapshot.assets.map(async (asset) => ({
-        id: asset.id,
-        sha256: asset.sha256,
-        width: asset.width,
-        height: asset.height,
-        title: asset.title,
-        originalPath: asset.originalPath,
-        ...(facts.root !== undefined && usedAssets.has(asset.id)
-          ? { file: await assetFileFacts(facts.root, asset, facts.fullHash ?? false) }
-          : {}),
-      })),
+      snapshot.assets.map(async (asset) => {
+        const titleLocalized = toLocalizedText(asset.titleLocalized);
+        return {
+          id: asset.id,
+          sha256: asset.sha256,
+          width: asset.width,
+          height: asset.height,
+          title: asset.title,
+          ...(titleLocalized === undefined ? {} : { titleLocalized }),
+          originalPath: asset.originalPath,
+          ...(asset.exif === null
+            ? {}
+            : {
+                exif: {
+                  capturedAt: asset.exif.capturedAt,
+                  camera: asset.exif.camera,
+                },
+              }),
+          ...(facts.root !== undefined && usedAssets.has(asset.id)
+            ? { file: await assetFileFacts(facts.root, asset, facts.fullHash ?? false) }
+            : {}),
+        };
+      }),
     ),
     collections: snapshot.collections.map(toCollectionSnapshot),
     templates: { missing: [] },
@@ -135,42 +151,68 @@ function toModuleSnapshot(module: Module) {
 
 function toPageSnapshot(page: Page, project: Project) {
   const navEntry = project.navigation.find((item) => item.pageId === page.id);
+  const titleLocalized = toLocalizedText(page.titleLocalized);
   return {
     id: page.id,
     kind: page.kind,
     parentId: page.parentId,
     title: page.title,
+    ...(titleLocalized === undefined ? {} : { titleLocalized }),
     modules: page.modules.map(toModuleSnapshot),
     inNavigation: navEntry !== undefined,
     ...(navEntry === undefined ? {} : { order: navEntry.order }),
   };
 }
 
+function toSceneNotesLocalized(
+  raw: Record<string, Partial<Record<string, string>>> | undefined,
+): Readonly<Record<string, Readonly<Record<string, string>>>> | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const out: Record<string, Readonly<Record<string, string>>> = {};
+  for (const [assetId, localized] of Object.entries(raw)) {
+    const cleaned = toLocalizedText(localized);
+    if (cleaned !== undefined) {
+      out[assetId] = cleaned;
+    }
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
 function toWorkSnapshot(work: Work) {
+  const titleLocalized = toLocalizedText(work.titleLocalized);
   if (work.kind === 'single') {
     return {
       kind: 'single' as const,
       id: work.id,
       title: work.title,
+      ...(titleLocalized === undefined ? {} : { titleLocalized }),
       createdAt: work.createdAt,
       assetId: work.assetId,
     };
   }
+  const sceneNotesLocalized = toSceneNotesLocalized(work.sceneNotesLocalized);
   return {
     kind: 'series' as const,
     id: work.id,
     title: work.title,
+    ...(titleLocalized === undefined ? {} : { titleLocalized }),
     createdAt: work.createdAt,
     members: work.members,
     coverAssetId: work.coverAssetId,
+    ...(work.sceneNotes === undefined ? {} : { sceneNotes: work.sceneNotes }),
+    ...(sceneNotesLocalized === undefined ? {} : { sceneNotesLocalized }),
   };
 }
 
 function toCollectionSnapshot(collection: Collection) {
+  const nameLocalized = toLocalizedText(collection.nameLocalized);
   return {
     id: collection.id,
     parentId: collection.parentId,
     name: collection.name,
+    ...(nameLocalized === undefined ? {} : { nameLocalized }),
     order: collection.order,
     workIds: collection.workIds,
   };
@@ -358,15 +400,27 @@ export async function buildCheckInput(
 
   const fullHash = options.assetFullHash === true;
   const assets = await Promise.all(
-    layers.assets.map(async (asset) => ({
-      id: asset.id,
-      sha256: asset.sha256,
-      width: asset.width,
-      height: asset.height,
-      title: asset.title,
-      originalPath: asset.originalPath,
-      file: await assetFileFacts(root, asset, fullHash),
-    })),
+    layers.assets.map(async (asset) => {
+      const titleLocalized = toLocalizedText(asset.titleLocalized);
+      return {
+        id: asset.id,
+        sha256: asset.sha256,
+        width: asset.width,
+        height: asset.height,
+        title: asset.title,
+        ...(titleLocalized === undefined ? {} : { titleLocalized }),
+        originalPath: asset.originalPath,
+        ...(asset.exif === null
+          ? {}
+          : {
+              exif: {
+                capturedAt: asset.exif.capturedAt,
+                camera: asset.exif.camera,
+              },
+            }),
+        file: await assetFileFacts(root, asset, fullHash),
+      };
+    }),
   );
 
   return {

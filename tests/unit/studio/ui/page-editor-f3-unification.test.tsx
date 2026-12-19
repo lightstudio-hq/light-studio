@@ -11,10 +11,8 @@ import {
   zhTWMessages,
 } from '../../../../apps/studio/src/ui/app/messages.js';
 import { templateLibraryHash } from '../../../../apps/studio/src/ui/app/router.js';
-import {
-  BlockEditorView,
-  EDITOR_COPY,
-} from '../../../../apps/studio/src/ui/features/page-editor/BlockEditorView.js';
+import { BlockEditorView } from '../../../../apps/studio/src/ui/features/page-editor/BlockEditorView.js';
+import { EDITOR_COPY } from '../../../../apps/studio/src/ui/features/page-editor/block-editor-copy.js';
 import { BlockLibrary } from '../../../../apps/studio/src/ui/features/page-editor/BlockLibrary.js';
 import { CompositionPicker } from '../../../../apps/studio/src/ui/features/page-editor/CompositionPicker.js';
 import { BLOCK_EDITOR_TABLES } from '../../../../apps/studio/src/ui/features/page-editor/block-editor-messages.js';
@@ -270,6 +268,7 @@ describe('Stage F3 page editor unification', () => {
     const rootDir = path.resolve(import.meta.dirname, '../../../../');
     const sourceFiles = [
       'apps/studio/src/ui/features/page-editor/BlockEditorView.tsx',
+      'apps/studio/src/ui/features/page-editor/block-editor-copy.ts',
       'apps/studio/src/ui/features/page-editor/BlockLibrary.tsx',
       'apps/studio/src/ui/features/page-editor/CompositionPicker.tsx',
       'apps/studio/src/ui/features/template-library/template-library-messages.ts',

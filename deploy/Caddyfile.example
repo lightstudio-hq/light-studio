@@ -3,6 +3,15 @@
 # 将下方域名替换为你的实际公网域名，并与 .env 中的 PSB_ADMIN_ORIGIN 保持一致。
 
 photos.example.com {
+	# 基础安全响应头
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Frame-Options "SAMEORIGIN"
+		-Server
+	}
+
 	# 1. SSE 实时事件流：关闭响应缓冲
 	handle /api/events {
 		reverse_proxy psb-studio:4318 {
@@ -13,7 +22,46 @@ photos.example.com {
 		}
 	}
 
-	# 2. 后台 API 与分片上传：单分片请求体上限 16MB
+	# 2. 登录接口边缘保护（需 xcaddy 集成 github.com/mholt/caddy-ratelimit 后取消注释 rate_limit；
+	#    标准 caddy:2-alpine 仍由应用内置连续失败锁定保护）
+	handle /api/auth/login {
+		request_body {
+			max_size 1MB
+		}
+		# rate_limit {
+		# 	zone psb_login {
+		# 		key {remote_host}
+		# 		events 10
+		# 		window 1m
+		# 	}
+		# }
+		reverse_proxy psb-studio:4318 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+		}
+	}
+
+	# 3. 远程 MCP 接口边缘保护（可选 rate_limit 说明同上）
+	handle /api/mcp* {
+		request_body {
+			max_size 16MB
+		}
+		# rate_limit {
+		# 	zone psb_mcp {
+		# 		key {remote_host}
+		# 		events 60
+		# 		window 1m
+		# 	}
+		# }
+		reverse_proxy psb-studio:4318 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+		}
+	}
+
+	# 4. 后台 API 与分片上传：单分片请求体上限 16MB
 	handle /api/* {
 		request_body {
 			max_size 16MB
@@ -25,8 +73,9 @@ photos.example.com {
 		}
 	}
 
-	# 3. 同域管理端入口 /admin/
-	handle /admin* {
+	# 5. 同域管理端入口 /admin/（精确匹配，避免劫持 /admin-notes/ 等公开页）
+	@admin path /admin /admin/*
+	handle @admin {
 		reverse_proxy psb-studio:4318 {
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
@@ -34,14 +83,14 @@ photos.example.com {
 		}
 	}
 
-	# 4. 公开摄影站静态文件（只读挂载原子切换后的 current 目录）
+	# 6. 公开摄影站静态文件（只读挂载原子切换后的 current 目录）
 	handle {
 		root * /srv/psb/web/current
 
-		@immutableAssets path /assets/*
+		@immutableAssets path /assets/* /*/assets/*
 		header @immutableAssets Cache-Control "public, max-age=31536000, immutable"
 
-		@htmlPages not path /assets/*
+		@htmlPages not path /assets/* /*/assets/*
 		header @htmlPages Cache-Control "no-cache"
 
 		file_server

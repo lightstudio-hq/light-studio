@@ -74,7 +74,7 @@ export async function commitChanges(options: {
       ...(options.details === undefined ? {} : { details: options.details }),
     });
     const service = createGitService(options.root);
-    const committed = await service.commit({ message, paths: options.paths });
+    const committed = await service.commit({ message, paths: touched });
     if (!committed.ok) {
       // `.git/index.lock` 冲突不是重试信号（§7）：env/git-index-locked，退出码 4。
       return { ok: false, failure: envError({ reason: 'git-index-locked' }) };

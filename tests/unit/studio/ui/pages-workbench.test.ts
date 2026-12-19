@@ -8,10 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src/ui/testing.js';
 import { setUiLanguage } from '../../../../apps/studio/src/ui/app/messages.js';
-import {
-  PagesPage,
-  filterBoardOutgoingEdges,
-} from '../../../../apps/studio/src/ui/routes/PagesPage.js';
+import { PagesPage } from '../../../../apps/studio/src/ui/routes/PagesPage.js';
 import {
   buildMovedNavigation,
   buildToggledNavigation,
@@ -22,6 +19,7 @@ import {
   computePageLinkGraph,
   extractBlockNamesFromCatalog,
   extractOutgoingLinksFromFrontmatter,
+  filterBoardOutgoingEdges,
   linkPageFrontmatterTarget,
   orderPagesAsTree,
   partitionPages1Plus2,
@@ -30,7 +28,7 @@ import {
 } from '../../../../apps/studio/src/ui/routes/pages-page-model.js';
 import { BlockEditorView } from '../../../../apps/studio/src/ui/features/page-editor/BlockEditorView.js';
 import { BlockLibrary } from '../../../../apps/studio/src/ui/features/page-editor/BlockLibrary.js';
-import { extractPageAddresses } from '../../../../apps/studio/src/ui/features/page-editor/PageEditorPage.js';
+import { extractPageAddresses } from '../../../../apps/studio/src/ui/features/page-editor/page-editor-model.js';
 import type { BlockManifestView } from '../../../../apps/studio/src/ui/features/page-editor/block-editor-model.js';
 import { createClientFixture } from './client-fixture.js';
 import type {

@@ -440,33 +440,63 @@ function buildExifFrameStripSvg(
   const mainSize = Math.max(9, Math.min(20, Math.round(stripH * 0.25)));
   const subSize = Math.max(8, Math.min(17, Math.round(stripH * 0.21)));
 
+  const fitSingleLine = (
+    text: string,
+    initialSize: number,
+    maxWidth: number,
+  ): {
+    text: string;
+    size: number;
+  } => {
+    let size = initialSize;
+    while (size > 8 && estimateTextWidth(text, size) > maxWidth) {
+      size -= 1;
+    }
+    if (estimateTextWidth(text, size) <= maxWidth) {
+      return { text, size };
+    }
+    let trimmed = text;
+    while (trimmed.length > 1 && estimateTextWidth(`${trimmed}…`, size) > maxWidth) {
+      trimmed = trimmed.slice(0, -1);
+    }
+    return { text: `${trimmed}…`, size };
+  };
+
   const hasBoth = leftLine.length > 0 && rightLine.length > 0;
-  const compactMode = width < 560 && hasBoth;
+  const availableW = Math.max(40, width - padX * 2);
+  const singleLineOverflow =
+    hasBoth &&
+    estimateTextWidth(leftLine, mainSize) + estimateTextWidth(rightLine, subSize) + 16 > availableW;
+  const compactMode = (width < 560 || singleLineOverflow) && hasBoth;
 
   if (compactMode) {
     const topY = Math.round(stripH * 0.44);
     const botY = Math.round(stripH * 0.76);
+    const fittedLeft = fitSingleLine(leftLine, mainSize, availableW);
+    const fittedRight = fitSingleLine(rightLine, subSize, availableW);
     return Buffer.from(
       `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${stripH}" viewBox="0 0 ${width} ${stripH}">` +
         `<rect x="0" y="0" width="${width}" height="${stripH}" fill="${bg}"/>` +
         `<line x1="0" y1="0.5" x2="${width}" y2="0.5" stroke="${divider}" stroke-width="1"/>` +
-        `<text x="${padX}" y="${topY}" text-anchor="start" font-family="${FONT_STACK}" font-size="${mainSize}" font-weight="600" fill="${primary}">${escapeXml(leftLine)}</text>` +
-        `<text x="${padX}" y="${botY}" text-anchor="start" font-family="${FONT_STACK}" font-size="${subSize}" font-weight="400" fill="${secondary}">${escapeXml(rightLine)}</text>` +
+        `<text x="${padX}" y="${topY}" text-anchor="start" font-family="${FONT_STACK}" font-size="${fittedLeft.size}" font-weight="600" fill="${primary}">${escapeXml(fittedLeft.text)}</text>` +
+        `<text x="${padX}" y="${botY}" text-anchor="start" font-family="${FONT_STACK}" font-size="${fittedRight.size}" font-weight="400" fill="${secondary}">${escapeXml(fittedRight.text)}</text>` +
         `</svg>`,
       'utf8',
     );
   }
 
   const baselineY = Math.round(stripH * 0.56 + mainSize * 0.16);
+  const fittedLeft = leftLine.length > 0 ? fitSingleLine(leftLine, mainSize, availableW) : null;
+  const fittedRight = rightLine.length > 0 ? fitSingleLine(rightLine, subSize, availableW) : null;
   return Buffer.from(
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${stripH}" viewBox="0 0 ${width} ${stripH}">` +
       `<rect x="0" y="0" width="${width}" height="${stripH}" fill="${bg}"/>` +
       `<line x1="0" y1="0.5" x2="${width}" y2="0.5" stroke="${divider}" stroke-width="1"/>` +
-      (leftLine.length > 0
-        ? `<text x="${padX}" y="${baselineY}" text-anchor="start" font-family="${FONT_STACK}" font-size="${mainSize}" font-weight="600" fill="${primary}">${escapeXml(leftLine)}</text>`
+      (fittedLeft !== null
+        ? `<text x="${padX}" y="${baselineY}" text-anchor="start" font-family="${FONT_STACK}" font-size="${fittedLeft.size}" font-weight="600" fill="${primary}">${escapeXml(fittedLeft.text)}</text>`
         : '') +
-      (rightLine.length > 0
-        ? `<text x="${width - padX}" y="${baselineY}" text-anchor="end" font-family="${FONT_STACK}" font-size="${subSize}" font-weight="400" fill="${secondary}">${escapeXml(rightLine)}</text>`
+      (fittedRight !== null
+        ? `<text x="${width - padX}" y="${baselineY}" text-anchor="end" font-family="${FONT_STACK}" font-size="${fittedRight.size}" font-weight="400" fill="${secondary}">${escapeXml(fittedRight.text)}</text>`
         : '') +
       `</svg>`,
     'utf8',

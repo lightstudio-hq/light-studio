@@ -15,6 +15,7 @@ import type { ServerResponse } from 'node:http';
 import type { StudioEvent } from './types.js';
 
 const HEARTBEAT_MS = 15_000;
+const MAX_SSE_CLIENTS = 64;
 
 export class EventHub {
   private readonly clients = new Set<ServerResponse>();
@@ -25,8 +26,15 @@ export class EventHub {
     return this.clients.size;
   }
 
+  get isFull(): boolean {
+    return this.clients.size >= MAX_SSE_CLIENTS;
+  }
+
   /** 响应头已由路由写好；这里只登记并挂断开清理。 */
-  add(res: ServerResponse): void {
+  add(res: ServerResponse): boolean {
+    if (this.clients.size >= MAX_SSE_CLIENTS) {
+      return false;
+    }
     res.on('error', () => {
       this.remove(res);
     });
@@ -38,11 +46,16 @@ export class EventHub {
       this.heartbeat = setInterval(() => this.ping(), HEARTBEAT_MS);
       this.heartbeat.unref();
     }
+    return true;
   }
 
   broadcast(event: StudioEvent): void {
     const frame = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
     for (const res of [...this.clients]) {
+      if (res.destroyed || res.writableEnded) {
+        this.remove(res);
+        continue;
+      }
       try {
         res.write(frame);
       } catch {

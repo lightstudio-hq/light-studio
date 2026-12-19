@@ -18,7 +18,18 @@
  * 点击唤回窗口。托盘与通知的失败一律只记日志，不阻断主流程。
  */
 import { existsSync } from 'node:fs';
-import { copyFile, link, lstat, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import {
+  appendFile,
+  copyFile,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, extname, join, resolve } from 'node:path';
 import type { ChildProcess } from 'node:child_process';
@@ -82,9 +93,18 @@ import {
   startUiWithRetry,
   waitForUi,
   writeDesktopCapturePointer,
+  type ResolveImportPathsResult,
 } from './services.js';
-import { addRecent, readRecentFile, writeRecentFile } from './session.js';
-import type { RecentEntry } from './session.js';
+import {
+  addRecent,
+  readRecentFile,
+  readWindowBounds,
+  removeRecent,
+  togglePinRecent,
+  writeRecentFile,
+  writeWindowBounds,
+} from './session.js';
+import type { RecentEntry, WindowBounds } from './session.js';
 import { BUILD_DONE_PROTOCOL, buildBuildDoneToast } from './toast.js';
 import { checkUpdateFrom, isManifestUrl } from './update.js';
 import { createMainWindow, titlebarOverlayForTheme } from './window.js';
@@ -147,7 +167,11 @@ if (process.platform === 'win32') {
  * electron#49002），协议由壳运行时注册。测试/冒烟隔离模式下跳过——注册写
  * HKCU，是机器级共享状态，不随自动化测试产生。
  */
-if (process.platform === 'win32' && userDataOverride === undefined) {
+if (
+  process.platform === 'win32' &&
+  userDataOverride === undefined &&
+  !process.env['PORTABLE_EXECUTABLE_FILE']
+) {
   const registered =
     process.defaultApp && process.argv[1] !== undefined
       ? app.setAsDefaultProtocolClient(BUILD_DONE_PROTOCOL, process.execPath, [
@@ -164,6 +188,8 @@ let running: { api: ChildProcess; ui: ChildProcess | null } | null = null;
 let session: DesktopSession | null = null;
 /** 主动退出时置位：子进程 exit 监听只在意外退出时弹窗，避免退出途中自我触发。 */
 let quitting = false;
+/** 崩溃对话框防重入标记：避免开发态 API/UI 双进程先后退出时弹出叠加对话框。 */
+let crashDialogOpen = false;
 /** 会话代数：重启项目时自增，旧子进程的崩溃监听随之失效。 */
 let generation = 0;
 /** 起会话进行中（防重入：openProject 与启动流程并发时后者直接拒绝）。 */
@@ -262,6 +288,9 @@ ipcMain.handle('psb:directory:pick', (event) =>
 ipcMain.handle('psb:project:open', (_event, root: unknown) => openProject(root));
 // 阶段 3-1 顶栏与启动页最近站点管理：严格白名单具名通道。
 ipcMain.handle('psb:project:recent', () => getRecentProjectsForUi());
+ipcMain.handle('psb:project:recent-remove', (_event, root: unknown) => removeRecentProject(root));
+ipcMain.handle('psb:project:recent-pin', (_event, root: unknown) => togglePinRecentProject(root));
+ipcMain.handle('psb:logs:open', () => openLogsFolder());
 ipcMain.handle('psb:project:switch', (event, root: unknown) => switchProject(event, root));
 ipcMain.handle('psb:site:new-from-app', () => {
   showLauncher();
@@ -348,12 +377,7 @@ if (!app.requestSingleInstanceLock()) {
       return;
     }
     if (session !== null && state.projectRoot !== null) {
-      createMainWindow(state, session.uiUrl, {
-        onOpenProject: () => void openProject(undefined),
-        shouldHideOnClose: () => tray !== null && !quitting,
-        locale: getActiveLocale(),
-        siteName: activeSiteName,
-      });
+      void createMainWindowWithBounds(session.uiUrl);
       return;
     }
     showLauncher();
@@ -435,8 +459,15 @@ async function resolveProjectRoot(): Promise<string | null> {
     }
     return abs;
   }
-  for (const entry of await readValidRecent()) {
-    return entry.root; // 最近列表读取时已校验，第一条就是「上次打开的项目」。
+  const validRecent = await readValidRecent();
+  if (validRecent.length > 0) {
+    let latest = validRecent[0]!;
+    for (const entry of validRecent.slice(1)) {
+      if (entry.openedAt.localeCompare(latest.openedAt) > 0) {
+        latest = entry;
+      }
+    }
+    return latest.root;
   }
   return null;
 }
@@ -514,12 +545,7 @@ async function startSession(projectRoot: string): Promise<void> {
       // 生产界面构建时 VITE_STUDIO_PROJECT 为空，壳负责调 open（D-147 的交接面不变）。
       await openProjectOnServer(started.uiUrl, started.token, projectRoot);
     }
-    createMainWindow(state, started.uiUrl, {
-      onOpenProject: () => void openProject(undefined),
-      shouldHideOnClose: () => tray !== null && !quitting,
-      locale: getActiveLocale(),
-      siteName: activeSiteName,
-    });
+    await createMainWindowWithBounds(started.uiUrl);
     createTray();
     // 最近项目写完再刷一次托盘菜单：本次打开的项目排在最前。
     void recordRecent(projectRoot).then(() => refreshTrayMenu());
@@ -552,16 +578,24 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
     captureEnv,
   );
   watchForCrash(api, 'apiService');
-  const ui = await startUiWithRetry(
-    projectRoot,
-    {
-      pickPort: pickFreePort,
-      start: startUi,
-      wait: (uiPort) => waitForUi(uiPort, START_TIMEOUT_MS, getActiveLocale()),
-      kill: killTree,
-    },
-    locale,
-  );
+  let ui: Awaited<ReturnType<typeof startUiWithRetry>>;
+  try {
+    ui = await startUiWithRetry(
+      projectRoot,
+      {
+        pickPort: pickFreePort,
+        start: startUi,
+        wait: (uiPort) => waitForUi(uiPort, START_TIMEOUT_MS, getActiveLocale()),
+        kill: killTree,
+      },
+      locale,
+    );
+  } catch (error: unknown) {
+    if (api.pid !== undefined) {
+      killTree(api.pid);
+    }
+    throw error;
+  }
   watchForCrash(ui.child, 'uiProcess');
   return {
     api,
@@ -665,7 +699,18 @@ async function restartSession(projectRoot: string): Promise<void> {
   stopRunning();
   session = null;
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win !== launcherWindow) {
+    if (win !== launcherWindow && !win.isDestroyed()) {
+      if (!win.isMinimized()) {
+        const maximized = win.isMaximized();
+        const rect = maximized ? win.getNormalBounds() : win.getBounds();
+        void writeWindowBounds(app.getPath('userData'), {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          maximized,
+        }).catch(() => undefined);
+      }
       win.destroy();
     }
   }
@@ -681,6 +726,7 @@ export interface RecentProjectSummary {
   readonly name: string;
   readonly openedAt: string;
   readonly templateId?: string;
+  readonly pinned?: boolean;
 }
 
 /** 读取最近站点并附带可读站点名称与当前风格家族 ID（project.json 优先，缺省回退目录名）。 */
@@ -712,9 +758,88 @@ async function getRecentProjectsForUi(): Promise<RecentProjectSummary[]> {
       name: siteName,
       openedAt: entry.openedAt,
       ...(templateId !== undefined ? { templateId } : {}),
+      ...(entry.pinned === true ? { pinned: true } : {}),
     });
   }
   return summaries;
+}
+
+async function createMainWindowWithBounds(uiUrl: string): Promise<BrowserWindow> {
+  const userDataDir = app.getPath('userData');
+  const initialBounds = await readWindowBounds(userDataDir).catch(() => null);
+  return createMainWindow(state, uiUrl, {
+    onOpenProject: () => void openProject(undefined),
+    shouldHideOnClose: () => tray !== null && !quitting,
+    locale: getActiveLocale(),
+    siteName: activeSiteName,
+    initialBounds,
+    onBoundsChange: (bounds: WindowBounds) => {
+      void writeWindowBounds(userDataDir, bounds).catch(() => undefined);
+    },
+  });
+}
+
+function resolveLogsDir(): string {
+  try {
+    const logsPath = app.getPath('logs');
+    if (logsPath.trim().length > 0) {
+      return logsPath;
+    }
+  } catch {
+    // 回退 userData/logs
+  }
+  return join(app.getPath('userData'), 'logs');
+}
+
+async function appendDesktopLog(line: string): Promise<void> {
+  try {
+    const dir = resolveLogsDir();
+    await mkdir(dir, { recursive: true });
+    await appendFile(join(dir, 'desktop.log'), `[${new Date().toISOString()}] ${line}\n`, 'utf8');
+  } catch {
+    // 日志写入失败静默降级
+  }
+}
+
+async function openLogsFolder(): Promise<{ readonly ok: boolean; readonly path: string }> {
+  const dir = resolveLogsDir();
+  try {
+    await mkdir(dir, { recursive: true });
+    const err = await shell.openPath(dir);
+    return { ok: err.length === 0, path: dir };
+  } catch {
+    return { ok: false, path: dir };
+  }
+}
+
+async function removeRecentProject(root: unknown): Promise<RecentProjectSummary[]> {
+  if (typeof root !== 'string' || root.trim().length === 0) {
+    return getRecentProjectsForUi();
+  }
+  try {
+    const dir = app.getPath('userData');
+    const entries = await readRecentFile(dir);
+    await writeRecentFile(dir, removeRecent(entries, root));
+    void refreshTrayMenu();
+  } catch {
+    // 写失败静默降级
+  }
+  return getRecentProjectsForUi();
+}
+
+async function togglePinRecentProject(root: unknown): Promise<RecentProjectSummary[]> {
+  if (typeof root !== 'string' || root.trim().length === 0) {
+    return getRecentProjectsForUi();
+  }
+  try {
+    const dir = app.getPath('userData');
+    const entries = await readRecentFile(dir);
+    await writeRecentFile(dir, togglePinRecent(entries, root));
+    void refreshTrayMenu();
+  } catch {
+    // 写失败静默降级
+  }
+  return getRecentProjectsForUi();
 }
 
 /** 启动页/工作台统一切换入口：严格校验目标仍为有效项目根并防重入。 */
@@ -1304,7 +1429,18 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
     stopRunning();
     session = null;
     for (const win of BrowserWindow.getAllWindows()) {
-      if (win !== launcherWindow) {
+      if (win !== launcherWindow && !win.isDestroyed()) {
+        if (!win.isMinimized()) {
+          const maximized = win.isMaximized();
+          const rect = maximized ? win.getNormalBounds() : win.getBounds();
+          void writeWindowBounds(app.getPath('userData'), {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            maximized,
+          }).catch(() => undefined);
+        }
         win.destroy();
       }
     }
@@ -1361,16 +1497,50 @@ function watchForCrash(
 ): void {
   const mine = generation;
   child.once('exit', (code) => {
-    if (quitting || mine !== generation) {
-      return; // 主动退出或重启换代的退出都不算事故。
+    if (quitting || mine !== generation || crashDialogOpen) {
+      return; // 主动退出、重启换代或已弹出故障对话框时不再重复弹窗。
     }
-    const m = getDesktopMessages(getActiveLocale());
-    const label = m.processLabels[labelKey];
-    dialog.showErrorBox(
-      m.errors.processExitedTitle(label),
-      m.errors.processExitedBody(label, code),
-    );
-    app.quit();
+    crashDialogOpen = true;
+    stopRunning();
+    void (async () => {
+      try {
+        const m = getDesktopMessages(getActiveLocale());
+        const label = m.processLabels[labelKey];
+        await appendDesktopLog(`${labelKey} exited unexpectedly with code ${String(code)}`);
+        for (;;) {
+          const result = await dialog.showMessageBox({
+            type: 'error',
+            title: m.errors.processExitedTitle(label),
+            message: m.errors.processExitedTitle(label),
+            detail: m.errors.processExitedBody(label, code),
+            buttons: [
+              m.errors.processRestartButton,
+              m.errors.processOpenLogsButton,
+              m.errors.processQuitButton,
+            ],
+            defaultId: 0,
+            cancelId: 2,
+            noLink: true,
+          });
+          if (result.response === 1) {
+            await openLogsFolder();
+            continue;
+          }
+          if (result.response === 0) {
+            if (state.projectRoot !== null) {
+              await restartSession(state.projectRoot);
+            } else {
+              showLauncher();
+            }
+            return;
+          }
+          app.quit();
+          return;
+        }
+      } finally {
+        crashDialogOpen = false;
+      }
+    })();
   });
 }
 
@@ -1559,10 +1729,7 @@ function revealInFolder(target: unknown): boolean {
  */
 async function resolveImportPathsForSession(
   paths: unknown,
-): Promise<
-  | { ok: true; directory: string }
-  | { ok: false; reason: 'no-project' | 'outside-root' | 'expect-one-directory' }
-> {
+): Promise<ResolveImportPathsResult | { readonly ok: false; readonly reason: 'no-project' }> {
   if (session === null) {
     return { ok: false, reason: 'no-project' };
   }
@@ -1577,8 +1744,12 @@ async function openUpdatePage(url: unknown): Promise<boolean> {
   if (!isManifestUrl(url)) {
     return false;
   }
-  await shell.openExternal(url);
-  return true;
+  try {
+    await shell.openExternal(url);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 记最近项目（写失败忽略——壳私有状态，不值得打扰用户）。 */

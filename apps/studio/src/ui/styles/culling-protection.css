@@ -52,8 +52,9 @@
   gap: 8px 14px;
   padding: 8px 12px;
   border-radius: 8px;
-  background: var(--surface-2, rgba(24, 24, 28, 0.85));
-  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: var(--psb-surface-raised, rgba(24, 24, 28, 0.85));
+  border: 1px solid var(--psb-line-card, rgba(255, 255, 255, 0.12));
+  color: var(--psb-text, #e6e8ed);
 }
 
 .psb-cull-bar--compact {
@@ -77,8 +78,8 @@
   min-height: 28px;
   padding: 0 8px;
   border-radius: 6px;
-  border: 1px solid var(--border, rgba(161, 161, 170, 0.28));
-  background: var(--surface-1, rgba(255, 255, 255, 0.04));
+  border: 1px solid var(--psb-line-card, rgba(161, 161, 170, 0.28));
+  background: var(--psb-surface, rgba(255, 255, 255, 0.04));
   color: inherit;
   font-size: 12px;
   font-weight: 500;
@@ -151,8 +152,8 @@
   margin-top: 14px;
   padding: 16px;
   border-radius: 10px;
-  border: 1px solid var(--border, rgba(161, 161, 170, 0.22));
-  background: var(--surface-2, rgba(128, 128, 140, 0.06));
+  border: 1px solid var(--psb-line-card, rgba(161, 161, 170, 0.22));
+  background: var(--psb-surface-raised, rgba(128, 128, 140, 0.06));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -276,11 +277,11 @@
 
 .psb-batch-modal-card {
   width: min(460px, 92vw);
-  border: 1px solid var(--border, rgba(161, 161, 170, 0.25));
+  border: 1px solid var(--psb-line-card, rgba(161, 161, 170, 0.25));
   border-radius: 12px;
   padding: 18px;
-  background: var(--surface-1, #18181b);
-  color: inherit;
+  background: var(--psb-surface, #181c24);
+  color: var(--psb-text, #e6e8ed);
 }
 
 .psb-batch-modal-form {

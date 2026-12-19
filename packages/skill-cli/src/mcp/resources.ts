@@ -22,7 +22,7 @@ import { buildThemeTokensSnapshot } from '@psb/templates';
 
 import { getCatalogTaxonomy, loadAllCatalogSummaries } from './catalog.js';
 import { callMcpTool, type McpRuntimeContext } from './tools.js';
-import { readSiteSnapshot } from './tools/shared.js';
+import { isServerMode, readSiteSnapshot, redactHostPath } from './tools/shared.js';
 
 const AI_FOCUS_DEFAULT_STALE_MS = 2 * 60 * 60 * 1000;
 
@@ -93,6 +93,29 @@ export const MCP_RESOURCES: readonly McpResourceDefinition[] = [
 ];
 
 export async function readMcpResource(
+  ctx: McpRuntimeContext,
+  uri: string,
+): Promise<
+  | { readonly ok: true; readonly contents: readonly McpResourceContent[] }
+  | { readonly ok: false; readonly message: string }
+> {
+  const raw = await readMcpResourceInner(ctx, uri);
+  if (!isServerMode(ctx)) {
+    return raw;
+  }
+  if (!raw.ok) {
+    return { ok: false, message: redactHostPath(raw.message, ctx) };
+  }
+  return {
+    ok: true,
+    contents: raw.contents.map((item) => ({
+      ...item,
+      text: redactHostPath(item.text, ctx),
+    })),
+  };
+}
+
+async function readMcpResourceInner(
   ctx: McpRuntimeContext,
   uri: string,
 ): Promise<

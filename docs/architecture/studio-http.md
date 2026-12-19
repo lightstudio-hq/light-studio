@@ -24,9 +24,9 @@
 
 | 方法 | 路径 | 请求 | 成功载荷 |
 | --- | --- | --- | --- |
-| `GET` | `/api/health` | — | `{ version, appVersion, startedAt }` |
+| `GET` | `/api/health` | — | `{ version, appVersion, startedAt, runtimeMode, projectInitialized, locked, memoryRssBytes }`（`runtimeMode` 为 `'desktop' \| 'server'`；`locked` 只读探测且不可读/损坏锁按 G2-14 视为 `true`；严禁泄露宿主路径、口令、令牌或锁持有者细节，ADR-0116 / D-317） |
 | `POST` | `/api/open` | `{ root: string }` | `{ root, project, counts: { pages, works, collections, assets } }` |
-| `GET` | `/api/state` | — | `{ root, project, lock: LockSnapshot \| null, counts, works?: WorkSummary[], pages?: PageSummary[], assets?: AssetSummary[], collections?: CollectionSummary[], problems?: StateProblem[] }`（`StateProblem = { path, expected }`：坏内容文件被跳过时的提示，见 ADR-0023；`path` 相对项目根）（`project.settings` 投影含 `defaultLightbox: boolean`（缺省 `false`，ADR-0104 / D-305）与 `localeSwitcher: 'header-dropdown' | 'header-inline' | 'footer' | 'hidden'`（缺省 `'header-dropdown'`，ADR-0105 / D-306）；只读投影：`WorkSummary = { id, kind, title, badge, coverAssetId }`，`badge` 第一波恒 `idle`，`coverAssetId: string \| null` 是**派生投影**——单图 = 该作品 `assetId`、组照 = `coverAssetId ?? members[0] ?? null`（ADR-0057 / D-196，缩略图字节仍走 `/api/asset/:id/image`）；`PageSummary = { id, kind, parentId, title, intro, order, inNavigation, withdrawn }`（`parentId` 与 `title` / `intro` 同为 PageSchema 值的原样投影——`title` 在 schema 里是纯字符串、`intro` 是本地化映射，界面列表取源语言那条显示；`inNavigation` 是**派生投影**：按 `Project.navigation` 计算 `navigation.some(e => e.pageId === page.id)`，`Page.inNavigation` 字段保留但不再是权威，ADR-0057 / D-196）；`AssetSummary = { id, path, mime, width, height, rawWidth, rawHeight, rotation, focalPoint?, ambientColors?, sha256, title, importedAt, text, locationName?, exif, params, rating?, pickFlag? }`（`importedAt`/`text`/`exif`/`params` 由 ADR-0094 / D-284 补全，`locationName?` 为手填文字地名，其中 `exif.location` 强制 `null`；`rating?`/`pickFlag?` 由 ADR-0102 补全；`rotation` 默认 `0`，`rawWidth`/`rawHeight` 为原片未手动旋转宽高，顶层 `width`/`height` 按 `effectiveAssetDimensions` 投影为旋正后的有效宽高，并按需透出 `focalPoint?` 与 `ambientColors?`，ADR-0104 / D-305）；`CollectionSummary = { id, parentId, name, order, memberCount, workIds }`，`workIds` 是合集内的作品引用（S4 合集树页点节点显示成员用，与 `collections.json` 同源只读投影）） |
+| `GET` | `/api/state` | — | `{ root, project, lock: LockSnapshot \| null, counts, works?: WorkSummary[], pages?: PageSummary[], assets?: AssetSummary[], collections?: CollectionSummary[], problems?: StateProblem[] }`（`StateProblem = { path, expected }`：坏内容文件被跳过时的提示，见 ADR-0023；`path` 相对项目根）（`project.settings` 投影含 `defaultLightbox: boolean`（缺省 `false`，ADR-0104 / D-305）与 `localeSwitcher: 'header-dropdown' | 'header-inline' | 'footer' | 'hidden'`（缺省 `'header-dropdown'`，ADR-0105 / D-306）；只读投影：`WorkSummary = { id, kind, title, titleLocalized?, badge, coverAssetId }`，`badge` 第一波恒 `idle`，`coverAssetId: string \| null` 是**派生投影**——单图 = 该作品 `assetId`、组照 = `coverAssetId ?? members[0] ?? null`（ADR-0057 / D-196，缩略图字节仍走 `/api/asset/:id/image`）；`PageSummary = { id, kind, parentId, title, titleLocalized?, intro, order, inNavigation, withdrawn }`（`parentId` 与 `title` / `intro` 同为 PageSchema 值的原样投影——`title` 在 schema 里是纯字符串、`titleLocalized?` 为可选多语言标题映射、`intro` 是本地化映射，界面列表取源语言那条显示；`inNavigation` 是**派生投影**：按 `Project.navigation` 计算 `navigation.some(e => e.pageId === page.id)`，`Page.inNavigation` 字段保留但不再是权威，ADR-0057 / D-196）；`AssetSummary = { id, path, mime, width, height, rawWidth, rawHeight, rotation, focalPoint?, ambientColors?, sha256, title, titleLocalized?, importedAt, text, locationName?, exif, params, rating?, pickFlag? }`（`importedAt`/`text`/`exif`/`params` 由 ADR-0094 / D-284 补全，`locationName?` 为手填文字地名，其中 `exif.location` 强制 `null`；`rating?`/`pickFlag?` 由 ADR-0102 补全；`rotation` 默认 `0`，`rawWidth`/`rawHeight` 为原片未手动旋转宽高，顶层 `width`/`height` 按 `effectiveAssetDimensions` 投影为旋正后的有效宽高，并按需透出 `focalPoint?` 与 `ambientColors?`，ADR-0104 / D-305；`titleLocalized?` 由 ADR-0117 / D-318 补全）；`CollectionSummary = { id, parentId, name, nameLocalized?, order, memberCount, workIds }`，`workIds` 是合集内的作品引用（S4 合集树页点节点显示成员用，与 `collections.json` 同源只读投影）） |
 | `POST` | `/api/save` | `{ kind: 'page' \| 'work' \| 'collection' \| 'project' \| 'asset', id: string, patch: object }` | `{ savedAt, revision }` |
 | `POST` | `/api/check` | `{ level: 'save' \| 'publish' }` | `{ report, conclusions }`（形状同 CLI 信封的 `value`） |
 | `POST` | `/api/build` | `{ allowPartial?: boolean }` | `202 { taskId }`（进度走 SSE） |
@@ -38,7 +38,7 @@
 | `GET` | `/api/asset/:id/image` | query `width`：`480` \| `960` \| `1440` \| `2160`（默认 `480`；其它值给 `usage`） | 图片二进制（派生档与旋正/非直渲回退为 `image/webp`，无旋转普通图回原件时按 `Asset.mime`）。按 `content/assets.json` 的 id 找 `sha256`，读 `assets/public/<sha>/<w>.webp`；缺该档位时取不大于请求宽度的最大档。当命中目录存在 `.psb-digest`（开启水印/EXIF 底框保护或 `rotation !== 0`，ADR-0102 / ADR-0104）时返回 `cache-control: private, no-cache` 与内容哈希 `ETag`；常规无保护无旋转派生图维持 `cache-control: private, max-age=86400, immutable` 与 `ETag`；`If-None-Match` 命中给 `304`。若 `assets/public/<sha>/` 缺少可用档位（或尚未写入旋转侧车），当 `Asset.rotation !== 0` 或原件为非浏览器直渲格式（`heic`/`tiff`/`x-*`）时，实时按 `rotation` 旋正生成临时 WebP 返回（`rotation !== 0` 时附 `private, no-cache`，绝不把未旋转原片字节原样返回前端）；仅 `rotation === 0` 且可直渲时回退原件（`originalPath`）。素材不在 `assets.json`、id 形状不合法或原件缺失给 `precondition` / `not-found`；不接受任何路径参数 |
 | `GET` | `/api/import/thumb/:sha` | —（`sha` 必须是本次扫描会话里出现过的 64 位小写十六进制；不接受任何路径参数） | 图片二进制（`image/webp`，单档 128px；`cache-control: no-store`）。用 `@psb/media` 的 `renderVariants` 渲染到系统临时目录，读入内存后删临时文件；内存 LRU 上限 256 张。未扫描、重新扫描后未命中或 `sha` 形状不符给 `precondition` / `not-found` |
 | `GET` | `/api/events` | — | `text/event-stream`（见 §4） |
-| `POST` | `/api/import/scan` | `{ directory?: string }` | `{ directory, candidates: ImportCandidate[] }`（`ImportCandidate = { path, fileName, bytes, mime, width, height, sha256, duplicateOf }`；`duplicateOf` 是已存在 Asset 的 id，无重复为 `null`；只读，不写盘） |
+| `POST` | `/api/import/scan` | `{ directory?: string, recursive?: boolean }` | `{ directory, candidates: ImportCandidate[], total }`（`ImportCandidate = { path, fileName, bytes, mime, width, height, sha256, duplicateOf }`；`recursive` 默认 `false`，设为 `true` 时安全递归子目录并跳过符号链接；已移除 `.avif` 扩展名；只读不写盘） |
 | `POST` | `/api/import/apply` | `{ directory, files: string[], createWorks: boolean }` | `{ imported: ImportedAsset[], skipped: { path, reason }[] }`（`ImportedAsset = { assetId, sha256, originalPath, workId }`，`workId` 在 `createWorks=false` 时为 `null`；复制原件、写 `content/assets.json`、提取基础 EXIF（`location: null`）、可读 `params`（ADR-0094 / D-283）与上下双色柔和氛围色 `ambientColors`（ADR-0104 / D-305，提取异常优雅降级不阻断导入），不自动建作品） |
 | `POST` | `/api/assets/rescan-exif` | `{}`（body 可省略；不接受未知键） | `{ scanned, updated, skipped, failed, updatedIds }`（v2 写门控与 `.lock` 内运行（ADR-0094 / D-285）：仅补扫 `exif === null` 或 `exif.readOk === false` 且 `assets/originals/` 原件存在的资产，保留已有 `source: 'manual'` 手填参数、强制 `location: null`；全部无变化时零写盘、零多余 Git 提交；有更新时隔离暂存仅提交 `content/assets.json`） |
 | `GET` | `/api/content/work/:id` | — | `{ id, frontmatter, body }`（`frontmatter` 是 `Work` 去掉正文的字段，`body` 是 `.md` 的正文；找不到给 `precondition` / `not-found`） |
@@ -84,7 +84,7 @@
 | `GET` | `/api/blocks/preview/:familyId/:blockId/:version` | `familyId`/`blockId`/`version` 校验同上；可选 `?variant=<BlockSlug>`（`origin=official` 与 `origin=project` 省略时均默认首变体 `variants[0]?.id`）、`?tone=dark\|light`（默认 `dark`，映射 `darkroom`/`paper` 配色）、`?locale=zh-CN\|zh-TW\|en\|ja`（默认 `zh-CN`）、`?buttonKit=<SiteButtonKitId>`（默认 `minimal-rail`）、`?origin=official\|project`（默认 `official`）、`?source=sample\|site`（默认 `sample`，非法值返回 `400 usage`） | 返回 `text/html; charset=utf-8`（`Cache-Control: no-store`）。服务端在内存中用内置本地样片包（`apps/studio/src/server/preview-samples/`，零外网请求）或当 `source=site` 时只读叠加当前已打开 v2 项目的作品/集合/公开图资源（缺图/无项目时回退样片包防空框），调用 `renderBlockPage({ purpose: 'review', runtimeVendors, ... })` 生成独立可交互 HTML（保持严格 `script-src 'self'`、零 `'unsafe-inline'` CSP），并将关联静态子资源登记至有界内存 LRU 供 `/api/blocks/preview-asset/:hash` 读取。桌面模式下由 Vite 开发反代与 Electron 壳对同源 `/api/blocks/preview*`（及 `/api/blocks/thumb*`）注入 `x-psb-token`（与 `/api/preview/*` 一致）；自托管模式沿用 `psb_session` Cookie。找不到板块或变体返回 `404`。 |
 | `GET` | `/api/blocks/preview-composition/:familyId/:compositionId` | `familyId` 须匹配 `BlockSlugSchema`，`compositionId` 校验配方标识；可选 `?tone=dark\|light`、`?locale=...`、`?buttonKit=...`、`?source=sample\|site`（非法 `source` 返回 `400 usage`） | 解析官方已获准配方或当前打开 v2 项目的用户自定义配方（`compositions/<id>.json`），将配方内全部板块条目在内存中装配为完整 `PageV2` 预览页并加载族字体、增强脚本与 `runtimeVendors`，返回 `text/html; charset=utf-8`（`Cache-Control: no-store`，严格同源 CSP），所有子资源登记到 `/api/blocks/preview-asset/:hash` LRU。不存在返回 `404`。 |
 | `GET` | `/api/blocks/preview-starter/:templateId` | `templateId` 为 5 套官方整站起始模板之一；可选 `?tone=dark\|light`、`?locale=...`、`?source=sample\|site`（非法 `source` 返回 `400 usage`） | 基于 `SITE_TEMPLATE_RECIPES` 在内存中生成首页（支持按 `?tone` 切换深浅基底配色与 `source=sample\|site` 数据绑定），调用 `renderBlockPage({ purpose: 'review', runtimeVendors })` 输出完整多板块可交互首页 HTML（`Cache-Control: no-store`，严格同源 CSP），未知模板返回 `404`。 |
-| `GET` | `/api/blocks/preview-asset/:hash` | `:hash` 严格匹配白名单 `^[a-f0-9][a-f0-9_-]*\.(?:css\|mjs\|js\|webp\|jpg\|jpeg\|png\|woff2)$`，严禁路径分隔符与 `..` | 按内容哈希从预览内存 LRU 只读返回子资源（CSS、增强/转场 `.mjs`、本地样片或站点只读照片资源、字体 `.woff2` 与按需 `three.min.js`），附精确 `Content-Type` 与 `Cache-Control: private, max-age=3600, immutable`；未命中或格式非法返回 `404`。鉴权方式与 `/api/blocks/preview/*` 完全一致。 |
+| `GET` | `/api/blocks/preview-asset/:hash` | `:hash` 严格匹配白名单 `^[a-f0-9][a-f0-9_-]*\.(?:css\|mjs\|js\|webp\|woff2\|jpeg\|jpg\|avif)$`，严禁路径分隔符与 `..` | 按内容哈希从预览内存 LRU 只读返回子资源（CSS、增强/转场 `.mjs`、本地样片或站点只读照片资源、字体 `.woff2` 与按需 `three.min.js`），附精确 `Content-Type` 与 `Cache-Control: private, max-age=3600, immutable`；未命中或格式非法返回 `404`。鉴权方式与 `/api/blocks/preview/*` 完全一致。 |
 
 ### W16 S6 编辑、配方与升级（ADR-0075～0077 / D-224～D-226）
 
@@ -94,10 +94,6 @@
 | 方法 | 路径 | 参数 | value |
 | --- | --- | --- | --- |
 | POST | /api/compositions | { pageId: ULID, name: string, layout: PageLayout }，名称 trim 后非空 | { id: ULID }；block-project 锁内校验候选页后写用户配方；绑定实体引用转声明槽位，system legacy 拒绝。 |
-| POST | /api/migration/plan | {}，只读 | { status: 'planned', planId, summary, requiresLegacyStyleFamilyReview } 或 { status: 'already-v2' }；完整计划仅在服务实例内保存，绑定当前根。 |
-| POST | /api/migration/apply | { planId, confirm: true, allowLegacyStyleFamily: true } | 原迁移事务结果；计划缺失/项目切换/源摘要变化均拒绝，失败保留恢复现场。 |
-| POST | /api/migration/inspect | {}，只读 | 每个迁移现场一项：audit/txn 状态、盘面裁决（all-next / not-all-next / third-party）、冲突文件集合、history（recorded / pending / unavailable）；零写入、零锁、不创建目录（ADR-0079 / D-229）。 |
-| POST | /api/migration/recover | { migrationId, confirm: true } | 显式恢复：锁内二次校验后收尾未完成事务（G08 裁决保持）或补记专属历史；第三种编辑整体阻断（`migration.edit_conflict` 诊断 + 结构化冲突集合），锁占用走 `locked`，不自动解锁。 |
 | POST | /api/site/style-swap | `{ mode: 'theme-only', theme }` \| `{ mode: 'remap-blocks', targetFamilyId, theme? }` \| `{ mode: 'rebuild-starter', starterTemplateId }` | v2 `block-project` 锁内三档渐进换装，写入 `.studio/last-style-swap.json` 原样文本快照（不复制照片）并原子提交改动，保留 `POST /api/save` (`kind: 'project'`) 对 `site.styleFamily` 的只读守卫（ADR-0107 / D-308）。 |
 | GET | /api/site/style-swap/snapshot | — | 只读返回 `{ available: false }` 或 `{ available: true, snapshotId, createdAt, mode, fromFamilyId, toFamilyId, starterTemplateId }`。 |
 | POST | /api/site/style-swap/restore | `{ confirm: true }` | v2 `block-project` 锁内按 `.studio/last-style-swap.json` 原样恢复 `project.json`、`collections.json` 与全部 `content/pages/*.md`，移除换装后新建页面并在完成后清理快照。 |
@@ -114,12 +110,17 @@
 | `task.done` | `{ taskId, ok: boolean, artifacts?: string[], errorKind?: string }` | 任务结束 |
 | `preview.ready` | `{ buildId, locales: string[] }` | `dist/.preview/` 更新完成，界面可换 `?v=` 刷新 iframe |
 | `file.changed` | `{ path: string }` | 外部编辑器改了项目文件（防抖后发） |
+| `state.changed` | `{ reason: string, id?: string, path?: string, commit?: string }` | 原片回收站变更或 Git 正向还原完成后触发界面刷新 |
+| `session.locked` | `{ sessionId: string, clientName?: string, startedAt: string, task?: string }` | 外部 AI 会话取得协作写锁 |
+| `session.released` | `{ sessionId: string, releasedAt: string, proposalId?: string }` | 外部 AI 会话释放协作写锁 |
+| `proposal.created` | `{ proposalId: string, title: string, itemCount: number }` | AI 创建新待审视觉提案 |
+| `proposal.resolved` | `{ proposalId: string, status: 'applied' \| 'partially-applied' \| 'discarded' }` | 用户采纳或丢弃提案 |
 
 ## 5. 约定
 
 - 预览路由是**只读**的，不允许写；`dist/.preview/` 由构建写入。
 - 图片通道（`/api/asset/:id/image` 与 `/api/import/thumb/:sha`）也是**只读**的：只认 `assets.json` 的 id 与扫描会话的 sha，不接受路径；令牌仍走 `x-psb-token`，界面用 `apps/studio/src/ui/data/images.ts` 取 Blob 后转 object URL，不把令牌放进 URL。
-- `POST /api/save` 必须走项目 `.lock`（一次命令一把锁，ADR-0019 / D-091）。当 `kind === 'project'` 时，v2 项目支持：合并更新 `site.name`（trim 后非空）、`site.author`、`site.basePath` 与 `site.theme`（ADR-0095 / D-286：仅对受控五字段对象执行浅合并并按 `ProjectV2Schema` 校验），`sourceLocale`、`locales`、`styleFamily`、`favicon`、`footer` 维持只读保护，尝试改写返回 `precondition` / `invalid-state`（ADR-0093 / D-279）；同时在 `settings`（或顶层便捷键 `defaultLightbox` / `localeSwitcher`）支持更新 `params`、`mediaProtection`（ADR-0102）、`defaultLightbox`（布尔值，ADR-0104 / D-305）与 `localeSwitcher`（四态枚举 `'header-dropdown' | 'header-inline' | 'footer' | 'hidden'`，传 `null`/`undefined` 删除字段，ADR-0105 / D-306）。当 `kind === 'work'` 时，完整支持组照 `SeriesWork` 的 `members` 顺序重排、`coverAssetId`（成员 ID 或 `null` 跟随首张）与 `sceneNotes` 原子持久化。当 `kind === 'asset'` 时，仅在合法 v2 项目锁内开放受控补丁键 `title` / `text` / `locationName` / 手工 `params`（`source: 'manual'`，强制保留原 `source: 'exif'` 参数）/ `rating` / `pickFlag`（ADR-0102）/ `rotation`（`0 \| 90 \| 180 \| 270`，或 `null` 复位 `0`）/ `focalPoint`（`{ x, y }` 或 `null` 清除恢复默认居中，ADR-0104 / D-305），传入未知或技术保护字段按 `usage` 拒写、零落盘，v1 项目按 `precondition / invalid-state` 拒写；当 `rotation` 发生变更时，同步重新提取旋正后方向的 `ambientColors` 并立即重绘该单张素材的 `assets/public/<sha256>/` 派生图与 `.psb-digest` 侧车，通过 `AssetSchema` 后原子写回 `content/assets.json`；绝不读写或暴露 GPS 经纬度。
+- `POST /api/save` 必须走项目 `.lock`（一次命令一把锁，ADR-0019 / D-091）。当 `kind === 'project'` 时，v2 项目支持：合并更新 `site.name`（trim 后非空）、`site.author`、`site.basePath`、`site.theme`（ADR-0095 / D-286：仅对受控五字段对象执行浅合并并按 `ProjectV2Schema` 校验），以及经 ADR-0117 / R2-B 解锁并校验的 `site.sourceLocale`、`site.locales`（非空、无重复且必含 `sourceLocale`）与 `site.footer`（详见 §8.3）；`styleFamily` 与 `favicon` 维持只读保护，尝试改写返回 `precondition` / `invalid-state`（ADR-0093 / D-279）；同时在 `settings`（或顶层便捷键 `defaultLightbox` / `localeSwitcher`）支持更新 `params`、`mediaProtection`（ADR-0102）、`defaultLightbox`（布尔值，ADR-0104 / D-305）与 `localeSwitcher`（四态枚举 `'header-dropdown' | 'header-inline' | 'footer' | 'hidden'`，传 `null`/`undefined` 删除字段，ADR-0105 / D-306）。当 `kind === 'work'` 时，完整支持 `titleLocalized`（可选多语言标题）、组照 `SeriesWork` 的 `members` 顺序重排、`coverAssetId`（成员 ID 或 `null` 跟随首张）、`sceneNotes` 与 `sceneNotesLocalized` 原子持久化；`kind === 'collection'` 支持 `nameLocalized`；`kind === 'page'` 支持 `titleLocalized`。当 `kind === 'asset'` 时，仅在合法 v2 项目锁内开放受控补丁键 `title` / `titleLocalized` / `text` / `locationName` / 手工 `params`（`source: 'manual'`，强制保留原 `source: 'exif'` 参数）/ `rating` / `pickFlag`（ADR-0102）/ `rotation`（`0 \| 90 \| 180 \| 270`，或 `null` 复位 `0`）/ `focalPoint`（`{ x, y }` 或 `null` 清除恢复默认居中，ADR-0104 / D-305），传入未知或技术保护字段按 `usage` 拒写、零落盘，v1 项目按 `precondition / invalid-state` 拒写；当 `rotation` 发生变更时，同步重新提取旋正后方向的 `ambientColors` 并立即重绘该单张素材的 `assets/public/<sha256>/` 派生图与 `.psb-digest` 侧车，通过 `AssetSchema` 后原子写回 `content/assets.json`；绝不读写或暴露 GPS 经纬度。
 - 导航（`Project.navigation`）的唯一编辑写入口是 `POST /api/save` 的 project 补丁（整表替换）；页面创建路由在 `inNavigation: true` 时同锁追加条目、页面删除照旧同步移除条目（I-10），都复用同一锁语义。`Page.inNavigation` 是同步写回的镜像，不是第二真相（ADR-0057 / D-196）。
 - 不许在服务层拼诊断文案：界面拿 `{ code, params }`，翻译在 `apps/studio`。
 - 首页角色由 `Page.kind === 'home'` 承载（ADR-0086 / D-241～D-242），`POST /api/content/page/:id/set-home` 是唯一换绑写入口；建页白名单不含 home，init 默认骨架是另一条产品路径，两者之外没有别的途径把页面写成或改成首页。改址路由对「该页该语言现持 `index`」的站点入口地址拒绝改走（ADR-0087 / D-244，`entry-address-protected`），保留字校验不放宽——「唯一换绑写入口」由此在写面闭合。
@@ -144,6 +145,7 @@
 | `POST` | `/api/auth/setup` | `{ password: string, setupCode?: string, siteInit?: { name, author?, siteTemplate? } }` | `{ authenticated: true }`（仅 `.studio/auth.json` 未初始化且未预设口令哈希时一次性有效；若携带 `siteInit`，在写 `.studio/auth.json` 之前先于隔离 staging 执行 `runInit` 原子建站并提交 Git 首提交，失败则不写入口令凭证；成功后签发 Cookie，已初始化后永久拒绝） |
 | `POST` | `/api/auth/login` | `{ password: string }` | `{ authenticated: true }`（校验可信 `X-Real-IP`：单 IP 连续失败 `5` 次或全局连续失败 `15` 次均锁定 `15` 分钟，触发限流返回 `lockRetryAfterSec`；比对使用 `crypto.timingSafeEqual`） |
 | `POST` | `/api/auth/logout` | `{}` | `{ authenticated: false }`（立即吊销服务端会话并下发 `Max-Age=0` 清除 `psb_session`） |
+| `POST` | `/api/auth/change-password` | `{ currentPassword: string, newPassword: string }` | `{ changed: true, authenticated: true }`（仅 `runtimeMode === 'server'` 且已登录会话可调用；经 `scryptSync` + `timingSafeEqual` 校验旧口令、轮换 `sessionSecretHex`、写入 `auth.json`（`0600`）、吊销其余全部会话并重签当前 `psb_session` Cookie） |
 | `POST` | `/api/server/init-site` | `{ name: string, author?: string, siteTemplate?: string }` | `{ root, siteName, siteTemplate, createdCount }`（已登录后在空目录或仅含 `.studio/` 的目录下用官方搭配建站并自动 `open`；`siteTemplate` 白名单含 6 套官方整站搭配与 `blank`；目录已含站点回 `project-already-initialized`，非空杂乱回 `target-not-empty`） |
 | `POST` | `/api/upload/init` | `{ fileName, bytes, mime, totalChunks, chunkSize, sha256? }` | `{ status?: 'ready', uploadId, chunkSize, maxConcurrency }` 或 `{ status: 'duplicate', existingAssetId }`（校验允许扩展名/MIME：`.jpg`/`.jpeg`/`.png`/`.webp`/`.tif`/`.tiff`/`.heic`/`.heif` 及 `.dng`/`.cr2`/`.cr3`/`.nef`/`.arw`/`.raf`/`.orf`/`.rw2`，默认单文件上限 `100 MiB`、存储配额与空间余量，创建 `.studio/uploads/<uploadId>/meta.json`） |
 | `PUT` | `/api/upload/:uploadId/chunk/:index` | 二进制分片流（`application/octet-stream`） | `{ index, bytes }`（经独立四重 CSRF 守卫 `respondBinaryChunkWrite`：`PUT` 非简单方法 + `Sec-Fetch-Site` 为 `same-origin`/`none` + `Origin` 严格匹配 `PSB_ADMIN_ORIGIN` + 有效会话与活跃 `uploadId`；流式写盘，严禁整图入内存） |
@@ -171,6 +173,17 @@
 
 - 桌面扫描导入、自托管 3 步断点分片上传与前端文件选择框同步放行 `HEIC`（`.heic`/`.heif` → `image/heic`）与 8 种相机 `RAW`（`.dng`/`.cr2`/`.cr3`/`.nef`/`.arw`/`.raf`/`.orf`/`.rw2` → `image/x-*`），同时在 `/api/asset/:id/image` 缺少派生图且原件 `mime` 为浏览器不可直渲格式（`image/heic`、`image/tiff`、`image/x-*`）时按需生成临时 WebP 回退返回，确保缩略图与详情大图可读。
 
+### 6.5 远程 MCP 端点与令牌治理路由（ADR-0108 / ADR-0115 / D-316）
+
+仅在 `runtimeMode === 'server'` 开放（桌面模式一律 `403`）；`POST /api/mcp` 仅接受独立 `Authorization: Bearer psb_mcp_<32-hex>`（绝不复用浏览器 `psb_session` Cookie），传输标识校准为 `http-json-rpc`：
+
+| 方法 | 路径 | 鉴权 | 语义与安全约束 |
+| --- | --- | --- | --- |
+| `POST` | `/api/mcp` | Bearer 令牌 | 无状态 HTTP JSON-RPC 2.0；按可信来源 IP 15 分钟内 5 次认证失败锁定 15 分钟（`429` + `Retry-After`）；默认滑动窗口限流 `60 req/min`（每令牌/IP），重型工具 `psb_build_or_publish`、`psb_preview_and_audit`、`psb_publish_and_deploy` 额外限流 `10 req/min`（`429`）；`read-only` 令牌采用严格白名单阻断全部写工具（`403`）；过期令牌返回 `401`（`reason: 'mcp-token-expired'`）；`lastUsedAt` 按 `>= 60s` 节流写盘；脱敏审计记录追加至 `.studio/mcp-audit.jsonl`（`0600`，`2 MiB` 轮转 `.1`）。 |
+| `GET` | `/api/mcp/tokens` | `psb_session` Cookie | 列出脱敏令牌摘要（`tokenId`、`label`、`prefix`、`scope`、`expiresAt?`、`expired?`、`active`、`createdAt`、`lastUsedAt?`、`revokedAt?`）。 |
+| `POST` | `/api/mcp/tokens` | `psb_session` Cookie | 请求体允许 `{ label, scope?, expiresAt? }`（缺省 `scope: 'read-write'`）；活跃令牌上限 `20`（超限回 `precondition / token-limit`）；仅签发当次返回明文令牌，盘面仅存加盐 SHA-256（`0600`）。 |
+| `POST` | `/api/mcp/tokens/:tokenId/revoke` | `psb_session` Cookie | 吊销指定令牌并立即失效（不占活跃名额）。 |
+
 ## 7. 第 2 期桌面端多平台一键同步上线接口（ADR-0106 / D-307）
 
 仅在 `runtimeMode === 'desktop'` 开放（`server` 模式一律 `403 desktop-only`），全部响应遵循 `{ ok, value } / Failure` 信封与 `x-psb-token` + 同源校验；服务层严禁落盘任何接口入参中的 `credentials`，报错文本须脱敏：
@@ -185,3 +198,30 @@
 | `POST` | `/api/deploy/rollback` | `{ target, credentials, remoteDeploymentId?, commitSha?, snapshotId?, editionTag? }` | `202 { taskId }`（同样走 `TaskRunner` `'deploy-sync'` 与 SSE，按平台原子恢复历史版本并执行公网巡检写回档案单） |
 | `GET` | `/api/deploy/status/:taskId` | — | `{ taskId, status: 'running' \| 'done', kind: 'sync' \| 'rollback', result? }`（返回无密钥同步/恢复执行摘要；未命中给 `precondition / not-found`） |
 | `POST` | `/api/deploy/snapshots/clear` | `{}` | `{ clearedCount, freedBytes }`（清理项目内 `.studio/deploy-snapshots/` 全部本地恢复快照） |
+
+## 8. R2-A 原片回收站、Git 安全正向还原与 R2-B 多语言编辑契约（ADR-0117 / ADR-0118）
+
+> `R2-A` 已在 `apps/studio/` 接线 §8.1、§8.2、桌面端 `.tar.gz` 备份导出及 `POST /api/auth/change-password`；§8.3 多语言保存扩展由 `R2-B` 接线。
+
+### 8.1 原片回收站路由（R2-A，调用 `.lock` + `423` AI 锁守卫 + `v2WriteGateFailure`）
+
+| 方法 | 路径 | 请求 | 成功载荷 / 语义 |
+| --- | --- | --- | --- |
+| `GET` | `/api/content/asset/:id/references` | — | `{ id, references: { kind: 'single-work' \| 'series-member' \| 'series-cover' \| 'page-catalog' \| 'page-block-binding' \| 'watermark-logo', id: string }[] }`（只读调用 `findAssetReferences`，不取锁） |
+| `POST` | `/api/content/asset/:id/delete` | `{ confirm: true }` | `{ id, trashPath, fileMissing? }`（锁内调用 `moveAssetToTrash`；存在引用返回 `precondition / referenced` 并附 `references`；原片移入 `.trash/assets/<id>/`；变更后广播 `state.changed` 与 `file.changed`） |
+| `GET` | `/api/trash/assets` | — | `{ items: TrashedAssetEntry[] }`（只读调用 `listTrashedAssets`，清单缺失/损坏回 `[]`） |
+| `POST` | `/api/trash/assets/:id/restore` | `{ confirm: true }` | `{ asset, changedPaths }`（锁内调用 `restoreAssetFromTrash`；ID 冲突回 `already-exists`、目标已占用回 `target-exists`、文件缺失回 `file-missing`；变更后广播 `state.changed` 与 `file.changed`） |
+| `POST` | `/api/trash/assets/:id/purge` | `{ confirm: true, permanent: true }` | `{ id, removedFile }`（锁内调用 `purgeTrashedAsset`；严格二次确认并限定 `<root>/.trash/assets/<ULID>` 围栏内单条清理；变更后广播 `state.changed` 与 `file.changed`） |
+
+### 8.2 Git 历史差异预览与安全正向还原路由（R2-A）
+
+| 方法 | 路径 | 请求 | 成功载荷 / 语义 |
+| --- | --- | --- | --- |
+| `GET` | `/api/timeline/:commit/diff` | — | `{ commit, files: string[], diff: string, truncated: boolean }`（只读调用 `gitShowCommitDiff`；非法哈希返回 `400 usage`；默认 `256 KiB` UTF-8 安全截断） |
+| `POST` | `/api/timeline/restore` | `{ commit: string, confirm: true }` | `{ restoredCommitId, targetCommitId, previousCommitId, snapshotCommitId: string \| null, checkRecommended: true }`（非法哈希返回 `400 usage`；锁内经 `GitService.restoreCommitForward` 串行队列执行：脏工作区先自动快照，再基于目标提交 tree 创建新的正向还原提交；严禁 `git reset --hard`；重载快照并广播 `state.changed` 与 `file.changed`；返回需提醒重新运行检查） |
+
+### 8.3 桌面整站备份导出、自托管改密与多语言保存扩展（R2-A / R2-B）
+
+- **桌面端开放 `POST /api/backup/archive`（R2-A）**：`desktop` 与 `server` 双模式均支持导出完整 `.tar.gz` 站点备份包（`/api/backup/restore/*` 仍仅限 `server` 模式）。
+- **自托管应用内改密 `POST /api/auth/change-password`（R2-A）**：仅 `server` 模式且已登录会话可用，校验旧口令、重写 `auth.json`（`0600`）、吊销其余会话并签发新 Cookie。
+- **多语言标题与站点语言列表保存（R2-B，已接线）**：`POST /api/save` 对 `kind: 'asset' | 'work' | 'collection' | 'page'` 接受可选 `titleLocalized`、`nameLocalized`、`sceneNotesLocalized` 补丁（均经 `@psb/core-schema` 校验，保留必填主值并在源语言下双向同步）；`kind: 'project'` 已解锁受校验的 `site.locales` / `site.sourceLocale` / `site.footer` 更新（校验 `locales` 非空、无重复且始终包含 `sourceLocale`，新增语言自动补齐首页 `index` 地址且移除语言保留既有翻译与地址）。

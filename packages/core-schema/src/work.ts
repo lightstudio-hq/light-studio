@@ -18,6 +18,8 @@ const WorkBaseSchema = z.object({
   kind: z.enum(['single', 'series']),
   /** 显示字符 ≤20 是校验器规则 I-03，不在 schema 里截断。 */
   title: z.string(),
+  /** 可选多语言标题映射（缺省或缺键回退 `title`，向后兼容 v1/v2，ADR-0117 / D-318）。 */
+  titleLocalized: zLocalized(z.string()).optional(),
   text: zLocalized(z.string()),
   customFields: z.array(CustomFieldSchema),
   createdAt: z.iso.datetime(),
@@ -43,6 +45,8 @@ export const SeriesWorkSchema = WorkBaseSchema.extend({
   /** null = 跟随首张，成员重排时封面自动跟着动（M04-R02）。 */
   coverAssetId: zId.nullable(),
   sceneNotes: z.record(zId, z.string()),
+  /** 可选多语言组内场景补充映射，按 assetId 索引（缺省或缺键回退 `sceneNotes[assetId]`，ADR-0117 / D-318）。 */
+  sceneNotesLocalized: z.record(zId, zLocalized(z.string())).optional(),
 });
 export type SeriesWork = z.infer<typeof SeriesWorkSchema>;
 

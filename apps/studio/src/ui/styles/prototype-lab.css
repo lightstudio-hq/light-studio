@@ -31,7 +31,7 @@
   font-size: 13px;
   font-weight: 600;
   letter-spacing: 0.02em;
-  color: var(--ink, #f4f2ec);
+  color: var(--text, #f4f2ec);
 }
 
 .proto-draft-list {
@@ -54,7 +54,7 @@
   border-radius: 9px;
   border: 1px solid var(--border, rgba(255, 255, 255, 0.09));
   background: transparent;
-  color: var(--ink, #f4f2ec);
+  color: var(--text, #f4f2ec);
   text-align: left;
   cursor: pointer;
   transition:
@@ -84,7 +84,7 @@
   justify-content: space-between;
   width: 100%;
   font-size: 11px;
-  color: var(--muted, #a6a095);
+  color: var(--text-muted, #a6a095);
 }
 
 .proto-status-tag {
@@ -142,7 +142,7 @@
   border-radius: 6px;
   border: 1px solid transparent;
   background: transparent;
-  color: var(--muted, #a6a095);
+  color: var(--text-muted, #a6a095);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
@@ -150,12 +150,12 @@
 }
 
 .proto-seg-btn:hover {
-  color: var(--ink, #f4f2ec);
+  color: var(--text, #f4f2ec);
 }
 
 .proto-seg-btn.is-active {
-  background: var(--surface-2, rgba(255, 255, 255, 0.1));
-  color: var(--ink, #f4f2ec);
+  background: var(--surface-sub, rgba(255, 255, 255, 0.1));
+  color: var(--text, #f4f2ec);
   border-color: rgba(255, 255, 255, 0.16);
 }
 
@@ -241,7 +241,7 @@
 .proto-lamp-text {
   font-size: 13px;
   font-weight: 600;
-  color: var(--ink, #f4f2ec);
+  color: var(--text, #f4f2ec);
 }
 
 .proto-issue-list {
@@ -277,7 +277,7 @@
   margin-right: 6px;
   font-size: 11px;
   font-weight: 600;
-  color: var(--muted, #a6a095);
+  color: var(--text-muted, #a6a095);
 }
 
 .proto-step-list {
@@ -296,7 +296,7 @@
   padding: 6px 8px;
   border-radius: 7px;
   font-size: 11px;
-  color: var(--muted, #a6a095);
+  color: var(--text-muted, #a6a095);
   border: 1px solid var(--border, rgba(255, 255, 255, 0.08));
 }
 
@@ -306,7 +306,7 @@
 }
 
 .proto-step-item.is-active {
-  color: var(--ink, #f4f2ec);
+  color: var(--text, #f4f2ec);
   border-color: var(--accent, #d9b97a);
 }
 
@@ -326,7 +326,7 @@
   border-radius: 8px;
   border: 1px solid var(--border, rgba(255, 255, 255, 0.16));
   background: rgba(255, 255, 255, 0.06);
-  color: var(--ink, #f4f2ec);
+  color: var(--text, #f4f2ec);
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
@@ -367,7 +367,7 @@
   line-height: 1.4;
   border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
   background: rgba(255, 255, 255, 0.04);
-  color: var(--ink, #f4f2ec);
+  color: var(--text, #f4f2ec);
 }
 
 .proto-empty {
@@ -378,7 +378,7 @@
   gap: 12px;
   padding: 32px 16px;
   text-align: center;
-  color: var(--muted, #a6a095);
+  color: var(--text-muted, #a6a095);
 }
 
 @media (max-width: 1120px) {

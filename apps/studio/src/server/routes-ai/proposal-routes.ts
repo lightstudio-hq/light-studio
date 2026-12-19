@@ -19,86 +19,13 @@ import {
   writeAiPolicy,
   type ProposalRecord,
 } from '@psb/project-io';
-import { createMcpServer } from '@psb/skill-cli';
+import { applyProposal, discardProposal } from '@psb/skill-cli';
 
 import { renderProposalPreview } from '../block-preview.js';
 import { isRecord, notFound, sendEnvelope, sendTransportFailure, usageFailure } from '../http.js';
 import { failureOf, ioFailure, preconditionFailure } from '../state.js';
-import type { StudioEnvelope, StudioFailure } from '../types.js';
+import type { StudioEnvelope } from '../types.js';
 import type { AiRouteContext } from './types.js';
-
-function parseMcpToolJson(result: unknown): {
-  readonly isError: boolean;
-  readonly payload: Record<string, unknown> | null;
-} {
-  if (!isRecord(result) || !Array.isArray(result['content'])) {
-    return { isError: true, payload: null };
-  }
-  const first: unknown = result['content'][0];
-  const text = isRecord(first) && typeof first['text'] === 'string' ? first['text'] : '';
-  let parsed: Record<string, unknown> | null = null;
-  if (text !== '') {
-    try {
-      const raw = JSON.parse(text) as unknown;
-      if (isRecord(raw)) {
-        parsed = raw;
-      }
-    } catch {
-      parsed = null;
-    }
-  }
-  return {
-    isError: result['isError'] === true,
-    payload: parsed,
-  };
-}
-
-function mapMcpErrorToStudioFailure(
-  payload: Record<string, unknown> | null,
-  fallbackPath: string,
-): StudioFailure {
-  const details = payload !== null && isRecord(payload['details']) ? payload['details'] : null;
-  if (details !== null && typeof details['errorKind'] === 'string') {
-    return { ...details, ok: false } as unknown as StudioFailure;
-  }
-  return preconditionFailure('invalid-state', fallbackPath);
-}
-
-async function callProposalsMcpTool(
-  ctx: AiRouteContext,
-  root: string,
-  args: Record<string, unknown>,
-): Promise<
-  | { readonly ok: true; readonly value: Record<string, unknown> }
-  | { readonly ok: false; readonly failure: StudioFailure }
-> {
-  const server = createMcpServer({
-    root,
-    quiet: true,
-    deps: ctx.deps.service.kernelDeps,
-  });
-  const rpc = await server.handleRequest({
-    jsonrpc: '2.0',
-    id: 1,
-    method: 'tools/call',
-    params: {
-      name: 'psb_manage_proposals',
-      arguments: { root, ...args },
-    },
-  });
-  if (rpc === null || !('result' in rpc)) {
-    return { ok: false, failure: preconditionFailure('invalid-state') };
-  }
-  const parsed = parseMcpToolJson(rpc.result);
-  if (parsed.isError || parsed.payload === null) {
-    const proposalId = typeof args['proposalId'] === 'string' ? args['proposalId'] : '';
-    const fallbackPath = proposalId
-      ? `.studio/ai-proposals/${proposalId}.json`
-      : '.studio/ai-proposals';
-    return { ok: false, failure: mapMcpErrorToStudioFailure(parsed.payload, fallbackPath) };
-  }
-  return { ok: true, value: parsed.payload };
-}
 
 export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean> {
   if (ctx.pathname === '/api/ai/policy') {
@@ -317,23 +244,18 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         typeof payload['expectedRevision'] === 'string' ? payload['expectedRevision'] : undefined;
       const noCommit = payload['noCommit'] === true;
 
-      const outcome = await callProposalsMcpTool(ctx, root, {
-        action: 'apply',
-        proposalId: id,
-        ...(itemIds === undefined ? {} : { itemIds }),
+      const outcome = await applyProposal(root, id, itemIds, ctx.deps.service.kernelDeps, {
         ...(expectedRevision === undefined ? {} : { expectedRevision }),
         ...(noCommit ? { noCommit: true } : {}),
       });
 
       if (!outcome.ok) {
-        sendEnvelope(ctx.res, outcome.failure);
+        sendEnvelope(ctx.res, failureOf(outcome.failure));
         return;
       }
 
-      const proposal = outcome.value['proposal'] as ProposalRecord;
-      const touchedPaths = Array.isArray(outcome.value['touchedPaths'])
-        ? outcome.value['touchedPaths'].filter((p): p is string => typeof p === 'string')
-        : [];
+      const proposal: ProposalRecord = outcome.value.proposal;
+      const touchedPaths = outcome.value.touchedPaths;
       if (touchedPaths.length > 0) {
         ctx.deps.service.importDeps.onFilesWritten(touchedPaths);
       }
@@ -353,8 +275,8 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         ok: true,
         value: {
           proposal,
-          commitId: outcome.value['commitId'] ?? null,
-          revision: outcome.value['revision'] ?? null,
+          commitId: outcome.value.commitId ?? null,
+          revision: outcome.value.revision ?? null,
           touchedPaths,
         },
       };
@@ -387,17 +309,14 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         return;
       }
 
-      const outcome = await callProposalsMcpTool(ctx, root, {
-        action: 'discard',
-        proposalId: id,
-      });
+      const outcome = await discardProposal(root, id, ctx.deps.service.kernelDeps);
 
       if (!outcome.ok) {
-        sendEnvelope(ctx.res, outcome.failure);
+        sendEnvelope(ctx.res, failureOf(outcome.failure));
         return;
       }
 
-      const proposal = outcome.value['proposal'] as ProposalRecord;
+      const proposal: ProposalRecord = outcome.value.proposal;
       ctx.deps.hub.broadcast({
         type: 'proposal.resolved',
         proposalId: proposal.id,

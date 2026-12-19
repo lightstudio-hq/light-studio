@@ -164,7 +164,11 @@ describe('moveWorkToTrash（ADR-0037 §2.3 ④ / ADR-0038）', () => {
     expect(
       await readFile(join(root, '.gitignore'), 'utf8').then((t) => t.split(/\r?\n/u)),
     ).toContain('.trash/');
-    expect(record.changedPaths).toEqual(['.gitignore', 'content/collections.json']);
+    expect(record.changedPaths).toEqual([
+      '.gitignore',
+      `content/works/${ULID}.md`,
+      'content/collections.json',
+    ]);
 
     // 落点：无组照、有合集 → 回所属合集（ADR-0038 §2.4）。
     expect(record.landing).toEqual({ kind: 'origin', targetId: COLLECTION_ID });

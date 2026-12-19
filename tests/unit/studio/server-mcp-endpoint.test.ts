@@ -672,7 +672,7 @@ describe('buildMcpPresets 与 GET /api/ai/prompt 服务端零宿主路径泄露'
     expect(presets.env).toEqual({});
     expect(presets.cliCommand).toBe('');
     expect(presets.remoteEndpointUrl).toBe('https://studio.example.com/api/mcp');
-    expect(presets.remoteTransport).toBe('streamable-http');
+    expect(presets.remoteTransport).toBe('http-json-rpc');
     expect(presets.bearerHeaderName).toBe('Authorization');
 
     const serialized = JSON.stringify(presets);

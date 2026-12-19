@@ -20,6 +20,7 @@ import {
   type Locale,
 } from '../../app/messages.js';
 import { workEditorHash } from '../../app/router.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import type { ErrorKind, WorkSummaryView } from '../../data/types.js';
 import { u3Copy } from '../library/u3-copy.js';
 import {
@@ -78,12 +79,17 @@ export interface CollectionsViewProps {
   readonly selected: {
     readonly id: string;
     readonly name: string;
+    readonly nameLocalized?: Readonly<Record<string, string>>;
     readonly parentId: string | null;
     readonly parentName: string | null;
     readonly workIds: readonly string[];
   } | null;
+  readonly locales?: readonly string[];
+  readonly sourceLocale?: string;
   readonly renameDraft: string;
   readonly onRenameDraftChange: (value: string) => void;
+  readonly renameLocalizedDraft?: Readonly<Record<string, string>>;
+  readonly onRenameLocalizedDraftChange?: (locale: string, value: string) => void;
   readonly onRename: () => void;
 
   readonly reparentDraft: string;
@@ -468,7 +474,11 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
 
   const [createModalOpen, setCreateModalOpen] = useState(false);
   const [renameModalOpen, setRenameModalOpen] = useState(false);
+  const [renameLocale, setRenameLocale] = useState<string>(props.sourceLocale ?? 'zh-CN');
   const [reparentModalOpen, setReparentModalOpen] = useState(false);
+  const sourceLocale = props.sourceLocale ?? 'zh-CN';
+  const siteLocales =
+    props.locales !== undefined && props.locales.length > 0 ? props.locales : [sourceLocale];
   const [pickerTargetColId, setPickerTargetColId] = useState<string | null>(null);
   const [dragWorkId, setDragWorkId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{
@@ -676,11 +686,32 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             }
           : null;
 
+  const localizedRenameChanged = (() => {
+    if (selected === null || props.renameLocalizedDraft === undefined) {
+      return false;
+    }
+    const clean = (map: Readonly<Record<string, string>> | undefined): string => {
+      if (map === undefined) {
+        return '{}';
+      }
+      const pairs = Object.entries(map)
+        .filter(([, val]) => val.trim().length > 0)
+        .map(([k, v]) => [k, v.trim()] as const)
+        .sort(([a], [b]) => a.localeCompare(b));
+      return JSON.stringify(pairs);
+    };
+    return clean(props.renameLocalizedDraft) !== clean(selected.nameLocalized);
+  })();
+  const localizedRenameOverLimit = Object.values(props.renameLocalizedDraft ?? {}).some(
+    (val) => val.trim().length > 0 && countGraphemes(val) > 20,
+  );
   const canRename =
     !readOnly &&
     selected !== null &&
     props.renameDraft.trim().length > 0 &&
-    props.renameDraft.trim() !== selected.name;
+    countGraphemes(props.renameDraft) <= 20 &&
+    !localizedRenameOverLimit &&
+    (props.renameDraft.trim() !== selected.name || localizedRenameChanged);
   const canReparent =
     !readOnly &&
     selected !== null &&
@@ -701,6 +732,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
       return;
     }
     props.onClearOutcome?.();
+    setRenameLocale(sourceLocale);
     props.onRenameDraftChange(selected.name);
     setRenameModalOpen(true);
   };
@@ -1769,12 +1801,58 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
           </button>
         </div>
         <div className="col-modal-body">
+          {siteLocales.length > 1 && props.onRenameLocalizedDraftChange !== undefined ? (
+            <div className="psb-locale-bar" data-psb="collection-rename-locale-bar">
+              <div className="psb-locale-pills" role="tablist">
+                {siteLocales.map((loc) => {
+                  const isSource = loc === sourceLocale;
+                  const val = isSource
+                    ? props.renameDraft
+                    : (props.renameLocalizedDraft?.[loc] ?? '');
+                  const filled = val.trim().length > 0;
+                  return (
+                    <button
+                      aria-selected={renameLocale === loc}
+                      className={`psb-locale-pill${renameLocale === loc ? ' is-active' : ''}`}
+                      data-psb={`collection-rename-locale-${loc}`}
+                      key={loc}
+                      onClick={() => setRenameLocale(loc)}
+                      role="tab"
+                      type="button"
+                    >
+                      <span className={`psb-locale-dot${filled ? ' is-filled' : ''}`} />
+                      <span>{localeDisplayName(loc)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span
+                className="psb-locale-progress num"
+                data-psb="collection-rename-locale-progress"
+              >
+                {`${
+                  siteLocales.filter((loc) =>
+                    loc === sourceLocale
+                      ? props.renameDraft.trim().length > 0
+                      : (props.renameLocalizedDraft?.[loc] ?? '').trim().length > 0,
+                  ).length
+                }/${siteLocales.length}`}
+              </span>
+            </div>
+          ) : null}
           <div className="insp-row">
             <div className="insp-label-bar">
               <label className="insp-label" htmlFor="rc-name">
                 {copy.collections.nameLabel}
               </label>
-              <span className="insp-count num">{countGraphemes(props.renameDraft)}/20</span>
+              <span className="insp-count num">
+                {countGraphemes(
+                  renameLocale === sourceLocale
+                    ? props.renameDraft
+                    : (props.renameLocalizedDraft?.[renameLocale] ?? ''),
+                )}
+                /20
+              </span>
             </div>
             <input
               className="field-input"
@@ -1782,17 +1860,26 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
               disabled={readOnly || props.opSaving}
               id="rc-name"
               maxLength={20}
-              onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                props.onRenameDraftChange(event.target.value)
-              }
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                if (renameLocale === sourceLocale) {
+                  props.onRenameDraftChange(event.target.value);
+                } else {
+                  props.onRenameLocalizedDraftChange?.(renameLocale, event.target.value);
+                }
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' && canRename && !props.opSaving) {
                   event.preventDefault();
                   props.onRename();
                 }
               }}
+              placeholder={renameLocale !== sourceLocale ? props.renameDraft : undefined}
               type="text"
-              value={props.renameDraft}
+              value={
+                renameLocale === sourceLocale
+                  ? props.renameDraft
+                  : (props.renameLocalizedDraft?.[renameLocale] ?? '')
+              }
             />
           </div>
           {props.outcome?.kind === 'failed' ? (

@@ -18,7 +18,11 @@ import {
   resolveLocaleSwitcherMode,
 } from '@psb/core-schema';
 import { computeSourceFingerprints } from './fingerprints.js';
-import { localized as resolveLocalizedValue } from './block-inputs.js';
+import {
+  localized as resolveLocalizedValue,
+  matchLocalizedTargetOnly,
+  resolveEntityTitle,
+} from './block-inputs.js';
 import { blockPageArtifactInputs } from './page-artifact.js';
 
 export interface BlockPageView {
@@ -78,7 +82,12 @@ export function createBlockPageView(
   return {
     id: pageId,
     kind: withdrawn ? 'withdrawn' : work === undefined ? 'page' : 'detail',
-    title: page?.title ?? work?.title ?? '',
+    title:
+      page !== undefined
+        ? resolveEntityTitle(page.title, page.titleLocalized, locale, project.site.sourceLocale)
+        : work !== undefined
+          ? resolveEntityTitle(work.title, work.titleLocalized, locale, project.site.sourceLocale)
+          : '',
     intro: localized(page?.intro ?? {}),
     address,
     path: pageArtifactPath(address),
@@ -101,7 +110,16 @@ export function createBlockPageView(
           ? []
           : [
               {
-                label: localized(item.label) || target.title,
+                label:
+                  matchLocalizedTargetOnly(item.label, locale) ||
+                  matchLocalizedTargetOnly(target.titleLocalized, locale) ||
+                  localized(item.label) ||
+                  resolveEntityTitle(
+                    target.title,
+                    target.titleLocalized,
+                    locale,
+                    project.site.sourceLocale,
+                  ),
                 address: targetAddress,
                 order: item.order,
               },

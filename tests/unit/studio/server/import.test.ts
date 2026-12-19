@@ -130,17 +130,30 @@ describe('POST /api/import/scan', () => {
     expect(response.json()).toMatchObject({ ok: false, errorKind: 'usage' });
   });
 
-  it('过滤：只列能读出元数据的图片；total 按扩展名命中数计（含列不出的 avif）', async () => {
+  it('过滤：只列能读出元数据的图片；已移除 .avif，默认不扫子目录', async () => {
     const response = await api(server, 'POST', '/api/import/scan', {
       body: { directory: photosDir },
     });
     expect(response.status).toBe(200);
     const envelope = response.json() as ScanEnvelope;
     expect(envelope.ok).toBe(true);
-    // 扩展名命中：fresh-a/fresh-b/dup/fake 四张 png + broken.avif = 5；txt 与子目录不算。
-    expect(envelope.value?.total).toBe(5);
+    // 扩展名命中：fresh-a/fresh-b/dup/fake 四张 png = 4；.avif、txt 与子目录不算。
+    expect(envelope.value?.total).toBe(4);
     const names = envelope.value?.candidates.map((candidate) => candidate.fileName);
     expect(names).toEqual(['dup.png', 'fresh-a.png', 'fresh-b.png']);
+  });
+
+  it('recursive: true 时递归包含子目录内的图片', async () => {
+    const response = await api(server, 'POST', '/api/import/scan', {
+      body: { directory: photosDir, recursive: true },
+    });
+    expect(response.status).toBe(200);
+    const envelope = response.json() as ScanEnvelope;
+    expect(envelope.ok).toBe(true);
+    // 顶层 4 张 png + sub/inner.png = 5；broken.avif 依然排除。
+    expect(envelope.value?.total).toBe(5);
+    const names = envelope.value?.candidates.map((candidate) => candidate.fileName);
+    expect(names).toEqual(['dup.png', 'fresh-a.png', 'fresh-b.png', 'inner.png']);
   });
 
   it('候选字段：sha256 / 字节 / 尺寸 / mime 与盘上文件一致', async () => {

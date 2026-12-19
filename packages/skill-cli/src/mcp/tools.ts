@@ -146,6 +146,21 @@ function redactServerToolResult(
           text: redactServerTextPayload(item.text, ctx),
         };
       }
+      const anyItem = item as unknown as Record<string, unknown>;
+      if (anyItem['type'] === 'resource_link') {
+        return {
+          ...anyItem,
+          ...(typeof anyItem['uri'] === 'string'
+            ? { uri: redactHostPath(anyItem['uri'], ctx) }
+            : {}),
+          ...(typeof anyItem['name'] === 'string'
+            ? { name: redactHostPath(anyItem['name'], ctx) }
+            : {}),
+          ...(typeof anyItem['description'] === 'string'
+            ? { description: redactHostPath(anyItem['description'], ctx) }
+            : {}),
+        } as unknown as typeof item;
+      }
       return item;
     }),
     ...(result.structuredContent === undefined

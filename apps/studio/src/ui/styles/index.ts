@@ -18,3 +18,5 @@ import './template-library.css';
 import './responsive.css';
 import './prototype-theme.css';
 import './media-adjustments.css';
+import './safety-ux.css';
+import './multilocale-polish.css';

@@ -436,7 +436,7 @@ export const zhTWMessages = {
     },
     duplicateMark: '與既有素材相同',
     emptyTitle: '沒有可匯入的照片',
-    emptyDescription: '資料夾裡沒有 jpg / jpeg / png / webp / avif 照片，或都已被匯入過。',
+    emptyDescription: '資料夾裡沒有 jpg / jpeg / png / webp / heic / raw 照片，或都已被匯入過。',
     done: '匯入完成：新增 {added} 張，略過 {skipped} 張。',
     skippedHeading: '略過的檔案',
     skipReasons: {

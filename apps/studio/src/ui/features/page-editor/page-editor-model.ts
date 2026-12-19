@@ -81,6 +81,7 @@ export interface PageModuleDraft {
  */
 export interface PageDraft {
   readonly title: string;
+  readonly titleLocalized?: Readonly<Record<string, string>>;
   readonly intro: string;
   readonly introLocales: Readonly<Record<string, string>>;
   readonly withdrawn: boolean;
@@ -102,8 +103,14 @@ export function readPageDraft(
 ): PageDraft {
   const title = frontmatter['title'];
   const intro = frontmatter['intro'];
+  const titleLocalized = localizedStrings(
+    typeof frontmatter['titleLocalized'] === 'object' && frontmatter['titleLocalized'] !== null
+      ? (frontmatter['titleLocalized'] as Readonly<Record<string, unknown>>)
+      : {},
+  );
   return {
     title: typeof title === 'string' ? title : '',
+    ...(Object.keys(titleLocalized).length > 0 ? { titleLocalized } : {}),
     intro: introText(intro, sourceLocale),
     introLocales: otherLocaleIntros(intro, sourceLocale),
     withdrawn: frontmatter['withdrawn'] === true,
@@ -150,8 +157,24 @@ export function buildPagePatch(
     [sourceLocale]: draft.intro,
     ...draft.introLocales,
   };
+  const nextTitleLocalized: Record<string, string> = {};
+  if (draft.titleLocalized !== undefined) {
+    for (const [loc, val] of Object.entries(draft.titleLocalized)) {
+      if (val.trim() !== '') {
+        nextTitleLocalized[loc] = val.trim();
+      }
+    }
+    if (draft.title.trim() !== '' && Object.keys(nextTitleLocalized).length > 0) {
+      nextTitleLocalized[sourceLocale] = draft.title.trim();
+    }
+  }
   return {
     title: draft.title,
+    ...(draft.titleLocalized !== undefined
+      ? {
+          titleLocalized: Object.keys(nextTitleLocalized).length > 0 ? nextTitleLocalized : null,
+        }
+      : {}),
     intro: nextIntro,
     withdrawn: draft.withdrawn,
     // 顶层字段替换：数组整体发回。编排只动顺序与成员，字段编辑只动 raw 的
@@ -199,6 +222,7 @@ export function isPageDirty(draft: PageDraft, saved: PageSaved): boolean {
     draft.title !== saved.title ||
     draft.intro !== saved.intro ||
     draft.withdrawn !== saved.withdrawn ||
+    !sameStringMap(draft.titleLocalized ?? {}, saved.titleLocalized ?? {}) ||
     !sameStringMap(draft.introLocales, saved.introLocales)
   ) {
     return true;
@@ -1357,4 +1381,22 @@ export function issueModuleIndex(path: string): number | null {
   }
   const index = Number(segments[1]);
   return Number.isInteger(index) && index >= 0 ? index : null;
+}
+
+/** 从 `project.addresses`（`Record<locale, Record<pageId, slug>>`）提取指定页面的按语言地址切片。 */
+export function extractPageAddresses(
+  addresses: Readonly<Record<string, Readonly<Record<string, string>>>> | undefined,
+  pageId: string,
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (addresses === undefined) {
+    return result;
+  }
+  for (const [locale, localeMap] of Object.entries(addresses)) {
+    const slug = localeMap?.[pageId];
+    if (slug !== undefined) {
+      result[locale] = slug;
+    }
+  }
+  return result;
 }

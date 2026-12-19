@@ -11,7 +11,7 @@ import {
 import { readImageMeta, sha256File } from '../../../packages/media/src/index.js';
 import { writeFrontMatter, writeProjectV2 } from '../../../packages/project-io/src/index.js';
 import { runBuild, systemDeps } from '../../../packages/skill-cli/src/index.js';
-import { matchCullingShortcut } from '../../../apps/studio/src/ui/features/media/CullingControls.js';
+import { matchCullingShortcut } from '../../../apps/studio/src/ui/features/media/culling-model.js';
 import {
   filterUnifiedMediaItems,
   type UnifiedMediaItem,

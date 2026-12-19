@@ -436,7 +436,7 @@ export const zhCNMessages = {
     },
     duplicateMark: '与已有素材相同',
     emptyTitle: '没有可导入的照片',
-    emptyDescription: '目录里没有 jpg / jpeg / png / webp / avif 照片，或都已被导入过。',
+    emptyDescription: '目录里没有 jpg / jpeg / png / webp / heic / raw 照片，或都已被导入过。',
     done: '导入完成：新增 {added} 张，跳过 {skipped} 张。',
     skippedHeading: '跳过的文件',
     skipReasons: {

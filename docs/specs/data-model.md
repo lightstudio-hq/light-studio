@@ -3,7 +3,7 @@ title: 数据模型
 summary: 摄影建站工具的实体、字段、不变量与 open questions（G-01）
 status: frozen
 frozen: 2026-10-18
-updated: 2026-12-13
+updated: 2026-12-19
 sources:
   - E:\project\code\lnsylight-planning\docs\plans\2026-10-07-摄影建站工具PRD初稿.md
   - E:\project\code\lnsylight-planning\docs\product\photography-site-builder\MODULES.md
@@ -13,6 +13,7 @@ sources:
   - docs/adr/0098-heic-and-raw-lightweight-import.md
   - docs/adr/0102-photo-culling-and-image-protection.md
   - docs/adr/0104-nondestructive-media-adjustments-dual-format-and-lightbox.md
+  - docs/adr/0117-multilocale-entity-titles-and-scene-notes.md
 ---
 
 > **已冻结 2026-10-18**。上级决策见 `docs/ARCHITECTURE.md` 的 D-001～D-035；本文件已无待确认项。冻结后任何改动必须开 ADR（`docs/adr/`），不得就地改。
@@ -556,3 +557,19 @@ export const AssetAmbientColorsSchema = z
 - `mediaProtection?: MediaProtectionSettings`（ADR-0102）：包含可选 `watermark`（边角文字/PNG 徽标水印）、`exifFrame`（非 GPS 相机参数画廊底框，严格屏蔽经纬度）与 `antiTheft`（外置 `script-src 'self'` 访客防右键/禁拖拽保护），缺省全部关闭。
 - `defaultLightbox?: boolean`（ADR-0104）：站点级公开站全屏灯箱默认开关，缺省等效 `false`。当板块实例显式声明 `clickAction` 时按实例优先；未显式声明时若 `defaultLightbox === true` 则默认开启点击放大灯箱。
 - `localeSwitcher?: 'header-dropdown' | 'header-inline' | 'footer' | 'hidden'`（ADR-0105 / D-306）：公开站中性壳层语言切换器显示模式，缺省等效 `'header-dropdown'`（经 `resolveLocaleSwitcherMode` 解析）。当站点只有单语言（去重有效语言 `<= 1`）或设为 `'hidden'` 时运行时自动隐去切换器且不输出增强脚本。
+
+---
+
+## 15. 向后兼容多语言标题与组照场景说明扩展（ADR-0117）
+
+本节由 [ADR-0117](../adr/0117-multilocale-entity-titles-and-scene-notes.md)（`D-318`）授权，在**完整保留**既有必填主值字段（`title`、`name`、`sceneNotes`）且零破坏既有 `v1`/`v2` 项目及 §7 不变量 `I-01`～`I-12` 的前提下，增加以下**全部可选**的多语言映射字段：
+
+| 实体 | 新增可选字段 | 类型 / 约束 | 回退语义 |
+| --- | --- | --- | --- |
+| `Asset` | `titleLocalized` | `Localized<string>`（每语言值 `<= 200` 字符，可选） | 按 `resolveEntityTitle` 解析，未命中或为空白时回退 `Asset.title` |
+| `Work`（`single` / `series`） | `titleLocalized` | `Localized<string>`（可选） | 按 `resolveEntityTitle` 解析，未命中或为空白时回退 `Work.title` |
+| `SeriesWork` | `sceneNotesLocalized` | `Record<zId, Localized<string>>`（按 `assetId` 索引，可选） | 按 `resolveEntityTitle` 解析，未命中或为空白时回退 `SeriesWork.sceneNotes[assetId]` |
+| `Collection` | `nameLocalized` | `Localized<string>`（可选） | 按 `resolveEntityTitle` 解析，未命中或为空白时回退 `Collection.name` |
+| `Page` / `PageV2` | `titleLocalized` | `Localized<string>`（可选） | 按 `resolveEntityTitle` 解析，未命中或为空白时回退 `Page.title` / `PageV2.title` |
+
+说明：`resolveEntityTitle(primary, localized, locale, sourceLocale?)` 按 BCP-47 精确键 → 同源语言标签 → `sourceLocale` 查找首个非空白字符串；仍未命中时一律回退主值 `primary`（不做首条可用值回退）。

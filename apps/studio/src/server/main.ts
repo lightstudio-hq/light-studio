@@ -221,8 +221,22 @@ export async function startStudio(options: StartStudioOptions): Promise<void> {
     );
   }
 
+  let shuttingDown = false;
   const shutdown = (): void => {
-    void server.close().then(() => process.exit(0));
+    if (shuttingDown) return;
+    shuttingDown = true;
+    const forceTimer = setTimeout(() => process.exit(1), 6000);
+    forceTimer.unref();
+    void server
+      .close()
+      .then(() => {
+        clearTimeout(forceTimer);
+        process.exit(0);
+      })
+      .catch(() => {
+        clearTimeout(forceTimer);
+        process.exit(1);
+      });
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

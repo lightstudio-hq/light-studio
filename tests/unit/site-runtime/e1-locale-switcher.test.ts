@@ -127,7 +127,9 @@ describe('E1 site-runtime configurable 4-mode locale switcher', () => {
     expect(html).toContain('class="psb-locale-trigger"');
     expect(html).toContain('aria-label="Language switcher"');
     expect(html).toContain('<span class="psb-locale-code">EN</span>');
-    expect(html).toContain('class="psb-locale-popover" role="list"');
+    expect(html).toContain(
+      'class="psb-locale-popover" role="navigation" aria-label="Language switcher"',
+    );
     expect(html).toContain('简体中文');
     expect(html).toContain('繁體中文');
     expect(html).toContain('English');

@@ -65,10 +65,13 @@ export function planBlockLocale(
     readonly history?: BlockHistoryInputs;
   },
 ): Attempt<BlockLocalePlan> {
+  const isMultiLocaleProduction =
+    input.previewBasePath === undefined &&
+    input.snapshot.project.site.locales.length > 1 &&
+    input.snapshot.project.site.basePath !== '';
   const renderSnapshot =
-    input.previewBasePath === undefined
-      ? input.snapshot
-      : {
+    input.previewBasePath !== undefined
+      ? {
           ...input.snapshot,
           project: {
             ...input.snapshot.project,
@@ -77,7 +80,26 @@ export function planBlockLocale(
               basePath: input.previewBasePath + '/' + encodeURIComponent(input.locale),
             },
           },
-        };
+        }
+      : isMultiLocaleProduction
+        ? {
+            ...input.snapshot,
+            project: {
+              ...input.snapshot.project,
+              site: {
+                ...input.snapshot.project.site,
+                basePath:
+                  input.snapshot.project.site.basePath + '/' + encodeURIComponent(input.locale),
+              },
+            },
+          }
+        : input.snapshot;
+  const hreflangBasePath =
+    input.previewBasePath !== undefined
+      ? input.previewBasePath
+      : isMultiLocaleProduction
+        ? input.snapshot.project.site.basePath
+        : undefined;
   const resolved = composeBlockPages(renderSnapshot, {
     locale: input.locale,
     purpose: input.purpose,
@@ -97,7 +119,7 @@ export function planBlockLocale(
       return { ok: false, failure: diagnosticsError([...page.diagnostics]) };
     const view = {
       ...createBlockPageView(renderSnapshot, page),
-      ...(input.previewBasePath === undefined ? {} : { hreflangBasePath: input.previewBasePath }),
+      ...(hreflangBasePath === undefined ? {} : { hreflangBasePath }),
     };
     const rendered = renderBlockPage({
       page: view,
@@ -127,7 +149,7 @@ export function planBlockLocale(
   for (const historyView of historyViews) {
     const view = {
       ...historyView,
-      ...(input.previewBasePath === undefined ? {} : { hreflangBasePath: input.previewBasePath }),
+      ...(hreflangBasePath === undefined ? {} : { hreflangBasePath }),
     };
     const rendered = renderBlockPage({
       page: view,
@@ -227,7 +249,14 @@ export function planBlockLocale(
     sha256Hex,
   });
   const xml = (value: string): string =>
-    value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('"', '&quot;');
+    value
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+  const localePrefix =
+    input.snapshot.project.site.locales.length > 1 ? '/' + encodeURIComponent(input.locale) : '';
   const sitemap =
     '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' +
     manifest.pages
@@ -237,6 +266,7 @@ export function planBlockLocale(
           '<url><loc>' +
           xml(
             input.snapshot.project.site.basePath +
+              localePrefix +
               '/' +
               (page.address === 'index' ? '' : page.address + '/'),
           ) +

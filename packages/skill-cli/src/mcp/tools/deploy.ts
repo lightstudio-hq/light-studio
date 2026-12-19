@@ -88,7 +88,7 @@ async function handleBuildOrPublish(
   const allowPartial = args['allowPartial'] === true;
   const noCommit = args['noCommit'] === true;
   const cmdCtx = makeCommandContext(root, ctx.deps);
-  const global = makeGlobalArgs(root, true, noCommit);
+  const global = makeGlobalArgs(root, true, noCommit, ctx.sessionId);
 
   let outcome: CommandOutcome;
   if (mode === 'preview' || mode === 'build') {
@@ -157,15 +157,19 @@ async function handleDeployCheck(
     timeoutMs = timeoutRaw;
   }
 
-  const outcome = await runDeployCheck(makeCommandContext(root, ctx.deps), {
-    global: makeGlobalArgs(root, true, false),
-    deployCheck: {
-      platform: platformRaw as DeployCheckPlatform,
-      ...(url === undefined || url === '' ? {} : { url }),
-      ...(basePath === undefined ? {} : { basePath }),
-      timeoutMs,
+  const outcome = await runDeployCheck(
+    makeCommandContext(root, ctx.deps),
+    {
+      global: makeGlobalArgs(root, true, false),
+      deployCheck: {
+        platform: platformRaw as DeployCheckPlatform,
+        ...(url === undefined || url === '' ? {} : { url }),
+        ...(basePath === undefined ? {} : { basePath }),
+        timeoutMs,
+      },
     },
-  });
+    { blockPrivateNetwork: true },
+  );
   if (outcome.failure !== undefined) {
     return errorResult('上线体检未完成', redactServerValue(outcome.failure, ctx));
   }
@@ -463,7 +467,7 @@ async function handlePublishAndDeploy(
     : [];
   const noCommit = args['noCommit'] === true;
   const publishOutcome = await runPublish(cmdCtx, {
-    global: makeGlobalArgs(root, true, noCommit),
+    global: makeGlobalArgs(root, true, noCommit, ctx.sessionId),
     publish: {
       locales,
       excludes: [],

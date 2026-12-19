@@ -469,6 +469,7 @@ export interface WorkSummaryView {
   readonly id: string;
   readonly kind: 'single' | 'series';
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   readonly badge: 'idle' | 'dirty' | 'saved' | 'checked' | 'fresh' | 'stale' | 'failed';
   /**
    * 封面素材的派生投影（studio-http.md §3 state 行，ADR-0057 / D-196）：
@@ -483,6 +484,7 @@ export interface PageSummaryView {
   readonly id: string;
   readonly kind: 'home' | 'about' | 'gallery' | 'detail-preset' | 'custom';
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   /**
    * `Localized<string>` 原样投影（studio-http.md §3 state 行，ADR-0026 拍板）：
    * 与 title 同为 PageSchema 值原样带出——title 在 schema 里是纯字符串、intro
@@ -555,6 +557,7 @@ export interface AssetSummaryView {
   readonly ambientColors?: AssetAmbientColorsView;
   readonly sha256: string;
   readonly title: string;
+  readonly titleLocalized?: Localized<string>;
   readonly importedAt?: string;
   readonly text?: Localized<string>;
   readonly exif?: ExifSummaryView | null;
@@ -585,6 +588,7 @@ export interface AssetDetailPayload {
   readonly sha256: string;
   readonly usage: AssetUsageView;
   readonly title?: string;
+  readonly titleLocalized?: Localized<string>;
   readonly importedAt?: string;
   readonly text?: Localized<string>;
   readonly exif?: ExifSummaryView | null;
@@ -596,6 +600,7 @@ export interface AssetDetailPayload {
 
 export interface SaveAssetPatch {
   readonly title?: string;
+  readonly titleLocalized?: Localized<string> | null;
   readonly text?: Localized<string>;
   readonly locationName?: Localized<string> | null;
   readonly params?: readonly ParamItemView[];
@@ -680,6 +685,7 @@ export interface CollectionSummaryView {
   readonly id: string;
   readonly parentId: string | null;
   readonly name: string;
+  readonly nameLocalized?: Localized<string>;
   readonly order: number;
   readonly memberCount: number;
   readonly workIds: readonly string[];
@@ -1227,7 +1233,7 @@ export interface McpPresetsPayload {
   readonly genericJson: string;
   readonly clients: readonly McpClientPresetView[];
   readonly remoteEndpointUrl?: string;
-  readonly remoteTransport?: 'streamable-http' | 'json-rpc-http';
+  readonly remoteTransport?: 'http-json-rpc';
   readonly bearerHeaderName?: 'Authorization';
 }
 

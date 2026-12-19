@@ -407,6 +407,7 @@ export interface AssetSnapshot {
   readonly width: number;
   readonly height: number;
   readonly title: string;
+  readonly titleLocalized?: LocalizedText;
   /** 相对项目根的原图路径（用于报告「原图不见了」）。 */
   readonly originalPath: string;
   readonly exif?: AssetExifSnapshot;
@@ -417,6 +418,7 @@ export interface AssetSnapshot {
 interface WorkBaseSnapshot {
   readonly id: string;
   readonly title: string;
+  readonly titleLocalized?: LocalizedText;
   readonly createdAt?: string;
 }
 
@@ -431,6 +433,8 @@ export interface SeriesWorkSnapshot extends WorkBaseSnapshot {
   readonly coverAssetId: string | null;
   /** assetId → 现场备注。 */
   readonly sceneNotes?: Readonly<Record<string, string>>;
+  /** assetId → 多语言现场备注。 */
+  readonly sceneNotesLocalized?: Readonly<Record<string, LocalizedText>>;
 }
 
 export type WorkSnapshot = SingleWorkSnapshot | SeriesWorkSnapshot;
@@ -439,6 +443,7 @@ export interface CollectionSnapshot {
   readonly id: string;
   readonly parentId: string | null;
   readonly name: string;
+  readonly nameLocalized?: LocalizedText;
   readonly order?: number;
   readonly workIds?: readonly string[];
 }
@@ -504,6 +509,7 @@ export interface PageSnapshot {
   readonly kind: PageKind;
   readonly parentId: string | null;
   readonly title: string;
+  readonly titleLocalized?: LocalizedText;
   readonly modules: readonly ModuleSnapshot[];
   readonly inNavigation?: boolean;
   readonly order?: number;
@@ -964,7 +970,7 @@ function checkAddressDuplicates(input: CheckInput): Diagnostic[] {
   return diagnostics;
 }
 
-/** CHK-04：标题字素数 ≤ 20（work / asset / collection / page）。 */
+/** CHK-04：标题字素数 ≤ 20（work / asset / collection / page，含非空多语言译名）。 */
 function checkTitleLength(input: CheckInput): Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   const checkOne = (
@@ -983,17 +989,51 @@ function checkTitleLength(input: CheckInput): Diagnostic[] {
       );
     }
   };
+  const checkLocalized = (
+    entityKind: 'work' | 'asset' | 'collection' | 'page',
+    entityId: string,
+    localized: LocalizedText | undefined,
+  ): void => {
+    if (localized === undefined) {
+      return;
+    }
+    const locales = Object.keys(localized).sort(compareText);
+    for (const locale of locales) {
+      const value = localized[locale];
+      if (typeof value !== 'string' || value.trim().length === 0) {
+        continue;
+      }
+      if (locale === input.project.site.sourceLocale) {
+        const primaryMatch =
+          entityKind === 'work'
+            ? input.works.find((item) => item.id === entityId)?.title
+            : entityKind === 'asset'
+              ? input.assets.find((item) => item.id === entityId)?.title
+              : entityKind === 'collection'
+                ? input.collections.find((item) => item.id === entityId)?.name
+                : input.pages.find((item) => item.id === entityId)?.title;
+        if (primaryMatch === value) {
+          continue;
+        }
+      }
+      checkOne(entityKind, entityId, value);
+    }
+  };
   for (const work of input.works) {
     checkOne('work', work.id, work.title);
+    checkLocalized('work', work.id, work.titleLocalized);
   }
   for (const asset of input.assets) {
     checkOne('asset', asset.id, asset.title);
+    checkLocalized('asset', asset.id, asset.titleLocalized);
   }
   for (const collection of input.collections) {
     checkOne('collection', collection.id, collection.name);
+    checkLocalized('collection', collection.id, collection.nameLocalized);
   }
   for (const page of input.pages) {
     checkOne('page', page.id, page.title);
+    checkLocalized('page', page.id, page.titleLocalized);
   }
   return diagnostics;
 }
@@ -1142,8 +1182,10 @@ function checkDeletionSafety(input: CheckInput): Diagnostic[] {
       const citedByMembers = work.members.includes(deletion.id);
       const citedByCover = work.coverAssetId === deletion.id;
       const citedByNotes =
-        work.sceneNotes !== undefined &&
-        Object.prototype.hasOwnProperty.call(work.sceneNotes, deletion.id);
+        (work.sceneNotes !== undefined &&
+          Object.prototype.hasOwnProperty.call(work.sceneNotes, deletion.id)) ||
+        (work.sceneNotesLocalized !== undefined &&
+          Object.prototype.hasOwnProperty.call(work.sceneNotesLocalized, deletion.id));
       if (citedByMembers || citedByCover || citedByNotes) {
         workIds.push(work.id);
       }
@@ -1160,13 +1202,16 @@ function checkDeletionSafety(input: CheckInput): Diagnostic[] {
     return diagnostics;
   }
   const pageIds: string[] = [];
+  const seenPageIds = new Set<string>();
   for (const page of input.pages) {
     for (const module of page.modules) {
       if (
         (module.type === 'gallery' || module.type === 'section') &&
         module.source.mode === 'follow' &&
-        module.source.collectionId === deletion.id
+        module.source.collectionId === deletion.id &&
+        !seenPageIds.has(page.id)
       ) {
+        seenPageIds.add(page.id);
         pageIds.push(page.id);
       }
     }
@@ -1225,7 +1270,12 @@ function checkWorkIntegrity(input: CheckInput): Diagnostic[] {
         );
       }
     }
-    const noteKeys = Object.keys(work.sceneNotes ?? {}).sort(compareText);
+    const noteKeys = [
+      ...new Set([
+        ...Object.keys(work.sceneNotes ?? {}),
+        ...Object.keys(work.sceneNotesLocalized ?? {}),
+      ]),
+    ].sort(compareText);
     for (const noteKey of noteKeys) {
       if (!assetIds.has(noteKey) && !reported.has(noteKey)) {
         reported.add(noteKey);
@@ -1464,10 +1514,18 @@ function checkSourceContract(input: CheckInput): Diagnostic[] {
           continue;
         }
         const location = `slots[${index}].name`;
-        if (!SLOT_NAMES.includes(slot.name) || seen.has(slot.name)) {
+        if (!SLOT_NAMES.includes(slot.name)) {
           diagnostics.push(
             emit(
               'template.slot_unknown',
+              { templateId, slot: slot.name, location },
+              templateTarget,
+            ),
+          );
+        } else if (seen.has(slot.name)) {
+          diagnostics.push(
+            emit(
+              'template.slot_duplicate',
               { templateId, slot: slot.name, location },
               templateTarget,
             ),

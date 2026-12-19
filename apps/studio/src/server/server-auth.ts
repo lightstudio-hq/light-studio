@@ -37,6 +37,8 @@ const DEFAULT_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const IP_MAX_FAILURES = 5;
 const GLOBAL_MAX_FAILURES = 15;
 const LOCK_DURATION_MS = 15 * 60 * 1000;
+const FAILURE_WINDOW_MS = 15 * 60 * 1000;
+const MAX_IP_BUCKETS = 4096;
 const DEFAULT_FAIL_DELAYS_MS: readonly number[] = [300, 800, 1500];
 const MAX_PASSWORD_LENGTH = 1024;
 
@@ -82,6 +84,7 @@ export interface AuthActionResponse {
 interface FailureBucket {
   failures: number;
   lockedUntil: number;
+  lastFailureAt?: number;
 }
 
 interface FileStamp {
@@ -232,18 +235,74 @@ function isLoopbackHost(rawHost: string): boolean {
   return isLoopbackOrigin(`http://${trimmed}`);
 }
 
-/**
- * 仅信任直接环回反代的单一 `X-Real-IP` 请求头（严禁盲信可伪造多段的 `X-Forwarded-For`）。
- */
-export function extractTrustedClientIp(req: IncomingMessage): string {
-  const realIp = req.headers['x-real-ip'];
-  if (typeof realIp === 'string') {
-    const trimmed = realIp.trim();
-    if (trimmed.length > 0) {
-      return trimmed;
+function parseIpv4Octets(ip: string): readonly [number, number, number, number] | null {
+  const normalized = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+  const parts = normalized.split('.');
+  if (parts.length !== 4) return null;
+  const octets: number[] = [];
+  for (const part of parts) {
+    if (!/^\d{1,3}$/u.test(part)) return null;
+    const value = Number(part);
+    if (!Number.isInteger(value) || value < 0 || value > 255) return null;
+    octets.push(value);
+  }
+  return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
+}
+
+function isPrivateOrBridgeIp(raw: string): boolean {
+  const trimmed = raw.trim().toLowerCase();
+  if (trimmed.startsWith('fc') || trimmed.startsWith('fd') || trimmed.startsWith('fe80:')) {
+    return true;
+  }
+  const octets = parseIpv4Octets(trimmed);
+  if (octets === null) return false;
+  const [a, b] = octets;
+  return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+function isTrustedProxyPeer(rawRemoteAddr: string, configuredRaw?: string): boolean {
+  const remote = rawRemoteAddr.trim().toLowerCase();
+  if (remote.length === 0) return false;
+  const spec = (configuredRaw ?? process.env['PSB_TRUSTED_PROXIES'] ?? '').trim();
+  if (spec.length === 0) {
+    return isLoopbackIp(remote);
+  }
+  const normalizedRemote = remote.startsWith('::ffff:') ? remote.slice(7) : remote;
+  for (const entry of spec.split(',')) {
+    const token = entry.trim().toLowerCase();
+    if (token.length === 0) continue;
+    if (token === 'loopback') {
+      if (isLoopbackIp(remote)) return true;
+      continue;
+    }
+    if (token === 'private' || token === 'docker-bridge') {
+      if (isPrivateOrBridgeIp(remote)) return true;
+      continue;
+    }
+    const normalizedToken = token.startsWith('::ffff:') ? token.slice(7) : token;
+    if (remote === token || normalizedRemote === normalizedToken) {
+      return true;
     }
   }
-  return req.socket?.remoteAddress ?? 'unknown';
+  return false;
+}
+
+/**
+ * 默认仅信任直接环回反代的单一 `X-Real-IP`；容器桥接反代场景可通过 `PSB_TRUSTED_PROXIES`
+ * （如 `loopback,private` 或具体 IP）显式放行（严禁盲信可伪造多段的 `X-Forwarded-For`）。
+ */
+export function extractTrustedClientIp(req: IncomingMessage, trustedProxiesEnv?: string): string {
+  const remoteAddr = req.socket?.remoteAddress;
+  if (remoteAddr !== undefined && isTrustedProxyPeer(remoteAddr, trustedProxiesEnv)) {
+    const realIp = req.headers['x-real-ip'];
+    if (typeof realIp === 'string') {
+      const trimmed = realIp.trim();
+      if (trimmed.length > 0) {
+        return trimmed;
+      }
+    }
+  }
+  return remoteAddr ?? 'unknown';
 }
 
 function headerFirstToken(value: string | string[] | undefined): string | undefined {
@@ -602,9 +661,19 @@ export class ServerAuthManager {
           },
         };
       }
+      const ip = extractTrustedClientIp(req);
+      const nowMs = this.options.now().getTime();
       if (this.setupCodeRequired) {
+        const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs);
+        if (activeLockSec !== undefined) {
+          return this.lockedResponse(activeLockSec);
+        }
         const expectedCode = this.options.setupCode ?? '';
         if (typeof setupCode !== 'string' || !timingSafeStringEqual(setupCode, expectedCode)) {
+          const retryAfterSec = await this.recordFailureAndBackoff(ip, nowMs);
+          if (retryAfterSec !== undefined) {
+            return this.lockedResponse(retryAfterSec);
+          }
           return {
             status: 403,
             envelope: {
@@ -632,6 +701,7 @@ export class ServerAuthManager {
       const credential = buildCredentialRecord(password, nowDate.toISOString());
       await writePrivateJsonAtomic(this.authFilePath, credential);
       await this.readAuthRecord();
+      this.resetFailureBuckets(ip);
 
       const cookieHeader = await this.issueSessionCookie(
         credential,
@@ -717,7 +787,9 @@ export class ServerAuthManager {
     }
 
     this.resetFailureBuckets(ip);
-    const cookieHeader = await this.issueSessionCookie(credential, nowMs, cookieSecurity.secure);
+    const cookieHeader = await this.runSetupSerialized(() =>
+      this.issueSessionCookie(credential, nowMs, cookieSecurity.secure),
+    );
     return {
       status: 200,
       envelope: { ok: true, value: { authenticated: true } },
@@ -726,29 +798,170 @@ export class ServerAuthManager {
   }
 
   async logout(req: IncomingMessage): Promise<AuthActionResponse> {
-    const session = await this.authenticateRequest(req);
-    if (session !== null) {
-      const current = await this.readSessionsRecord();
-      const nowSec = Math.floor(this.options.now().getTime() / 1000);
-      const nextSessions = current.sessions
-        .filter((entry) => entry.exp > nowSec)
-        .map((entry) => (entry.sid === session.sid ? { ...entry, revoked: true } : entry));
-      await writePrivateJsonAtomic(this.sessionsFilePath, {
-        version: 1,
-        sessions: nextSessions,
-      } satisfies SessionsFileRecord);
-      await this.readSessionsRecord();
-    }
-    const secureFlag =
-      headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase() === 'https';
-    const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax${
-      secureFlag ? '; Secure' : ''
-    }; Max-Age=0`;
-    return {
-      status: 200,
-      envelope: { ok: true, value: { authenticated: false } },
-      headers: { 'set-cookie': clearCookie },
-    };
+    return this.runSetupSerialized(async () => {
+      const session = await this.authenticateRequest(req);
+      if (session !== null) {
+        const current = await this.readSessionsRecord();
+        const nowSec = Math.floor(this.options.now().getTime() / 1000);
+        const nextSessions = current.sessions
+          .filter((entry) => entry.exp > nowSec)
+          .map((entry) => (entry.sid === session.sid ? { ...entry, revoked: true } : entry));
+        await writePrivateJsonAtomic(this.sessionsFilePath, {
+          version: 1,
+          sessions: nextSessions,
+        } satisfies SessionsFileRecord);
+        await this.readSessionsRecord();
+      }
+      const secureFlag =
+        headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase() === 'https';
+      const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax${
+        secureFlag ? '; Secure' : ''
+      }; Max-Age=0`;
+      return {
+        status: 200,
+        envelope: { ok: true, value: { authenticated: false } },
+        headers: { 'set-cookie': clearCookie },
+      };
+    });
+  }
+
+  async changePassword(req: IncomingMessage, body: unknown): Promise<AuthActionResponse> {
+    return this.runSetupSerialized(async () => {
+      const session = await this.authenticateRequest(req);
+      if (session === null) {
+        return {
+          status: 401,
+          envelope: {
+            ok: false,
+            errorKind: 'precondition',
+            reason: 'session',
+            precondition: { reason: 'session' },
+          } as unknown as StudioEnvelope,
+        };
+      }
+      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+        return {
+          status: 200,
+          envelope: {
+            ok: false,
+            errorKind: 'usage',
+            usage: {
+              arg: 'body',
+              expected: '{ currentPassword, newPassword }',
+              received: typeof body,
+            },
+          },
+        };
+      }
+      const recordBody = body as Record<string, unknown>;
+      for (const key of Object.keys(recordBody)) {
+        if (key !== 'currentPassword' && key !== 'newPassword') {
+          return {
+            status: 200,
+            envelope: {
+              ok: false,
+              errorKind: 'usage',
+              usage: { arg: key, expected: 'currentPassword | newPassword', received: key },
+            },
+          };
+        }
+      }
+      const currentPassword = recordBody['currentPassword'];
+      const newPassword = recordBody['newPassword'];
+      if (
+        typeof currentPassword !== 'string' ||
+        currentPassword.length === 0 ||
+        currentPassword.length > MAX_PASSWORD_LENGTH
+      ) {
+        return {
+          status: 200,
+          envelope: {
+            ok: false,
+            errorKind: 'usage',
+            usage: {
+              arg: 'currentPassword',
+              expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
+              received: typeof currentPassword,
+            },
+          },
+        };
+      }
+      if (
+        typeof newPassword !== 'string' ||
+        newPassword.length === 0 ||
+        newPassword.length > MAX_PASSWORD_LENGTH
+      ) {
+        return {
+          status: 200,
+          envelope: {
+            ok: false,
+            errorKind: 'usage',
+            usage: {
+              arg: 'newPassword',
+              expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
+              received: typeof newPassword,
+            },
+          },
+        };
+      }
+
+      const ip = extractTrustedClientIp(req);
+      const nowDate = this.options.now();
+      const nowMs = nowDate.getTime();
+      const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs);
+      if (activeLockSec !== undefined) {
+        return this.lockedResponse(activeLockSec);
+      }
+
+      const existing = await this.readAuthRecord();
+      if (existing === null) {
+        return {
+          status: 403,
+          envelope: {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'auth-not-initialized' },
+          },
+        };
+      }
+
+      const cookieSecurity = this.resolveCookieSecurity(req);
+      if (!cookieSecurity.ok) {
+        return this.httpsRequiredResponse();
+      }
+
+      if (!verifyScryptPassword(currentPassword, existing)) {
+        const retryAfterSec = await this.recordFailureAndBackoff(ip, nowMs);
+        if (retryAfterSec !== undefined) {
+          return this.lockedResponse(retryAfterSec);
+        }
+        return {
+          status: 401,
+          envelope: {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'invalid-credentials' },
+          },
+        };
+      }
+
+      this.resetFailureBuckets(ip);
+      const nextCredential = buildCredentialRecord(newPassword, nowDate.toISOString());
+      await writePrivateJsonAtomic(this.authFilePath, nextCredential);
+      await this.readAuthRecord();
+
+      const cookieHeader = await this.issueSessionCookie(
+        nextCredential,
+        nowMs,
+        cookieSecurity.secure,
+        true,
+      );
+      return {
+        status: 200,
+        envelope: { ok: true, value: { changed: true, authenticated: true } },
+        headers: { 'set-cookie': cookieHeader },
+      };
+    });
   }
 
   private runSetupSerialized<T>(task: () => Promise<T>): Promise<T> {
@@ -764,6 +977,7 @@ export class ServerAuthManager {
     credential: AuthCredentialRecord,
     nowMs: number,
     secure: boolean,
+    revokeOthers = false,
   ): Promise<string> {
     const iat = Math.floor(nowMs / 1000);
     const ttlSec = Math.max(1, Math.floor(this.sessionTtlMs / 1000));
@@ -771,8 +985,11 @@ export class ServerAuthManager {
     const sid = randomBytes(16).toString('hex');
     const view: AuthSessionView = { sid, iat, exp };
 
-    const current = await this.readSessionsRecord();
-    const active = current.sessions.filter((entry) => entry.exp > iat && entry.revoked !== true);
+    const active: PersistedSessionEntry[] = revokeOthers
+      ? []
+      : (await this.readSessionsRecord()).sessions.filter(
+          (entry) => entry.exp > iat && entry.revoked !== true,
+        );
     active.push(view);
     await writePrivateJsonAtomic(this.sessionsFilePath, {
       version: 1,
@@ -852,6 +1069,42 @@ export class ServerAuthManager {
     if (bucket.lockedUntil > 0 && nowMs >= bucket.lockedUntil) {
       bucket.lockedUntil = 0;
       bucket.failures = 0;
+      delete bucket.lastFailureAt;
+      return;
+    }
+    if (
+      bucket.lockedUntil === 0 &&
+      bucket.lastFailureAt !== undefined &&
+      nowMs - bucket.lastFailureAt >= FAILURE_WINDOW_MS
+    ) {
+      bucket.failures = 0;
+      delete bucket.lastFailureAt;
+    }
+  }
+
+  private sweepIpBuckets(nowMs: number): void {
+    for (const [key, bucket] of this.ipBuckets.entries()) {
+      this.pruneExpiredBucket(bucket, nowMs);
+      if (bucket.failures === 0 && bucket.lockedUntil === 0) {
+        this.ipBuckets.delete(key);
+      }
+    }
+    if (this.ipBuckets.size <= MAX_IP_BUCKETS) {
+      return;
+    }
+    const dropCount = this.ipBuckets.size - MAX_IP_BUCKETS;
+    let removed = 0;
+    for (const [key, bucket] of this.ipBuckets.entries()) {
+      if (bucket.lockedUntil <= nowMs) {
+        this.ipBuckets.delete(key);
+        removed += 1;
+        if (removed >= dropCount) return;
+      }
+    }
+    for (const key of this.ipBuckets.keys()) {
+      this.ipBuckets.delete(key);
+      removed += 1;
+      if (removed >= dropCount) break;
     }
   }
 
@@ -876,9 +1129,14 @@ export class ServerAuthManager {
     if (ipBucket === undefined) {
       ipBucket = { failures: 0, lockedUntil: 0 };
       this.ipBuckets.set(ip, ipBucket);
+      if (this.ipBuckets.size > MAX_IP_BUCKETS) {
+        this.sweepIpBuckets(nowMs);
+      }
     }
     ipBucket.failures += 1;
+    ipBucket.lastFailureAt = nowMs;
     this.globalBucket.failures += 1;
+    this.globalBucket.lastFailureAt = nowMs;
 
     if (this.failDelaysMs.length > 0) {
       const idx = Math.min(ipBucket.failures - 1, this.failDelaysMs.length - 1);

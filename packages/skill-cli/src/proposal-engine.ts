@@ -8,7 +8,7 @@
  * - `discardProposal(...)`：仅标记提案为 `'discarded'`，零修改正式项目文件。
  */
 
-import { lstat, mkdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -47,6 +47,7 @@ import {
   readProjectDocument,
   readProposal,
   readPrototype,
+  renameWithRetry,
   worksDirPath,
   writeFrontMatter,
   writeProjectV2,
@@ -1063,8 +1064,13 @@ export async function writeStagedBlockFilesToDisk(
       throw new Error('escape');
     }
     const tmp = join(versionReal, `.${name}.${process.pid}.tmp`);
-    await writeFile(tmp, Buffer.from(base64, 'base64'));
-    await rename(tmp, targetPath);
+    try {
+      await writeFile(tmp, Buffer.from(base64, 'base64'));
+      await renameWithRetry(tmp, targetPath);
+    } catch (error) {
+      await rm(tmp, { force: true }).catch(() => undefined);
+      throw error;
+    }
     writtenRelPaths.push(`blocks/${blockId}/${version}/${name}`);
   }
 
@@ -1349,13 +1355,19 @@ export async function validateProposalOverlay(
     collections: state.collections,
     resources: collected.resources,
   });
+  const localesToCheck =
+    state.project.site.locales.length > 0
+      ? state.project.site.locales
+      : [state.project.site.sourceLocale];
   for (const page of pagesToResolve) {
-    const resolved = resolvePageBlocks(page, overlaySnapshot, {
-      locale: state.project.site.sourceLocale,
-      purpose: 'production',
-      sha256Hex,
-    });
-    rawDiagnostics.push(...resolved.diagnostics);
+    for (const locale of localesToCheck) {
+      const resolved = resolvePageBlocks(page, overlaySnapshot, {
+        locale,
+        purpose: 'production',
+        sha256Hex,
+      });
+      rawDiagnostics.push(...resolved.diagnostics);
+    }
   }
 
   // 关系级完整性校核（覆盖跨页引用删除与合集父子悬空）

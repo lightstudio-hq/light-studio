@@ -6,7 +6,8 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import { useUiLanguage } from '../../app/messages.js';
+import { pickText, useUiLanguage, type Locale } from '../../app/messages.js';
+import { BEFORE_ROUTE_CHANGE } from '../../app/router.js';
 import { countGraphemes, TITLE_LIMIT } from '../../app/title.js';
 import { useStudioClient } from '../../data/context.js';
 import { ImageStoreContext } from '../../data/image-context.js';
@@ -31,7 +32,9 @@ import {
   setCover,
   setCustomFields,
   setSceneNote,
+  setSeriesSceneNoteLocalized,
   setSeriesText,
+  setSeriesTitleLocalized,
 } from './series-editor-model.js';
 import type { MemberMove, SeriesCustomField } from './series-editor-model.js';
 
@@ -48,6 +51,13 @@ export interface SeriesEditorPageProps {
 
 type ReadyState = Extract<SeriesEditorViewState, { status: 'ready' }>;
 
+const SERIES_LEAVE_CONFIRM_TEXT: Readonly<Record<Locale, string>> = {
+  'zh-CN': '这组作品还有未保存的更改，确定离开当前页面？',
+  'zh-TW': '這組作品還有未儲存的變更，確定離開目前頁面？',
+  en: 'This series has unsaved changes. Leave this page anyway?',
+  ja: 'この組写真には未保存の変更があります。このページを離れますか？',
+};
+
 export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
   const uiLang = useUiLanguage();
   const client = useStudioClient();
@@ -62,6 +72,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
   const [rescanExifMessage, setRescanExifMessage] = useState<string | null>(null);
   const [pendingHash, setPendingHash] = useState<string | null>(null);
   const leaveTargetRef = useRef<string | null>(null);
+  const skipRouteGuardRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
@@ -114,7 +125,25 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
 
   const onTitleChange = useCallback(
     (title: string): void =>
-      patchReady((current) => ({ ...current, draft: { ...current.draft, title } })),
+      patchReady((current) => {
+        const nextBase = { ...current.draft, title };
+        const hasSourceLoc =
+          current.draft.titleLocalized !== undefined &&
+          sourceLocale in current.draft.titleLocalized;
+        return {
+          ...current,
+          draft: hasSourceLoc ? setSeriesTitleLocalized(nextBase, sourceLocale, title) : nextBase,
+        };
+      }),
+    [patchReady, sourceLocale],
+  );
+
+  const onTitleLocalizedChange = useCallback(
+    (locale: string, value: string): void =>
+      patchReady((current) => ({
+        ...current,
+        draft: setSeriesTitleLocalized(current.draft, locale, value),
+      })),
     [patchReady],
   );
 
@@ -177,8 +206,23 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
 
   const onSceneNoteChange = useCallback(
     (assetId: string, note: string): void =>
-      patchReady((current) => ({ ...current, draft: setSceneNote(current.draft, assetId, note) })),
-    [patchReady],
+      patchReady((current) => {
+        if (activeLocale === sourceLocale) {
+          const nextPrimary = setSceneNote(current.draft, assetId, note);
+          const hasLocalized = current.draft.sceneNotesLocalized?.[assetId] !== undefined;
+          return {
+            ...current,
+            draft: hasLocalized
+              ? setSeriesSceneNoteLocalized(nextPrimary, assetId, sourceLocale, note)
+              : nextPrimary,
+          };
+        }
+        return {
+          ...current,
+          draft: setSeriesSceneNoteLocalized(current.draft, assetId, activeLocale, note),
+        };
+      }),
+    [activeLocale, patchReady, sourceLocale],
   );
 
   const onCustomFieldsChange = useCallback(
@@ -218,12 +262,17 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
     if (readOnly || state.status !== 'ready' || state.saving) {
       return;
     }
-    if (countGraphemes(state.draft.title) > TITLE_LIMIT) {
+    if (
+      countGraphemes(state.draft.title) > TITLE_LIMIT ||
+      Object.values(state.draft.titleLocalized ?? {}).some(
+        (val) => val.trim().length > 0 && countGraphemes(val) > TITLE_LIMIT,
+      )
+    ) {
       return; // I-03：超限不自动截断，也不提交
     }
     const { draft, saved } = state;
     patchReady((current) => ({ ...current, saving: true }));
-    void client.saveWork(props.workId, buildPatch(draft, saved)).then((result) => {
+    void client.saveWork(props.workId, buildPatch(draft, saved, sourceLocale)).then((result) => {
       if (result.ok) {
         patchReady((current) => ({
           ...current,
@@ -237,6 +286,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
         if (target !== null) {
           leaveTargetRef.current = null;
           setPendingHash(null);
+          skipRouteGuardRef.current = true;
           window.location.hash = target;
         }
       } else {
@@ -253,23 +303,35 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
         }));
       }
     });
-  }, [client, patchReady, props, readOnly, state]);
+  }, [client, patchReady, props, readOnly, sourceLocale, state]);
 
   const dirty = state.status === 'ready' && isDirty(state.draft, state.saved);
 
   useEffect(() => {
-    if (!dirty) {
+    if (!dirty || typeof window === 'undefined') {
       return;
     }
     const onBeforeUnload = (event: BeforeUnloadEvent): void => {
       event.preventDefault();
       event.returnValue = '';
     };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => {
-      window.removeEventListener('beforeunload', onBeforeUnload);
+    const onBeforeRouteChange = (event: Event): void => {
+      if (skipRouteGuardRef.current) {
+        skipRouteGuardRef.current = false;
+        return;
+      }
+      if (!window.confirm(pickText(SERIES_LEAVE_CONFIRM_TEXT, uiLang))) {
+        event.preventDefault();
+      }
     };
-  }, [dirty]);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
+    return () => {
+      skipRouteGuardRef.current = false;
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener(BEFORE_ROUTE_CHANGE, onBeforeRouteChange);
+    };
+  }, [dirty, uiLang]);
 
   // 捕获阶段拦内部 hash 链接：导航已经写在 <a> 上，冒泡到路由前先问用户。
   useEffect(() => {
@@ -319,19 +381,26 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
     }
     leaveTargetRef.current = null;
     setPendingHash(null);
+    skipRouteGuardRef.current = true;
     window.location.hash = target;
   }, [pendingHash]);
   const onLeaveSave = useCallback((): void => {
-    if (pendingHash === null) {
+    if (readOnly || pendingHash === null) {
       return;
     }
-    if (state.status === 'ready' && countGraphemes(state.draft.title) > TITLE_LIMIT) {
+    if (
+      state.status === 'ready' &&
+      (countGraphemes(state.draft.title) > TITLE_LIMIT ||
+        Object.values(state.draft.titleLocalized ?? {}).some(
+          (val) => val.trim().length > 0 && countGraphemes(val) > TITLE_LIMIT,
+        ))
+    ) {
       setPendingHash(null);
       return;
     }
     leaveTargetRef.current = pendingHash;
     onSave();
-  }, [onSave, pendingHash, state]);
+  }, [onSave, pendingHash, readOnly, state]);
 
   const onArmDissolve = useCallback(
     (): void =>
@@ -435,6 +504,7 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
       onSetCover={onSetCover}
       onTextChange={onTextChange}
       onTitleChange={onTitleChange}
+      onTitleLocalizedChange={onTitleLocalizedChange}
       onWithdrawnChange={onWithdrawnChange}
       state={state}
     />

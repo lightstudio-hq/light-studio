@@ -24,8 +24,32 @@ export type UpdateCheckResult =
   | Readonly<{ ok: true; manifest: UpdateManifest; current: string; updateAvailable: boolean }>
   | Readonly<{ ok: false; reason: UpdateCheckFailure }>;
 
+/** 默认只读更新清单地址（ADR-0060 / ADR-0116）：用户未保存自定义地址时使用。 */
+export const DEFAULT_UPDATE_MANIFEST_URL =
+  'https://github.com/lightstudio-hq/light-studio/releases/latest/download/update-manifest.json';
+
 /** 清单取回超时（ADR-0060 §2.2-3：10 秒）。 */
 const FETCH_TIMEOUT_MS = 10_000;
+
+/** 更新清单体积上限（64 KiB），防异常大响应占满内存。 */
+const MAX_MANIFEST_BYTES = 65_536;
+
+/** 校验 http/https 绝对地址，拒绝控制字符、空白字符与空主机名。 */
+function isSafeHttpUrl(value: string): boolean {
+  if (value.length === 0 || value.length > 2048) {
+    return false;
+  }
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u001f\u007f\s]/.test(value)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname !== '';
+  } catch {
+    return false;
+  }
+}
 
 /**
  * 语义化三段比较（x.y.z）：左大回 1、右大回 -1、相等回 0。
@@ -80,7 +104,7 @@ export function parseUpdateManifest(payload: unknown): UpdateManifest | null {
   const asText = (value: unknown): string | null =>
     typeof value === 'string' && value.trim() !== '' ? value : null;
   const url = asText(record['url']);
-  if (url !== null && !/^https?:\/\//.test(url)) {
+  if (url !== null && !isSafeHttpUrl(url)) {
     return null;
   }
   return { latest, notes: asText(record['notes']), url };
@@ -88,7 +112,7 @@ export function parseUpdateManifest(payload: unknown): UpdateManifest | null {
 
 /** 清单地址合法性：只收 http/https 绝对地址（ADR-0060 §2.1；其余协议拒绝）。 */
 export function isManifestUrl(value: unknown): value is string {
-  return typeof value === 'string' && /^https?:\/\/\S+$/.test(value) && value.length <= 2048;
+  return typeof value === 'string' && isSafeHttpUrl(value);
 }
 
 /**
@@ -102,21 +126,41 @@ export async function checkUpdateFrom(
   currentVersion: string,
   fetchImpl: typeof fetch,
 ): Promise<UpdateCheckResult> {
-  if (!isManifestUrl(rawUrl)) {
+  const targetUrl =
+    rawUrl === undefined || rawUrl === null || (typeof rawUrl === 'string' && rawUrl.trim() === '')
+      ? DEFAULT_UPDATE_MANIFEST_URL
+      : rawUrl;
+  if (!isManifestUrl(targetUrl)) {
     return { ok: false, reason: 'bad-input' };
   }
-  let payload: unknown;
+  let rawText: string;
   try {
-    const response = await fetchImpl(rawUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+    const response = await fetchImpl(targetUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
     if (!response.ok) {
       return { ok: false, reason: 'unreachable' };
     }
-    payload = await response.json();
+    const contentLengthHeader = response.headers.get('content-length');
+    if (contentLengthHeader !== null) {
+      const contentLength = Number(contentLengthHeader);
+      if (Number.isFinite(contentLength) && contentLength > MAX_MANIFEST_BYTES) {
+        return { ok: false, reason: 'bad-shape' };
+      }
+    }
+    rawText = await response.text();
   } catch (error: unknown) {
     if (error instanceof Error && error.name === 'TimeoutError') {
       return { ok: false, reason: 'timeout' };
     }
     return { ok: false, reason: 'unreachable' };
+  }
+  if (Buffer.byteLength(rawText, 'utf8') > MAX_MANIFEST_BYTES) {
+    return { ok: false, reason: 'bad-shape' };
+  }
+  let payload: unknown;
+  try {
+    payload = JSON.parse(rawText);
+  } catch {
+    return { ok: false, reason: 'bad-shape' };
   }
   const manifest = parseUpdateManifest(payload);
   if (manifest === null) {

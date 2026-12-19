@@ -1963,7 +1963,12 @@ export async function promotePrototype(
   // safetyTier === 'auto': 持写锁原子落盘 + 验证 + 提交 + 更新原型状态为 'promoted'
   const locked = await withWriteLock(
     root,
-    { appVersion: deps.appVersion },
+    {
+      appVersion: deps.appVersion,
+      ...(input.sessionId === undefined || input.sessionId === ''
+        ? {}
+        : { sessionId: input.sessionId }),
+    },
     { waitSeconds: 0, purpose: 'block-project' },
     async (): Promise<PrototypeFactoryResult<{ readonly commitId: string | null }>> => {
       const sourceGate = await cliSourceWriteGate(root);

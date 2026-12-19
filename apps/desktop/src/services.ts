@@ -16,7 +16,7 @@
  * 「新建站点」的初始化进程不走 `killTree` 那条只发请求、不等结果的路：它跑在作业对象
  * 里，收尾确认见下方「初始化守护进程」一节（ADR-0089 D-260）。
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -24,7 +24,7 @@ import { createServer as createNetServer, type AddressInfo } from 'node:net';
 import { basename, dirname, join, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { InitInvocation, InitProcess } from './create-project.js';
+import { resolveDesktopGit, type InitInvocation, type InitProcess } from './create-project.js';
 import { DEFAULT_DESKTOP_LOCALE, getDesktopMessages, type DesktopLocale } from './i18n.js';
 
 /**
@@ -324,8 +324,11 @@ export async function startPackagedApi(
           PSB_DESKTOP_CAPTURE_TOKEN: captureBridge.token,
         }),
   };
+  const resolvedGit = resolveDesktopGit({ packaged: true, resourcesPath });
   if (layout.gitExecutable.length > 0) {
     env['PSB_GIT_EXECUTABLE'] = layout.gitExecutable;
+  } else if (resolvedGit.available && resolvedGit.command !== 'git') {
+    env['PSB_GIT_EXECUTABLE'] = resolvedGit.command;
   }
   const child = spawn(
     process.execPath,
@@ -691,26 +694,41 @@ export async function waitForUi(
   }
 }
 
-/** 杀整棵进程树（Windows taskkill /T；POSIX 平台先尝试 -pid 整组 SIGTERM）。 */
+/** 杀整棵进程树（Windows taskkill /T；POSIX 平台先尝试 -pid 整组 SIGTERM，超时补发 SIGKILL）。 */
 export function killTree(pid: number): void {
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
       stdio: 'ignore',
       windowsHide: true,
+      timeout: 3000,
     });
     return;
   }
+  let targetPid: number | null = null;
   try {
     process.kill(-pid, 'SIGTERM');
-    return;
+    targetPid = -pid;
   } catch {
     // 非进程组首进程或已退出，回退单 pid。
   }
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch {
-    // 进程已经不在了：退出清理不需要报错。
+  if (targetPid === null) {
+    try {
+      process.kill(pid, 'SIGTERM');
+      targetPid = pid;
+    } catch {
+      // 进程已经不在了：退出清理不需要报错。
+      return;
+    }
   }
+  const killTarget = targetPid;
+  const timer = setTimeout(() => {
+    try {
+      process.kill(killTarget, 'SIGKILL');
+    } catch {
+      // 已退出。
+    }
+  }, 1500);
+  timer.unref();
 }
 
 /*
@@ -1428,44 +1446,95 @@ function createTail(child: ChildProcess, maxLines = 12): () => string {
 }
 
 /** 拖拽路径被拒的原因（界面按它出文案，壳不拼成品句子）。 */
-export type ImportPathsReason = 'outside-root' | 'expect-one-directory';
+export type ImportPathsReason = 'empty' | 'not-found' | 'outside-root' | 'expect-one-directory';
+
+export type ResolveImportPathsResult =
+  | {
+      readonly ok: true;
+      readonly directory: string;
+      readonly directories: readonly string[];
+      readonly explicitDirectories?: readonly string[];
+      readonly looseFiles?: readonly string[];
+      readonly files: readonly string[];
+      readonly hasDirectories: boolean;
+    }
+  | { readonly ok: false; readonly reason: ImportPathsReason };
+
+function pathDedupeKey(target: string, platform: NodeJS.Platform = process.platform): string {
+  const normalized = resolve(target).replace(/[\\/]+$/u, '');
+  return platform === 'win32' || /^[A-Za-z]:[\\/]/u.test(target)
+    ? normalized.toLowerCase()
+    : normalized;
+}
 
 /**
- * 拖拽导入的路径校验（D-148）：目录原样认；文件取所在目录；全部必须落在项目根
- * 之内。最终必须收敛到**一个**来源目录（v0 不做逐文件选择），交给既有的
- * `POST /api/import/scan`——壳不读文件内容，只转交路径。纯 Node + fs（单测用
- * 临时目录覆盖根内 / 根外 / 文件 / 多目录分支）；「还没有项目」由 main 侧判断。
+ * 拖拽导入的路径校验（R2-A）：允许从项目根**外部**拖入任意存在的照片文件或文件夹，
+ * 支持单文件夹、多文件夹或多文件混合拖入（与原生目录选择器口径一致），仅拒绝空输入或不存在路径。
  */
 export async function resolveImportPaths(
-  root: string,
+  _root: string,
   paths: unknown,
-): Promise<{ ok: true; directory: string } | { ok: false; reason: ImportPathsReason }> {
+): Promise<ResolveImportPathsResult> {
   if (!Array.isArray(paths) || paths.length === 0) {
-    return { ok: false, reason: 'expect-one-directory' };
+    return { ok: false, reason: 'empty' };
   }
-  const directories = new Set<string>();
+  const directories = new Map<string, string>();
+  const explicitDirectories = new Map<string, string>();
+  const looseFiles = new Map<string, string>();
+  const files = new Map<string, string>();
+  let hasDirectories = false;
+  let sawCandidate = false;
   for (const entry of paths) {
     if (typeof entry !== 'string' || entry.trim().length === 0) {
       continue;
     }
-    const abs = resolve(entry);
-    if (!isInside(root, abs)) {
-      return { ok: false, reason: 'outside-root' };
-    }
+    sawCandidate = true;
+    const abs = resolve(entry.trim());
     try {
       const info = await stat(abs);
-      directories.add(info.isDirectory() ? abs : dirname(abs));
+      if (info.isDirectory()) {
+        hasDirectories = true;
+        const key = pathDedupeKey(abs);
+        if (!directories.has(key)) {
+          directories.set(key, abs);
+        }
+        if (!explicitDirectories.has(key)) {
+          explicitDirectories.set(key, abs);
+        }
+      } else if (info.isFile()) {
+        const fileKey = pathDedupeKey(abs);
+        if (!files.has(fileKey)) {
+          files.set(fileKey, abs);
+        }
+        if (!looseFiles.has(fileKey)) {
+          looseFiles.set(fileKey, abs);
+        }
+        const dir = dirname(abs);
+        const dirKey = pathDedupeKey(dir);
+        if (!directories.has(dirKey)) {
+          directories.set(dirKey, dir);
+        }
+      } else {
+        return { ok: false, reason: 'not-found' };
+      }
     } catch {
-      return { ok: false, reason: 'outside-root' };
+      return { ok: false, reason: 'not-found' };
     }
   }
-  if (directories.size !== 1) {
-    return { ok: false, reason: 'expect-one-directory' };
+  if (!sawCandidate || directories.size === 0) {
+    return { ok: false, reason: 'empty' };
   }
-  const directory = [...directories][0];
-  return directory === undefined
-    ? { ok: false, reason: 'expect-one-directory' }
-    : { ok: true, directory };
+  const directoryList = [...directories.values()];
+  const fileList = [...files.values()];
+  return {
+    ok: true,
+    directory: directoryList[0]!,
+    directories: directoryList,
+    explicitDirectories: [...explicitDirectories.values()],
+    looseFiles: [...looseFiles.values()],
+    files: fileList,
+    hasDirectories,
+  };
 }
 
 /** 起界面子进程的外部依赖（main 注入真实实现，单测注入假件）。 */

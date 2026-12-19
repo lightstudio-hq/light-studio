@@ -12,18 +12,20 @@ import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src
 import { errorKindLabels, messages } from '../../../../apps/studio/src/ui/app/messages.js';
 import { u3Copy } from '../../../../apps/studio/src/ui/features/library/u3-copy.js';
 import {
-  defaultSelection,
-  formatBytes,
   ImportPage,
   ImportView,
+  ServerUploadView,
+} from '../../../../apps/studio/src/ui/features/import/ImportPage.js';
+import {
+  defaultSelection,
+  formatBytes,
   MAX_UPLOAD_FILE_BYTES,
   runPostImportWorks,
-  ServerUploadView,
   UPLOAD_CHUNK_SIZE,
   uploadSingleFile,
   validateUploadFile,
-} from '../../../../apps/studio/src/ui/features/import/ImportPage.js';
-import type { PostImportMode } from '../../../../apps/studio/src/ui/features/import/ImportPage.js';
+  type PostImportMode,
+} from '../../../../apps/studio/src/ui/features/import/import-model.js';
 import { RuntimeProvider } from '../../../../apps/studio/src/ui/data/runtime-context.js';
 import { createClientFixture } from './client-fixture.js';
 import { ImageStoreContext } from '../../../../apps/studio/src/ui/data/image-context.js';

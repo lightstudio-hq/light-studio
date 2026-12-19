@@ -458,6 +458,7 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
       return;
     }
     setConfirmOpen(false);
+    setRollbackState(initialRollbackState);
     const started: NonNullable<typeof task.current> = { id: null, events: [] };
     task.current = started;
     const queued: PublishActionState = { status: 'running', phase: 'queued', done: 0, total: 1 };
@@ -485,6 +486,7 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
         if (resolved.status === 'done') {
           setCheckExport(initialCheckExportState);
           setExportState(initialExportState);
+          setRollbackState(initialRollbackState);
           setPublishEpoch((n) => n + 1);
         }
       })
@@ -509,6 +511,7 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
           if (event.type === 'task.done' && event.taskId === id && event.ok) {
             setCheckExport(initialCheckExportState);
             setExportState(initialExportState);
+            setRollbackState(initialRollbackState);
             setPublishEpoch((n) => n + 1);
           }
         }

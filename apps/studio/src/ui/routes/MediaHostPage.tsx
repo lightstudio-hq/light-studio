@@ -15,6 +15,11 @@ import type { MediaTab } from '../app/router.js';
 import { routeToHash } from '../app/router.js';
 import type { StudioClient } from '../data/client.js';
 import { setCollabFocus } from '../data/collab-client.js';
+import {
+  createSafetyClient,
+  type AssetReferenceKindView,
+  type AssetReferenceView,
+} from '../data/safety-client.js';
 import { ImageStoreContext } from '../data/image-context.js';
 import { resolveEffectiveAssetDimensions } from '../data/mapping.js';
 import { useRuntimeContext } from '../data/runtime-context.js';
@@ -43,6 +48,7 @@ import {
 } from '../features/library/u3-icons.js';
 import { explainStudioFailure, useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { CullingCornerBadges, type CullingPatch } from '../features/media/CullingControls.js';
+import { useDialogFocus, useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
 import { focalPointToObjectPosition } from '../features/media/media-adjustments-model.js';
 import { MediaInspectorPane } from '../features/media/MediaInspectorPane.js';
 import {
@@ -84,6 +90,8 @@ export interface MediaHostPageProps {
   readonly onTabChange: (tab: MediaTab) => void;
   readonly readOnly?: boolean;
   readonly isAiTakeoverLocked?: boolean;
+  readonly locales?: readonly string[];
+  readonly sourceLocale?: string;
 }
 
 interface NoticeBannerState {
@@ -163,6 +171,19 @@ interface MediaHostText {
   readonly batchHideSelected: string;
   readonly setFocus: string;
   readonly focusUpdated: string;
+  readonly trashRawBtn: string;
+  readonly trashModalTitle: string;
+  readonly trashCheckingRefs: string;
+  readonly trashBlockedTitle: string;
+  readonly trashConfirmBody: string;
+  readonly trashConfirmBtn: string;
+  readonly trashDeletingBtn: string;
+  readonly trashCloseBtn: string;
+  readonly trashDoneNotice: string;
+  readonly trashErrorNotice: string;
+  readonly trashCheckError: string;
+  readonly trashRetryBtn: string;
+  readonly trashRefKinds: Readonly<Record<AssetReferenceKindView, string>>;
 }
 
 const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
@@ -228,6 +249,26 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchHideSelected: '设为暂不公开',
     setFocus: '设为焦点',
     focusUpdated: '已设为 AI 关注焦点',
+    trashRawBtn: '移入回收站',
+    trashModalTitle: '移入原片回收站',
+    trashCheckingRefs: '正在检查引用关系…',
+    trashBlockedTitle: '该原片仍被以下内容引用，暂无法移入回收站',
+    trashConfirmBody: '原片将安全移入回收站，可在设置目录与备份中恢复。',
+    trashConfirmBtn: '确认移入',
+    trashDeletingBtn: '移入中…',
+    trashCloseBtn: '关闭',
+    trashDoneNotice: '原片已移入回收站',
+    trashErrorNotice: '移入回收站失败',
+    trashCheckError: '引用检查失败，请重试后再移入回收站。',
+    trashRetryBtn: '重试检查',
+    trashRefKinds: {
+      'single-work': '单图作品',
+      'series-member': '组照成员',
+      'series-cover': '组照封面',
+      'page-catalog': '页面目录',
+      'page-block-binding': '页面板块',
+      'watermark-logo': '水印徽标',
+    },
   },
   'zh-TW': {
     createdSingleNotice: '已作為單圖作品展出。',
@@ -291,6 +332,26 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchHideSelected: '設為暫不公開',
     setFocus: '設為焦點',
     focusUpdated: '已設為 AI 關注焦點',
+    trashRawBtn: '移入回收筒',
+    trashModalTitle: '移入原片回收筒',
+    trashCheckingRefs: '正在檢查引用關係…',
+    trashBlockedTitle: '該原片仍被以下內容引用，暫無法移入回收筒',
+    trashConfirmBody: '原片將安全移入回收筒，可在設定目錄與備份中還原。',
+    trashConfirmBtn: '確認移入',
+    trashDeletingBtn: '移入中…',
+    trashCloseBtn: '關閉',
+    trashDoneNotice: '原片已移入回收筒',
+    trashErrorNotice: '移入回收筒失敗',
+    trashCheckError: '引用檢查失敗，請重試後再移入回收筒。',
+    trashRetryBtn: '重試檢查',
+    trashRefKinds: {
+      'single-work': '單圖作品',
+      'series-member': '組照成員',
+      'series-cover': '組照封面',
+      'page-catalog': '頁面目錄',
+      'page-block-binding': '頁面板塊',
+      'watermark-logo': '浮水印徽標',
+    },
   },
   en: {
     createdSingleNotice: 'Exhibited as a single work.',
@@ -354,6 +415,26 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchHideSelected: 'Hide selected',
     setFocus: 'Focus',
     focusUpdated: 'AI focus updated',
+    trashRawBtn: 'Move to trash',
+    trashModalTitle: 'Move raw asset to trash',
+    trashCheckingRefs: 'Checking references…',
+    trashBlockedTitle: 'This asset is still referenced and cannot be moved to trash',
+    trashConfirmBody: 'The original photo moves safely to trash and can be restored from Settings.',
+    trashConfirmBtn: 'Move to trash',
+    trashDeletingBtn: 'Moving…',
+    trashCloseBtn: 'Close',
+    trashDoneNotice: 'Asset moved to trash',
+    trashErrorNotice: 'Failed to move asset to trash',
+    trashCheckError: 'Failed to check references. Retry before moving to trash.',
+    trashRetryBtn: 'Retry check',
+    trashRefKinds: {
+      'single-work': 'Single work',
+      'series-member': 'Series member',
+      'series-cover': 'Series cover',
+      'page-catalog': 'Page catalog',
+      'page-block-binding': 'Page block',
+      'watermark-logo': 'Watermark logo',
+    },
   },
   ja: {
     createdSingleNotice: '単写真作品として展示しました。',
@@ -417,6 +498,26 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     batchHideSelected: '非公開にする',
     setFocus: '焦点設定',
     focusUpdated: 'AI 焦点を設定しました',
+    trashRawBtn: 'ゴミ箱へ移動',
+    trashModalTitle: '原版をゴミ箱へ移動',
+    trashCheckingRefs: '参照関係を確認中…',
+    trashBlockedTitle: 'この原版は次の項目から参照中のため移動できません',
+    trashConfirmBody: '原版は安全にゴミ箱へ移動され、設定画面からいつでも復元できます。',
+    trashConfirmBtn: '移動する',
+    trashDeletingBtn: '移動中…',
+    trashCloseBtn: '閉じる',
+    trashDoneNotice: '原版をゴミ箱へ移動しました',
+    trashErrorNotice: 'ゴミ箱への移動に失敗しました',
+    trashCheckError: '参照チェックに失敗しました。再試行してください。',
+    trashRetryBtn: '再チェック',
+    trashRefKinds: {
+      'single-work': '単写真作品',
+      'series-member': '組写真メンバー',
+      'series-cover': '組写真カバー',
+      'page-catalog': 'ページ目録',
+      'page-block-binding': 'ページブロック',
+      'watermark-logo': '透かしロゴ',
+    },
   },
 };
 
@@ -448,6 +549,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     Readonly<Record<string, readonly string[]>>
   >({});
   const [sourceLocale, setSourceLocale] = useState('zh-CN');
+  const [loadedLocales, setLoadedLocales] = useState<readonly string[]>(['zh-CN']);
   const [workMetaById, setWorkMetaById] = useState<Readonly<Record<string, WorkMetaCacheEntry>>>(
     {},
   );
@@ -487,6 +589,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const [busyAction, setBusyAction] = useState(false);
   const [notice, setNotice] = useState<NoticeBannerState | null>(null);
   const [batchMetaOpen, setBatchMetaOpen] = useState(false);
+  const batchMetaDialogRef = useRef<HTMLDialogElement | null>(null);
+  const trashModalRef = useRef<HTMLDivElement | null>(null);
+  useRestoreOpenerFocus(batchMetaOpen);
   const [batchLocationDraft, setBatchLocationDraft] = useState('');
   const [batchCaptionDraft, setBatchCaptionDraft] = useState('');
   const [batchClearLocation, setBatchClearLocation] = useState(false);
@@ -509,6 +614,52 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     readonly workTitle: string;
   } | null>(null);
   const [deleteBlockedPaths, setDeleteBlockedPaths] = useState<readonly string[]>([]);
+  const safetyClient = useMemo(() => createSafetyClient(), []);
+  const [trashTarget, setTrashTarget] = useState<{
+    readonly assetId: string;
+    readonly title: string;
+    readonly loading: boolean;
+    readonly deleting: boolean;
+    readonly refsLoaded: boolean;
+    readonly references: readonly AssetReferenceView[];
+    readonly checkError: string | null;
+    readonly error: string | null;
+  } | null>(null);
+
+  useDialogFocus(trashModalRef, trashTarget !== null);
+
+  useEffect(() => {
+    if (!batchMetaOpen) {
+      return;
+    }
+    const dialog = batchMetaDialogRef.current;
+    if (dialog === null) {
+      return;
+    }
+    if (!dialog.open && typeof dialog.showModal === 'function') {
+      try {
+        dialog.showModal();
+      } catch {
+        dialog.setAttribute('open', '');
+      }
+    }
+  }, [batchMetaOpen]);
+
+  useEffect(() => {
+    if (trashTarget === null || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape' && !trashTarget.deleting) {
+        event.preventDefault();
+        setTrashTarget(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [trashTarget]);
 
   const canRevealInFolder =
     runtimeMode === 'desktop' &&
@@ -539,7 +690,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       nextCols = stateRes.value.collections ?? [];
       nextPages = stateRes.value.pages ?? [];
       setCollections(nextCols);
-      setSourceLocale(stateRes.value.project.site.sourceLocale);
+      const nextSource = stateRes.value.project.site.sourceLocale;
+      setSourceLocale(nextSource);
+      setLoadedLocales(stateRes.value.project.site.locales ?? [nextSource]);
     }
 
     if (typeof client.getPageContent === 'function' && nextPages.length > 0) {
@@ -575,6 +728,77 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       setWorkMetaById((prev) => ({ ...prev, ...metaMap }));
     }
   }, [client, props.works]);
+
+  const handleOpenRawTrash = async (assetId: string, title: string): Promise<void> => {
+    if (readOnly) {
+      return;
+    }
+    setTrashTarget({
+      assetId,
+      title,
+      loading: true,
+      deleting: false,
+      refsLoaded: false,
+      references: [],
+      checkError: null,
+      error: null,
+    });
+    const refsRes = await safetyClient.getAssetReferences(assetId);
+    if (!refsRes.ok) {
+      setTrashTarget((prev) =>
+        prev === null || prev.assetId !== assetId
+          ? prev
+          : { ...prev, loading: false, refsLoaded: false, checkError: text.trashCheckError },
+      );
+      return;
+    }
+    setTrashTarget((prev) =>
+      prev === null || prev.assetId !== assetId
+        ? prev
+        : {
+            ...prev,
+            loading: false,
+            refsLoaded: true,
+            checkError: null,
+            references: refsRes.value.references,
+          },
+    );
+  };
+
+  const handleConfirmRawTrash = async (): Promise<void> => {
+    if (
+      trashTarget === null ||
+      trashTarget.loading ||
+      trashTarget.deleting ||
+      !trashTarget.refsLoaded ||
+      trashTarget.checkError !== null ||
+      readOnly
+    ) {
+      return;
+    }
+    const targetId = trashTarget.assetId;
+    setTrashTarget((prev) => (prev === null ? null : { ...prev, deleting: true, error: null }));
+    const result = await safetyClient.deleteAssetToTrash(targetId);
+    if (!result.ok) {
+      if (Array.isArray(result.references) && result.references.length > 0) {
+        setTrashTarget((prev) =>
+          prev === null
+            ? null
+            : { ...prev, deleting: false, references: result.references ?? [], error: null },
+        );
+        return;
+      }
+      setTrashTarget((prev) =>
+        prev === null ? null : { ...prev, deleting: false, error: text.trashErrorNotice },
+      );
+      return;
+    }
+    setTrashTarget(null);
+    setSelectedKey(null);
+    setNotice({ tone: 'ok', text: text.trashDoneNotice });
+    props.onImported();
+    await refreshData();
+  };
 
   useEffect(() => {
     let alive = true;
@@ -1946,9 +2170,10 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           onSaveWorkMeta={handleSaveWorkMeta}
           onToggleWorkCollection={handleToggleWorkCollection}
           onUpdateCulling={handleUpdateAssetCulling}
+          locales={props.locales ?? loadedLocales}
           pageTitleListByWork={pageTitleListByWork}
           readOnly={readOnly}
-          sourceLocale={sourceLocale}
+          sourceLocale={props.sourceLocale ?? sourceLocale}
           workMeta={
             activeItem?.work !== null && activeItem !== null
               ? (workMetaById[activeItem.work.id] ?? null)
@@ -1962,6 +2187,38 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           }
         />
       </div>
+
+      {activeItem?.itemType === 'raw' &&
+      activeItem.asset !== null &&
+      validCheckedKeys.length === 0 ? (
+        <div className="psb-media-raw-trash-bar" data-psb="media-raw-trash-bar">
+          <span className="psb-media-raw-trash-info">{activeItem.title}</span>
+          <button
+            className="btn btn-danger btn-sm btn-with-icon"
+            data-psb="media-raw-trash-btn"
+            disabled={readOnly || busyAction}
+            onClick={() => void handleOpenRawTrash(activeItem.asset!.id, activeItem.title)}
+            type="button"
+          >
+            <svg
+              aria-hidden="true"
+              fill="none"
+              height="13"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              viewBox="0 0 16 16"
+              width="13"
+            >
+              <path
+                d="M3 4.5h10M6.2 4.5V3h3.6v1.5M5 4.5l.6 8.5h4.8L11 4.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+            <span>{text.trashRawBtn}</span>
+          </button>
+        </div>
+      ) : null}
 
       {/* 多选批量操作底栏 (.batch-dock) */}
       {validCheckedKeys.length > 0 ? (
@@ -2156,6 +2413,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       {batchMetaOpen && typeof document !== 'undefined'
         ? createPortal(
             <dialog
+              ref={batchMetaDialogRef}
               aria-label={messages.culling.batchMetaTitle}
               className="lightbox-dialog"
               data-psb="batch-meta-modal"
@@ -2163,7 +2421,11 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 event.preventDefault();
                 setBatchMetaOpen(false);
               }}
-              open
+              onClick={(event) => {
+                if (event.target === event.currentTarget) {
+                  setBatchMetaOpen(false);
+                }
+              }}
             >
               <div className="psb-batch-modal-card">
                 <h3 style={{ margin: '0 0 8px' }}>{messages.culling.batchMetaTitle}</h3>
@@ -2285,6 +2547,111 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           onConfirm={() => void handleConfirmDeleteWork()}
           workTitle={deleteTarget.workTitle}
         />
+      ) : null}
+
+      {trashTarget !== null ? (
+        <div
+          ref={trashModalRef}
+          aria-labelledby="raw-asset-trash-title"
+          aria-modal="true"
+          className="psb-safety-backdrop"
+          data-psb="media-raw-trash-modal"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !trashTarget.deleting) {
+              setTrashTarget(null);
+            }
+          }}
+          role="dialog"
+        >
+          <div className="psb-safety-dialog psb-safety-dialog--compact">
+            <div className="psb-safety-dialog-head">
+              <h3 className="psb-safety-dialog-title" id="raw-asset-trash-title">
+                {text.trashModalTitle}
+              </h3>
+              <button
+                className="btn btn-sm"
+                disabled={trashTarget.deleting}
+                onClick={() => setTrashTarget(null)}
+                type="button"
+              >
+                {text.trashCloseBtn}
+              </button>
+            </div>
+            <div className="psb-safety-dialog-body">
+              <span className="psb-trash-title">{trashTarget.title}</span>
+              {trashTarget.loading ? (
+                <p className="st-hint" style={{ margin: 0 }}>
+                  {text.trashCheckingRefs}
+                </p>
+              ) : trashTarget.checkError !== null ? (
+                <>
+                  <p className="st-inline-err" style={{ margin: 0 }} role="alert">
+                    {trashTarget.checkError}
+                  </p>
+                  <div>
+                    <button
+                      className="btn btn-sm"
+                      data-psb="media-raw-trash-retry"
+                      onClick={() =>
+                        void handleOpenRawTrash(trashTarget.assetId, trashTarget.title)
+                      }
+                      type="button"
+                    >
+                      {text.trashRetryBtn}
+                    </button>
+                  </div>
+                </>
+              ) : trashTarget.references.length > 0 ? (
+                <>
+                  <p className="st-inline-err" style={{ margin: 0 }} role="alert">
+                    {text.trashBlockedTitle}
+                  </p>
+                  <ul className="psb-ref-list" data-psb="media-raw-trash-refs">
+                    {trashTarget.references.map((ref) => (
+                      <li className="psb-ref-item" key={`${ref.kind}:${ref.id}`}>
+                        <span>{text.trashRefKinds[ref.kind]}</span>
+                        <span className="num">{ref.id}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : trashTarget.refsLoaded ? (
+                <p className="st-hint" style={{ margin: 0 }}>
+                  {text.trashConfirmBody}
+                </p>
+              ) : null}
+              {trashTarget.error !== null ? (
+                <p className="st-inline-err" style={{ margin: 0 }} role="alert">
+                  {trashTarget.error}
+                </p>
+              ) : null}
+            </div>
+            <div className="psb-safety-dialog-foot">
+              <button
+                className="btn btn-sm"
+                disabled={trashTarget.deleting}
+                onClick={() => setTrashTarget(null)}
+                type="button"
+              >
+                {text.trashCloseBtn}
+              </button>
+              {!trashTarget.loading &&
+              trashTarget.refsLoaded &&
+              trashTarget.checkError === null &&
+              trashTarget.references.length === 0 ? (
+                <button
+                  className="btn btn-danger btn-sm"
+                  data-psb="media-raw-trash-confirm"
+                  disabled={readOnly || trashTarget.deleting}
+                  onClick={() => void handleConfirmRawTrash()}
+                  type="button"
+                >
+                  {trashTarget.deleting ? text.trashDeletingBtn : text.trashConfirmBtn}
+                </button>
+              ) : null}
+            </div>
+          </div>
+        </div>
       ) : null}
     </div>
   );

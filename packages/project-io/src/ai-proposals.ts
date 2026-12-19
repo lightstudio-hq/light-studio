@@ -99,12 +99,16 @@ function isAbsentError(error: unknown): boolean {
 }
 
 function diagnosticFor(path: string, reason: string): Diagnostic {
+  const safePath =
+    path.includes('/') || path.includes('\\')
+      ? (path.split(/[\\/]/u).at(-1) ?? 'proposal.json')
+      : path;
   return {
     code: 'template.invalid_json',
     severity: 'error',
-    params: { path, line: 0, reason },
-    target: { kind: 'project', id: path },
-    evidence: { path },
+    params: { path: safePath, line: 0, reason },
+    target: { kind: 'artifact', id: safePath },
+    evidence: { path: safePath },
   };
 }
 
@@ -335,7 +339,10 @@ async function ensureProposalFileSafe(root: string, id: string): Promise<string 
   }
   const dir = resolve(aiProposalsDirPath(root));
   try {
-    const dirReal = await realpath(dir);
+    const [rootReal, dirReal] = await Promise.all([realpath(root), realpath(dir)]);
+    if (!isPathWithinRoot(rootReal, dirReal)) {
+      return null;
+    }
     const fileInfo = await lstat(candidate).catch((error: unknown) => {
       if (isAbsentError(error)) {
         return null;

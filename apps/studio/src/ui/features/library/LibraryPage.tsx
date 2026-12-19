@@ -46,12 +46,8 @@ import type {
 } from './library-filter.js';
 import '../../styles/culling-protection.css';
 import { u3Copy } from './u3-copy.js';
-import {
-  CullingToolbar,
-  matchCullingShortcut,
-  useAutoAdvancePreference,
-  type CullingPatch,
-} from '../media/CullingControls.js';
+import { CullingToolbar, type CullingPatch } from '../media/CullingControls.js';
+import { matchCullingShortcut, useAutoAdvancePreference } from '../media/culling-model.js';
 import {
   IconCamera,
   IconCheck,

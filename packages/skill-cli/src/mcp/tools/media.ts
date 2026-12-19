@@ -3,7 +3,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readdir, rename, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
 import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import {
@@ -34,6 +34,7 @@ import {
   canonicalJson,
   originalsDirPath,
   publicDirPath,
+  renameWithRetry,
   writeAssetsIndex,
 } from '@psb/project-io';
 
@@ -821,7 +822,7 @@ async function copyNewOriginalWriteProtected(
       await rm(tempPath, { force: true }).catch(() => undefined);
       return { ok: false, reason: 'source-changed-during-copy' };
     }
-    await rename(tempPath, targetPath);
+    await renameWithRetry(tempPath, targetPath);
     const landed = await stat(targetPath);
     return { ok: true, path: targetPath, bytes: landed.size };
   } catch (error) {

@@ -25,6 +25,8 @@ export interface McpProbeResultView {
   readonly error?: string;
 }
 
+export type McpTokenScopeView = 'read-only' | 'read-write';
+
 export interface AiOnboardingPromptView {
   readonly safetyTier: SafetyTierView;
   readonly prompt: string;
@@ -32,7 +34,7 @@ export interface AiOnboardingPromptView {
   readonly args: readonly string[];
   readonly cliCommand: string;
   readonly remoteEndpointUrl?: string;
-  readonly remoteTransport?: 'streamable-http' | 'json-rpc-http';
+  readonly remoteTransport?: 'http-json-rpc';
   readonly bearerHeaderName?: 'Authorization';
 }
 
@@ -43,6 +45,9 @@ export interface McpTokenSummaryView {
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly revokedAt?: string;
+  readonly scope?: McpTokenScopeView;
+  readonly expiresAt?: string;
+  readonly expired?: boolean;
   readonly active: boolean;
 }
 
@@ -74,11 +79,17 @@ export interface OnboardingClientOptions {
 export interface OnboardingClient {
   testMcpConnection(): Promise<ApiResult<McpProbeResultView>>;
   downloadMcpBundle(): Promise<ApiResult<McpBundleDownloadView>>;
-  getAiPrompt(safetyTier?: SafetyTierView): Promise<ApiResult<AiOnboardingPromptView>>;
+  getAiPrompt(
+    safetyTier?: SafetyTierView,
+    locale?: string,
+  ): Promise<ApiResult<AiOnboardingPromptView>>;
   getAiPolicy(): Promise<ApiResult<AiPolicyConfigView>>;
   setAiPolicy(safetyTier: SafetyTierView): Promise<ApiResult<AiPolicyConfigView>>;
   listMcpTokens(): Promise<ApiResult<McpTokensListPayload>>;
-  issueMcpToken(label: string): Promise<ApiResult<IssueMcpTokenPayload>>;
+  issueMcpToken(
+    label: string,
+    options?: { readonly scope?: McpTokenScopeView; readonly expiresAt?: string },
+  ): Promise<ApiResult<IssueMcpTokenPayload>>;
   revokeMcpToken(tokenId: string): Promise<ApiResult<RevokeMcpTokenPayload>>;
 }
 
@@ -136,6 +147,30 @@ function parseContentDispositionFilename(header: string | null): string | undefi
   return undefined;
 }
 
+function emitIfSessionExpired(status: number, body: unknown): void {
+  if (
+    status !== 401 ||
+    typeof window === 'undefined' ||
+    typeof body !== 'object' ||
+    body === null
+  ) {
+    return;
+  }
+  const candidate = body as {
+    readonly ok?: unknown;
+    readonly errorKind?: unknown;
+    readonly reason?: unknown;
+    readonly precondition?: { readonly reason?: unknown };
+  };
+  if (
+    candidate.ok === false &&
+    candidate.errorKind === 'precondition' &&
+    (candidate.reason === 'session' || candidate.precondition?.reason === 'session')
+  ) {
+    window.dispatchEvent(new CustomEvent('psb:session-expired'));
+  }
+}
+
 export function createOnboardingClient(options: OnboardingClientOptions = {}): OnboardingClient {
   const doFetch = options.fetchImpl ?? fetch;
 
@@ -165,6 +200,7 @@ export function createOnboardingClient(options: OnboardingClientOptions = {}): O
       return failure('env');
     }
     const body = await readJsonSafe(response);
+    emitIfSessionExpired(response.status, body);
     if (isEnvelope<T>(body)) {
       return body;
     }
@@ -193,6 +229,7 @@ export function createOnboardingClient(options: OnboardingClientOptions = {}): O
       const contentType = response.headers.get('content-type') ?? '';
       if (contentType.toLowerCase().includes('application/json')) {
         const body = await readJsonSafe(response);
+        emitIfSessionExpired(response.status, body);
         if (isEnvelope<McpBundleDownloadView>(body)) {
           return body;
         }
@@ -215,8 +252,16 @@ export function createOnboardingClient(options: OnboardingClientOptions = {}): O
       };
     },
 
-    getAiPrompt: (safetyTier) => {
-      const qs = safetyTier === undefined ? '' : `?safetyTier=${encodeURIComponent(safetyTier)}`;
+    getAiPrompt: (safetyTier, locale) => {
+      const params = new URLSearchParams();
+      if (safetyTier !== undefined) {
+        params.set('safetyTier', safetyTier);
+      }
+      if (locale !== undefined && locale.trim().length > 0) {
+        params.set('locale', locale.trim());
+      }
+      const query = params.toString();
+      const qs = query.length === 0 ? '' : `?${query}`;
       return requestJson<AiOnboardingPromptView>(`/api/ai/prompt${qs}`);
     },
 
@@ -231,11 +276,15 @@ export function createOnboardingClient(options: OnboardingClientOptions = {}): O
 
     listMcpTokens: () => requestJson<McpTokensListPayload>('/api/mcp/tokens'),
 
-    issueMcpToken: (label) =>
+    issueMcpToken: (label, tokenOptions) =>
       requestJson<IssueMcpTokenPayload>('/api/mcp/tokens', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ label }),
+        body: JSON.stringify({
+          label,
+          ...(tokenOptions?.scope === undefined ? {} : { scope: tokenOptions.scope }),
+          ...(tokenOptions?.expiresAt === undefined ? {} : { expiresAt: tokenOptions.expiresAt }),
+        }),
       }),
 
     revokeMcpToken: (tokenId) =>

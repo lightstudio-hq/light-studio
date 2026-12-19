@@ -120,6 +120,7 @@ export async function runProto(ctx: CommandContext, input: RunProtoInput): Promi
           ...(proto.addToPageId === undefined ? {} : { addToPageId: proto.addToPageId }),
           dryRun: proto.dryRun === true,
           noCommit: global.noCommit,
+          ...(global.session === undefined ? {} : { sessionId: global.session }),
         },
         ctx.deps,
       );

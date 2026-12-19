@@ -885,7 +885,8 @@ describe('MCP psb_manage_proposals 与 tools/content.ts 向后兼容及新增领
     expect(stagedReplace.data['event']).toMatchObject({ type: 'proposal.created' });
     const propId = stagedReplace.data['proposalId'] as string;
 
-    // 5. psb_manage_proposals 检查、采纳、以及切到 staging 档位验证小改也暂存
+    // 5. psb_manage_proposals 人工门禁（ADR-0115）：禁止 MCP set_policy 与非 auto 档 apply；
+    //    保留 get_policy / list / inspect / discard 与 auto 档位 apply
     const inspectRes = await callTool(server, 8, 'psb_manage_proposals', {
       action: 'inspect',
       proposalId: propId,
@@ -893,6 +894,29 @@ describe('MCP psb_manage_proposals 与 tools/content.ts 向后兼容及新增领
     expect(inspectRes.isError).toBe(false);
     expect(inspectRes.data['isStale']).toBe(false);
 
+    const blockedApplyTiered = await callTool(server, 90, 'psb_manage_proposals', {
+      action: 'apply',
+      proposalId: propId,
+      noCommit: true,
+    });
+    expect(blockedApplyTiered.isError).toBe(true);
+    expect(blockedApplyTiered.data['details']).toMatchObject({
+      errorKind: 'precondition',
+      precondition: { reason: 'human-approval-required', path: '.studio/ai-policy.json' },
+    });
+
+    const blockedSetPolicy = await callTool(server, 91, 'psb_manage_proposals', {
+      action: 'set_policy',
+      safetyTier: 'auto',
+    });
+    expect(blockedSetPolicy.isError).toBe(true);
+    expect(blockedSetPolicy.data['details']).toMatchObject({
+      errorKind: 'precondition',
+      precondition: { reason: 'human-only-policy', path: '.studio/ai-policy.json' },
+    });
+
+    // 模拟人类在工作台界面切换至 auto 后，MCP apply 允许执行
+    await writeAiPolicy(root, 'auto', deps.now);
     const applyRes = await callTool(server, 9, 'psb_manage_proposals', {
       action: 'apply',
       proposalId: propId,
@@ -909,12 +933,9 @@ describe('MCP psb_manage_proposals 与 tools/content.ts 向后兼容及新增领
     const homeAfter = pagesAfterApply.find((p) => p.value.id === HOME_PAGE_ID);
     expect(homeAfter?.kind === 'v2' && homeAfter.value.layout.blocks.length).toBe(1);
 
-    // 切到 staging 后，小改主题也必须进提案箱
-    const setStaging = await callTool(server, 10, 'psb_manage_proposals', {
-      action: 'set_policy',
-      safetyTier: 'staging',
-    });
-    expect(setStaging.isError).toBe(false);
+    // 人类切到 staging 后，小改主题必须进提案箱且 MCP apply 同样被拒
+    const setStaging = await writeAiPolicy(root, 'staging', deps.now);
+    expect(setStaging.ok).toBe(true);
 
     const stagedTheme = await callTool(server, 11, 'psb_update_site_theme', {
       palette: 'paper',
@@ -922,6 +943,17 @@ describe('MCP psb_manage_proposals 与 tools/content.ts 向后兼容及新增领
     });
     expect(stagedTheme.isError).toBe(false);
     expect(stagedTheme.data['staged']).toBe(true);
+
+    const blockedApplyStaging = await callTool(server, 111, 'psb_manage_proposals', {
+      action: 'apply',
+      proposalId: stagedTheme.data['proposalId'],
+      noCommit: true,
+    });
+    expect(blockedApplyStaging.isError).toBe(true);
+    expect(blockedApplyStaging.data['details']).toMatchObject({
+      errorKind: 'precondition',
+      precondition: { reason: 'human-approval-required', path: '.studio/ai-policy.json' },
+    });
 
     // 丢弃该提案
     const discardTheme = await callTool(server, 12, 'psb_manage_proposals', {
@@ -940,11 +972,8 @@ describe('MCP psb_manage_proposals 与 tools/content.ts 向后兼容及新增领
     const { deps } = makeDepsFor(root);
     const server = createMcpServer({ root, quiet: true, deps });
 
-    // 先切为 auto，直接测试领域工具写盘语义，随后再测 tiered 暂存分支
-    await callTool(server, 1, 'psb_manage_proposals', {
-      action: 'set_policy',
-      safetyTier: 'auto',
-    });
+    // 先由人类侧策略写入 auto，直接测试领域工具写盘语义，随后再测 tiered 暂存分支
+    await writeAiPolicy(root, 'auto', deps.now);
 
     // 1. psb_upsert_works_and_collections：更新既有作品 + 新建合集
     const upsertRes = await callTool(server, 2, 'psb_upsert_works_and_collections', {
@@ -1006,10 +1035,7 @@ describe('MCP psb_manage_proposals 与 tools/content.ts 向后兼容及新增领
     expect(appendRes.isError, JSON.stringify(appendRes.data)).toBe(false);
 
     // 切回 tiered 后验证 patch_params 作为小改直接生效
-    await callTool(server, 8, 'psb_manage_proposals', {
-      action: 'set_policy',
-      safetyTier: 'tiered',
-    });
+    await writeAiPolicy(root, 'tiered', deps.now);
     const patchRes = await callTool(server, 9, 'psb_compose_page_blocks', {
       pageId: HOME_PAGE_ID,
       operation: 'patch_params',

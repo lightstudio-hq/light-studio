@@ -2,7 +2,7 @@
 title: 路线图（唯一状态入口）
 summary: 这个项目现在在哪、还缺什么、下一步做什么；供任何 AI 会话在五分钟内接手
 status: living
-updated: 2026-12-18
+updated: 2026-12-19
 sources:
   - docs/ARCHITECTURE.md
   - docs/specs/README.md
@@ -26,6 +26,8 @@ sources:
 **判断文件是否可信**：`docs/specs/*.md` 的 frontmatter 里 `status: frozen` 表示已冻结（改它必须开 ADR）；`status: draft` 表示还在写。
 
 ## 2. 现在在哪
+
+**2026-12-19 「`v0.1.0` 公开首发冲刺 R1–R3（ADR-0115～ADR-0118 / D-316～D-319）」已在集成工作树分支 `feat/r3-v010-closeout` 完成全线合流、发版前深度排查与 4 批加固修复、新增安全/多语言端到端验证及发版前终验（待用户授权阶段 R4）**：① **R1-A（`eb2e5d97`）**：公网远程 MCP SSRF 防护、禁止 AI 改审批档位与非自动档自采纳、令牌权限/有效期/上限与 60s 节流写盘、IP 锁定/限流与脱敏审计日志；② **R1-B（`57251e91`）**：`build:server` 单文件精简生产内核（`18.18 MB`）、两阶段非 root `Dockerfile`、多架构 GHCR CI 与推前健康检查、Coolify/Dokploy 模板、并发钳位与 macOS `xcode-select -p` Git 探测修复；③ **R2-0（`0ea182b1`）**：`ADR-0117` 多语言标题/名称/单帧附注向后兼容可选字段并同步冻结 `data-model.{md,en.md}`，`ADR-0118` 原片回收站 `.trash/assets/` 与自动快照正向 Git 还原原语（`lock.ts` 零改动）；④ **R2-A（`a063c7d5`）**：外部拖拽导入、解锁桌面备份、原片回收站界面、历史差异与安全恢复弹窗、自托管改密、最近项目 20 条置顶搜索、窗口状态记忆、崩溃三选一弹窗与 `Cmd/Ctrl+K` 命令面板；⑤ **R2-B（`d197efc4`）**：解锁多语言站点设置、全实体多语言编辑与 `CHK-04` 校验、提案箱四语与对比框防重叠、四语默认提示与未保存离开守卫；⑥ **R3 收口与深度修复（`40c66687`/`37ef3703`/`80b97edd` → `c3253c30`/`4c0e2a4f`/`0157bb16`）**：新增 0 元在线样板站生成器与 Pages 工作流（`scripts/build-showcase-pages.mjs`），完成三路深度排查并按 4 批加固提交（后端安全与隔离提交、macOS Git 接线与多语言导航短路 H1 修复、深浅主题令牌与安全弹框/命令面板/警告清零 27→23、新增 `r2-safety-and-multilocale.spec.ts` 与样板站运行时验证并同步 `studio-http.md` 契约）；最终全套串行验证结果见 [`docs/records/2026-12-19-r3-v010-closeout-工作树手记.md`](records/2026-12-19-r3-v010-closeout-工作树手记.md) 与本机验收报告。
 
 **2026-12-18 「Light Studio AI 协作拓展 Wave 2（ADR-0108～ADR-0114 / D-309～D-315）」已在分支 `feat/w2-closeout` 完成全线合流、真机打包验证与收口**：① **Wave 2-0（`97311d67`）**：锁定 `VisualCaptureProvider` 双轨接口、`.studio/ai-prototypes/` 白名单防逃逸存储、`serverMode` 根路径锁死与 `redactHostPath`、`buildThemeTokensSnapshot` 导出与桌面端预览令牌过滤规则；② **Track 2A（`aced1472`）**：交付 Electron 离屏截图环回服务与 `desktop-capture.json` 指针生命周期、`resolveVisualCaptureProvider` 双轨探测、`@psb/visual-audit` 纯内存 DOM/像素审计及 `psb_preview_and_audit`；③ **Track 2B（`2c38e7d5`）**：交付原型工坊与四步转正工厂（`factory.ts`、`psb proto {init|check|promote|clone-block}`、4 个原型 MCP 工具 + `ui://light-studio/prototype-lab`、Studio `#/prototypes` 严格 CSP 同源沙盒、`psb-prototype` v4 双语指南）；④ **Track 2C（`431b1b37`）**：交付 `McpTokenManager` 独立令牌（`0600` `.studio/mcp-tokens.json`）、无 Cookie 复用的 `POST /api/mcp` 远程 Bearer 端点、自托管 `#/ai` 三页签零路径泄露界面、`serverMode` 集中守卫与 `psb_publish_and_deploy`；⑤ **Wave 2-Closeout**：完成 `systemDeps` 与 `factory.ts` 真实 `VisualCaptureProvider` 联调（`1200/390` 自审与 `640px` 双底色缩略图）、修复 390px 示例图基础限宽并对齐 `psb-prototype` v4，定稿 `ADR-0113`（`ADR-0108`～`ADR-0114` 全部 `accepted`），跑通 `pnpm check`（352 文件 4,351 用例）、`pnpm package`（`0.0.0-f90b2c0`）、`pnpm test:desktop`（14 通过 + 2 安装候选条件跳过）、仓外 `win-unpacked` 实机 `desktop-electron` 拍图/同屏热刷新/转正落盘及 4 张新增界面真实渲染截图抽查（详见 [`docs/records/2026-12-18-ai-collab-closeout.md`](records/2026-12-18-ai-collab-closeout.md)）。
 
@@ -279,7 +281,7 @@ S4-B1 已获用户授权并登记 ADR-0071 / D-219：独立 review-only 叠加�
 
 ## 4. 待做什么（按依赖顺序，不按重要性）
 
-> **2026-12-18 当前主线状态与待拍板**：**Light Studio AI 协作拓展 Wave 2（`ADR-0108`～`ADR-0114` / `D-309`～`D-315`）**已在 `feat/w2-closeout` 完成全线合流、真实 `VisualCaptureProvider` 接线、`pnpm check`（352 文件 / 4,351 用例）、Windows 打包与 `test:desktop`（`14 passed | 2 skipped`）、仓外 `win-unpacked` 实机复核及新增界面真实渲染截图抽查，当前停步待用户决定是否合并进 `main` 及清理历史工作树；此前 Wave 1（`77636c06`）与 F1–F4 模板库已落地，**后续待 Owner 审定 `4390` 黑金原型展厅后，再拍板立项黑金 `A3` 正式入库**。
+> **2026-12-19 当前主线状态与待拍板**：**`v0.1.0` 公开首发冲刺 R1–R3（`ADR-0115`～`ADR-0118` / `D-316`～`D-319`）**已在 `feat/r3-v010-closeout` 完成全量合流、0 元在线样板站生成、双处测试缺陷修复、`test:e2e`（43/43）、`fixtures:verify`（8 通过 + 1 跳过）、Windows 打包（`0.0.0-80b97ed`）、`smoke:packaged`（PASS）与 `test:desktop`（`14 passed | 2 skipped`）；`main` 分支保持 `3e6c2bcb` 未合并、未升版、未打标签或推送，当前停步待用户核对一页纸手工验收单并决定是否批准阶段 R4（合入 `main`、升版 `0.1.0` 与公开打标签发版）。
 
 ### 4.1 准备物（阶段 0 之前）
 

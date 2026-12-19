@@ -10,6 +10,7 @@ import {
   LOCALES,
   LOCALE_NATIVE_NAMES,
   pickLocalizedText,
+  resolveEntityTitle,
   resolveLocale,
   SOURCE_LOCALE,
 } from './locales.js';
@@ -63,6 +64,7 @@ export {
   LOCALES,
   LOCALE_NATIVE_NAMES,
   pickLocalizedText,
+  resolveEntityTitle,
   resolveLocale,
   SOURCE_LOCALE,
 };

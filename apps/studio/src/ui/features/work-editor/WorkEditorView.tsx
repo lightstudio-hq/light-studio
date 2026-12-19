@@ -45,6 +45,7 @@ import {
   IconZoomIn,
 } from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
+import { localeDisplayName } from '../../components/site-locales-model.js';
 import { FocalPointEditor, PhotoRotationBar } from '../media/MediaAdjustmentControls.js';
 
 export interface CustomFieldItem {
@@ -128,6 +129,9 @@ export interface WorkEditorViewProps {
   readonly rescanningExif?: boolean;
   readonly rescanExifMessage?: string | null;
   readonly onTitleChange: (title: string) => void;
+  readonly titleLocalized?: Readonly<Record<string, string>>;
+  readonly onTitleLocalizedChange?: (locale: string, value: string) => void;
+  readonly textLocalized?: Localized<string>;
   readonly onBodyChange: (body: string) => void;
   readonly onTextChange?: (textValue: string) => void;
   readonly onCustomFieldsChange?: (fields: readonly CustomFieldItem[]) => void;
@@ -568,8 +572,20 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
       !fieldsEqual(props.state.customFields ?? [], props.state.savedCustomFields ?? []) ||
       (props.hasPendingPhotoReplacement ?? false));
 
-  const titleLength = props.state.status === 'ready' ? countGraphemes(props.state.title) : 0;
-  const overLimit = titleLength > TITLE_LIMIT;
+  const isEditingSource = activeLocale === sourceLocale;
+  const activeTitleValue =
+    props.state.status !== 'ready'
+      ? ''
+      : isEditingSource
+        ? props.state.title
+        : (props.titleLocalized?.[activeLocale] ?? '');
+  const titleLength = countGraphemes(activeTitleValue);
+  const localizedTitleOverLimit = Object.values(props.titleLocalized ?? {}).some(
+    (val) => val.trim().length > 0 && countGraphemes(val) > TITLE_LIMIT,
+  );
+  const sourceTitleOverLimit =
+    props.state.status === 'ready' && countGraphemes(props.state.title) > TITLE_LIMIT;
+  const overLimit = titleLength > TITLE_LIMIT || sourceTitleOverLimit || localizedTitleOverLimit;
   const saving = props.state.status === 'ready' ? props.state.saving : false;
   const canSave = props.state.status === 'ready' && !readOnly && isDirty && !overLimit && !saving;
 
@@ -721,6 +737,7 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
           onSaveAssetPatch={props.onSaveAssetPatch}
           onTextChange={props.onTextChange}
           onTitleChange={props.onTitleChange}
+          onTitleLocalizedChange={props.onTitleLocalizedChange}
           onWithdrawnChange={props.onWithdrawnChange}
           overLimit={overLimit}
           photo={photo}
@@ -729,7 +746,9 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
           sourceLocale={sourceLocale}
           state={props.state}
           strip={strip}
+          textLocalized={props.textLocalized}
           titleLength={titleLength}
+          titleLocalized={props.titleLocalized}
           usages={usages}
         />
       )}
@@ -776,6 +795,7 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
               onDiscard={() => props.onLeaveDiscard?.()}
               onSave={() => props.onLeaveSave?.()}
               onStay={() => props.onLeaveStay?.()}
+              readOnly={props.readOnly === true}
             />,
             document.body,
           )
@@ -801,6 +821,9 @@ function ReadyWorkBody(props: {
   readonly availableReplacementAssets: readonly WorkEditorPhoto[];
   readonly rescanningExif: boolean;
   readonly onTitleChange: (val: string) => void;
+  readonly titleLocalized?: Readonly<Record<string, string>> | undefined;
+  readonly onTitleLocalizedChange?: ((locale: string, value: string) => void) | undefined;
+  readonly textLocalized?: Localized<string> | undefined;
   readonly onBodyChange: (val: string) => void;
   readonly onTextChange?: ((val: string) => void) | undefined;
   readonly onCustomFieldsChange?: ((fields: readonly CustomFieldItem[]) => void) | undefined;
@@ -993,6 +1016,44 @@ function ReadyWorkBody(props: {
       </div>
 
       <aside className="ed-inspector">
+        {props.locales.length > 1 && props.onLocaleChange !== undefined ? (
+          <div className="psb-locale-bar" data-psb="work-locale-bar">
+            <div className="psb-locale-pills" role="tablist">
+              {props.locales.map((loc) => {
+                const isSource = loc === props.sourceLocale;
+                const filledTitle = isSource
+                  ? state.title.trim().length > 0
+                  : (props.titleLocalized?.[loc] ?? '').trim().length > 0;
+                const filledCaption = (props.textLocalized?.[loc] ?? '').trim().length > 0;
+                const filled = filledTitle || filledCaption;
+                return (
+                  <button
+                    aria-selected={props.activeLocale === loc}
+                    className={`psb-locale-pill${props.activeLocale === loc ? ' is-active' : ''}`}
+                    data-psb={`work-locale-tab-${loc}`}
+                    key={loc}
+                    onClick={() => props.onLocaleChange?.(loc)}
+                    role="tab"
+                    type="button"
+                  >
+                    <span className={`psb-locale-dot${filled ? ' is-filled' : ''}`} />
+                    <span>{localeDisplayName(loc)}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="psb-locale-progress num" data-psb="work-locale-progress">
+              {`${
+                props.locales.filter((loc) =>
+                  loc === props.sourceLocale
+                    ? state.title.trim().length > 0
+                    : (props.titleLocalized?.[loc] ?? '').trim().length > 0,
+                ).length
+              }/${props.locales.length}`}
+            </span>
+          </div>
+        ) : null}
+
         <div className="ed-section">
           <label className="ed-field">
             <span className="ed-field-label">
@@ -1006,10 +1067,19 @@ function ReadyWorkBody(props: {
               className="field-input"
               data-psb="work-title-input"
               disabled={props.readOnly}
-              onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                props.onTitleChange(event.target.value)
+              onChange={(event: ChangeEvent<HTMLInputElement>) => {
+                if (props.activeLocale === props.sourceLocale) {
+                  props.onTitleChange(event.target.value);
+                } else {
+                  props.onTitleLocalizedChange?.(props.activeLocale, event.target.value);
+                }
+              }}
+              placeholder={props.activeLocale !== props.sourceLocale ? state.title : undefined}
+              value={
+                props.activeLocale === props.sourceLocale
+                  ? state.title
+                  : (props.titleLocalized?.[props.activeLocale] ?? '')
               }
-              value={state.title}
             />
           </label>
           {props.overLimit ? (
@@ -1038,21 +1108,13 @@ function ReadyWorkBody(props: {
           <div className="ed-field-label">
             <h2 className="ed-section-title">{copy.editors.storySection}</h2>
             {props.locales.length > 1 && props.onLocaleChange !== undefined ? (
-              <div className="ed-locale-tabs" role="tablist">
-                {props.locales.map((loc) => (
-                  <button
-                    aria-selected={props.activeLocale === loc}
-                    className="ed-locale-tab"
-                    data-active={props.activeLocale === loc ? 'true' : 'false'}
-                    key={loc}
-                    onClick={() => props.onLocaleChange?.(loc)}
-                    role="tab"
-                    type="button"
-                  >
-                    {loc}
-                  </button>
-                ))}
-              </div>
+              <span className="psb-locale-progress num" data-psb="work-caption-locale-progress">
+                {`${
+                  props.locales.filter(
+                    (loc) => (props.textLocalized?.[loc] ?? '').trim().length > 0,
+                  ).length
+                }/${props.locales.length}`}
+              </span>
             ) : null}
           </div>
 
@@ -1355,6 +1417,7 @@ function LeaveGuardDialog(props: {
   readonly onStay: () => void;
   readonly onDiscard: () => void;
   readonly onSave: () => void;
+  readonly readOnly?: boolean;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
 
@@ -1401,7 +1464,12 @@ function LeaveGuardDialog(props: {
         <button className="btn btn-danger btn-sm" onClick={props.onDiscard} type="button">
           {props.extra.leaveDiscard}
         </button>
-        <button className="btn btn-primary btn-sm" onClick={props.onSave} type="button">
+        <button
+          className="btn btn-primary btn-sm"
+          disabled={props.readOnly === true}
+          onClick={props.onSave}
+          type="button"
+        >
           {props.extra.leaveSave}
         </button>
       </div>

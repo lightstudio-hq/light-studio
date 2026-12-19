@@ -1401,6 +1401,11 @@ async function handleUpsertWorksAndCollections(
             id: workId,
             kind: 'single',
             title,
+            ...(raw['titleLocalized'] !== undefined
+              ? {}
+              : existing?.titleLocalized === undefined
+                ? {}
+                : { titleLocalized: existing.titleLocalized }),
             text,
             customFields: existing?.customFields ?? [],
             createdAt: existing?.createdAt ?? deps.now().toISOString(),
@@ -1411,6 +1416,11 @@ async function handleUpsertWorksAndCollections(
             id: workId,
             kind: 'series',
             title,
+            ...(raw['titleLocalized'] !== undefined
+              ? {}
+              : existing?.titleLocalized === undefined
+                ? {}
+                : { titleLocalized: existing.titleLocalized }),
             text,
             customFields: existing?.customFields ?? [],
             createdAt: existing?.createdAt ?? deps.now().toISOString(),
@@ -1418,6 +1428,11 @@ async function handleUpsertWorksAndCollections(
             members: [...assetIds],
             coverAssetId,
             sceneNotes: existing?.kind === 'series' ? existing.sceneNotes : {},
+            ...(raw['sceneNotesLocalized'] !== undefined
+              ? {}
+              : existing?.kind === 'series' && existing.sceneNotesLocalized !== undefined
+                ? { sceneNotesLocalized: existing.sceneNotesLocalized }
+                : {}),
           };
 
     const parsed = WorkSchema.safeParse(nextWork);
@@ -1486,6 +1501,11 @@ async function handleUpsertWorksAndCollections(
         typeof raw['name'] === 'string' && raw['name'].trim() !== ''
           ? raw['name'].trim()
           : (existing?.name ?? '未命名合集'),
+      ...(raw['nameLocalized'] !== undefined
+        ? {}
+        : existing?.nameLocalized === undefined
+          ? {}
+          : { nameLocalized: existing.nameLocalized }),
       order:
         typeof raw['order'] === 'number' && Number.isInteger(raw['order'])
           ? raw['order']
