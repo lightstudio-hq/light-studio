@@ -1,6 +1,6 @@
 {
   "name": "@psb/desktop",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "description": "摄影建站工具的桌面壳（ADR-0028 / D-144）：Electron 主进程 + preload，零业务依赖。",
