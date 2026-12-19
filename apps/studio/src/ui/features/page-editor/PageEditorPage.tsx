@@ -205,6 +205,19 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       .catch(() => undefined);
   }, [client, props.siteTheme]);
 
+  const hasLocalMetaLock = projectMeta.lock !== null && props.readOnly !== true;
+  useEffect(() => {
+    if (!hasLocalMetaLock || typeof window === 'undefined') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      void refreshProjectMeta();
+    }, 1500);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [hasLocalMetaLock, refreshProjectMeta]);
+
   useEffect(() => {
     let alive = true;
     void refreshProjectMeta();

@@ -723,6 +723,25 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     void client.probePreview(previewLocale).then(setPreview);
   }, [client, previewLocale]);
 
+  const hasTransientProcessLock =
+    canAccessWorkspace &&
+    snapshot.status === 'ready' &&
+    snapshot.data.lock !== null &&
+    collabStatus.state === 'idle';
+
+  useEffect(() => {
+    if (!hasTransientProcessLock || typeof window === 'undefined') {
+      return;
+    }
+    const timer = window.setInterval(() => {
+      fetchSnapshot();
+    }, 1500);
+    return () => {
+      window.clearInterval(timer);
+      window.dispatchEvent(new Event('psb:state-changed'));
+    };
+  }, [fetchSnapshot, hasTransientProcessLock]);
+
   useEffect(() => {
     if (!canAccessWorkspace) {
       return;

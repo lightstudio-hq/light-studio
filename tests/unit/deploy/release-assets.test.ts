@@ -188,3 +188,38 @@ describe('生产部署资产与多架构 CI 静态安全基线', () => {
     expect(script).not.toMatch(/"password"\s*:\s*"(?!%s)[^"]+"/iu);
   });
 });
+
+describe('build-showcase-pages.mjs 运行时产物验证', () => {
+  it('成功生成 .nojekyll、_headers、引导首页与双风格静态站点', () => {
+    const tmpRoot = mkdtempSync(join(tmpdir(), 'psb-showcase-test-'));
+    const outDir = join(tmpRoot, 'out');
+    const workDir = join(tmpRoot, 'work');
+    try {
+      const scriptPath = join(repoRoot, 'scripts', 'build-showcase-pages.mjs');
+      execFileSync(process.execPath, [scriptPath, '--out', outDir, '--work-dir', workDir], {
+        cwd: repoRoot,
+        stdio: 'pipe',
+        timeout: 180_000,
+      });
+
+      expect(existsSync(join(outDir, '.nojekyll'))).toBe(true);
+      for (const rel of [
+        '_headers',
+        'index.html',
+        'swiss-editorial/index.html',
+        'soft-minimal/index.html',
+      ]) {
+        const target = join(outDir, rel);
+        expect(existsSync(target), rel).toBe(true);
+        expect(readFileSync(target, 'utf8').trim().length, `${rel} non-empty`).toBeGreaterThan(0);
+      }
+      const indexHtml = readFileSync(join(outDir, 'index.html'), 'utf8');
+      expect(indexHtml).toContain('./swiss-editorial/');
+      expect(indexHtml).toContain('./soft-minimal/');
+      expect(indexHtml).toMatch(/[1-9]\d* 正式板块/u);
+      expect(indexHtml).not.toMatch(/(?:^|[^\d])0 正式板块/u);
+    } finally {
+      rmSync(tmpRoot, { recursive: true, force: true });
+    }
+  }, 180_000);
+});
