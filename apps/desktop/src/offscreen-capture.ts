@@ -17,7 +17,7 @@ import {
   type ServerResponse,
 } from 'node:http';
 
-import { BrowserWindow, app, session as electronSession } from 'electron';
+import { BrowserWindow, app, session as electronSession, type Session } from 'electron';
 
 const MAX_CAPTURE_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_VIEWPORTS_PER_REQUEST = 8;
@@ -614,6 +614,22 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
   const renderedHtmlRoutes = new Map<string, Buffer>();
   let serverPort = 0;
   let captureQueue: Promise<void> = Promise.resolve();
+  let sharedCaptureSession: Session | null = null;
+
+  const getCaptureSession = (): Session => {
+    if (sharedCaptureSession !== null) {
+      return sharedCaptureSession;
+    }
+    const s = electronSession.fromPartition('psb-offscreen-capture');
+    s.setPermissionRequestHandler((_wc, _permission, callback) => {
+      callback(false);
+    });
+    s.webRequest.onBeforeRequest((details, callback) => {
+      callback({ cancel: !isAllowedCaptureRequestUrl(details.url) });
+    });
+    sharedCaptureSession = s;
+    return s;
+  };
 
   const runCaptureSerialized = async (
     request: ValidatedOffscreenCaptureRequest,
@@ -643,14 +659,7 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
     }
 
     const reqId = randomBytes(8).toString('hex');
-    const partitionName = `psb-offscreen-capture-${reqId}`;
-    const captureSession = electronSession.fromPartition(partitionName);
-    captureSession.setPermissionRequestHandler((_wc, _permission, callback) => {
-      callback(false);
-    });
-    captureSession.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: !isAllowedCaptureRequestUrl(details.url) });
-    });
+    const captureSession = getCaptureSession();
 
     const firstVp = request.viewports[0]!;
     let routeKey: string | null = null;
@@ -699,6 +708,7 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
     let debuggerAttached = false;
+    let loadTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
     try {
       try {
         win.webContents.debugger.attach('1.3');
@@ -710,7 +720,7 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
       await Promise.race([
         win.loadURL(targetUrl),
         new Promise<never>((_, rejectTimeout) => {
-          setTimeout(
+          loadTimeoutHandle = setTimeout(
             () => rejectTimeout(new Error('Offscreen loadURL timeout')),
             request.timeoutMs,
           );
@@ -889,6 +899,9 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
         reason: error instanceof Error ? error.message : String(error),
       };
     } finally {
+      if (loadTimeoutHandle !== null) {
+        clearTimeout(loadTimeoutHandle);
+      }
       if (routeKey !== null) {
         renderedHtmlRoutes.delete(routeKey);
       }
@@ -902,7 +915,8 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
       if (!win.isDestroyed()) {
         win.destroy();
       }
-      captureSession.webRequest.onBeforeRequest(null);
+      await captureSession.clearStorageData().catch(() => undefined);
+      await captureSession.clearCache().catch(() => undefined);
     }
   };
 
@@ -934,19 +948,28 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
       return;
     }
 
-    void readJsonBody(req, MAX_CAPTURE_BODY_BYTES).then(async (bodyResult) => {
-      if (!bodyResult.ok) {
-        sendJson(res, bodyResult.status, { ok: false, error: bodyResult.error });
-        return;
-      }
-      const validated = validateCapturePayload(bodyResult.body);
-      if (!validated.ok) {
-        sendJson(res, 400, { ok: false, error: validated.error });
-        return;
-      }
-      const captureResult = await runCaptureSerialized(validated.value);
-      sendJson(res, 200, captureResult);
-    });
+    void readJsonBody(req, MAX_CAPTURE_BODY_BYTES)
+      .then(async (bodyResult) => {
+        if (!bodyResult.ok) {
+          sendJson(res, bodyResult.status, { ok: false, error: bodyResult.error });
+          return;
+        }
+        const validated = validateCapturePayload(bodyResult.body);
+        if (!validated.ok) {
+          sendJson(res, 400, { ok: false, error: validated.error });
+          return;
+        }
+        const captureResult = await runCaptureSerialized(validated.value);
+        sendJson(res, 200, captureResult);
+      })
+      .catch((error: unknown) => {
+        if (!res.writableEnded) {
+          sendJson(res, 500, {
+            ok: false,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      });
   });
 
   serverPort = await new Promise<number>((resolvePort, rejectPort) => {
@@ -963,6 +986,10 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
     port: serverPort,
     close: () =>
       new Promise<void>((resolveClose) => {
+        if (sharedCaptureSession !== null) {
+          sharedCaptureSession.webRequest.onBeforeRequest(null);
+          sharedCaptureSession = null;
+        }
         server.close(() => resolveClose());
       }),
   };

@@ -16,7 +16,7 @@
  * 「新建站点」的初始化进程不走 `killTree` 那条只发请求、不等结果的路：它跑在作业对象
  * 里，收尾确认见下方「初始化守护进程」一节（ADR-0089 D-260）。
  */
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
@@ -694,26 +694,41 @@ export async function waitForUi(
   }
 }
 
-/** 杀整棵进程树（Windows taskkill /T；POSIX 平台先尝试 -pid 整组 SIGTERM）。 */
+/** 杀整棵进程树（Windows taskkill /T；POSIX 平台先尝试 -pid 整组 SIGTERM，超时补发 SIGKILL）。 */
 export function killTree(pid: number): void {
   if (process.platform === 'win32') {
-    spawn('taskkill', ['/pid', String(pid), '/T', '/F'], {
+    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
       stdio: 'ignore',
       windowsHide: true,
+      timeout: 3000,
     });
     return;
   }
+  let targetPid: number | null = null;
   try {
     process.kill(-pid, 'SIGTERM');
-    return;
+    targetPid = -pid;
   } catch {
     // 非进程组首进程或已退出，回退单 pid。
   }
-  try {
-    process.kill(pid, 'SIGTERM');
-  } catch {
-    // 进程已经不在了：退出清理不需要报错。
+  if (targetPid === null) {
+    try {
+      process.kill(pid, 'SIGTERM');
+      targetPid = pid;
+    } catch {
+      // 进程已经不在了：退出清理不需要报错。
+      return;
+    }
   }
+  const killTarget = targetPid;
+  const timer = setTimeout(() => {
+    try {
+      process.kill(killTarget, 'SIGKILL');
+    } catch {
+      // 已退出。
+    }
+  }, 1500);
+  timer.unref();
 }
 
 /*

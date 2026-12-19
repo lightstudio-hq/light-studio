@@ -37,11 +37,17 @@ function writeFixtureTree(): string {
       'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
     'deploy/docker-compose.caddy.yml':
       'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
+    'deploy/coolify-compose.yml':
+      'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
+    'deploy/dokploy-compose.yml':
+      'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
     'apps/studio/src/ui/app/open-source-links.ts': [
       "export const LIGHTSTUDIO_REPO_OWNER = 'OWNER';",
       "export const LIGHTSTUDIO_REPO_NAME = 'lightstudio';",
       '',
     ].join('\n'),
+    'apps/desktop/src/update.ts':
+      "export const DEFAULT_UPDATE_MANIFEST_URL = 'https://github.com/OWNER/lightstudio/releases/latest/download/update-manifest.json';\n",
     'package.json': `${JSON.stringify(
       {
         name: 'lightstudio',
@@ -111,7 +117,7 @@ describe('scripts/set-repo-owner.mjs', () => {
     ]);
     expect(res.status, res.stderr).toBe(0);
     expect(res.stdout).toContain('[dry-run]');
-    expect(res.stdout).toContain('更新 9 个文件');
+    expect(res.stdout).toContain('更新 12 个文件');
     expect(readFileSync(path.join(root, '.github/CODEOWNERS'), 'utf8')).toContain('* @OWNER');
     expect(readFileSync(path.join(root, 'deploy/docker-compose.yml'), 'utf8')).toContain(
       'ghcr.io/OWNER/lightstudio:latest',
@@ -129,7 +135,7 @@ describe('scripts/set-repo-owner.mjs', () => {
       root,
     ]);
     expect(first.status, first.stderr).toBe(0);
-    expect(first.stdout).toContain('更新 9 个文件');
+    expect(first.stdout).toContain('更新 12 个文件');
 
     const codeowners = readFileSync(path.join(root, '.github/CODEOWNERS'), 'utf8');
     expect(codeowners).toContain('# keep @OWNER in comment');
@@ -148,6 +154,15 @@ describe('scripts/set-repo-owner.mjs', () => {
     );
     expect(readFileSync(path.join(root, 'deploy/docker-compose.caddy.yml'), 'utf8')).toContain(
       'ghcr.io/alicestudio/lightstudio-fork:latest',
+    );
+    expect(readFileSync(path.join(root, 'deploy/coolify-compose.yml'), 'utf8')).toContain(
+      'ghcr.io/alicestudio/lightstudio-fork:latest',
+    );
+    expect(readFileSync(path.join(root, 'deploy/dokploy-compose.yml'), 'utf8')).toContain(
+      'ghcr.io/alicestudio/lightstudio-fork:latest',
+    );
+    expect(readFileSync(path.join(root, 'apps/desktop/src/update.ts'), 'utf8')).toContain(
+      'https://github.com/AliceStudio/LightStudio-Fork/releases/latest/download/update-manifest.json',
     );
 
     const links = readFileSync(

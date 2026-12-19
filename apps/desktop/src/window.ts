@@ -68,12 +68,16 @@ export function validateWindowBounds(
   const x = Math.round(bounds.x);
   const y = Math.round(bounds.y);
   let matched: DisplayWorkArea | null = null;
+  let bestOverlapArea = 0;
   for (const area of displays) {
     const overlapW = Math.min(x + rawW, area.x + area.width) - Math.max(x, area.x);
     const overlapH = Math.min(y + rawH, area.y + area.height) - Math.max(y, area.y);
     if (overlapW >= MIN_VISIBLE_OVERLAP_WIDTH && overlapH >= MIN_VISIBLE_OVERLAP_HEIGHT) {
-      matched = area;
-      break;
+      const overlapArea = overlapW * overlapH;
+      if (overlapArea > bestOverlapArea) {
+        bestOverlapArea = overlapArea;
+        matched = area;
+      }
     }
   }
   if (matched === null) {
@@ -87,14 +91,10 @@ export function validateWindowBounds(
     Math.max(rawH, MAIN_WINDOW_SIZE.minHeight),
     Math.max(matched.height, MAIN_WINDOW_SIZE.minHeight),
   );
-  const clampedX = Math.max(
-    matched.x,
-    Math.min(x, matched.x + matched.width - MIN_VISIBLE_OVERLAP_WIDTH),
-  );
-  const clampedY = Math.max(
-    matched.y,
-    Math.min(y, matched.y + matched.height - MIN_VISIBLE_OVERLAP_HEIGHT),
-  );
+  const maxX = Math.max(matched.x, matched.x + matched.width - width);
+  const maxY = Math.max(matched.y, matched.y + matched.height - height);
+  const clampedX = Math.max(matched.x, Math.min(x, maxX));
+  const clampedY = Math.max(matched.y, Math.min(y, maxY));
   return {
     x: clampedX,
     y: clampedY,

@@ -67,4 +67,20 @@ describe('validateWindowBounds', () => {
       ]),
     ).toEqual({ x: 0, y: 0, width: 1920, height: 1080, maximized: false });
   });
+
+  it('跨双屏窗口优先归属重叠面积更大的显示器，并将右下角钳回屏幕内', () => {
+    // 窗口 1200x800 位于 x=1700..2900：主屏重叠 220x800=176000，副屏重叠 980x800=784000
+    expect(
+      validateWindowBounds({ x: 1700, y: 40, width: 1200, height: 800, maximized: false }, [
+        PRIMARY,
+        SECONDARY,
+      ]),
+    ).toEqual({ x: 1920, y: 40, width: 1200, height: 800, maximized: false });
+    // 单屏右侧/底部溢出 → 钳位至 x=1920-1200=720, y=1080-800=280，确保标题栏按钮完整可见
+    expect(
+      validateWindowBounds({ x: 1500, y: 900, width: 1200, height: 800, maximized: false }, [
+        PRIMARY,
+      ]),
+    ).toEqual({ x: 720, y: 280, width: 1200, height: 800, maximized: false });
+  });
 });

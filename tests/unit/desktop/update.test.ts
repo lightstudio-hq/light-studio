@@ -51,6 +51,8 @@ describe('parseUpdateManifest（清单形状）', () => {
     expect(parseUpdateManifest({})).toBeNull();
     expect(parseUpdateManifest({ latest: 'not-semver' })).toBeNull();
     expect(parseUpdateManifest({ latest: '1.0.0', url: 'javascript:alert(1)' })).toBeNull();
+    expect(parseUpdateManifest({ latest: '1.0.0', url: 'https://example.com/\nfoo' })).toBeNull();
+    expect(parseUpdateManifest({ latest: '1.0.0', url: 'https://' })).toBeNull();
   });
 });
 
@@ -60,6 +62,8 @@ describe('isManifestUrl（清单地址）', () => {
     expect(isManifestUrl('http://127.0.0.1:9/latest.json')).toBe(true);
     expect(isManifestUrl('ftp://example.com/latest.json')).toBe(false);
     expect(isManifestUrl('file:///C:/latest.json')).toBe(false);
+    expect(isManifestUrl('https://example.com/a\u0000b.json')).toBe(false);
+    expect(isManifestUrl('https://')).toBe(false);
     expect(isManifestUrl('')).toBe(false);
     expect(isManifestUrl(123)).toBe(false);
   });
@@ -146,6 +150,27 @@ describe('checkUpdateFrom（注入 fetch 的离线链路）', () => {
     expect(await checkUpdateFrom('https://example.com/latest.json', CURRENT, notFound)).toEqual({
       ok: false,
       reason: 'unreachable',
+    });
+    const html200 = (() =>
+      Promise.resolve(
+        new Response('<html>error</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+      )) as unknown as typeof fetch;
+    expect(await checkUpdateFrom('https://example.com/latest.json', CURRENT, html200)).toEqual({
+      ok: false,
+      reason: 'bad-shape',
+    });
+    const oversized = (() =>
+      Promise.resolve(
+        new Response(JSON.stringify({ latest: '1.0.0', notes: 'x'.repeat(70_000) }), {
+          status: 200,
+        }),
+      )) as unknown as typeof fetch;
+    expect(await checkUpdateFrom('https://example.com/latest.json', CURRENT, oversized)).toEqual({
+      ok: false,
+      reason: 'bad-shape',
     });
   });
 

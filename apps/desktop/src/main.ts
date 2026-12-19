@@ -167,7 +167,11 @@ if (process.platform === 'win32') {
  * electron#49002），协议由壳运行时注册。测试/冒烟隔离模式下跳过——注册写
  * HKCU，是机器级共享状态，不随自动化测试产生。
  */
-if (process.platform === 'win32' && userDataOverride === undefined) {
+if (
+  process.platform === 'win32' &&
+  userDataOverride === undefined &&
+  !process.env['PORTABLE_EXECUTABLE_FILE']
+) {
   const registered =
     process.defaultApp && process.argv[1] !== undefined
       ? app.setAsDefaultProtocolClient(BUILD_DONE_PROTOCOL, process.execPath, [
@@ -574,16 +578,24 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
     captureEnv,
   );
   watchForCrash(api, 'apiService');
-  const ui = await startUiWithRetry(
-    projectRoot,
-    {
-      pickPort: pickFreePort,
-      start: startUi,
-      wait: (uiPort) => waitForUi(uiPort, START_TIMEOUT_MS, getActiveLocale()),
-      kill: killTree,
-    },
-    locale,
-  );
+  let ui: Awaited<ReturnType<typeof startUiWithRetry>>;
+  try {
+    ui = await startUiWithRetry(
+      projectRoot,
+      {
+        pickPort: pickFreePort,
+        start: startUi,
+        wait: (uiPort) => waitForUi(uiPort, START_TIMEOUT_MS, getActiveLocale()),
+        kill: killTree,
+      },
+      locale,
+    );
+  } catch (error: unknown) {
+    if (api.pid !== undefined) {
+      killTree(api.pid);
+    }
+    throw error;
+  }
   watchForCrash(ui.child, 'uiProcess');
   return {
     api,
@@ -687,7 +699,18 @@ async function restartSession(projectRoot: string): Promise<void> {
   stopRunning();
   session = null;
   for (const win of BrowserWindow.getAllWindows()) {
-    if (win !== launcherWindow) {
+    if (win !== launcherWindow && !win.isDestroyed()) {
+      if (!win.isMinimized()) {
+        const maximized = win.isMaximized();
+        const rect = maximized ? win.getNormalBounds() : win.getBounds();
+        void writeWindowBounds(app.getPath('userData'), {
+          x: rect.x,
+          y: rect.y,
+          width: rect.width,
+          height: rect.height,
+          maximized,
+        }).catch(() => undefined);
+      }
       win.destroy();
     }
   }
@@ -1721,8 +1744,12 @@ async function openUpdatePage(url: unknown): Promise<boolean> {
   if (!isManifestUrl(url)) {
     return false;
   }
-  await shell.openExternal(url);
-  return true;
+  try {
+    await shell.openExternal(url);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** 记最近项目（写失败忽略——壳私有状态，不值得打扰用户）。 */

@@ -180,6 +180,13 @@ function updateOpenSourceLinks(text, owner, repo) {
     .replace(/(export const LIGHTSTUDIO_REPO_NAME = )'[^']*';/u, `$1'${repo}';`);
 }
 
+function updateDesktopUpdateManifestUrl(text, owner, repo) {
+  return text.replace(
+    /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/releases\/latest\/download\/update-manifest\.json/gu,
+    `https://github.com/${owner}/${repo}/releases/latest/download/update-manifest.json`,
+  );
+}
+
 export function applyRepoOwner({ root, owner, repo, dryRun = false }) {
   const targets = [
     {
@@ -203,8 +210,20 @@ export function applyRepoOwner({ root, owner, repo, dryRun = false }) {
       transform: (text) => updateDockerCompose(text, owner, repo),
     },
     {
+      rel: 'deploy/coolify-compose.yml',
+      transform: (text) => updateDockerCompose(text, owner, repo),
+    },
+    {
+      rel: 'deploy/dokploy-compose.yml',
+      transform: (text) => updateDockerCompose(text, owner, repo),
+    },
+    {
       rel: 'apps/studio/src/ui/app/open-source-links.ts',
       transform: (text) => updateOpenSourceLinks(text, owner, repo),
+    },
+    {
+      rel: 'apps/desktop/src/update.ts',
+      transform: (text) => updateDesktopUpdateManifestUrl(text, owner, repo),
     },
   ];
 
