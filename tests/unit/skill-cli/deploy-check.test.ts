@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES,
+  createMcpServer,
+  isBlockedPrivateAddress,
   parseInvocation,
   runBuild,
   runDeployCheck,
@@ -217,6 +219,7 @@ describe('psb deploy-check 线上公网无缓存巡检', () => {
         global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
         deployCheck: { platform: 'cloudflare-pages', url: `${baseUrl}/`, timeoutMs: 5000 },
       },
+      { blockPrivateNetwork: false },
     );
     const val = outcome.value as DeployCheckValue;
     expect(val.status).toBe('passed');
@@ -254,6 +257,7 @@ describe('psb deploy-check 线上公网无缓存巡检', () => {
         global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
         deployCheck: { platform: 'cloudflare-pages', url: `${baseUrl}/`, timeoutMs: 5000 },
       },
+      { blockPrivateNetwork: false },
     );
     const val = outcome.value as DeployCheckValue;
     expect(val.status).toBe('failed');
@@ -276,9 +280,191 @@ describe('psb deploy-check 线上公网无缓存巡检', () => {
         global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
         deployCheck: { platform: 'generic', url: closedUrl, timeoutMs: 2000 },
       },
+      { blockPrivateNetwork: false },
     );
     const val = outcome.value as DeployCheckValue;
     expect(val.status).toBe('failed');
     expect(val.items.some((i) => i.code === 'live.unreachable')).toBe(true);
+  });
+});
+
+describe('psb deploy-check SSRF 防护与重定向逐跳复验', () => {
+  it('拦截全部私有/保留 IPv4、IPv6 与点分/十六进制 IPv4 映射地址，放行公网地址', () => {
+    const blocked = [
+      '0.0.0.0',
+      '0.10.20.30',
+      '10.0.0.1',
+      '10.255.255.254',
+      '100.64.0.1',
+      '100.127.255.255',
+      '127.0.0.1',
+      '127.255.255.254',
+      '169.254.169.254',
+      '172.16.0.1',
+      '172.31.255.254',
+      '192.168.0.1',
+      '192.168.255.254',
+      '::',
+      '::1',
+      '[::1]',
+      'fc00::1',
+      'fd12:3456:789a::1',
+      'fe80::1',
+      'fe80::1%eth0',
+      '::ffff:127.0.0.1',
+      '::ffff:169.254.169.254',
+      '::ffff:7f00:0001',
+      '::ffff:a9fe:a9fe',
+      '0:0:0:0:0:ffff:0a00:0001',
+    ];
+    for (const ip of blocked) {
+      expect(isBlockedPrivateAddress(ip), `应拦截 ${ip}`).toBe(true);
+    }
+
+    const allowed = [
+      '93.184.216.34',
+      '1.1.1.1',
+      '100.63.255.255',
+      '100.128.0.1',
+      '172.15.255.255',
+      '172.32.0.1',
+      '2606:2800:220:1:248:1893:25c8:1946',
+      '::ffff:93.184.216.34',
+    ];
+    for (const ip of allowed) {
+      expect(isBlockedPrivateAddress(ip), `应放行 ${ip}`).toBe(false);
+    }
+  });
+
+  it('默认拦截 localhost/*.localhost/*.local/*.internal、解析到内网的域名与 302 内网跳转', async () => {
+    const fetchCalls: string[] = [];
+    const mockFetch: typeof fetch = (input) => {
+      const target =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      fetchCalls.push(target);
+      if (target === 'https://public.example/') {
+        return Promise.resolve(
+          new Response(null, {
+            status: 302,
+            headers: { location: 'http://169.254.169.254/latest/meta-data/' },
+          }),
+        );
+      }
+      if (target === 'https://ok.example/') {
+        return Promise.resolve(
+          new Response('<!doctype html><html><body>OK</body></html>', {
+            status: 200,
+            headers: {
+              'content-type': 'text/html; charset=utf-8',
+              'cache-control': 'no-cache',
+            },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://loop.example/' },
+        }),
+      );
+    };
+
+    const mockDns = (host: string): Promise<readonly string[]> => {
+      if (host === 'rebind.example') return Promise.resolve(['127.0.0.1']);
+      if (host === 'mapped-rebind.example') return Promise.resolve(['::ffff:10.0.0.5']);
+      return Promise.resolve(['93.184.216.34']);
+    };
+
+    for (const badUrl of [
+      'http://127.0.0.1:8080/',
+      'http://[::1]:8080/',
+      'http://169.254.169.254/latest/meta-data/',
+      'http://10.0.0.8/',
+      'http://172.16.5.4/',
+      'http://192.168.1.2/',
+      'http://[::ffff:127.0.0.1]/',
+      'http://localhost:3000/',
+      'http://api.localhost/',
+      'http://printer.local/',
+      'http://service.internal/',
+      'https://rebind.example/',
+      'https://mapped-rebind.example/',
+    ]) {
+      const res = await runDeployCheck(
+        { cwd: process.cwd(), deps: makeDeps(process.cwd()).deps, json: true },
+        {
+          global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
+          deployCheck: { platform: 'generic', url: badUrl, timeoutMs: 2000 },
+        },
+        { fetchImpl: mockFetch, lookupAddresses: mockDns },
+      );
+      const val = res.value as DeployCheckValue;
+      expect(val.status, badUrl).toBe('failed');
+      expect(
+        val.items.some((i) => i.code === 'live.ssrf_blocked'),
+        `应返回 live.ssrf_blocked: ${badUrl}`,
+      ).toBe(true);
+    }
+    expect(fetchCalls).toEqual([]);
+
+    // 302 跳转至云元数据内网地址必须在第二次 fetch 前拦截
+    const redirectRes = await runDeployCheck(
+      { cwd: process.cwd(), deps: makeDeps(process.cwd()).deps, json: true },
+      {
+        global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
+        deployCheck: { platform: 'generic', url: 'https://public.example/', timeoutMs: 2000 },
+      },
+      { fetchImpl: mockFetch, lookupAddresses: mockDns },
+    );
+    const redirectVal = redirectRes.value as DeployCheckValue;
+    expect(redirectVal.status).toBe('failed');
+    expect(redirectVal.items.some((i) => i.code === 'live.ssrf_blocked')).toBe(true);
+    expect(fetchCalls).toEqual(['https://public.example/']);
+
+    // 超过 5 跳重定向被拒
+    const loopRes = await runDeployCheck(
+      { cwd: process.cwd(), deps: makeDeps(process.cwd()).deps, json: true },
+      {
+        global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
+        deployCheck: { platform: 'generic', url: 'https://loop.example/', timeoutMs: 2000 },
+      },
+      { fetchImpl: mockFetch, lookupAddresses: mockDns },
+    );
+    const loopVal = loopRes.value as DeployCheckValue;
+    expect(loopVal.status).toBe('failed');
+    expect(loopVal.liveDeploy?.root.error).toContain('5');
+
+    // 正常公网 URL 仍可通过
+    const okRes = await runDeployCheck(
+      { cwd: process.cwd(), deps: makeDeps(process.cwd()).deps, json: true },
+      {
+        global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
+        deployCheck: { platform: 'generic', url: 'https://ok.example/', timeoutMs: 2000 },
+      },
+      { fetchImpl: mockFetch, lookupAddresses: mockDns },
+    );
+    const okVal = okRes.value as DeployCheckValue;
+    expect(okVal.status).toBe('passed');
+    expect(okVal.liveDeploy?.root.status).toBe(200);
+  });
+
+  it('MCP psb_deploy_check 在 serverMode 下强制拦截私有地址', async () => {
+    const server = createMcpServer({
+      root: process.cwd(),
+      quiet: true,
+      serverMode: true,
+      deps: makeDeps(process.cwd()).deps,
+    });
+    const res = await server.handleRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: { name: 'psb_deploy_check', arguments: { url: 'http://127.0.0.1:4317/' } },
+    });
+    const text =
+      (res as { result: { content: Array<{ text: string }> } }).result.content[0]?.text ?? '{}';
+    const parsed = JSON.parse(text) as DeployCheckValue;
+    expect(parsed.status).toBe('failed');
+    expect(parsed.items.some((i) => i.code === 'live.ssrf_blocked')).toBe(true);
   });
 });

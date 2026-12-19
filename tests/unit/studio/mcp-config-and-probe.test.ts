@@ -414,7 +414,7 @@ describe('Studio HTTP onboarding 路由与安全档位提示词', () => {
     expect(promptBody.value.safetyTier).toBe('staging');
     expect(promptBody.value.cliCommand).toBe('');
     expect(promptBody.value.remoteEndpointUrl).toBe('https://photos.example.com/api/mcp');
-    expect(promptBody.value.remoteTransport).toBe('streamable-http');
+    expect(promptBody.value.remoteTransport).toBe('http-json-rpc');
     expect(promptBody.value.bearerHeaderName).toBe('Authorization');
     expect(promptBody.value.prompt).toContain('全部暂存');
     expect(promptBody.value.prompt).toContain('https://photos.example.com/api/mcp');

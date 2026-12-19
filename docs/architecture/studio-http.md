@@ -171,6 +171,17 @@
 
 - 桌面扫描导入、自托管 3 步断点分片上传与前端文件选择框同步放行 `HEIC`（`.heic`/`.heif` → `image/heic`）与 8 种相机 `RAW`（`.dng`/`.cr2`/`.cr3`/`.nef`/`.arw`/`.raf`/`.orf`/`.rw2` → `image/x-*`），同时在 `/api/asset/:id/image` 缺少派生图且原件 `mime` 为浏览器不可直渲格式（`image/heic`、`image/tiff`、`image/x-*`）时按需生成临时 WebP 回退返回，确保缩略图与详情大图可读。
 
+### 6.5 远程 MCP 端点与令牌治理路由（ADR-0108 / ADR-0115 / D-316）
+
+仅在 `runtimeMode === 'server'` 开放（桌面模式一律 `403`）；`POST /api/mcp` 仅接受独立 `Authorization: Bearer psb_mcp_<32-hex>`（绝不复用浏览器 `psb_session` Cookie），传输标识校准为 `http-json-rpc`：
+
+| 方法 | 路径 | 鉴权 | 语义与安全约束 |
+| --- | --- | --- | --- |
+| `POST` | `/api/mcp` | Bearer 令牌 | 无状态 HTTP JSON-RPC 2.0；按可信来源 IP 15 分钟内 5 次认证失败锁定 15 分钟（`429` + `Retry-After`）；默认滑动窗口限流 `60 req/min`（每令牌/IP），重型工具 `psb_build_or_publish`、`psb_preview_and_audit`、`psb_publish_and_deploy` 额外限流 `10 req/min`（`429`）；`read-only` 令牌采用严格白名单阻断全部写工具（`403`）；过期令牌返回 `401`（`reason: 'mcp-token-expired'`）；`lastUsedAt` 按 `>= 60s` 节流写盘；脱敏审计记录追加至 `.studio/mcp-audit.jsonl`（`0600`，`2 MiB` 轮转 `.1`）。 |
+| `GET` | `/api/mcp/tokens` | `psb_session` Cookie | 列出脱敏令牌摘要（`tokenId`、`label`、`prefix`、`scope`、`expiresAt?`、`expired?`、`active`、`createdAt`、`lastUsedAt?`、`revokedAt?`）。 |
+| `POST` | `/api/mcp/tokens` | `psb_session` Cookie | 请求体允许 `{ label, scope?, expiresAt? }`（缺省 `scope: 'read-write'`）；活跃令牌上限 `20`（超限回 `precondition / token-limit`）；仅签发当次返回明文令牌，盘面仅存加盐 SHA-256（`0600`）。 |
+| `POST` | `/api/mcp/tokens/:tokenId/revoke` | `psb_session` Cookie | 吊销指定令牌并立即失效（不占活跃名额）。 |
+
 ## 7. 第 2 期桌面端多平台一键同步上线接口（ADR-0106 / D-307）
 
 仅在 `runtimeMode === 'desktop'` 开放（`server` 模式一律 `403 desktop-only`），全部响应遵循 `{ ok, value } / Failure` 信封与 `x-psb-token` + 同源校验；服务层严禁落盘任何接口入参中的 `credentials`，报错文本须脱敏：

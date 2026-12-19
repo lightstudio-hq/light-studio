@@ -15,6 +15,7 @@ import { dirname, resolve } from 'node:path';
 import {
   mcpTokensFilePath,
   type McpTokenRecord,
+  type McpTokenScope,
   type McpTokenSummary,
   type McpTokensStore,
 } from '@psb/project-io';
@@ -25,6 +26,10 @@ const SALT_BYTES = 16;
 const SECRET_BYTES = 16;
 const MAX_LABEL_LENGTH = 80;
 const DISPLAY_PREFIX_LENGTH = 12;
+
+export const MAX_ACTIVE_MCP_TOKENS = 20;
+export const LAST_USED_THROTTLE_MS = 60_000;
+export const DEFAULT_MCP_TOKEN_SCOPE: McpTokenScope = 'read-write';
 
 const writeChainsByRoot = new Map<string, Promise<void>>();
 
@@ -69,6 +74,10 @@ async function writePrivateJsonAtomic(filePath: string, data: unknown): Promise<
   }
 }
 
+export function isMcpTokenScope(value: unknown): value is McpTokenScope {
+  return value === 'read-only' || value === 'read-write';
+}
+
 function isTokenRecord(value: unknown): value is McpTokenRecord {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     return false;
@@ -85,7 +94,10 @@ function isTokenRecord(value: unknown): value is McpTokenRecord {
     /^[0-9a-f]{64}$/iu.test(rec['hashHex']) &&
     typeof rec['createdAt'] === 'string' &&
     (rec['lastUsedAt'] === undefined || typeof rec['lastUsedAt'] === 'string') &&
-    (rec['revokedAt'] === undefined || typeof rec['revokedAt'] === 'string')
+    (rec['revokedAt'] === undefined || typeof rec['revokedAt'] === 'string') &&
+    (rec['scope'] === undefined || isMcpTokenScope(rec['scope'])) &&
+    (rec['expiresAt'] === undefined ||
+      (typeof rec['expiresAt'] === 'string' && Number.isFinite(Date.parse(rec['expiresAt']))))
   );
 }
 
@@ -108,7 +120,23 @@ async function readTokensStore(root: string): Promise<McpTokensStore> {
   }
 }
 
-function toSummary(record: McpTokenRecord): McpTokenSummary {
+function effectiveScope(record: McpTokenRecord): McpTokenScope {
+  return record.scope ?? DEFAULT_MCP_TOKEN_SCOPE;
+}
+
+function isTokenExpired(record: McpTokenRecord, nowMs: number): boolean {
+  if (record.expiresAt === undefined) {
+    return false;
+  }
+  const expiresMs = Date.parse(record.expiresAt);
+  if (!Number.isFinite(expiresMs)) {
+    return true;
+  }
+  return nowMs >= expiresMs;
+}
+
+function toSummary(record: McpTokenRecord, nowMs: number): McpTokenSummary {
+  const expired = isTokenExpired(record, nowMs);
   return {
     tokenId: record.tokenId,
     label: record.label,
@@ -116,7 +144,10 @@ function toSummary(record: McpTokenRecord): McpTokenSummary {
     createdAt: record.createdAt,
     ...(record.lastUsedAt === undefined ? {} : { lastUsedAt: record.lastUsedAt }),
     ...(record.revokedAt === undefined ? {} : { revokedAt: record.revokedAt }),
-    active: record.revokedAt === undefined,
+    scope: effectiveScope(record),
+    ...(record.expiresAt === undefined ? {} : { expiresAt: record.expiresAt }),
+    ...(expired ? { expired: true } : {}),
+    active: record.revokedAt === undefined && !expired,
   };
 }
 
@@ -156,13 +187,24 @@ export interface McpTokenManagerOptions {
   readonly newId: () => string;
 }
 
+export interface IssueTokenOptions {
+  readonly scope?: unknown;
+  readonly expiresAt?: unknown;
+}
+
 export interface IssueTokenResult {
   readonly ok: true;
   readonly token: McpTokenSummary;
   readonly plaintextToken: string;
 }
 
-export type IssueTokenOutcome = IssueTokenResult | { readonly ok: false; readonly reason: string };
+export type IssueTokenOutcome =
+  | IssueTokenResult
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      readonly code?: 'invalid-input' | 'token-limit';
+    };
 
 export type RevokeTokenOutcome =
   | { readonly ok: true; readonly revoked: true; readonly tokenId: string }
@@ -170,30 +212,89 @@ export type RevokeTokenOutcome =
 
 export type VerifyTokenOutcome =
   | { readonly ok: true; readonly token: McpTokenSummary }
-  | { readonly ok: false; readonly reason: 'missing' | 'invalid' | 'revoked' };
+  | { readonly ok: false; readonly reason: 'missing' | 'invalid' | 'revoked' | 'expired' };
 
 export class McpTokenManager {
   constructor(private readonly options: McpTokenManagerOptions) {}
 
   async listTokens(root: string): Promise<readonly McpTokenSummary[]> {
     const store = await readTokensStore(root);
+    const nowMs = this.options.now().getTime();
     return [...store.tokens]
       .sort((a, b) => (a.createdAt > b.createdAt ? -1 : a.createdAt < b.createdAt ? 1 : 0))
-      .map(toSummary);
+      .map((entry) => toSummary(entry, nowMs));
   }
 
-  async issueToken(root: string, rawLabel: unknown): Promise<IssueTokenOutcome> {
+  async issueToken(
+    root: string,
+    rawLabel: unknown,
+    options: IssueTokenOptions = {},
+  ): Promise<IssueTokenOutcome> {
     const checked = normalizeLabel(rawLabel);
     if (!checked.ok) {
-      return checked;
+      return { ok: false, reason: checked.reason, code: 'invalid-input' };
+    }
+
+    let scope: McpTokenScope = DEFAULT_MCP_TOKEN_SCOPE;
+    if (options.scope !== undefined) {
+      if (!isMcpTokenScope(options.scope)) {
+        return {
+          ok: false,
+          reason: 'scope 必须是 read-only 或 read-write',
+          code: 'invalid-input',
+        };
+      }
+      scope = options.scope;
+    }
+
+    let expiresAt: string | undefined;
+    const nowDate = this.options.now();
+    const nowMs = nowDate.getTime();
+    if (options.expiresAt !== undefined && options.expiresAt !== null) {
+      if (typeof options.expiresAt !== 'string' || options.expiresAt.trim().length === 0) {
+        return {
+          ok: false,
+          reason: 'expiresAt 必须是未来的 ISO 时间字符串',
+          code: 'invalid-input',
+        };
+      }
+      const parsedMs = Date.parse(options.expiresAt);
+      if (!Number.isFinite(parsedMs) || parsedMs <= nowMs) {
+        return {
+          ok: false,
+          reason: 'expiresAt 必须是未来的 ISO 时间字符串',
+          code: 'invalid-input',
+        };
+      }
+      expiresAt = new Date(parsedMs).toISOString();
     }
 
     return runSerializedForRoot(root, async () => {
       const store = await readTokensStore(root);
+      const currentNow = this.options.now();
+      const currentNowMs = currentNow.getTime();
+      const activeCount = store.tokens.filter(
+        (entry) => entry.revokedAt === undefined && !isTokenExpired(entry, currentNowMs),
+      ).length;
+      if (activeCount >= MAX_ACTIVE_MCP_TOKENS) {
+        return {
+          ok: false,
+          reason: `已达活跃令牌上限（${String(MAX_ACTIVE_MCP_TOKENS)} 个），请先吊销旧令牌`,
+          code: 'token-limit',
+        };
+      }
+      if (expiresAt !== undefined && Date.parse(expiresAt) <= currentNowMs) {
+        return {
+          ok: false,
+          reason: 'expiresAt 必须是未来的 ISO 时间字符串',
+          code: 'invalid-input',
+        };
+      }
+
       const plaintextToken = `${TOKEN_PREFIX}${randomBytes(SECRET_BYTES).toString('hex')}`;
       const saltHex = randomBytes(SALT_BYTES).toString('hex');
       const hashHex = hashTokenWithSalt(plaintextToken, saltHex);
-      const createdAt = this.options.now().toISOString();
+      const createdAt = currentNow.toISOString();
       const record: McpTokenRecord = {
         tokenId: this.options.newId(),
         label: checked.label,
@@ -201,6 +302,8 @@ export class McpTokenManager {
         saltHex,
         hashHex,
         createdAt,
+        scope,
+        ...(expiresAt === undefined ? {} : { expiresAt }),
       };
       const nextStore: McpTokensStore = {
         version: 1,
@@ -209,7 +312,7 @@ export class McpTokenManager {
       await writePrivateJsonAtomic(mcpTokensFilePath(root), nextStore);
       return {
         ok: true,
-        token: toSummary(record),
+        token: toSummary(record, currentNowMs),
         plaintextToken,
       };
     });
@@ -258,38 +361,72 @@ export class McpTokenManager {
     }
 
     const store = await readTokensStore(root);
-    let matchedRecord: McpTokenRecord | null = null;
+    const nowDate = this.options.now();
+    const nowMs = nowDate.getTime();
+    let matchedActive: McpTokenRecord | null = null;
+    let matchedRevoked = false;
+    let matchedExpired = false;
+
     for (const entry of store.tokens) {
       const actualHex = hashTokenWithSalt(candidate, entry.saltHex);
       const actualBuf = Buffer.from(actualHex, 'hex');
       const expectedBuf = Buffer.from(entry.hashHex.toLowerCase(), 'hex');
       if (actualBuf.length === expectedBuf.length && timingSafeEqual(actualBuf, expectedBuf)) {
-        matchedRecord = entry;
+        if (entry.revokedAt !== undefined) {
+          matchedRevoked = true;
+          continue;
+        }
+        if (isTokenExpired(entry, nowMs)) {
+          matchedExpired = true;
+          continue;
+        }
+        matchedActive = entry;
       }
     }
 
-    if (matchedRecord === null) {
+    if (matchedActive === null) {
+      if (matchedRevoked) {
+        return { ok: false, reason: 'revoked' };
+      }
+      if (matchedExpired) {
+        return { ok: false, reason: 'expired' };
+      }
       return { ok: false, reason: 'invalid' };
     }
-    if (matchedRecord.revokedAt !== undefined) {
-      return { ok: false, reason: 'revoked' };
+
+    const lastUsedMs =
+      matchedActive.lastUsedAt === undefined ? Number.NaN : Date.parse(matchedActive.lastUsedAt);
+    if (Number.isFinite(lastUsedMs) && nowMs - lastUsedMs < LAST_USED_THROTTLE_MS) {
+      return { ok: true, token: toSummary(matchedActive, nowMs) };
     }
 
-    const matchedId = matchedRecord.tokenId;
-    const usedAt = this.options.now().toISOString();
-    const updatedSummary = await runSerializedForRoot(root, async () => {
+    const matchedId = matchedActive.tokenId;
+    const updatedOutcome = await runSerializedForRoot<VerifyTokenOutcome>(root, async () => {
       const freshStore = await readTokensStore(root);
+      const freshNowDate = this.options.now();
+      const freshNowMs = freshNowDate.getTime();
       const idx = freshStore.tokens.findIndex((entry) => entry.tokenId === matchedId);
       if (idx < 0) {
-        return null;
+        return { ok: false, reason: 'revoked' };
       }
       const current = freshStore.tokens[idx]!;
       if (current.revokedAt !== undefined) {
-        return null;
+        return { ok: false, reason: 'revoked' };
+      }
+      if (isTokenExpired(current, freshNowMs)) {
+        return { ok: false, reason: 'expired' };
+      }
+      const currentLastUsedMs =
+        current.lastUsedAt === undefined ? Number.NaN : Date.parse(current.lastUsedAt);
+      if (
+        Number.isFinite(currentLastUsedMs) &&
+        freshNowMs - currentLastUsedMs < LAST_USED_THROTTLE_MS
+      ) {
+        return { ok: true, token: toSummary(current, freshNowMs) };
       }
       const nextRecord: McpTokenRecord = {
         ...current,
-        lastUsedAt: usedAt,
+        lastUsedAt: freshNowDate.toISOString(),
       };
       const nextTokens = [...freshStore.tokens];
       nextTokens[idx] = nextRecord;
@@ -297,12 +434,9 @@ export class McpTokenManager {
         version: 1,
         tokens: nextTokens,
       } satisfies McpTokensStore);
-      return toSummary(nextRecord);
+      return { ok: true, token: toSummary(nextRecord, freshNowMs) };
     });
 
-    if (updatedSummary === null) {
-      return { ok: false, reason: 'revoked' };
-    }
-    return { ok: true, token: updatedSummary };
+    return updatedOutcome;
   }
 }

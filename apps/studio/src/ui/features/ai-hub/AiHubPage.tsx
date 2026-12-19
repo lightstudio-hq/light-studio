@@ -17,6 +17,7 @@ import type { StudioClient } from '../../data/client.js';
 import {
   createOnboardingClient,
   type McpProbeResultView,
+  type McpTokenScopeView,
   type McpTokenSummaryView,
   type SafetyTierView,
 } from '../../data/onboarding-client.js';
@@ -112,6 +113,18 @@ async function copyTextSafe(text: string): Promise<boolean> {
   }
 }
 
+type TokenExpiryPreset = 'never' | '7d' | '30d' | '90d';
+
+const TOKEN_EXPIRY_PRESETS: readonly TokenExpiryPreset[] = ['never', '7d', '30d', '90d'];
+
+function resolveTokenExpiresAt(preset: TokenExpiryPreset): string | undefined {
+  if (preset === 'never') {
+    return undefined;
+  }
+  const days = preset === '7d' ? 7 : preset === '30d' ? 30 : 90;
+  return new Date(Date.now() + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
 function buildFallbackPrompt(
   tier: SafetyTierView,
   copy: AiHubCopy,
@@ -124,7 +137,7 @@ function buildFallbackPrompt(
     return [
       '请帮我把远程摄影工作台接入你的 MCP 工具环境，完成后告诉我检查结果：',
       `1. 远程连接地址：${endpoint}`,
-      '2. 连接方式与口令：使用 Streamable HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
+      '2. 连接方式与口令：使用 HTTP POST JSON-RPC 2.0，并在请求头附带 Authorization: Bearer <MCP_TOKEN>',
       '3. 请勿使用本机命令行或宿主目录参数，直接通过远程地址读写当前站点',
       `4. 当前安全把关档位：${tierMeta.title}`,
       '5. 接入后先调用 tools/list 与 psb_site_overview 确认连通',
@@ -331,6 +344,8 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     | Readonly<{ status: 'ready'; tokens: readonly McpTokenSummaryView[] }>
   >({ status: 'loading' });
   const [tokenLabel, setTokenLabel] = useState('');
+  const [tokenScope, setTokenScope] = useState<McpTokenScopeView>('read-write');
+  const [tokenExpiryPreset, setTokenExpiryPreset] = useState<TokenExpiryPreset>('never');
   const [tokenBusy, setTokenBusy] = useState(false);
   const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
   const [issuedPlaintextToken, setIssuedPlaintextToken] = useState<string | null>(null);
@@ -509,10 +524,16 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     }
     setTokenBusy(true);
     setTokenActionError(null);
-    const result = await onboardingClient.issueMcpToken(trimmed);
+    const expiresAt = resolveTokenExpiresAt(tokenExpiryPreset);
+    const result = await onboardingClient.issueMcpToken(trimmed, {
+      scope: tokenScope,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
+    });
     setTokenBusy(false);
     if (!result.ok) {
-      setTokenActionError(copy.tokenIssueError);
+      setTokenActionError(
+        result.precondition?.reason === 'token-limit' ? copy.tokenLimitError : copy.tokenIssueError,
+      );
       return;
     }
     setTokenLabel('');
@@ -522,7 +543,15 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         ? { status: 'ready', tokens: [result.value.token, ...prev.tokens] }
         : { status: 'ready', tokens: [result.value.token] },
     );
-  }, [copy.tokenIssueError, onboardingClient, tokenBusy, tokenLabel]);
+  }, [
+    copy.tokenIssueError,
+    copy.tokenLimitError,
+    onboardingClient,
+    tokenBusy,
+    tokenExpiryPreset,
+    tokenLabel,
+    tokenScope,
+  ]);
 
   const handleRevokeToken = useCallback(
     async (tokenId: string): Promise<void> => {
@@ -873,6 +902,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 {presetsData?.remoteEndpointUrl ?? '/api/mcp'}
               </code>
             </div>
+            <span className="psb-ai-badge" data-psb="ai-remote-transport">
+              {copy.remoteTransportLabel}
+            </span>
             <span className="psb-ai-badge psb-ai-badge--ok">
               {`${copy.remoteAuthLabel} ${presetsData?.bearerHeaderName ?? 'Authorization'}`}
             </span>
@@ -881,6 +913,45 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
         {effectiveTab === 'tokens' ? (
           <div className="psb-ai-tokens" data-psb="ai-tokens-panel">
+            <div className="psb-ai-form-grid">
+              <div className="psb-ai-field">
+                <label htmlFor="ai-token-scope">{copy.tokenScopeLabel}</label>
+                <select
+                  data-psb="ai-token-scope-select"
+                  id="ai-token-scope"
+                  onChange={(event) => {
+                    setTokenScope(event.target.value as McpTokenScopeView);
+                  }}
+                  value={tokenScope}
+                >
+                  <option value="read-only">{copy.tokenScopeReadOnly}</option>
+                  <option value="read-write">{copy.tokenScopeReadWrite}</option>
+                </select>
+              </div>
+              <div className="psb-ai-field">
+                <label htmlFor="ai-token-expiry">{copy.tokenExpiryLabel}</label>
+                <select
+                  data-psb="ai-token-expiry-select"
+                  id="ai-token-expiry"
+                  onChange={(event) => {
+                    setTokenExpiryPreset(event.target.value as TokenExpiryPreset);
+                  }}
+                  value={tokenExpiryPreset}
+                >
+                  {TOKEN_EXPIRY_PRESETS.map((preset) => (
+                    <option key={preset} value={preset}>
+                      {preset === 'never'
+                        ? copy.tokenExpiryNever
+                        : preset === '7d'
+                          ? copy.tokenExpiry7d
+                          : preset === '30d'
+                            ? copy.tokenExpiry30d
+                            : copy.tokenExpiry90d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
             <div className="psb-ai-inline-field">
               <input
                 aria-label={copy.tokenLabelField}
@@ -952,12 +1023,26 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                       <code className="psb-ai-path-code">
                         {`${copy.tokenPrefixLabel} ${item.prefix}`}
                       </code>
+                      <span className="psb-ai-badge" data-psb="ai-token-scope-badge">
+                        {(item.scope ?? 'read-write') === 'read-only'
+                          ? copy.tokenScopeReadOnly
+                          : copy.tokenScopeReadWrite}
+                      </span>
+                      {item.expiresAt !== undefined ? (
+                        <span className="psb-ai-badge" data-psb="ai-token-expiry">
+                          {`${copy.tokenExpiresPrefix} ${item.expiresAt.slice(0, 10)}`}
+                        </span>
+                      ) : null}
                     </div>
                     <div className="psb-ai-token-actions">
                       <span
                         className={item.active ? 'psb-ai-badge psb-ai-badge--ok' : 'psb-ai-badge'}
                       >
-                        {item.active ? copy.tokenActiveBadge : copy.tokenRevokedBadge}
+                        {item.active
+                          ? copy.tokenActiveBadge
+                          : item.expired === true
+                            ? copy.tokenExpiredBadge
+                            : copy.tokenRevokedBadge}
                       </span>
                       {item.active ? (
                         <button

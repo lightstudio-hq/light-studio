@@ -99,8 +99,20 @@ export interface AiHubCopy {
   readonly downloadingBundleBtn: string;
   readonly remoteEndpointLabel: string;
   readonly remoteAuthLabel: string;
+  readonly remoteTransportLabel: string;
   readonly tokenLabelField: string;
   readonly tokenLabelPlaceholder: string;
+  readonly tokenScopeLabel: string;
+  readonly tokenScopeReadOnly: string;
+  readonly tokenScopeReadWrite: string;
+  readonly tokenExpiryLabel: string;
+  readonly tokenExpiryNever: string;
+  readonly tokenExpiry7d: string;
+  readonly tokenExpiry30d: string;
+  readonly tokenExpiry90d: string;
+  readonly tokenExpiredBadge: string;
+  readonly tokenExpiresPrefix: string;
+  readonly tokenLimitError: string;
   readonly issueTokenBtn: string;
   readonly issuingTokenBtn: string;
   readonly copyTokenBtn: string;
@@ -199,8 +211,20 @@ const ZH_CN: AiHubCopy = {
   downloadingBundleBtn: '正在下载',
   remoteEndpointLabel: '远程地址',
   remoteAuthLabel: '验证请求头',
+  remoteTransportLabel: 'HTTP JSON-RPC',
   tokenLabelField: '令牌用途',
   tokenLabelPlaceholder: '例如 Cursor 或 Claude',
+  tokenScopeLabel: '权限',
+  tokenScopeReadOnly: '只读',
+  tokenScopeReadWrite: '可写',
+  tokenExpiryLabel: '有效期',
+  tokenExpiryNever: '永不过期',
+  tokenExpiry7d: '7 天',
+  tokenExpiry30d: '30 天',
+  tokenExpiry90d: '90 天',
+  tokenExpiredBadge: '已过期',
+  tokenExpiresPrefix: '到期',
+  tokenLimitError: '已达活跃令牌上限，请先吊销旧令牌',
   issueTokenBtn: '签发令牌',
   issuingTokenBtn: '正在签发',
   copyTokenBtn: '复制令牌',
@@ -340,8 +364,20 @@ const ZH_TW: AiHubCopy = {
   downloadingBundleBtn: '正在下載',
   remoteEndpointLabel: '遠端位址',
   remoteAuthLabel: '驗證標頭',
+  remoteTransportLabel: 'HTTP JSON-RPC',
   tokenLabelField: '權杖用途',
   tokenLabelPlaceholder: '例如 Cursor 或 Claude',
+  tokenScopeLabel: '權限',
+  tokenScopeReadOnly: '唯讀',
+  tokenScopeReadWrite: '可寫',
+  tokenExpiryLabel: '有效期',
+  tokenExpiryNever: '永不過期',
+  tokenExpiry7d: '7 天',
+  tokenExpiry30d: '30 天',
+  tokenExpiry90d: '90 天',
+  tokenExpiredBadge: '已過期',
+  tokenExpiresPrefix: '到期',
+  tokenLimitError: '已達活躍權杖上限，請先撤銷舊權杖',
   issueTokenBtn: '簽發權杖',
   issuingTokenBtn: '正在簽發',
   copyTokenBtn: '複製權杖',
@@ -482,8 +518,20 @@ const EN: AiHubCopy = {
   downloadingBundleBtn: 'Loading',
   remoteEndpointLabel: 'Endpoint',
   remoteAuthLabel: 'Auth header',
+  remoteTransportLabel: 'HTTP JSON-RPC',
   tokenLabelField: 'Token label',
   tokenLabelPlaceholder: 'Cursor or Claude',
+  tokenScopeLabel: 'Scope',
+  tokenScopeReadOnly: 'Read only',
+  tokenScopeReadWrite: 'Read write',
+  tokenExpiryLabel: 'Expiry',
+  tokenExpiryNever: 'Never',
+  tokenExpiry7d: '7 days',
+  tokenExpiry30d: '30 days',
+  tokenExpiry90d: '90 days',
+  tokenExpiredBadge: 'Expired',
+  tokenExpiresPrefix: 'Expires',
+  tokenLimitError: 'Active token limit reached, revoke one first',
   issueTokenBtn: 'Issue Token',
   issuingTokenBtn: 'Issuing',
   copyTokenBtn: 'Copy Token',
@@ -625,8 +673,20 @@ const JA: AiHubCopy = {
   downloadingBundleBtn: '取得中',
   remoteEndpointLabel: '接続先',
   remoteAuthLabel: '認証ヘッダー',
+  remoteTransportLabel: 'HTTP JSON-RPC',
   tokenLabelField: 'トークン用途',
   tokenLabelPlaceholder: '例 Cursor または Claude',
+  tokenScopeLabel: '権限',
+  tokenScopeReadOnly: '読み取り専用',
+  tokenScopeReadWrite: '読み書き',
+  tokenExpiryLabel: '有効期限',
+  tokenExpiryNever: '無期限',
+  tokenExpiry7d: '7 日',
+  tokenExpiry30d: '30 日',
+  tokenExpiry90d: '90 日',
+  tokenExpiredBadge: '期限切れ',
+  tokenExpiresPrefix: '期限',
+  tokenLimitError: '有効なトークン上限に達しました',
   issueTokenBtn: 'トークン発行',
   issuingTokenBtn: '発行中',
   copyTokenBtn: 'コピー',

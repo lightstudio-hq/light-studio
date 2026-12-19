@@ -97,7 +97,7 @@ export interface McpPresetsPayload {
   readonly genericJson: string;
   readonly clients: readonly McpClientPresetItem[];
   readonly remoteEndpointUrl?: string;
-  readonly remoteTransport?: 'streamable-http' | 'json-rpc-http';
+  readonly remoteTransport?: 'http-json-rpc';
   readonly bearerHeaderName?: 'Authorization';
 }
 
@@ -454,7 +454,7 @@ export async function buildMcpPresets(options: {
       genericJson,
       clients,
       remoteEndpointUrl,
-      remoteTransport: 'streamable-http',
+      remoteTransport: 'http-json-rpc',
       bearerHeaderName: 'Authorization',
     };
   }
