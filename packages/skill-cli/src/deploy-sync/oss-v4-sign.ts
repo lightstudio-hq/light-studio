@@ -25,7 +25,11 @@ function encodeCanonicalUri(bucket: string, objectKey?: string): string {
   if (normalizedKey === '') {
     return `/${encodeRfc3986(cleanBucket)}/`;
   }
-  const encodedSegments = normalizedKey.split('/').map((seg) => encodeRfc3986(seg));
+  const segments = normalizedKey.split('/').filter((seg) => seg !== '');
+  if (segments.length === 0) {
+    return `/${encodeRfc3986(cleanBucket)}/`;
+  }
+  const encodedSegments = segments.map((seg) => encodeRfc3986(seg));
   return `/${encodeRfc3986(cleanBucket)}/${encodedSegments.join('/')}`;
 }
 
