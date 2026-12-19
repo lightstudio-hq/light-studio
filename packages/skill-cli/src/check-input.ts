@@ -156,6 +156,22 @@ function toPageSnapshot(page: Page, project: Project) {
   };
 }
 
+function toSceneNotesLocalized(
+  raw: Record<string, Partial<Record<string, string>>> | undefined,
+): Readonly<Record<string, Readonly<Record<string, string>>>> | undefined {
+  if (raw === undefined) {
+    return undefined;
+  }
+  const out: Record<string, Readonly<Record<string, string>>> = {};
+  for (const [assetId, localized] of Object.entries(raw)) {
+    const cleaned = toLocalizedText(localized);
+    if (cleaned !== undefined) {
+      out[assetId] = cleaned;
+    }
+  }
+  return Object.keys(out).length === 0 ? undefined : out;
+}
+
 function toWorkSnapshot(work: Work) {
   const titleLocalized = toLocalizedText(work.titleLocalized);
   if (work.kind === 'single') {
@@ -168,6 +184,7 @@ function toWorkSnapshot(work: Work) {
       assetId: work.assetId,
     };
   }
+  const sceneNotesLocalized = toSceneNotesLocalized(work.sceneNotesLocalized);
   return {
     kind: 'series' as const,
     id: work.id,
@@ -177,9 +194,7 @@ function toWorkSnapshot(work: Work) {
     members: work.members,
     coverAssetId: work.coverAssetId,
     ...(work.sceneNotes === undefined ? {} : { sceneNotes: work.sceneNotes }),
-    ...(work.sceneNotesLocalized === undefined
-      ? {}
-      : { sceneNotesLocalized: work.sceneNotesLocalized }),
+    ...(sceneNotesLocalized === undefined ? {} : { sceneNotesLocalized }),
   };
 }
 

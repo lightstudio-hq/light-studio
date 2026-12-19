@@ -720,7 +720,7 @@ export async function runCreateSite(input: RunCreateSiteInput): Promise<CreateSi
   const git = resolveDesktopGit(input);
   if (!git.available) {
     const detail =
-      process.platform === 'darwin'
+      globalThis.process.platform === 'darwin'
         ? `${m.bundledGitMissingPath(git.command)} (xcode-select --install)`
         : m.bundledGitMissingPath(git.command);
     return {

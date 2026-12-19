@@ -626,7 +626,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     if (trashTarget === null || typeof window === 'undefined') {
       return;
     }
-    const onKeyDown = (event: KeyboardEvent): void => {
+    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key === 'Escape' && !trashTarget.deleting) {
         event.preventDefault();
         setTrashTarget(null);
