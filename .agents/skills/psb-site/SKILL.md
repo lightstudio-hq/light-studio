@@ -48,8 +48,8 @@ version: 4
 - 导航放哪 / 四态语言切换器 / 页脚 / 关于页 / 署名页 → psb-frame
 - 看看我的站有什么问题 / 改完验收 / 导出验收 / 上线复查 → psb-audit
 - 检查报错了 / 发布不让过 / 自定义板块检查未通过 → psb-fix
-- 本地检查、构建与发布正式产物（`dist/<locale>/`） → psb-publish
-- 导出部署包 / 跨平台同步上限检查 / 公网巡检与发版档案 → psb-deploy
+- 本地检查与正式构建到 `dist/<locale>/` → psb-publish
+- 导出部署包 / 引导公网部署、覆盖更新与回退 / 线上排障、公网复检与维护无密钥上线档案 → psb-deploy
 
 ## 5. 四条横切
 - **开工**：检查 `.studio/TASTE.md`（品味偏好）与 `.studio/ai-focus.json`（Studio 当前焦点），通过 `psb_session_control`（`begin`）或 `psb session begin` 取会话锁并记下 `sessionId`；不并发。

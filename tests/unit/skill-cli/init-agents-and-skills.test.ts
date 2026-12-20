@@ -136,7 +136,6 @@ describe('psb init 写入根目录 AGENTS.md 与 19 套技能卡 v4（ADR-0114�
     );
 
     // 校验新增与升级技能卡关键能力与过时否定表述清除。
-    expect(SKILL_FILES['psb-deploy/SKILL.md']?.content).toContain('psb deploy-check');
     expect(SKILL_FILES['psb-prototype/SKILL.md']?.content).toContain('--psb-');
     expect(SKILL_FILES['psb-prototype/SKILL.md']?.content).toContain('psb_prototype_promote');
     expect(SKILL_FILES['psb-custom-block/SKILL.md']?.content).toContain('psb_custom_block_studio');
@@ -149,6 +148,32 @@ describe('psb init 写入根目录 AGENTS.md 与 19 套技能卡 v4（ADR-0114�
       '当前版本尚未内置自动从照片文件读取相机 EXIF',
     );
     expect(SKILL_FILES['psb-site/SKILL.md']?.content).not.toContain('结束并保存');
+  });
+
+  it('出厂路由区分本地构建和公网部署，部署卡先查档再体检，公网验收后才记档', () => {
+    const router = SKILL_FILES['psb-site/SKILL.md']?.content;
+    expect(router).toMatch(/本地.*dist\/.*→ psb-publish/u);
+    expect(router).toMatch(/公网部署.*覆盖更新.*线上排障.*→ psb-deploy/u);
+
+    const card = SKILL_FILES['psb-deploy/SKILL.md']?.content;
+    expect(card).toMatch(
+      /psb_get_deployments.*psb deploy-check --platform.*psb_deploy_check.*--url .*psb_record_deployment/su,
+    );
+    expect(card).toMatch(/OAuth.*basePath.*上传.*覆盖.*回退/su);
+    expect(card).toMatch(/全部通过.*psb_record_deployment.*verifyStatus: "passed"/u);
+    expect(card).toContain('projectOrBucket');
+    expect(card).toContain('user:pass@');
+  });
+
+  it('出厂部署卡按平台说明上传限制、更新清理与未实测边界', () => {
+    const card = SKILL_FILES['psb-deploy/SKILL.md']?.content;
+    expect(card).toMatch(/超过 1,000 .*禁止.*拖拽.*wrangler pages deploy/u);
+    expect(card).toContain('/:locale/assets/*');
+    expect(card).toContain('git revert');
+    expect(card).toContain('SupportSubDir: true');
+    expect(card).toContain('--delete');
+    expect(card).toContain('set-props');
+    expect(card).toMatch(/腾讯云 COS.*未完成真机/u);
   });
 
   it('首笔提交将根目录 AGENTS.md 与 19 份技能卡一并写入 Git 历史', async () => {
