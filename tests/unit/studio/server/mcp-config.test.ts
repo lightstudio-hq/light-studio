@@ -503,4 +503,91 @@ describe('Studio /api/mcp/* 配置生成与安全写入', () => {
       join(fakeHome, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json'),
     );
   });
+
+  it('Codex TOML 支持 BOM 与段头行尾注释，并拒绝未闭合或含非法尾缀的段头', async () => {
+    const { server, fakeCodexHome } = await setupServerWithFakeHome('mcp-codex-inline-comment');
+    const tomlPath = join(fakeCodexHome, 'config.toml');
+    const bomToml =
+      '\uFEFF' +
+      [
+        'model = "gpt-5"',
+        '[mcp_servers."light-studio"] # old server comment',
+        'command = "old-psb"',
+        '[profiles.fast] # keep me',
+        'approval_policy = "on-request"',
+        '',
+      ].join('\n');
+    await writeFile(tomlPath, bomToml, 'utf8');
+
+    const okRes = await fetch(`${server.url}/api/mcp/apply`, {
+      method: 'POST',
+      headers: {
+        'x-psb-token': server.token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ clientId: 'codex' }),
+    });
+    expect(okRes.status).toBe(200);
+    const okJson = (await okRes.json()) as { ok: boolean };
+    expect(okJson.ok).toBe(true);
+    const updated = await readFile(tomlPath, 'utf8');
+    expect(updated).toContain('[profiles.fast] # keep me');
+    expect(updated).not.toContain('old-psb');
+    expect(updated).toContain('[mcp_servers."light-studio"]');
+
+    for (const badToml of ['[unclosed\nkey = 1\n', '[profiles.fast] trailing_junk\n']) {
+      await writeFile(tomlPath, badToml, 'utf8');
+      const badRes = await fetch(`${server.url}/api/mcp/apply`, {
+        method: 'POST',
+        headers: {
+          'x-psb-token': server.token,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ clientId: 'codex' }),
+      });
+      expect(badRes.status).toBe(200);
+      expect(await badRes.json()).toMatchObject({
+        ok: false,
+        errorKind: 'precondition',
+        precondition: { reason: 'invalid-config-toml' },
+      });
+      expect(await readFile(tomlPath, 'utf8')).toBe(badToml);
+    }
+  });
+
+  it('目标配置路径无法创建目录或为目录时返回结构化 env 错误而非 HTTP 500', async () => {
+    const { server, fakeHome, fakeCodexHome } = await setupServerWithFakeHome('mcp-io-env-err');
+
+    // 用同名普通文件占住 .cursor，使 mkdir 失败
+    await writeFile(join(fakeHome, '.cursor'), 'not-a-directory', 'utf8');
+    const cursorRes = await fetch(`${server.url}/api/mcp/apply`, {
+      method: 'POST',
+      headers: {
+        'x-psb-token': server.token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ clientId: 'cursor' }),
+    });
+    expect(cursorRes.status).toBe(200);
+    expect(await cursorRes.json()).toMatchObject({
+      ok: false,
+      errorKind: 'env',
+    });
+
+    // 用目录占住 config.toml，使 readFile 返回 EISDIR
+    await mkdir(join(fakeCodexHome, 'config.toml'), { recursive: true });
+    const codexRes = await fetch(`${server.url}/api/mcp/apply`, {
+      method: 'POST',
+      headers: {
+        'x-psb-token': server.token,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ clientId: 'codex' }),
+    });
+    expect(codexRes.status).toBe(200);
+    expect(await codexRes.json()).toMatchObject({
+      ok: false,
+      errorKind: 'env',
+    });
+  });
 });

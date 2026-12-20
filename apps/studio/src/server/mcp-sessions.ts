@@ -145,6 +145,15 @@ export class RemoteMcpSessionStore {
     return { ok: true, entry: this.createSession(tokenId, factory, nowMs) };
   }
 
+  deleteSession(tokenId: string, mcpSessionId: string): boolean {
+    const entry = this.sessions.get(mcpSessionId);
+    if (entry === undefined || entry.tokenId !== tokenId) {
+      return false;
+    }
+    this.deleteSessionEntry(mcpSessionId, tokenId);
+    return true;
+  }
+
   revokeToken(tokenId: string): void {
     for (const [id, entry] of [...this.sessions.entries()]) {
       if (entry.tokenId === tokenId) {

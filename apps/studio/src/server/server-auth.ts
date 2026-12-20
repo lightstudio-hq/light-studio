@@ -479,20 +479,25 @@ export class ServerAuthManager {
   /**
    * `server-session` 请求总门卫（在路由分发前运行）。
    * 豁免白名单仅：`GET /api/health`、`GET /api/auth/status`、`POST /api/auth/setup`、
-   * `POST /api/auth/login`，以及改用独立 Bearer 令牌鉴权的 `POST /api/mcp`（绝不含 `GET /api/mcp`
-   * 或 `/api/mcp/tokens*`）。豁免路径仍必须通过 `checkOriginForServer` 同源防跨站拦截。
+   * `POST /api/auth/login`，以及改用独立 Bearer 令牌鉴权的 `POST /api/mcp` 与携带
+   * `Mcp-Session-Id` 的 `DELETE /api/mcp`（绝不含 `GET /api/mcp`、无会话头的
+   * `DELETE /api/mcp` 或 `/api/mcp/tokens*`）。豁免路径仍必须通过 `checkOriginForServer` 同源防跨站拦截。
    */
   async checkRequestAuth(
     req: IncomingMessage,
     pathname: string,
     method: string,
   ): Promise<TransportFailure | null> {
+    const rawMcpSessionId = req.headers['mcp-session-id'];
+    const hasMcpSessionId =
+      typeof rawMcpSessionId === 'string' && rawMcpSessionId.trim().length > 0;
     const isExempt =
       (method === 'GET' && (pathname === '/api/health' || pathname === '/api/auth/status')) ||
       (method === 'POST' &&
         (pathname === '/api/auth/setup' ||
           pathname === '/api/auth/login' ||
-          pathname === '/api/mcp'));
+          pathname === '/api/mcp')) ||
+      (method === 'DELETE' && pathname === '/api/mcp' && hasMcpSessionId);
 
     if (isExempt) {
       return this.checkOriginForServer(req.headers);

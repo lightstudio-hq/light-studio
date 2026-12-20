@@ -3,6 +3,7 @@
  */
 
 import { rm } from 'node:fs/promises';
+import { resolve } from 'node:path';
 
 import {
   describeLockState,
@@ -49,6 +50,17 @@ function optionalNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
 }
 
+function boundSessionIdForRoot(ctx: McpRuntimeContext, root: string): string | undefined {
+  const sid = optionalNonEmptyString(ctx.sessionId);
+  if (sid === undefined) {
+    return undefined;
+  }
+  if (ctx.sessionRoot !== undefined && resolve(ctx.sessionRoot) !== resolve(root)) {
+    return undefined;
+  }
+  return sid;
+}
+
 async function handleSessionControl(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
@@ -71,7 +83,7 @@ async function handleSessionControl(
   switch (action as SessionControlAction) {
     case 'status': {
       const sessionId =
-        optionalNonEmptyString(args['sessionId']) ?? optionalNonEmptyString(ctx.sessionId);
+        optionalNonEmptyString(args['sessionId']) ?? boundSessionIdForRoot(ctx, root);
       const descResult = await describeLockState(root, sessionId);
       const description = descResult.ok
         ? descResult.value
@@ -112,12 +124,13 @@ async function handleSessionControl(
         return errorResult('开启 AI 协作会话失败', begun.failure);
       }
       ctx.sessionId = begun.value.sessionId;
+      ctx.sessionRoot = resolve(root);
       return okResult(begun.value);
     }
 
     case 'end': {
       const sessionId =
-        optionalNonEmptyString(args['sessionId']) ?? optionalNonEmptyString(ctx.sessionId);
+        optionalNonEmptyString(args['sessionId']) ?? boundSessionIdForRoot(ctx, root);
       if (sessionId === undefined) {
         return errorResult('结束会话必须提供 sessionId');
       }
@@ -132,6 +145,7 @@ async function handleSessionControl(
       }
       if (ctx.sessionId === sessionId) {
         delete ctx.sessionId;
+        delete ctx.sessionRoot;
       }
       return okResult(ended.value);
     }

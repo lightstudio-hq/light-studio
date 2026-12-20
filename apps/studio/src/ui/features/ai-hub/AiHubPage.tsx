@@ -593,6 +593,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         case 'payload-too-large':
           return { label: copy.auditOutcomePayloadTooLarge, ok: false };
         case 'invalid-request':
+        case 'unsupported-protocol-version':
           return { label: copy.auditOutcomeInvalidRequest, ok: false };
         case 'rpc-error':
           return { label: copy.auditOutcomeRpcError, ok: false };

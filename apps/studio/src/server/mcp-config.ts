@@ -539,25 +539,91 @@ function formatBackupTimestamp(now: Date): string {
   return now.toISOString().replaceAll(':', '-').replaceAll('.', '-');
 }
 
+function parseTomlTableHeader(trimmed: string): string | null {
+  if (!trimmed.startsWith('[')) {
+    return null;
+  }
+  const isArrayTable = trimmed.startsWith('[[');
+  const openLen = isArrayTable ? 2 : 1;
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  let closeIndex = -1;
+
+  for (let i = openLen; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (quote !== null) {
+      if (quote === '"' && escaped) {
+        escaped = false;
+        continue;
+      }
+      if (quote === '"' && ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === ']') {
+      if (isArrayTable) {
+        if (trimmed[i + 1] !== ']') {
+          return null;
+        }
+        closeIndex = i;
+        break;
+      }
+      closeIndex = i;
+      break;
+    }
+  }
+
+  if (quote !== null || closeIndex < 0) {
+    return null;
+  }
+  const inner = trimmed.slice(openLen, closeIndex).trim();
+  if (inner.length === 0) {
+    return null;
+  }
+  const trailing = trimmed.slice(closeIndex + openLen).trim();
+  if (trailing.length > 0 && !trailing.startsWith('#')) {
+    return null;
+  }
+  return inner;
+}
+
+const PERMISSION_FS_ERROR_CODES: ReadonlySet<string> = new Set(['EACCES', 'EPERM', 'EROFS']);
+
+function classifyFsErrorReason(error: unknown): 'io-permission' | 'io-error' {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return typeof code === 'string' && PERMISSION_FS_ERROR_CODES.has(code)
+    ? 'io-permission'
+    : 'io-error';
+}
+
 function mergeCodexToml(
   existing: string,
   snippet: string,
 ): { readonly ok: true; readonly text: string } | { readonly ok: false } {
-  if (existing.includes('\0')) {
+  const normalizedExisting = existing.replace(/^\uFEFF/u, '');
+  if (normalizedExisting.includes('\0')) {
     return { ok: false };
   }
-  const lines = existing.split(/\r?\n/u);
+  const lines = normalizedExisting.split(/\r?\n/u);
   const kept: string[] = [];
   let skipping = false;
 
   for (const line of lines) {
     const trimmed = line.trim();
     if (trimmed.startsWith('[')) {
-      if (!trimmed.endsWith(']')) {
+      const headerName = parseTomlTableHeader(trimmed);
+      if (headerName === null) {
         return { ok: false };
       }
-      const headerMatch = /^\[+\s*([^\]]+?)\s*\]+$/u.exec(trimmed);
-      const headerName = headerMatch?.[1]?.trim() ?? '';
       const normalizedHeader = headerName.replaceAll('"', '').replaceAll("'", '');
       if (
         normalizedHeader === `mcp_servers.${MCP_SERVER_NAME}` ||
@@ -614,7 +680,7 @@ export async function applyMcpClientConfig(options: {
         ok: false,
         errorKind: 'env',
         params: {
-          reason: 'io-error',
+          reason: classifyFsErrorReason(error),
           stderrTail: error instanceof Error ? error.message : String(error),
         },
       };
@@ -686,15 +752,24 @@ export async function applyMcpClientConfig(options: {
     nextText = `${JSON.stringify(mergedObj, null, 2)}\n`;
   }
 
-  await mkdir(dirname(configPath), { recursive: true });
-
   let backupPath: string | null = null;
-  if (rawExisting !== null) {
-    backupPath = `${configPath}.${formatBackupTimestamp(now)}.bak`;
-    await writeTextAtomic(backupPath, rawExisting);
+  try {
+    await mkdir(dirname(configPath), { recursive: true });
+    if (rawExisting !== null) {
+      backupPath = `${configPath}.${formatBackupTimestamp(now)}.bak`;
+      await writeTextAtomic(backupPath, rawExisting);
+    }
+    await writeTextAtomic(configPath, nextText);
+  } catch (error) {
+    return {
+      ok: false,
+      errorKind: 'env',
+      params: {
+        reason: classifyFsErrorReason(error),
+        stderrTail: error instanceof Error ? error.message : String(error),
+      },
+    };
   }
-
-  await writeTextAtomic(configPath, nextText);
 
   return {
     ok: true,

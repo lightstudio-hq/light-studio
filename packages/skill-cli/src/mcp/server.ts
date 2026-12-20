@@ -7,7 +7,9 @@
  * 3. `stdout` 仅输出合法 JSON-RPC 2.0 报文；人类日志/错误一律走 `stderr`（`--quiet` 可静默）。
  */
 
-import { isProjectRoot, readActiveSitePointer } from '@psb/project-io';
+import { resolve } from 'node:path';
+
+import { isProjectRoot, readActiveSitePointer, readLockInfo } from '@psb/project-io';
 
 import type { KernelDeps } from '../types.js';
 import { supportsClientElicitation } from './elicitation.js';
@@ -44,6 +46,8 @@ export interface McpServerInstance {
   processRawFrame(raw: string): Promise<JsonRpcResponse | null>;
   getBoundSessionId(): string | undefined;
   clearBoundSessionId(sessionId?: string): void;
+  getProtocolVersion(): string;
+  syncHeaderProtocolVersion(version: string): void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -96,6 +100,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
   let lastPointerUpdatedAt: string | null = null;
   let supportsElicitation = false;
   let negotiatedProtocolVersion: SupportedProtocolVersion = DEFAULT_PROTOCOL_VERSION;
+  let hasInitialized = false;
   const serverMode = options.serverMode === true;
 
   const ctx: McpRuntimeContext = {
@@ -120,6 +125,21 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
   const refreshFollowActiveRoot = async (): Promise<void> => {
     if (serverMode || options.followActive !== true) {
       return;
+    }
+    if (ctx.sessionId !== undefined) {
+      const lockedRoot = resolve(ctx.sessionRoot ?? activeRoot);
+      const lockInfo = await readLockInfo(lockedRoot);
+      const lockStillMine =
+        lockInfo.ok &&
+        lockInfo.value !== null &&
+        lockInfo.value.mode === 'session' &&
+        lockInfo.value.sessionId === ctx.sessionId;
+      if (lockStillMine) {
+        activeRoot = lockedRoot;
+        return;
+      }
+      delete ctx.sessionId;
+      delete ctx.sessionRoot;
     }
     const pointer = await readActiveSitePointer({ env: options.deps.env });
     if (pointer !== null && (await isProjectRoot(pointer.root))) {
@@ -172,6 +192,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
           await refreshFollowActiveRoot();
           const protocolVersion = negotiateProtocolVersion(request.params);
           negotiatedProtocolVersion = protocolVersion;
+          hasInitialized = true;
           const clientCapabilities = isRecord(request.params)
             ? request.params['capabilities']
             : undefined;
@@ -304,6 +325,13 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
     clearBoundSessionId: (targetSessionId?: string) => {
       if (targetSessionId === undefined || ctx.sessionId === targetSessionId) {
         delete ctx.sessionId;
+        delete ctx.sessionRoot;
+      }
+    },
+    getProtocolVersion: () => negotiatedProtocolVersion,
+    syncHeaderProtocolVersion: (version: string) => {
+      if (!hasInitialized && (SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(version)) {
+        negotiatedProtocolVersion = version as SupportedProtocolVersion;
       }
     },
   };

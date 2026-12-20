@@ -1649,4 +1649,179 @@ describe('F-02 远程 MCP 会话持久化、Mcp-Session-Id 与跨令牌隔离', 
     });
     expect(postAudit.status).toBe(404);
   });
+
+  it('R4: 支持携带 Mcp-Session-Id 的 DELETE 优雅注销（不删 .lock）、MCP-Protocol-Version 校验回显与拒收批量数组', async () => {
+    const { server, root, cookie } = await setupServerModeStudio({
+      name: 'server-r4-http',
+      kind: 'v2',
+    });
+
+    const rwRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ label: 'r4-rw', scope: 'read-write' }),
+    });
+    const rwToken = ((await rwRes.json()) as { value: { plaintextToken: string } }).value
+      .plaintextToken;
+
+    const roRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ label: 'r4-ro', scope: 'read-only' }),
+    });
+    const roToken = ((await roRes.json()) as { value: { plaintextToken: string } }).value
+      .plaintextToken;
+
+    // 1. initialize 并校验响应头回显 MCP-Protocol-Version
+    const initRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${rwToken}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26', clientInfo: { name: 'r4-cli', version: '1' } },
+      }),
+    });
+    expect(initRes.status).toBe(200);
+    const rwSessionId = initRes.headers.get('mcp-session-id') ?? '';
+    expect(rwSessionId.length).toBeGreaterThan(0);
+    expect(initRes.headers.get('mcp-protocol-version')).toBe('2025-03-26');
+
+    const notifyRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${rwToken}`,
+        'mcp-session-id': rwSessionId,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
+    });
+    expect(notifyRes.status).toBe(202);
+    expect(notifyRes.headers.get('mcp-protocol-version')).toBe('2025-03-26');
+
+    // 2. 不受支持的 MCP-Protocol-Version 拒绝 400
+    const badProtoRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${rwToken}`,
+        'mcp-protocol-version': '1999-01-01',
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }),
+    });
+    expect(badProtoRes.status).toBe(400);
+
+    // 3. 无预先 initialize 但携带 MCP-Protocol-Version: 2025-03-26 的请求应剔除 structuredContent 与 resource_link
+    const roInitQuery = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${roToken}`,
+        'mcp-protocol-version': '2025-03-26',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'psb_discover_blocks', arguments: { pageKind: 'home', query: 'hero' } },
+      }),
+    });
+    expect(roInitQuery.status).toBe(200);
+    expect(roInitQuery.headers.get('mcp-protocol-version')).toBe('2025-03-26');
+    const roSessionId = roInitQuery.headers.get('mcp-session-id') ?? '';
+    const roQueryJson = (await roInitQuery.json()) as {
+      result: { structuredContent?: unknown; content: Array<{ type: string }> };
+    };
+    expect(roQueryJson.result.structuredContent).toBeUndefined();
+    expect(roQueryJson.result.content.some((item) => item.type === 'resource_link')).toBe(false);
+
+    // 4. JSON-RPC 批量数组返回清晰 400 错误
+    const batchRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${rwToken}` },
+      body: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'ping' }]),
+    });
+    expect(batchRes.status).toBe(400);
+    const batchJson = (await batchRes.json()) as { error: { message: string } };
+    expect(batchJson.error.message).toContain('batch');
+
+    // 5. 上锁后测试 DELETE：匿名/仅 Cookie 带会话头 -> 401；跨令牌 DELETE -> 404；本人 DELETE -> 204 且不删 .lock
+    const beginRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${rwToken}`,
+        'mcp-session-id': rwSessionId,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'psb_session_control', arguments: { action: 'begin' } },
+      }),
+    });
+    expect(beginRes.status).toBe(200);
+    expect(existsSync(lockFilePath(root))).toBe(true);
+
+    const anonDelete = await fetch(`${server.url}/api/mcp`, {
+      method: 'DELETE',
+      headers: { 'mcp-session-id': rwSessionId },
+    });
+    expect(anonDelete.status).toBe(401);
+    expect(anonDelete.headers.get('www-authenticate')).toBe('Bearer');
+
+    const cookieDelete = await fetch(`${server.url}/api/mcp`, {
+      method: 'DELETE',
+      headers: { cookie, 'mcp-session-id': rwSessionId },
+    });
+    expect(cookieDelete.status).toBe(401);
+    expect(cookieDelete.headers.get('www-authenticate')).toBe('Bearer');
+
+    const crossTokenDelete = await fetch(`${server.url}/api/mcp`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${roToken}`, 'mcp-session-id': rwSessionId },
+    });
+    expect(crossTokenDelete.status).toBe(404);
+
+    // read-only 令牌可优雅注销自己的会话
+    const roDelete = await fetch(`${server.url}/api/mcp`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${roToken}`, 'mcp-session-id': roSessionId },
+    });
+    expect(roDelete.status).toBe(204);
+
+    const rwDelete = await fetch(`${server.url}/api/mcp`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${rwToken}`, 'mcp-session-id': rwSessionId },
+    });
+    expect(rwDelete.status).toBe(204);
+    expect(existsSync(lockFilePath(root))).toBe(true);
+
+    // 注销后再使用旧会话编号返回 404
+    const afterDeleteRes = await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${rwToken}`,
+        'mcp-session-id': rwSessionId,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'ping' }),
+    });
+    expect(afterDeleteRes.status).toBe(404);
+
+    // 核查审计日志记录了 session/delete 与 unsupported-protocol-version
+    const auditRes = await fetch(`${server.url}/api/mcp/audit?limit=20`, { headers: { cookie } });
+    const auditJson = (await auditRes.json()) as {
+      ok: boolean;
+      value: { events: Array<{ method: string; outcome: string }> };
+    };
+    expect(auditJson.ok).toBe(true);
+    expect(
+      auditJson.value.events.some((e) => e.method === 'session/delete' && e.outcome === 'ok'),
+    ).toBe(true);
+    expect(auditJson.value.events.some((e) => e.outcome === 'unsupported-protocol-version')).toBe(
+      true,
+    );
+  });
 });

@@ -2972,6 +2972,12 @@ function sendRawJson(
   res.end(payload);
 }
 
+const SUPPORTED_MCP_PROTOCOL_VERSIONS: ReadonlySet<string> = new Set([
+  '2025-06-18',
+  '2025-03-26',
+  '2024-11-05',
+]);
+
 async function handleRemoteMcpRoute(
   req: IncomingMessage,
   res: ServerResponse,
@@ -2984,7 +2990,14 @@ async function handleRemoteMcpRoute(
     return;
   }
 
-  if (method !== 'POST') {
+  const headerSessionIdRaw = req.headers['mcp-session-id'];
+  const headerSessionId =
+    typeof headerSessionIdRaw === 'string' && headerSessionIdRaw.trim().length > 0
+      ? headerSessionIdRaw.trim()
+      : undefined;
+  const isGracefulDelete = method === 'DELETE' && headerSessionId !== undefined;
+
+  if (method !== 'POST' && !isGracefulDelete) {
     sendRawJson(
       res,
       405,
@@ -3126,6 +3139,96 @@ async function handleRemoteMcpRoute(
     return;
   }
 
+  const rawHeaderProtocolVersion = req.headers['mcp-protocol-version'];
+  const headerProtocolVersion =
+    typeof rawHeaderProtocolVersion === 'string' && rawHeaderProtocolVersion.trim().length > 0
+      ? rawHeaderProtocolVersion.trim()
+      : undefined;
+  if (
+    headerProtocolVersion !== undefined &&
+    !SUPPORTED_MCP_PROTOCOL_VERSIONS.has(headerProtocolVersion)
+  ) {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: isGracefulDelete ? 'session/delete' : 'http',
+      outcome: 'unsupported-protocol-version',
+      status: 400,
+    });
+    sendRawJson(res, 400, {
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32600,
+        message: `Unsupported MCP-Protocol-Version header: ${headerProtocolVersion}`,
+      },
+    });
+    return;
+  }
+
+  if (isGracefulDelete) {
+    const rateDecision = guard.consumeRpcQuota(rateLimitKey, nowMs);
+    if (!rateDecision.allowed) {
+      const retryAfterSec = rateDecision.retryAfterSec ?? 60;
+      await writeAudit({
+        tokenId: tokenMeta.tokenId,
+        label: tokenMeta.label,
+        method: 'session/delete',
+        outcome: 'rate-limited',
+        status: 429,
+      });
+      sendRawJson(
+        res,
+        429,
+        {
+          ok: false,
+          errorKind: 'precondition',
+          reason: 'rate-limited',
+          retryAfterSec,
+        },
+        { 'retry-after': String(retryAfterSec) },
+      );
+      return;
+    }
+    const deleted = getRemoteMcpSessionStore(deps.service).deleteSession(
+      tokenMeta.tokenId,
+      headerSessionId,
+    );
+    if (!deleted) {
+      await writeAudit({
+        tokenId: tokenMeta.tokenId,
+        label: tokenMeta.label,
+        method: 'session/delete',
+        outcome: 'invalid-session',
+        status: 404,
+      });
+      sendRawJson(res, 404, {
+        jsonrpc: '2.0',
+        id: null,
+        error: {
+          code: -32001,
+          message: 'Unknown or expired Mcp-Session-Id',
+        },
+      });
+      return;
+    }
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: 'session/delete',
+      outcome: 'ok',
+      status: 204,
+    });
+    if (!res.writableEnded) {
+      res.writeHead(204, {
+        'cache-control': 'no-store',
+        'content-length': '0',
+      });
+      res.end();
+    }
+    return;
+  }
+
   const contentType = req.headers['content-type'];
   if (
     typeof contentType !== 'string' ||
@@ -3183,6 +3286,25 @@ async function handleRemoteMcpRoute(
   }
 
   const rawBody = body.value;
+  if (Array.isArray(rawBody)) {
+    await writeAudit({
+      tokenId: tokenMeta.tokenId,
+      label: tokenMeta.label,
+      method: 'http',
+      outcome: 'invalid-request',
+      status: 400,
+    });
+    sendRawJson(res, 400, {
+      jsonrpc: '2.0',
+      id: null,
+      error: {
+        code: -32600,
+        message:
+          'Invalid Request: JSON-RPC batch arrays are not supported; send a single JSON-RPC 2.0 object',
+      },
+    });
+    return;
+  }
   if (!isRecord(rawBody)) {
     await writeAudit({
       tokenId: tokenMeta.tokenId,
@@ -3277,11 +3399,6 @@ async function handleRemoteMcpRoute(
     return;
   }
 
-  const headerSessionIdRaw = req.headers['mcp-session-id'];
-  const headerSessionId =
-    typeof headerSessionIdRaw === 'string' && headerSessionIdRaw.trim().length > 0
-      ? headerSessionIdRaw.trim()
-      : undefined;
   const sessionStore = getRemoteMcpSessionStore(deps.service);
   const activeProjectRoot = deps.service.root;
   const createSessionServer = () =>
@@ -3327,12 +3444,18 @@ async function handleRemoteMcpRoute(
       activeSession = resolved.entry;
     }
 
+    if (rpcMethod !== 'initialize' && headerProtocolVersion !== undefined) {
+      activeSession.server.syncHeaderProtocolVersion(headerProtocolVersion);
+    }
+
     const rpcResponse = await activeSession.server.handleRequest({
       jsonrpc: '2.0',
       ...(hasId ? { id } : {}),
       method: rpcMethod,
       ...(Object.hasOwn(rawBody, 'params') ? { params: rpcParams } : {}),
     });
+
+    const responseProtocolVersion = activeSession.server.getProtocolVersion();
 
     if (rpcResponse === null) {
       await writeAudit({
@@ -3348,6 +3471,7 @@ async function handleRemoteMcpRoute(
           'cache-control': 'no-store',
           'content-length': '0',
           'mcp-session-id': activeSession.mcpSessionId,
+          'mcp-protocol-version': responseProtocolVersion,
         });
         res.end();
       }
@@ -3379,6 +3503,7 @@ async function handleRemoteMcpRoute(
 
     sendRawJson(res, 200, redactRemoteRpcValue(rpcResponse, deps.service.root), {
       'mcp-session-id': activeSession.mcpSessionId,
+      'mcp-protocol-version': responseProtocolVersion,
     });
   } finally {
     releaseWriteSlot?.();

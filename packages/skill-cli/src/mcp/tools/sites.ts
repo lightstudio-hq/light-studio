@@ -197,6 +197,25 @@ async function handleSwitchSite(
     return errorResult('请提供有效的目标站点根目录路径 root');
   }
   const targetRoot = resolve(ctx.deps.cwd, rawRoot.trim());
+  if (ctx.sessionId !== undefined) {
+    const lockedRoot = resolve(ctx.sessionRoot ?? ctx.root);
+    const lockInfo = await readLockInfo(lockedRoot);
+    const lockStillMine =
+      lockInfo.ok &&
+      lockInfo.value !== null &&
+      lockInfo.value.mode === 'session' &&
+      lockInfo.value.sessionId === ctx.sessionId;
+    if (lockStillMine && targetRoot !== lockedRoot) {
+      return errorResult(
+        '当前站点仍有未结束的 AI 协作会话锁，请先调用 psb_session_control(action="end") 结束当前会话后再切换站点',
+        { activeRoot: lockedRoot, sessionId: ctx.sessionId },
+      );
+    }
+    if (!lockStillMine) {
+      delete ctx.sessionId;
+      delete ctx.sessionRoot;
+    }
+  }
   if (!(await isProjectRoot(targetRoot))) {
     return errorResult('目标目录不是有效的摄影站点项目（缺少 project.json）', {
       root: targetRoot,

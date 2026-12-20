@@ -17,6 +17,7 @@ import {
   KNOWN_SITES_FILE_NAME,
   USER_POINTER_DIR_ENV,
   canonicalJson,
+  lockFilePath,
   readActiveSitePointer,
   readFrontMatter,
   readKnownSites,
@@ -394,6 +395,68 @@ describe('psb_list_sites 与 psb_switch_site 工具', () => {
     const siteBFiles = await readdir(siteB);
     expect(siteBFiles).not.toContain(ACTIVE_PROJECT_FILE_NAME);
     expect(siteBFiles).not.toContain(KNOWN_SITES_FILE_NAME);
+  });
+
+  it('持锁会话期间 --follow-active 与 psb_switch_site 锁定当前站点防串站，收尾或外部删锁后恢复跟随', async () => {
+    const pointerDir = await freshDir('mcp-pin-pointer');
+    createdDirs.push(pointerDir);
+    const siteA = await createNamedV2Site('mcp-pin-a', '锁定站 A');
+    const siteB = await createNamedV2Site('mcp-pin-b', '目标站 B');
+    const env = { [USER_POINTER_DIR_ENV]: pointerDir };
+
+    await writeActiveSitePointer(
+      { root: siteA, siteName: '锁定站 A', updatedBy: 'studio' },
+      { env, now: () => new Date('2026-12-20T08:00:00.000Z') },
+    );
+
+    const { deps } = makeDeps(siteA, {
+      env,
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root: siteA, quiet: true, followActive: true, deps });
+
+    const begun = await callTool(server, 1, 'psb_session_control', {
+      action: 'begin',
+      clientName: 'pin-agent',
+    });
+    expect(begun.isError, JSON.stringify(begun.data)).toBe(false);
+
+    // 工作台切到 siteB，但 siteA 仍在持锁会话中，不得串站
+    await writeActiveSitePointer(
+      { root: siteB, siteName: '目标站 B', updatedBy: 'studio' },
+      { env, now: () => new Date('2026-12-20T08:01:00.000Z') },
+    );
+    const pinnedOverview = await callTool(server, 2, 'psb_site_overview', {});
+    expect(pinnedOverview.isError).toBe(false);
+    expect((pinnedOverview.data['site'] as { name: string }).name).toBe('锁定站 A');
+
+    const blockedSwitch = await callTool(server, 3, 'psb_switch_site', { root: siteB });
+    expect(blockedSwitch.isError).toBe(true);
+    expect(String(blockedSwitch.data['error'])).toContain('未结束');
+
+    // 正常 end 解锁后立即跟随到 siteB
+    const ended = await callTool(server, 4, 'psb_session_control', { action: 'end' });
+    expect(ended.isError, JSON.stringify(ended.data)).toBe(false);
+    const afterEndOverview = await callTool(server, 5, 'psb_site_overview', {});
+    expect(afterEndOverview.isError).toBe(false);
+    expect((afterEndOverview.data['site'] as { name: string }).name).toBe('目标站 B');
+
+    // 在 siteB 上锁后模拟外部强制删锁，应自动清空过期 sessionId 并跟随回 siteA
+    const begunB = await callTool(server, 6, 'psb_session_control', {
+      action: 'begin',
+      clientName: 'pin-agent-b',
+    });
+    expect(begunB.isError, JSON.stringify(begunB.data)).toBe(false);
+    await rm(lockFilePath(siteB), { force: true });
+    await writeActiveSitePointer(
+      { root: siteA, siteName: '锁定站 A', updatedBy: 'studio' },
+      { env, now: () => new Date('2026-12-20T08:02:00.000Z') },
+    );
+    const afterExternalUnlock = await callTool(server, 7, 'psb_site_overview', {});
+    expect(afterExternalUnlock.isError).toBe(false);
+    expect((afterExternalUnlock.data['site'] as { name: string }).name).toBe('锁定站 A');
+    expect(server.getBoundSessionId()).toBeUndefined();
   });
 });
 

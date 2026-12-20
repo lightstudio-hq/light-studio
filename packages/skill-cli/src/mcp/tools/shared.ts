@@ -81,6 +81,7 @@ export interface McpRuntimeContext {
   readonly supportsElicitation?: boolean;
   readonly serverMode?: boolean;
   sessionId?: string;
+  sessionRoot?: string;
 }
 
 export type McpToolHandler = (
@@ -434,7 +435,12 @@ export async function runWithV2WriteLock<T>(
     return errorResult('仅支持 v2 板块站点写入操作', projectDoc.failure);
   }
   const deps = effectiveDeps(ctx.deps);
-  const rawSessionId = sessionIdOverride ?? ctx.sessionId;
+  const boundSessionId =
+    ctx.sessionId !== undefined &&
+    (ctx.sessionRoot === undefined || resolve(ctx.sessionRoot) === resolve(root))
+      ? ctx.sessionId
+      : undefined;
+  const rawSessionId = sessionIdOverride ?? boundSessionId;
   const effectiveSessionId =
     typeof rawSessionId === 'string' && rawSessionId.trim() !== ''
       ? rawSessionId.trim()
