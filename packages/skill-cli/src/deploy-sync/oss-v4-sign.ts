@@ -16,21 +16,23 @@ export function encodeRfc3986(value: string): string {
   );
 }
 
+function encodeObjectPath(objectKey?: string): string {
+  if (objectKey === undefined || objectKey === '') {
+    return '/';
+  }
+  const segments = objectKey
+    .replace(/^\/+/u, '')
+    .split('/')
+    .filter((seg) => seg !== '');
+  if (segments.length === 0) {
+    return '/';
+  }
+  return `/${segments.map((seg) => encodeRfc3986(seg)).join('/')}`;
+}
+
 function encodeCanonicalUri(bucket: string, objectKey?: string): string {
   const cleanBucket = bucket.trim();
-  if (objectKey === undefined || objectKey === '') {
-    return `/${encodeRfc3986(cleanBucket)}/`;
-  }
-  const normalizedKey = objectKey.replace(/^\/+/u, '');
-  if (normalizedKey === '') {
-    return `/${encodeRfc3986(cleanBucket)}/`;
-  }
-  const segments = normalizedKey.split('/').filter((seg) => seg !== '');
-  if (segments.length === 0) {
-    return `/${encodeRfc3986(cleanBucket)}/`;
-  }
-  const encodedSegments = segments.map((seg) => encodeRfc3986(seg));
-  return `/${encodeRfc3986(cleanBucket)}/${encodedSegments.join('/')}`;
+  return `/${encodeRfc3986(cleanBucket)}${encodeObjectPath(objectKey)}`;
 }
 
 function buildCanonicalQueryString(query?: Readonly<Record<string, string | undefined>>): string {
@@ -158,14 +160,7 @@ export function signOssV4Request(input: SignOssV4Input): SignedOssV4Request {
     `OSS4-HMAC-SHA256 Credential=${input.accessKeyId.trim()}/${scope},AdditionalHeaders=${additionalHeaders},Signature=${signature}`;
 
   const origin = input.endpointOriginOverride ?? `https://${host}`;
-  const pathPart =
-    input.objectKey === undefined || input.objectKey === ''
-      ? '/'
-      : `/${input.objectKey
-          .replace(/^\/+/u, '')
-          .split('/')
-          .map((seg) => encodeRfc3986(seg))
-          .join('/')}`;
+  const pathPart = encodeObjectPath(input.objectKey);
   const queryPart = canonicalQuery === '' ? '' : `?${canonicalQuery}`;
 
   return {
