@@ -76,19 +76,19 @@ test('composition installs into one editable draft, keyboard reorders, replaceme
   const inspector = page.locator('[data-psb="builder-inspector"]');
   await inspector
     .getByRole('group', { name: /^content/u })
-    .getByRole('combobox', { name: '内容绑定', exact: true })
+    .getByRole('combobox', { name: '来源', exact: true })
     .selectOption('works');
   await pickWorkInModal(page, inspector, WORK_ID);
   await inspector
     .getByRole('group', { name: /^copy/u })
-    .getByRole('combobox', { name: '内容绑定', exact: true })
+    .getByRole('combobox', { name: '来源', exact: true })
     .selectOption('text');
   await inspector.getByRole('textbox', { name: 'copy', exact: true }).fill('第一块标题');
   await rows.first().press('Control+ArrowDown');
   await expect(rows.last()).toHaveAttribute('id', firstId!);
   await inspector
     .getByRole('combobox', { name: '替换板块', exact: true })
-    .selectOption({ label: '作品板块 (官方板块)' });
+    .selectOption({ label: '作品板块' });
   await expect(rows.last()).toHaveAttribute('id', firstId!);
   await expect(
     inspector.locator(
@@ -98,12 +98,12 @@ test('composition installs into one editable draft, keyboard reorders, replaceme
   await rows.first().click();
   await inspector
     .getByRole('group', { name: /^content/u })
-    .getByRole('combobox', { name: '内容绑定', exact: true })
+    .getByRole('combobox', { name: '来源', exact: true })
     .selectOption('works');
   await pickWorkInModal(page, inspector, WORK_ID);
   await inspector
     .getByRole('group', { name: /^copy/u })
-    .getByRole('combobox', { name: '内容绑定', exact: true })
+    .getByRole('combobox', { name: '来源', exact: true })
     .selectOption('text');
   await inspector.getByRole('textbox', { name: 'copy', exact: true }).fill('第二块标题');
   await page.getByRole('button', { name: '删除 作品板块', exact: true }).first().click();
@@ -167,7 +167,7 @@ test('composition installs into one editable draft, keyboard reorders, replaceme
   await expect(inspectorDrawer).toHaveAttribute('data-open', 'true');
   await inspectorDrawer
     .getByRole('group', { name: /^content/u })
-    .getByRole('combobox', { name: '内容绑定', exact: true })
+    .getByRole('combobox', { name: '来源', exact: true })
     .selectOption('');
   await page.keyboard.press('Escape');
   await expect(inspectorDrawer).toHaveAttribute('data-open', 'false');
@@ -210,12 +210,12 @@ test('clicking preview text selects the matching block slot, and optional text h
     await rows.nth(index).click();
     await inspector
       .getByRole('group', { name: /^content/u })
-      .getByRole('combobox', { name: '内容绑定', exact: true })
+      .getByRole('combobox', { name: '来源', exact: true })
       .selectOption('works');
     await pickWorkInModal(page, inspector, WORK_ID);
     await inspector
       .getByRole('group', { name: /^copy/u })
-      .getByRole('combobox', { name: '内容绑定', exact: true })
+      .getByRole('combobox', { name: '来源', exact: true })
       .selectOption('text');
     // 夹具块的标题是静态占位文案；绑定同值即可验证「点预览文字 → 聚焦对应输入框」。
     await inspector.getByRole('textbox', { name: 'copy', exact: true }).fill('Synthetic mechanism');
@@ -302,7 +302,7 @@ test('clicking preview text selects the matching block slot, and optional text h
   await rows.nth(0).click();
   await inspector
     .getByRole('group', { name: /^copy/u })
-    .getByRole('combobox', { name: '内容绑定', exact: true })
+    .getByRole('combobox', { name: '来源', exact: true })
     .selectOption('');
   await expect(inspector.getByRole('group', { name: /^copy/u })).toHaveAttribute(
     'aria-invalid',

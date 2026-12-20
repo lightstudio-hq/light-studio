@@ -491,14 +491,7 @@ function formatMimeLabel(mime: string): string {
   return MIME_FORMAT_LABELS[normalized] ?? mime;
 }
 
-function formatChecksum(sha256: string | undefined): string {
-  if (sha256 === undefined || sha256.length === 0) {
-    return '—';
-  }
-  return `${sha256.slice(0, 16)}…`;
-}
-
-/** 供单图与组照详情共用的档案明细行（分辨率、友好格式名、路径、sha256 缩略）。 */
+/** 供单图与组照详情共用的档案明细行（分辨率、友好格式名、路径）。 */
 export function AssetFileMetaRows(props: {
   readonly lang: StudioLang;
   readonly mime?: string | undefined;
@@ -530,8 +523,6 @@ export function AssetFileMetaRows(props: {
       </dd>
       <dt>{weMsg.metaPath}</dt>
       <dd>{props.path !== undefined && props.path.length > 0 ? props.path : '—'}</dd>
-      <dt>{weMsg.metaChecksum}</dt>
-      <dd>{formatChecksum(props.sha256)}</dd>
     </>
   );
 }
@@ -610,19 +601,17 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
   const usages = props.media?.usages ?? [];
 
   const statusText =
-    props.state.status !== 'ready'
+    props.state.status !== 'ready' || readOnly
       ? ''
-      : readOnly
-        ? copy.common.readonlyBanner
-        : props.state.saving
-          ? copy.common.saving
-          : props.state.outcome?.kind === 'failed'
-            ? weMsg.errorKinds[props.state.outcome.errorKind]
-            : isDirty
-              ? extra.dirtyLabel
-              : props.state.savedAt !== undefined
-                ? interpolate(extra.savedLabel, { time: props.state.savedAt })
-                : extra.cleanLabel;
+      : props.state.saving
+        ? copy.common.saving
+        : props.state.outcome?.kind === 'failed'
+          ? weMsg.errorKinds[props.state.outcome.errorKind]
+          : isDirty
+            ? extra.dirtyLabel
+            : props.state.savedAt !== undefined
+              ? interpolate(extra.savedLabel, { time: props.state.savedAt })
+              : extra.cleanLabel;
 
   const statusTone =
     props.state.status !== 'ready'

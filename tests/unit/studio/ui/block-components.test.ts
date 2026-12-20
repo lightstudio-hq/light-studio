@@ -228,7 +228,8 @@ describe('block builder accessible states', () => {
     );
     expect(html).not.toContain('block-param-inst1');
     expect(html).toContain('展示作品');
-    expect(html).toContain('未设置（可选）');
+    expect(html).toContain('未设置');
+    expect(html).not.toContain('未设置（可选）');
     expect(html).not.toContain('aria-invalid="true"');
   });
 
@@ -490,8 +491,7 @@ describe('block builder accessible states', () => {
     );
     expect(appearanceHtml).toContain('data-psb="header-preset-picker"');
     expect(appearanceHtml).toContain('data-psb="block-surface-section"');
-    expect(appearanceHtml).toContain('跟随全站');
-    expect(appearanceHtml).toContain('本块覆写');
+    expect(appearanceHtml).toContain('已自定义');
     expect(appearanceHtml).toContain('data-psb="block-click-action"');
     expect(appearanceHtml).toContain('role="alert"');
   });
@@ -769,7 +769,7 @@ describe('block builder accessible states', () => {
     expect(roEditorHtml).toContain('data-psb="editor-left-tab-collections"');
     expect(roEditorHtml).toContain('class="device-mockup"');
     expect(roEditorHtml).toContain('data-readonly="true"');
-    expect(roEditorHtml).toContain('只读保护');
+    expect(roEditorHtml).toContain('当前只读');
     expect(roEditorHtml).toMatch(/data-psb="save-page"[^>]*disabled=""/u);
     expect(roEditorHtml).toMatch(/disabled=""[^>]*id="page-editor-title"/u);
 

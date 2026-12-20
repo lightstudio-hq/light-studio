@@ -15,7 +15,6 @@ import type { ChangeEvent, ReactElement } from 'react';
 import { AddressInput, FieldGroup, SideDialog, Steps } from '@psb/ui-kit';
 
 import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
-import { PAGE_CREATE_RECIPES } from './page-create-model.js';
 import type { CreateFailureTarget, CreatePageKind, PageCreateDraft } from './page-create-model.js';
 import type { AddressIssue } from './page-create-model.js';
 
@@ -127,16 +126,6 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
         <fieldset className="psb-page-create-kinds">
           <legend>{text.kindsHeading}</legend>
           <div className="psb-page-create-kind-grid">
-            {/* 首页不可新建（ADR-0056 §2.2-1）：恒置灰并说明原因。 */}
-            <div
-              aria-disabled="true"
-              className="psb-page-create-card is-disabled"
-              data-kind="home"
-              data-psb="page-create-kind"
-            >
-              <strong>{messages.pages.kindLabels.home}</strong>
-              <span>{text.homeDisabled}</span>
-            </div>
             {KIND_ORDER.map((kind) => {
               const card = text.cards[kind];
               const disabled = kind === 'detail-preset' && props.detailPresetExists;
@@ -159,25 +148,6 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
                 >
                   <strong>{card.title}</strong>
                   <span>{card.description}</span>
-                  {/* 配方预览（S10，任务书 §2.9）：内置只读表的模块序列 chips——
-                  只表达「会插入哪些空模块」的形状，不写任何会印在站上的字。 */}
-                  {props.blocksMode === true ? null : PAGE_CREATE_RECIPES[kind].length === 0 ? (
-                    <span className="psb-editor-muted">{text.recipeEmpty}</span>
-                  ) : (
-                    <span className="psb-page-create-recipe" data-psb="page-create-recipe">
-                      {PAGE_CREATE_RECIPES[kind].map((moduleKind, chipIndex) => (
-                        <span
-                          className="psb-page-create-recipe-chip"
-                          key={`${moduleKind}:${String(chipIndex)}`}
-                        >
-                          {messages.pages.modulesSection.typeLabels[moduleKind]}
-                        </span>
-                      ))}
-                    </span>
-                  )}
-                  {props.blocksMode === true ? null : (
-                    <span className="psb-editor-muted">{card.modules}</span>
-                  )}
                   {disabled ? (
                     <span className="psb-form-error">{text.detailPresetExists}</span>
                   ) : null}
@@ -185,7 +155,6 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
               );
             })}
           </div>
-          <p className="psb-editor-muted">{text.modulesHint}</p>
           {props.failureField === 'detailPreset' ? (
             <p className="psb-form-error" role="alert">
               {text.detailPresetExists}

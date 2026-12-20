@@ -306,6 +306,7 @@ export function resolveDesktopGit(
 export function buildInitInvocation(
   input: InitInvocationInput,
   platform: NodeJS.Platform = process.platform,
+  gitProbe: DesktopGitProbe = {},
 ): InitInvocation {
   const trimmedName = input.name?.trim();
   const name =
@@ -345,7 +346,7 @@ export function buildInitInvocation(
   ];
 
   if (input.packaged) {
-    const resolvedGit = resolveDesktopGit(input, platform);
+    const resolvedGit = resolveDesktopGit(input, platform, gitProbe);
     return {
       command: process.execPath,
       args: [join(input.resourcesPath, 'kernel', 'server.mjs'), '--init-mode', ...initArgs],

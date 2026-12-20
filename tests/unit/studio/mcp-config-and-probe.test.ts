@@ -621,7 +621,8 @@ describe('AiHubPage 与 SettingsPage 文案纪律（零括号、短按钮 <= 8 �
         }),
       ),
     );
-    expect(serverHtml).toContain('data-psb="ai-hub-server-notice"');
+    expect(serverHtml).not.toContain('data-psb="ai-hub-server-notice"');
+    expect(serverHtml).toContain('远程 AI');
     expect(serverHtml).not.toContain('data-psb="ai-probe-btn"');
     expect(serverHtml).not.toContain('data-psb="ai-auto-apply-btn"');
   });

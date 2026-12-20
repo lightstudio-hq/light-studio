@@ -795,10 +795,6 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
     normalizedRoot !== undefined && normalizedRoot.length > 0
       ? `${normalizedRoot}/dist/${props.locale}`
       : `dist/${props.locale}/`;
-  const effectivePreviewUrl =
-    props.previewUrl ?? `/api/preview/${encodeURIComponent(props.locale)}/`;
-  const showPreviewCardRow =
-    props.build !== undefined || props.previewReady === true || props.previewUrl !== undefined;
   const stepStates = computePublishStepStates({
     precheck: props.precheck,
     action: props.action,
@@ -899,47 +895,6 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
             <h3 className="pub-step-title">
               <span>{stepText.step2}</span>
             </h3>
-
-            {showPreviewCardRow ? (
-              <div className="pub-preview-row" data-psb="publish-preview-status">
-                <span>
-                  {props.build?.status === 'running'
-                    ? interpolate(exportText.buildRunning, {
-                        phase: exportText.phaseLabels[props.build.phase],
-                        done: props.build.done,
-                        total: props.build.total,
-                      })
-                    : props.build?.status === 'failed'
-                      ? interpolate(exportText.buildFailedDetail, { kind: props.build.errorKind })
-                      : props.previewReady === true
-                        ? stepText.previewReadySummary
-                        : stepText.previewNotReadySummary}
-                </span>
-                <div className="pub-preview-row-actions">
-                  {props.previewReady === true ? (
-                    <a
-                      className="btn btn-sm btn-with-icon"
-                      data-psb="publish-open-preview"
-                      href={effectivePreviewUrl}
-                      rel="noreferrer"
-                      target="_blank"
-                    >
-                      <IconExternalLink />
-                      <span>{stepText.openLocalPreview}</span>
-                    </a>
-                  ) : null}
-                  <button
-                    className="btn btn-sm"
-                    data-psb="publish-rebuild-preview"
-                    disabled={readOnly || props.build?.status === 'running'}
-                    onClick={props.onBuild}
-                    type="button"
-                  >
-                    {stepText.rebuildPreview}
-                  </button>
-                </div>
-              </div>
-            ) : null}
 
             <div className="pub-step-actions">
               <button
@@ -1094,15 +1049,6 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                 rollback={rollbackState}
               />
             ) : null}
-
-            <details aria-label={text.nextHeading} className="pub-details">
-              <summary>{text.nextHeading}</summary>
-              <ol>
-                {text.nextItems.map((item) => (
-                  <li key={item}>{item}</li>
-                ))}
-              </ol>
-            </details>
           </section>
         </div>
 

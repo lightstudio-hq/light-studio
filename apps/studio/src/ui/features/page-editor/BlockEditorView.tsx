@@ -1632,7 +1632,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const leftPagesTabContent = (
     <div className="ed-pages-pane" data-psb="editor-left-pages">
       <div className="ed-pages-head">
-        <strong className="psb-ed-pane-heading">{bt.sectionNavPages}</strong>
         {props.client !== undefined ? (
           <button
             className="btn btn-primary btn-sm btn-with-icon"
@@ -1671,11 +1670,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   >
                     <span className="ed-tree-name">{p.title || pageMsg.untitled}</span>
                     <span className="psb-ed-tree-badges">
-                      {isHome ? (
-                        <span className="ed-tree-badge is-home">{bt.homeTag}</span>
-                      ) : (
-                        <span className="ed-tree-badge is-linked">{ui.navBadge}</span>
-                      )}
+                      {isHome ? <span className="ed-tree-badge is-home">{bt.homeTag}</span> : null}
                       {p.withdrawn ? (
                         <span className="ed-tree-badge is-orphan">{ui.draftBadge}</span>
                       ) : null}

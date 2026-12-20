@@ -1510,7 +1510,7 @@ function watchForCrash(
         for (;;) {
           const result = await dialog.showMessageBox({
             type: 'error',
-            title: m.errors.processExitedTitle(label),
+            title: 'Light Studio',
             message: m.errors.processExitedTitle(label),
             detail: m.errors.processExitedBody(label, code),
             buttons: [

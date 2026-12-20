@@ -116,9 +116,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   const [reportsByProto, setReportsByProto] = useState<
     Readonly<Record<string, PrototypeCheckReportView>>
   >({});
-  const [stepByProto, setStepByProto] = useState<
-    Readonly<Record<string, { readonly active: number; readonly done: number }>>
-  >({});
   const [stagedByProto, setStagedByProto] = useState<Readonly<Record<string, string>>>({});
   const [feedbackState, setFeedbackState] = useState<{
     readonly protoId: string;
@@ -175,18 +172,10 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
     selected !== null && feedbackState?.protoId === selected.id ? feedbackState.text : null;
   const stagedProposalId =
     selected !== null ? (stagedByProto[selected.id] ?? selected.promotedProposalId ?? null) : null;
-  const stepRecord = selected !== null ? stepByProto[selected.id] : undefined;
-  const activeStep = stepRecord?.active ?? 0;
-  const doneSteps =
-    selected !== null
-      ? (stepRecord?.done ??
-        (selected.status === 'staged' || selected.status === 'promoted' ? 4 : 0))
-      : 0;
 
   const runCheckFor = useCallback(
     async (protoId: string) => {
       setBusy(true);
-      setStepByProto((prev) => ({ ...prev, [protoId]: { active: 1, done: 0 } }));
       const res = await client.check(protoId);
       setBusy(false);
       if (!res.ok) {
@@ -194,13 +183,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
         return null;
       }
       setReportsByProto((prev) => ({ ...prev, [protoId]: res.value.report }));
-      setStepByProto((prev) => ({
-        ...prev,
-        [protoId]: {
-          active: res.value.report.verdict !== 'red' ? 1 : 0,
-          done: res.value.report.verdict !== 'red' ? 1 : 0,
-        },
-      }));
       return res.value.report;
     },
     [client, copy.checkErrorFallback],
@@ -246,7 +228,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
     if (selected === null || readOnly) return;
     setBusy(true);
     setFeedbackState(null);
-    setStepByProto((prev) => ({ ...prev, [selected.id]: { active: 1, done: 0 } }));
     const res = await client.promote(selected.id);
     setBusy(false);
     if (!res.ok) {
@@ -257,7 +238,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
       return;
     }
     setReportsByProto((prev) => ({ ...prev, [selected.id]: res.value.checkReport }));
-    setStepByProto((prev) => ({ ...prev, [selected.id]: { active: 4, done: 4 } }));
     if (res.value.mode === 'staged') {
       if (res.value.proposalId !== undefined) {
         const proposalId = res.value.proposalId;
@@ -275,7 +255,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
     if (selected === null || readOnly) return;
     setBusy(true);
     setFeedbackState(null);
-    setStepByProto((prev) => ({ ...prev, [selected.id]: { active: 4, done: 3 } }));
     const res = await client.mountHome(selected.id);
     setBusy(false);
     if (!res.ok) {
@@ -286,7 +265,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
       return;
     }
     setReportsByProto((prev) => ({ ...prev, [selected.id]: res.value.checkReport }));
-    setStepByProto((prev) => ({ ...prev, [selected.id]: { active: 4, done: 4 } }));
     if (res.value.mode === 'staged') {
       if (res.value.proposalId !== undefined) {
         const proposalId = res.value.proposalId;
@@ -514,12 +492,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
           <span className="proto-lamp-text">{copy.verdictLabels[verdictKey]}</span>
         </div>
 
-        {report !== null && report.issues.length === 0 ? (
-          <p className="proto-feedback" data-psb="proto-clean-pass">
-            {copy.noIssueLabel}
-          </p>
-        ) : null}
-
         {report !== null && report.issues.length > 0 ? (
           <ul className="proto-issue-list" data-psb="proto-issue-list">
             {report.issues.map((issue, idx) => (
@@ -534,24 +506,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             ))}
           </ul>
         ) : null}
-
-        <ol className="proto-step-list" data-psb="proto-promote-steps">
-          {copy.steps.map((stepLabel, idx) => {
-            const stepNum = idx + 1;
-            const isDone = doneSteps >= stepNum;
-            const isActive = !isDone && activeStep === stepNum;
-            return (
-              <li
-                key={stepLabel}
-                className={`proto-step-item ${isDone ? 'is-done' : ''} ${isActive ? 'is-active' : ''}`}
-                data-step={stepNum}
-              >
-                <span>{String(stepNum)}</span>
-                <span>{stepLabel}</span>
-              </li>
-            );
-          })}
-        </ol>
 
         {feedback !== null ? (
           <p className="proto-feedback" role="status" data-psb="proto-feedback">

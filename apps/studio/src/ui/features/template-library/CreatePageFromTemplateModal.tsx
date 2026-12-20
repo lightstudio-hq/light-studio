@@ -300,7 +300,6 @@ function CreatePageForm(props: Omit<CreatePageFromTemplateModalProps, 'open'>): 
               />
               <span className="tl-placement-copy">
                 <strong>{copy.createPageModal.placementNav}</strong>
-                <span>{copy.createPageModal.placementNavHint}</span>
               </span>
             </label>
 
@@ -316,7 +315,6 @@ function CreatePageForm(props: Omit<CreatePageFromTemplateModalProps, 'open'>): 
               />
               <span className="tl-placement-copy">
                 <strong>{copy.createPageModal.placementStandalone}</strong>
-                <span>{copy.createPageModal.placementStandaloneHint}</span>
               </span>
             </label>
           </div>

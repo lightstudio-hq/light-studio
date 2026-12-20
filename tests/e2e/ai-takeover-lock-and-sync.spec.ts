@@ -207,10 +207,9 @@ test.describe('Track 1A：AI 接管只读锁、崩溃恢复、设为焦点与 1s
     await page.goto('/#/media');
     await expect(page.locator('[data-psb="media-page"]')).toBeVisible();
 
-    // 1. 初始协作状态：可编辑
+    // 1. 初始协作状态：空闲时顶栏不渲染常驻死胶囊
     const pill = page.locator('[data-psb="collab-pill"]');
-    await expect(pill).toHaveAttribute('data-state', 'idle');
-    await expect(pill).toHaveText('可编辑');
+    await expect(pill).toHaveCount(0);
     await expect(page.locator('[data-psb="collab-banner"]')).toHaveCount(0);
     await expect(page.locator('[data-psb="new-series-btn"]')).toBeEnabled();
     await expect(page.locator('[data-psb="set-ai-focus"]')).toBeEnabled();
@@ -272,8 +271,7 @@ test.describe('Track 1A：AI 接管只读锁、崩溃恢复、设为焦点与 1s
     });
     expect(releaseNotify.status()).toBe(200);
 
-    await expect(pill).toHaveAttribute('data-state', 'idle', { timeout: 2_000 });
-    await expect(pill).toHaveText('可编辑');
+    await expect(pill).toHaveCount(0, { timeout: 2_000 });
     await expect(page.locator('[data-psb="collab-banner"]')).toHaveCount(0);
     await expect(page.locator('[data-psb="new-series-btn"]')).toBeEnabled();
     await expect(page.locator('[data-psb="set-ai-focus"]')).toBeEnabled();
@@ -336,8 +334,7 @@ test.describe('Track 1A：AI 接管只读锁、崩溃恢复、设为焦点与 1s
 
       await recoverBtn.click();
 
-      await expect(pill).toHaveAttribute('data-state', 'idle', { timeout: 5_000 });
-      await expect(pill).toHaveText('可编辑');
+      await expect(pill).toHaveCount(0, { timeout: 5_000 });
       await expect(page.locator('[data-psb="collab-banner"]')).toHaveCount(0);
       expect(existsSync(lockPath)).toBe(false);
     } finally {

@@ -552,9 +552,7 @@ test.describe('Stage 6 桌面工作台双视口验收（1440×900 & 1100×800）
     await expect(innerCard).toBeVisible();
     await expect(innerCard).toContainText('隐藏特展内页');
     await expect(innerCard.locator('.board-foot-flow')).toContainText('进 1 · 出 0');
-    await expect(board.locator('[data-psb="board-orphan-summary"]')).toContainText(
-      '各页均有访问入口',
-    );
+    await expect(board.locator('[data-psb="board-orphan-summary"]')).toHaveCount(0);
 
     const svg = board.locator('svg.psb-board-svg');
     await expect(svg).toBeVisible();
@@ -655,7 +653,7 @@ test.describe('Stage 6 桌面工作台双视口验收（1440×900 & 1100×800）
     await expect(inspector).toBeVisible();
     await inspector
       .getByRole('group', { name: /^展示作品/u })
-      .getByRole('combobox', { name: '内容绑定', exact: true })
+      .getByRole('combobox', { name: '来源', exact: true })
       .selectOption('works');
     const retainedItems = inspector.locator('[data-psb="selected-list-works"] > li');
     await expect(retainedItems.first()).toBeVisible();
@@ -684,7 +682,7 @@ test.describe('Stage 6 桌面工作台双视口验收（1440×900 & 1100×800）
         '[data-psb="surface-tone-popup"] [data-psb="surface-tone-option"][data-value="darkroom"]',
       )
       .click();
-    await expect(inspector.locator('[data-psb="block-surface-section"]')).toContainText('本块覆写');
+    await expect(inspector.locator('[data-psb="block-surface-section"]')).toContainText('已自定义');
 
     // clickAction: 切换与目标选择可见
     await expect(inspector.locator('[data-psb="block-link-target"]')).toBeVisible();

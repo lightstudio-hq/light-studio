@@ -307,7 +307,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       interface: '界面与操作',
       locales: '语言与本地化',
       navigation: '导航与访问',
-      gallery: '画廊与看片',
+      gallery: '展示与看片',
       params: '拍摄参数',
       historyDraft: '当前草稿与版本',
       historyRecords: '历史记录',
@@ -345,8 +345,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerPlaceholder: '输入该语言的页脚版权文字',
     leaveUnsavedConfirm: '当前有未保存的设置更改，确定离开吗？',
     defaultLightboxLabel: '画廊默认开启灯箱看片',
-    defaultLightboxSub:
-      '开启后，未单独指定点击动作的常规图片板块在导出网站中点击照片默认打开全屏暗房高清灯箱，不干扰自带专属交互的板块。',
+    defaultLightboxSub: '点击照片默认放大预览',
     localeSwitcherLabel: '语言切换位置',
     localeSwitcherOptions: {
       'header-dropdown': '页头下拉',
@@ -355,7 +354,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       hidden: '隐藏',
     },
     paramsLabel: '显示拍摄参数',
-    paramsSub: '全站总开关；隐藏经纬度坐标，读取不到相机信息时显示未知。',
+    paramsSub: '隐藏经纬度坐标',
     navAndBoardLabel: '导航与动线编排',
     navAndBoardSub: '在页面板块编辑器与连线动线白板中调整顶栏和跳转关系。',
     openBoard: '动线白板',
@@ -415,7 +414,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       interface: '介面與操作',
       locales: '語言與在地化',
       navigation: '導覽與存取',
-      gallery: '畫廊與看片',
+      gallery: '展示與看片',
       params: '拍攝參數',
       historyDraft: '目前草稿與版本',
       historyRecords: '歷史紀錄',
@@ -453,8 +452,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerPlaceholder: '輸入該語言的頁尾版權文字',
     leaveUnsavedConfirm: '目前有未儲存的設定變更，確定離開嗎？',
     defaultLightboxLabel: '畫廊預設開啟燈箱看片',
-    defaultLightboxSub:
-      '開啟後，未單獨指定點擊動作的常規圖片板塊在匯出網站中點擊照片預設打開全螢幕暗房高清燈箱，不干擾自帶專屬互動的板塊。',
+    defaultLightboxSub: '點擊照片預設放大預覽',
     localeSwitcherLabel: '語言切換位置',
     localeSwitcherOptions: {
       'header-dropdown': '頁首下拉',
@@ -463,7 +461,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       hidden: '隱藏',
     },
     paramsLabel: '顯示拍攝參數',
-    paramsSub: '全站總開關；隱藏經緯度座標，讀取不到相機資訊時顯示未知。',
+    paramsSub: '隱藏經緯度座標',
     navAndBoardLabel: '導覽與動線編排',
     navAndBoardSub: '在頁面板塊編輯器與連線動線白板中調整頂欄和跳轉關係。',
     openBoard: '動線白板',
@@ -523,7 +521,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       interface: 'Interface & Controls',
       locales: 'Languages & Localization',
       navigation: 'Navigation & Access',
-      gallery: 'Gallery & Lightbox',
+      gallery: 'Gallery & Display',
       params: 'Camera Parameters',
       historyDraft: 'Draft & Version Status',
       historyRecords: 'Commit History',
@@ -562,8 +560,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerPlaceholder: 'Enter footer copyright text for this language',
     leaveUnsavedConfirm: 'You have unsaved settings changes. Leave without saving?',
     defaultLightboxLabel: 'Enable gallery lightbox by default',
-    defaultLightboxSub:
-      'When enabled, standard photo blocks without an explicit click action open the full-screen darkroom lightbox on click without affecting blocks with dedicated interactions.',
+    defaultLightboxSub: 'Click opens lightbox',
     localeSwitcherLabel: 'Language switcher',
     localeSwitcherOptions: {
       'header-dropdown': 'Header dropdown',
@@ -572,7 +569,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       hidden: 'Hidden',
     },
     paramsLabel: 'Show camera parameters',
-    paramsSub: 'Master toggle for photo detail pages; GPS coordinates are always excluded.',
+    paramsSub: 'GPS always excluded',
     navAndBoardLabel: 'Navigation & flow board',
     navAndBoardSub: 'Visual link mapping, top navigation entries, and footer links.',
     openBoard: 'Flow whiteboard',
@@ -633,7 +630,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       interface: 'インターフェースと操作',
       locales: '言語とローカライズ',
       navigation: 'ナビゲーションとアクセス',
-      gallery: 'ギャラリーとライトボックス',
+      gallery: '表示とライトボックス',
       params: '撮影パラメーター',
       historyDraft: '下書きと現在のバージョン',
       historyRecords: '変更履歴',
@@ -675,8 +672,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerPlaceholder: 'この言語のフッター表記を入力',
     leaveUnsavedConfirm: '未保存の設定変更があります。保存せずに移動しますか？',
     defaultLightboxLabel: 'ギャラリーで既定のライトボックス拡大を有効化',
-    defaultLightboxSub:
-      'オンにすると、クリック動作を個別指定していない通常の写真ブロックで写真クリック時に全画面ダークルームライトボックスを開きます（専用操作を持つブロックには影響しません）。',
+    defaultLightboxSub: 'クリックで拡大表示',
     localeSwitcherLabel: '言語切替の位置',
     localeSwitcherOptions: {
       'header-dropdown': 'ヘッダー（ドロップダウン）',
@@ -685,8 +681,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
       hidden: '非表示',
     },
     paramsLabel: '撮影パラメーターを表示',
-    paramsSub:
-      'サイト全体のマスタースイッチです。位置座標は非表示になり、取得できない項目は不明として扱われます。',
+    paramsSub: 'GPS 座標は非表示',
     navAndBoardLabel: 'ナビゲーションと動線構成',
     navAndBoardSub: 'ページエディターや動線ボードでヘッダー項目やページ間のリンクを調整できます。',
     openBoard: '動線ボード',
@@ -1705,14 +1700,6 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                 <div className="st-row-spread">
                   <div className="st-row-spread-text st-row-info">
                     <span className="st-row-main">{copy.sidebarLabel}</span>
-                    <span className="st-row-sub">
-                      {interpolate(copy.sidebarSubFormat, {
-                        sub: copy.sidebarSub,
-                        state: props.sidebarCollapsed
-                          ? copy.sidebarCollapsedText
-                          : copy.sidebarExpandedText,
-                      })}
-                    </span>
                   </div>
                   <div className="st-row-actions st-row-control">
                     <button
@@ -1728,20 +1715,6 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   </div>
                 </div>
               ) : null}
-
-              <div className="st-row">
-                <div className="st-row-info">
-                  <span className="st-row-label">{copy.runtimeLabel}</span>
-                  <div className="st-row-sub">
-                    {isServer ? copy.runtimeServerSub : copy.runtimeDesktopSub}
-                  </div>
-                </div>
-                <div className="st-row-ctrl st-row-control">
-                  <span className="st-ro-text">
-                    {isServer ? copy.runtimeServerTitle : copy.runtimeDesktopTitle}
-                  </span>
-                </div>
-              </div>
 
               <div className="st-subhead">
                 <h3 className="st-subhead-label">{messages.topbar.languageLabel}</h3>
@@ -1762,7 +1735,6 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   <NavTabIcon tab="site" />
                   <span>{copy.tabs.site}</span>
                 </h2>
-                <p className="st-row-sub">{messages.settings.siteCardDescription}</p>
               </header>
 
               {readOnly ? (
@@ -2039,35 +2011,29 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                       />
                     </div>
                   </div>
-                </>
-              ) : null}
-
-              {props.paramsEnabled !== undefined && props.schemaVersion !== 1 ? (
-                <>
-                  <div className="st-subhead">
-                    <h3 className="st-subhead-label">{copy.subheads.params}</h3>
-                  </div>
-                  <div className="st-row-spread">
-                    <div className="st-row-spread-text st-row-info">
-                      <span className="st-row-main">{copy.paramsLabel}</span>
-                      <span className="st-row-sub">{copy.paramsSub}</span>
+                  {props.paramsEnabled !== undefined ? (
+                    <div className="st-row-spread">
+                      <div className="st-row-spread-text st-row-info">
+                        <span className="st-row-main">{copy.paramsLabel}</span>
+                        <span className="st-row-sub">{copy.paramsSub}</span>
+                      </div>
+                      <div className="st-row-actions st-row-control">
+                        <button
+                          aria-checked={currentParamsEnabled}
+                          aria-label={copy.paramsLabel}
+                          className="st-switch"
+                          data-psb="settings-params-switch"
+                          disabled={readOnly || status === 'saving'}
+                          onClick={() => {
+                            clearFeedback();
+                            setEditedParamsEnabled(!currentParamsEnabled);
+                          }}
+                          role="switch"
+                          type="button"
+                        />
+                      </div>
                     </div>
-                    <div className="st-row-actions st-row-control">
-                      <button
-                        aria-checked={currentParamsEnabled}
-                        aria-label={copy.paramsLabel}
-                        className="st-switch"
-                        data-psb="settings-params-switch"
-                        disabled={readOnly || status === 'saving'}
-                        onClick={() => {
-                          clearFeedback();
-                          setEditedParamsEnabled(!currentParamsEnabled);
-                        }}
-                        role="switch"
-                        type="button"
-                      />
-                    </div>
-                  </div>
+                  ) : null}
                 </>
               ) : null}
             </section>
@@ -2080,12 +2046,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   <NavTabIcon tab="theme" />
                   <span>{copy.tabs.theme}</span>
                 </h2>
-                <p className="st-row-sub">{messages.settings.themeCardDescription}</p>
               </header>
-
-              <div className="st-subhead">
-                <h3 className="st-subhead-label">{messages.settings.themeCardTitle}</h3>
-              </div>
 
               <div className="st-theme-wrap" data-psb="settings-theme-card">
                 <SiteThemePanel
@@ -2416,33 +2377,6 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   <span>{copy.tabs.history}</span>
                 </h2>
               </header>
-
-              <div className="st-subhead">
-                <h3 className="st-subhead-label">{copy.subheads.historyDraft}</h3>
-              </div>
-
-              <div className="st-flat-metrics">
-                <div className="st-metric-col">
-                  <span className="st-metric-k">{copy.historyDraftLabel}</span>
-                  <span className="st-metric-v">
-                    {dirtyCount > 0
-                      ? interpolate(copy.historyDraftDirty, { count: dirtyCount })
-                      : copy.historyDraftClean}
-                  </span>
-                </div>
-                <div className="st-metric-col">
-                  <span className="st-metric-k">{copy.historyActiveLabel}</span>
-                  <span className="st-metric-v">
-                    {allCommits[0] !== undefined
-                      ? formatCommitSummary(allCommits[0].summary, copy.historyDefaultTitle)
-                      : copy.historyInitialTitle}
-                  </span>
-                </div>
-              </div>
-
-              <div className="st-subhead">
-                <h3 className="st-subhead-label">{copy.subheads.historyRecords}</h3>
-              </div>
 
               {timeline === undefined || timeline.status === 'loading' ? (
                 <p className="st-hint">{copy.historyLoading}</p>
@@ -2786,7 +2720,6 @@ function BackupArchiveSection(props: {
       <div className="st-subhead">
         <h3 className="st-subhead-label">{text.backupCardTitle}</h3>
       </div>
-      <p className="st-hint">{text.backupCardDescription}</p>
 
       <div className="st-backup-card">
         <Checkbox
@@ -2960,7 +2893,6 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
       <div className="st-subhead">
         <h3 className="st-subhead-label">{text.updateCardTitle}</h3>
       </div>
-      <p className="st-hint">{text.updateCardDescription}</p>
 
       <div className="st-row">
         <div className="st-row-info">
@@ -2994,7 +2926,6 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
               {checking ? text.updateChecking : text.updateCheck}
             </button>
           </div>
-          {url.trim() === '' ? <p className="st-hint">{text.updateIdleHint}</p> : null}
           {result === null ? null : result.kind === 'latest' ? (
             <p className="st-hint" data-testid="settings-update-result" role="status">
               {text.updateLatest}

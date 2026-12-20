@@ -213,8 +213,8 @@ const IMPORT_BOTTOM_BAR_COPY: Readonly<Record<Locale, ImportBottomBarCopy>> = {
 
 const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
   'zh-CN': {
-    desktopHeroTitle: '选择或拖入要存入照片库的原片',
-    serverHeroTitle: '拖拽照片到浏览器，或点选原图上传到站点',
+    desktopHeroTitle: '拖入或选择照片',
+    serverHeroTitle: '拖入或选择照片',
     pickPhotosBtn: '选择照片',
     pickFolderBtn: '选择文件夹',
     appendPhotosBtn: '追加照片',
@@ -237,18 +237,18 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     failedSummary: '失败',
     skippedScanNote: '另有 {count} 个不支持或损坏文件已跳过',
     noPhotosFound: '该文件夹内没有可导入的照片',
-    rawHint: '相机 RAW · 导入后自动解析',
-    heicHint: 'HEIC 原片 · 导入后自动转码',
-    exifOnImportHint: '导入后自动读取参数',
+    rawHint: '相机 RAW',
+    heicHint: 'HEIC',
+    exifOnImportHint: '',
     serverQuotaLeft: '支持 JPG / PNG / WebP / TIFF / HEIC 及相机 RAW',
-    serverQuotaRight: '单张上限 100 MB · 4 MB 分片断点续传',
+    serverQuotaRight: '单张上限 100 MB',
     serverSourcePrefix: '本机照片 ({count} 张)',
     multiFolderError: '请一次选择同一个文件夹里的照片。',
     recursiveLabel: '包含子文件夹',
     dropEmptyError: '未检测到有效文件或文件夹。',
     dropNotFoundError: '拖入的文件或文件夹不存在。',
     emptyFileError: '文件大小为 0，无法上传',
-    chunkProgress: '{done}/{total} 分片',
+    chunkProgress: '{done}/{total}',
     removeItem: '移除',
     tagImported: '已入库',
     tagDuplicate: '已存在',
@@ -260,21 +260,21 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     lightboxCloseAria: '关闭大图预览 (Esc)',
     lightboxPrevAria: '上一张',
     lightboxNextAria: '下一张',
-    lightboxNoPreview: '该原片格式将在导入后由后台解码生成预览图。',
+    lightboxNoPreview: '导入后将生成预览图。',
     scanningFolder: '正在扫描文件夹…',
-    importingProgress: '正在导入项目（{count} 张）…',
-    uploadingProgress: '正在分片上传（{done}/{total}）…',
+    importingProgress: '正在导入（{count} 张）…',
+    uploadingProgress: '正在上传（{done}/{total}）…',
     doneDesktop: '已导入 {added} 张照片',
     doneDesktopSkipped: '跳过 {skipped} 张',
     doneDesktopFailed: '异常 {failed} 个',
     doneServer: '已入库 {done} 张照片',
-    doneServerDup: '秒传匹配 {dup} 张',
+    doneServerDup: '跳过已有 {dup} 张',
     doneServerFailed: '失败 {failed} 个',
     bottomBar: IMPORT_BOTTOM_BAR_COPY['zh-CN'],
   },
   'zh-TW': {
-    desktopHeroTitle: '選擇或拖入要存入照片庫的原片',
-    serverHeroTitle: '拖曳照片到瀏覽器，或點選原圖上傳到網站',
+    desktopHeroTitle: '拖入或選擇照片',
+    serverHeroTitle: '拖入或選擇照片',
     pickPhotosBtn: '選擇照片',
     pickFolderBtn: '選擇資料夾',
     appendPhotosBtn: '追加照片',
@@ -297,18 +297,18 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     failedSummary: '失敗',
     skippedScanNote: '另有 {count} 個不支援或損壞檔案已略過',
     noPhotosFound: '該資料夾內沒有可匯入的照片',
-    rawHint: '相機 RAW · 匯入後自動解析',
-    heicHint: 'HEIC 原片 · 匯入後自動轉碼',
-    exifOnImportHint: '匯入後自動讀取參數',
+    rawHint: '相機 RAW',
+    heicHint: 'HEIC',
+    exifOnImportHint: '',
     serverQuotaLeft: '支援 JPG / PNG / WebP / TIFF / HEIC 及相機 RAW',
-    serverQuotaRight: '單張上限 100 MB · 4 MB 分片斷點續傳',
+    serverQuotaRight: '單張上限 100 MB',
     serverSourcePrefix: '本機照片 ({count} 張)',
     multiFolderError: '請一次選擇同一個資料夾裡的照片。',
     recursiveLabel: '包含子資料夾',
     dropEmptyError: '未偵測到有效檔案或資料夾。',
     dropNotFoundError: '拖入的檔案或資料夾不存在。',
     emptyFileError: '檔案大小為 0，無法上傳',
-    chunkProgress: '{done}/{total} 分片',
+    chunkProgress: '{done}/{total}',
     removeItem: '移除',
     tagImported: '已入庫',
     tagDuplicate: '已存在',
@@ -320,21 +320,21 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     lightboxCloseAria: '關閉大圖預覽 (Esc)',
     lightboxPrevAria: '上一張',
     lightboxNextAria: '下一張',
-    lightboxNoPreview: '該原片格式將在匯入後由後台解碼產生預覽圖。',
+    lightboxNoPreview: '匯入後將產生預覽圖。',
     scanningFolder: '正在掃描資料夾…',
-    importingProgress: '正在匯入專案（{count} 張）…',
-    uploadingProgress: '正在分片上傳（{done}/{total}）…',
+    importingProgress: '正在匯入（{count} 張）…',
+    uploadingProgress: '正在上傳（{done}/{total}）…',
     doneDesktop: '已匯入 {added} 張照片',
     doneDesktopSkipped: '略過 {skipped} 張',
     doneDesktopFailed: '異常 {failed} 個',
     doneServer: '已入庫 {done} 張照片',
-    doneServerDup: '秒傳比對 {dup} 張',
+    doneServerDup: '略過已有 {dup} 張',
     doneServerFailed: '失敗 {failed} 個',
     bottomBar: IMPORT_BOTTOM_BAR_COPY['zh-TW'],
   },
   en: {
-    desktopHeroTitle: 'Select or drop original photos to import',
-    serverHeroTitle: 'Drop photos here or browse to upload to the library',
+    desktopHeroTitle: 'Drop or choose photos',
+    serverHeroTitle: 'Drop or choose photos',
     pickPhotosBtn: 'Choose photos',
     pickFolderBtn: 'Choose folder',
     appendPhotosBtn: 'Add photos',
@@ -357,18 +357,18 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     failedSummary: 'Failed',
     skippedScanNote: 'Skipped {count} unsupported or unreadable file(s)',
     noPhotosFound: 'No importable photos found in this folder',
-    rawHint: 'Camera RAW · decoded on import',
-    heicHint: 'HEIC · transcoded on import',
-    exifOnImportHint: 'EXIF read on import',
+    rawHint: 'Camera RAW',
+    heicHint: 'HEIC',
+    exifOnImportHint: '',
     serverQuotaLeft: 'Supports JPG / PNG / WebP / TIFF / HEIC & Camera RAW',
-    serverQuotaRight: 'Max 100 MB per file · 4 MB chunked resume',
+    serverQuotaRight: 'Max 100 MB per file',
     serverSourcePrefix: 'Local photos ({count})',
     multiFolderError: 'Please choose photos from a single folder at a time.',
     recursiveLabel: 'Include subfolders',
     dropEmptyError: 'No valid files or folders detected.',
     dropNotFoundError: 'Dropped file or folder was not found.',
     emptyFileError: 'File is empty and cannot be uploaded',
-    chunkProgress: '{done}/{total} chunks',
+    chunkProgress: '{done}/{total}',
     removeItem: 'Remove',
     tagImported: 'Imported',
     tagDuplicate: 'Exists',
@@ -380,21 +380,21 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     lightboxCloseAria: 'Close preview (Esc)',
     lightboxPrevAria: 'Previous photo',
     lightboxNextAria: 'Next photo',
-    lightboxNoPreview: 'Original format preview is generated after import.',
+    lightboxNoPreview: 'Preview is generated after import.',
     scanningFolder: 'Scanning folder…',
-    importingProgress: 'Importing into project ({count} photos)…',
-    uploadingProgress: 'Uploading chunks ({done}/{total})…',
+    importingProgress: 'Importing ({count})…',
+    uploadingProgress: 'Uploading ({done}/{total})…',
     doneDesktop: 'Imported {added} photo(s)',
     doneDesktopSkipped: 'Skipped {skipped} photo(s)',
     doneDesktopFailed: 'Failed {failed} photo(s)',
     doneServer: 'Uploaded {done} photo(s)',
-    doneServerDup: 'Instant matched {dup} existing',
+    doneServerDup: 'Skipped {dup} existing',
     doneServerFailed: '{failed} failed',
     bottomBar: IMPORT_BOTTOM_BAR_COPY.en,
   },
   ja: {
-    desktopHeroTitle: 'ライブラリーに取り込む原版写真を選択またはドロップ',
-    serverHeroTitle: 'ここへ写真をドロップ、またはファイルを選択してサイトへアップロード',
+    desktopHeroTitle: '写真をドロップまたは選択',
+    serverHeroTitle: '写真をドロップまたは選択',
     pickPhotosBtn: '写真を選択',
     pickFolderBtn: 'フォルダーを選択',
     appendPhotosBtn: '写真を追加',
@@ -417,18 +417,18 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     failedSummary: '失敗',
     skippedScanNote: '未対応または破損したファイル {count} 件をスキップしました',
     noPhotosFound: 'このフォルダーに取り込める写真がありません',
-    rawHint: 'カメラ RAW · 取り込み後に自動現像',
-    heicHint: 'HEIC 原版 · 取り込み後に自動変換',
-    exifOnImportHint: '取り込み時に撮影情報を読み取り',
+    rawHint: 'カメラ RAW',
+    heicHint: 'HEIC',
+    exifOnImportHint: '',
     serverQuotaLeft: 'JPG / PNG / WebP / TIFF / HEIC・カメラ RAW に対応',
-    serverQuotaRight: '1 ファイル最大 100 MB · 4 MB チャンク再開対応',
+    serverQuotaRight: '1 ファイル最大 100 MB',
     serverSourcePrefix: 'ローカル写真 ({count} 枚)',
     multiFolderError: '1 回につき同じフォルダー内の写真を選択してください。',
     recursiveLabel: 'サブフォルダーを含む',
     dropEmptyError: '有効なファイルまたはフォルダーがありません。',
     dropNotFoundError: 'ドロップしたファイルまたはフォルダーが見つかりません。',
     emptyFileError: 'ファイルサイズが 0 のためアップロードできません',
-    chunkProgress: '{done}/{total} チャンク',
+    chunkProgress: '{done}/{total}',
     removeItem: '削除',
     tagImported: '登録済み',
     tagDuplicate: '既存',
@@ -440,15 +440,15 @@ const IMPORT_UI_COPY: Readonly<Record<Locale, ImportUiCopy>> = {
     lightboxCloseAria: '拡大プレビューを閉じる (Esc)',
     lightboxPrevAria: '前の写真',
     lightboxNextAria: '次の写真',
-    lightboxNoPreview: 'この原版形式のプレビューは取り込み後にバックグラウンドで生成されます。',
+    lightboxNoPreview: 'プレビューは取り込み後に生成されます。',
     scanningFolder: 'フォルダーをスキャン中…',
-    importingProgress: 'プロジェクトへ取り込み中（{count} 枚）…',
-    uploadingProgress: 'チャンクアップロード中（{done}/{total}）…',
+    importingProgress: '取り込み中（{count} 枚）…',
+    uploadingProgress: 'アップロード中（{done}/{total}）…',
     doneDesktop: '{added} 枚の写真を取り込みました',
     doneDesktopSkipped: 'スキップ {skipped} 枚',
     doneDesktopFailed: 'エラー {failed} 件',
     doneServer: '{done} 枚をライブラリーに登録しました',
-    doneServerDup: '重複一致 {dup} 枚',
+    doneServerDup: '既存スキップ {dup} 枚',
     doneServerFailed: '失敗 {failed} 件',
     bottomBar: IMPORT_BOTTOM_BAR_COPY.ja,
   },
@@ -1262,7 +1262,6 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                 <IconDropEmblem />
               </div>
               <h2 className="imp-drop-heading">{ui.serverHeroTitle}</h2>
-              <p className="imp-drop-sub">{text.uploadDropHint}</p>
               <div className="imp-hero-actions">
                 <button
                   className="btn btn-primary btn-with-icon imp-hero-btn"
@@ -1331,23 +1330,6 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
               </div>
 
               <div className="tb-cluster">
-                <span className="imp-bar-stats">
-                  <span>
-                    {ui.statTotal} {props.queue.length}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {ui.statSelected} {selectedQueuedItems.length}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {ui.statUnimported} {unimportedItems.length}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {ui.statImported} {importedItems.length}
-                  </span>
-                </span>
                 {props.onToggleAll === undefined ? null : (
                   <button
                     className="btn btn-sm btn-with-icon"
@@ -1356,19 +1338,6 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                     type="button"
                   >
                     <span>{allQueuedSelected ? ui.deselectAllBtn : ui.selectAllBtn}</span>
-                  </button>
-                )}
-                {props.onReset === undefined ? null : (
-                  <button
-                    className="btn btn-sm btn-with-icon"
-                    disabled={isRunning}
-                    onClick={() => {
-                      setFilter('all');
-                      props.onReset?.();
-                    }}
-                    type="button"
-                  >
-                    <span>{ui.reselectBtn}</span>
                   </button>
                 )}
               </div>
@@ -1523,13 +1492,11 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                         <div className="imp-card-exif">
                           <span className="imp-exif-chip">{formatLabel}</span>
                           <span className="imp-exif-chip">{formatBytes(item.bytes)}</span>
-                          {item.status === 'duplicate' ? (
-                            <span className="imp-exif-chip is-empty">{text.uploadDuplicate}</span>
-                          ) : item.error !== undefined ? (
+                          {item.error !== undefined ? (
                             <span className="imp-exif-chip is-error" role="alert">
                               {item.error}
                             </span>
-                          ) : isActive || item.status === 'done' ? (
+                          ) : isActive ? (
                             <span className="imp-exif-chip">
                               {interpolate(ui.chunkProgress, {
                                 done: item.uploadedChunks,
@@ -2414,9 +2381,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
                 <IconDropEmblem />
               </div>
               <h2 className="imp-drop-heading">{ui.desktopHeroTitle}</h2>
-              <p className="imp-drop-sub">
-                {props.scanning ? ui.scanningFolder : messages.import.drop.hint}
-              </p>
+              {props.scanning ? <p className="imp-drop-sub">{ui.scanningFolder}</p> : null}
 
               {props.onPickDirectory !== undefined ? (
                 <div className="imp-hero-actions">
@@ -2544,23 +2509,6 @@ export function ImportView(props: ImportViewProps): ReactElement {
               </div>
 
               <div className="tb-cluster">
-                <span className="imp-bar-stats">
-                  <span>
-                    {ui.statTotal} {candidates.length}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {ui.statSelected} {props.selected.length}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {ui.statUnimported} {unimportedCandidates.length}
-                  </span>
-                  <span>·</span>
-                  <span>
-                    {ui.statImported} {importedCandidates.length}
-                  </span>
-                </span>
                 {props.onToggleAll === undefined ? null : (
                   <button
                     className="btn btn-sm btn-with-icon"
@@ -2569,19 +2517,6 @@ export function ImportView(props: ImportViewProps): ReactElement {
                     type="button"
                   >
                     <span>{allFreshSelected ? ui.deselectAllBtn : ui.selectAllBtn}</span>
-                  </button>
-                )}
-                {props.onReset === undefined ? null : (
-                  <button
-                    className="btn btn-sm btn-with-icon"
-                    disabled={props.scanning || isRunning}
-                    onClick={() => {
-                      setFilter('all');
-                      props.onReset?.();
-                    }}
-                    type="button"
-                  >
-                    <span>{ui.reselectBtn}</span>
                   </button>
                 )}
               </div>
@@ -2904,15 +2839,6 @@ function DesktopCandidateCard(props: {
       <div className="imp-card-exif">
         <span className="imp-exif-chip">{formatLabel}</span>
         <span className="imp-exif-chip">{formatBytes(candidate.bytes)}</span>
-        {isDup ? (
-          <span className="imp-exif-chip is-empty">{messages.import.duplicateMark}</span>
-        ) : candidate.mime === 'image/heic' ? (
-          <span className="imp-exif-chip is-empty">{ui.heicHint}</span>
-        ) : RAW_MIMES.has(candidate.mime) ? (
-          <span className="imp-exif-chip is-empty">{ui.rawHint}</span>
-        ) : (
-          <span className="imp-exif-chip is-empty">{ui.exifOnImportHint}</span>
-        )}
       </div>
     </div>
   );

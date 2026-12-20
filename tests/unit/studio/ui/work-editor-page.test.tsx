@@ -135,17 +135,17 @@ describe('WorkEditorView 就绪态', () => {
     expect(html).toContain('山与雾');
   });
 
-  it('照片信息只读展示尺寸、格式、文件、校验和与拍摄参数（不含内部接口术语）', () => {
+  it('照片信息只读展示尺寸、格式、文件与拍摄参数（不含内部接口术语与校验和）', () => {
     const html = renderView(CLEAN);
     expect(html).toContain('data-psb="work-file-info"');
-    expect(html).toContain('照片拍摄参数与档案信息');
+    expect(html).toContain('文件与拍摄参数');
     expect(html).toContain('分辨率');
     expect(html).toContain('6000×4000');
     expect(html).toContain('文件格式');
     expect(html).toContain('JPEG');
     expect(html).not.toContain('>image/jpeg<');
     expect(html).toContain('photos/2026/ridge-08.jpg');
-    expect(html).toContain('aaaaaaaaaaaaaaaa…');
+    expect(html).not.toContain('aaaaaaaaaaaaaaaa…');
     expect(html).not.toContain('素材接口');
     expect(html).not.toContain('asset API');
   });
@@ -237,7 +237,7 @@ describe('WorkEditorView 就绪态', () => {
     // 文件信息默认折叠（<details> 不带 open 属性）
     expect(html).toMatch(/<details[^>]*data-psb="work-file-info"[^>]*>/);
     expect(html).not.toMatch(/<details[^>]*data-psb="work-file-info"[^>]*open/);
-    expect(html).toContain('照片拍摄参数与档案信息');
+    expect(html).toContain('文件与拍摄参数');
 
     // 修改 textValue 或 customFields 应触发脏标记
     const dirtyText = renderView({ ...CLEAN, textValue: '改后的说明' });

@@ -407,9 +407,9 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     invalidSitePath: '无效的站点路径。',
     siteDirInvalid: '该站点目录已失效或缺少 project.json，请选择其他站点。',
     actionCanceled: '操作已取消。',
-    processExitedTitle: (label) => `${label}已退出`,
-    processExitedBody: (label, code) =>
-      `${label}意外退出（退出码 ${String(code)}），可重启服务、打开日志或退出应用。`,
+    processExitedTitle: () => '本地服务意外停止',
+    processExitedBody: (_label, code) =>
+      `请尝试重启服务；若持续出现可打开日志目录排查（错误码 ${String(code)}）。`,
     processRestartButton: '重启服务',
     processOpenLogsButton: '打开日志目录',
     processQuitButton: '退出应用',
@@ -473,10 +473,8 @@ const ZH_CN_MESSAGES: DesktopMessages = {
       '首提交里出现了不属于本次建站的内容，已拒绝生成，站点未创建。目标文件夹里已写入的内容已保留，请换一个空文件夹重试。',
     externalHistory:
       '目标文件夹里出现了不是本次新建产生的 Git 记录，已整体保留、未删除任何内容，站点未创建。请换一个空文件夹重试。',
-    indexUnaligned:
-      '站点文件和首笔历史已经写入，但 Git 暂存区没能同步完成；为避免损坏内容，没有做任何清理。请不要在这个文件夹里继续保存，换一个空文件夹重新新建。',
-    refUnknown:
-      '首笔提交可能已经写入，但没能确认结果；为避免删掉可能已建成的站点，所有文件、历史、暂存区与锁已整体保留。请不要在这个文件夹里继续保存，换一个空文件夹重新新建。',
+    indexUnaligned: '站点初始化未完成，已保留文件夹现场未删任何文件；请另选空文件夹重试。',
+    refUnknown: '站点初始化结果未能确认，已保留文件夹现场未删任何文件；请另选空文件夹重试。',
     initEnvelopeMissing: (exitCode) =>
       `初始化命令没有返回可解析的结果（退出码 ${String(exitCode)}），未创建站点。`,
     alreadyProject: '该文件夹已经是站点，请用「打开站点」。',
@@ -494,7 +492,7 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     permissionDenied: '没有写入所选文件夹的权限，站点未建成。请换一个有写权限的文件夹。',
     diskFull: '磁盘空间不足，站点未建成。',
     envUnsatisfied: '初始化环境不满足，站点未建成。',
-    locked: '目标文件夹正被另一个进程占用（存在 .lock），请稍后重试。',
+    locked: '目标文件夹正在被其他窗口使用，请稍后再试。',
     versionUnsupported: '目标文件夹里的项目格式版本高于当前应用支持的版本，无法新建。',
     schemaFailed: '初始化写出的项目格式校验失败，站点未建成。',
     internalError: '初始化内部错误，站点未建成。',
@@ -505,8 +503,8 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     bundledGitMissingPath: (command) => `随包 Git 不可用：${command}`,
     cannotReadGitHistory: '无法读取站点 Git 历史',
     gitHistoryCountInvalid: (count) => `站点 Git 历史不是恰好 1 个提交（${count}）`,
-    missingGitHead: '缺少 .git/HEAD（没有完成 Git 首提交）',
-    gitHeadNotBranchRef: '.git/HEAD 不是指向分支的引用（没有完成首提交）',
+    missingGitHead: '站点初始化未完成，已保留文件夹现场。',
+    gitHeadNotBranchRef: '站点初始化未完成，已保留文件夹现场。',
     gitRefMissing: (ref) => `Git 引用 ${ref} 不存在（没有完成首提交）`,
     isolationFailedDuringLaunch: (detail) =>
       `初始化隔离环境没能启动（${detail}），且目标文件夹在这期间出现了内容；已保留现场，未删除任何文件。`,
@@ -529,8 +527,7 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     cleanupReadDirError: (detail) => `无法读取目标目录（${detail}），已保留现场，未删除任何文件。`,
     cleanupKeptUnexpected:
       '目标目录里出现了不属于本次初始化的内容或无法证明归属，已全部保留，未删除任何文件。',
-    cleanupVerifiedSuggestOpen:
-      '目标目录已通过站点复核（project.json v2 + 恰好 1 个提交），请用「打开站点」确认。',
+    cleanupVerifiedSuggestOpen: '目标文件夹已生成站点，请用「打开站点」确认。',
     cleanupRemoveDirError: (detail) => `无法移除空的根目录（${detail}），已保留现场。`,
     auditKeptEmpty: '已按首提交保护规则保留 .lock 与现场。',
     auditKeptNonEmpty: '已按首提交保护规则保留 .lock 与现场，未删除任何文件。',
@@ -539,9 +536,9 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     auditRemainingContent: '目标目录仍有内容，请人工检查后再重试（本轮未删除任何文件）。',
   },
   restoreProject: {
-    paxMissingDelimiter: '备份包格式异常：PAX 记录缺少长度分隔',
-    paxOutOfBounds: '备份包格式异常：PAX 记录长度越界',
-    paxInvalidSize: '备份包格式异常：PAX size 非法',
+    paxMissingDelimiter: '备份包文件损坏或格式不受支持，无法恢复。',
+    paxOutOfBounds: '备份包文件损坏或格式不受支持，无法恢复。',
+    paxInvalidSize: '备份包文件损坏或格式不受支持，无法恢复。',
     illegalPath: (rawPath) => `备份包包含非法路径：${rawPath}`,
     illegalDrivePath: (rawPath) => `备份包包含非法盘符路径：${rawPath}`,
     invalidFilePath: (rawPath) => `备份包包含无效文件路径：${rawPath}`,
@@ -552,13 +549,12 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     archiveIncomplete: '备份包数据不完整或提前结束',
     archiveFileTruncated: '备份包内的文件内容被截断',
     archivePaddingTruncated: '备份包填充块被截断',
-    invalidTarChecksum: '备份包结构损坏（tar 校验和失败）',
-    invalidEntrySize: '备份包条目长度字段无效',
-    paxMetadataTooLarge: '备份包 PAX 元数据块过大',
-    globalPaxMetadataTooLarge: '备份包全局 PAX 元数据块过大',
-    gnuLongNameTooLarge: '备份包 GNU LongName 元数据块过大',
-    forbiddenEntryType: (typeFlag) =>
-      `备份包包含禁止的条目类型（如符号链接或特殊节点）：${typeFlag}`,
+    invalidTarChecksum: '备份包文件损坏或格式不受支持，无法恢复。',
+    invalidEntrySize: '备份包文件损坏或格式不受支持，无法恢复。',
+    paxMetadataTooLarge: '备份包文件损坏或格式不受支持，无法恢复。',
+    globalPaxMetadataTooLarge: '备份包文件损坏或格式不受支持，无法恢复。',
+    gnuLongNameTooLarge: '备份包文件损坏或格式不受支持，无法恢复。',
+    forbiddenEntryType: () => '备份包包含不安全的文件项，已拒绝恢复。',
     tooManyEntries: '备份包内条目数量超出允许上限',
     blockExistingProject: '所选文件夹里已经有摄影站点，不能直接覆盖恢复。请改选一个空文件夹。',
     blockNonEmpty: '所选文件夹里已有其他文件，恢复站点需要一个空文件夹或尚不存在的文件夹。',
@@ -566,8 +562,7 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     blockInvalidTarget: '所选目标文件夹不可用，请换一个空文件夹重试。',
     missingProjectJson: '备份包内缺少可读取的 project.json',
     invalidProjectJson: '备份包内的 project.json 格式无效',
-    unsupportedSchemaVersion: (version) =>
-      `备份包项目格式版本不受支持（schemaVersion=${String(version)}，当前需要 2）`,
+    unsupportedSchemaVersion: () => '备份包来自不兼容的旧版或新版格式，无法恢复。',
     missingContentDir: '备份包内缺少 content/ 内容目录',
     invalidArchiveExtension: '只支持恢复 .tar.gz 或 .tgz 格式的站点备份包。',
     archiveNotFound: '找不到所选的备份包文件，请重新选择。',
@@ -654,9 +649,9 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     invalidSitePath: '無效的網站路徑。',
     siteDirInvalid: '該網站目錄已失效或缺少 project.json，請選擇其他網站。',
     actionCanceled: '操作已取消。',
-    processExitedTitle: (label) => `${label}已結束`,
-    processExitedBody: (label, code) =>
-      `${label}意外結束（結束碼 ${String(code)}），可重啟服務、開啟日誌或結束應用。`,
+    processExitedTitle: () => '本機服務意外停止',
+    processExitedBody: (_label, code) =>
+      `請嘗試重啟服務；若持續出現可開啟日誌目錄排查（錯誤碼 ${String(code)}）。`,
     processRestartButton: '重啟服務',
     processOpenLogsButton: '開啟日誌目錄',
     processQuitButton: '結束應用',
@@ -720,10 +715,8 @@ const ZH_TW_MESSAGES: DesktopMessages = {
       '首筆提交中出現了不屬於本次建站的內容，已拒絕產生，網站未建立。目標資料夾內已寫入的內容已保留，請換一個空資料夾重試。',
     externalHistory:
       '目標資料夾中出現了非本次新建產生的 Git 紀錄，已整體保留、未刪除任何內容，網站未建立。請換一個空資料夾重試。',
-    indexUnaligned:
-      '網站檔案與首筆歷史已寫入，但 Git 暫存區未能同步完成；為避免損壞內容，未做任何清理。請勿在此資料夾繼續儲存，請換一個空資料夾重新建立。',
-    refUnknown:
-      '首筆提交可能已寫入，但無法確認結果；為避免刪掉可能已建成的網站，所有檔案、歷史、暫存區與鎖定檔已整體保留。請勿在此資料夾繼續儲存，請換一個空資料夾重新建立。',
+    indexUnaligned: '網站初始化未完成，已保留資料夾現場未刪任何檔案；請另選空資料夾重試。',
+    refUnknown: '網站初始化結果未能確認，已保留資料夾現場未刪任何檔案；請另選空資料夾重試。',
     initEnvelopeMissing: (exitCode) =>
       `初始化命令沒有回傳可解析的結果（結束碼 ${String(exitCode)}），未建立網站。`,
     alreadyProject: '該資料夾已經是網站，請改用「開啟網站」。',
@@ -741,7 +734,7 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     permissionDenied: '沒有寫入所選資料夾的權限，網站未建成。請換一個有寫入權限的資料夾。',
     diskFull: '磁碟空間不足，網站未建成。',
     envUnsatisfied: '初始化環境不滿足，網站未建成。',
-    locked: '目標資料夾正被另一個處理程序佔用（存在 .lock），請稍後重試。',
+    locked: '目標資料夾正在被其他視窗使用，請稍後再試。',
     versionUnsupported: '目標資料夾內的專案格式版本高於目前應用程式支援的版本，無法新建。',
     schemaFailed: '初始化寫出的專案格式校驗失敗，網站未建成。',
     internalError: '初始化發生內部錯誤，網站未建成。',
@@ -752,8 +745,8 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     bundledGitMissingPath: (command) => `隨包 Git 無法使用：${command}`,
     cannotReadGitHistory: '無法讀取網站 Git 歷史',
     gitHistoryCountInvalid: (count) => `網站 Git 歷史不是恰好 1 個提交（${count}）`,
-    missingGitHead: '缺少 .git/HEAD（沒有完成 Git 首筆提交）',
-    gitHeadNotBranchRef: '.git/HEAD 不是指向分支的參照（沒有完成首筆提交）',
+    missingGitHead: '網站初始化未完成，已保留資料夾現場。',
+    gitHeadNotBranchRef: '網站初始化未完成，已保留資料夾現場。',
     gitRefMissing: (ref) => `Git 參照 ${ref} 不存在（沒有完成首筆提交）`,
     isolationFailedDuringLaunch: (detail) =>
       `初始化隔離環境未能啟動（${detail}），且目標資料夾在此期間出現了內容；已保留現場，未刪除任何檔案。`,
@@ -776,8 +769,7 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     cleanupReadDirError: (detail) => `無法讀取目標目錄（${detail}），已保留現場，未刪除任何檔案。`,
     cleanupKeptUnexpected:
       '目標目錄中出現了不屬於本次初始化的內容或無法證明歸屬，已全部保留，未刪除任何檔案。',
-    cleanupVerifiedSuggestOpen:
-      '目標目錄已通過網站複核（project.json v2 + 恰好 1 個提交），請用「開啟網站」確認。',
+    cleanupVerifiedSuggestOpen: '目標資料夾已產生網站，請用「開啟網站」確認。',
     cleanupRemoveDirError: (detail) => `無法移除空的根目錄（${detail}），已保留現場。`,
     auditKeptEmpty: '已依首筆提交保護規則保留 .lock 與現場。',
     auditKeptNonEmpty: '已依首筆提交保護規則保留 .lock 與現場，未刪除任何檔案。',
@@ -786,9 +778,9 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     auditRemainingContent: '目標目錄仍有內容，請人工檢查後再重試（本輪未刪除任何檔案）。',
   },
   restoreProject: {
-    paxMissingDelimiter: '備份封存檔格式異常：PAX 紀錄缺少長度分隔',
-    paxOutOfBounds: '備份封存檔格式異常：PAX 紀錄長度越界',
-    paxInvalidSize: '備份封存檔格式異常：PAX size 非法',
+    paxMissingDelimiter: '備份封存檔損壞或格式不受支援，無法還原。',
+    paxOutOfBounds: '備份封存檔損壞或格式不受支援，無法還原。',
+    paxInvalidSize: '備份封存檔損壞或格式不受支援，無法還原。',
     illegalPath: (rawPath) => `備份封存檔包含非法路徑：${rawPath}`,
     illegalDrivePath: (rawPath) => `備份封存檔包含非法磁碟機路徑：${rawPath}`,
     invalidFilePath: (rawPath) => `備份封存檔包含無效檔案路徑：${rawPath}`,
@@ -799,13 +791,12 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     archiveIncomplete: '備份封存檔資料不完整或提前結束',
     archiveFileTruncated: '備份封存檔內的檔案內容遭到截斷',
     archivePaddingTruncated: '備份封存檔填充區塊遭到截斷',
-    invalidTarChecksum: '備份封存檔結構損壞（tar 校驗和失敗）',
-    invalidEntrySize: '備份封存檔條目長度欄位無效',
-    paxMetadataTooLarge: '備份封存檔 PAX 中繼資料區塊過大',
-    globalPaxMetadataTooLarge: '備份封存檔全域 PAX 中繼資料區塊過大',
-    gnuLongNameTooLarge: '備份封存檔 GNU LongName 中繼資料區塊過大',
-    forbiddenEntryType: (typeFlag) =>
-      `備份封存檔包含禁止的條目類型（如符號連結或特殊節點）：${typeFlag}`,
+    invalidTarChecksum: '備份封存檔損壞或格式不受支援，無法還原。',
+    invalidEntrySize: '備份封存檔損壞或格式不受支援，無法還原。',
+    paxMetadataTooLarge: '備份封存檔損壞或格式不受支援，無法還原。',
+    globalPaxMetadataTooLarge: '備份封存檔損壞或格式不受支援，無法還原。',
+    gnuLongNameTooLarge: '備份封存檔損壞或格式不受支援，無法還原。',
+    forbiddenEntryType: () => '備份封存檔包含不安全的檔案項目，已拒絕還原。',
     tooManyEntries: '備份封存檔內條目數量超出允許上限',
     blockExistingProject: '所選資料夾內已有攝影網站，不能直接覆蓋還原。請改選一個空資料夾。',
     blockNonEmpty: '所選資料夾內已有其他檔案，還原網站需要一個空資料夾或尚不存在的資料夾。',
@@ -813,8 +804,7 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     blockInvalidTarget: '所選目標資料夾無法使用，請換一個空資料夾重試。',
     missingProjectJson: '備份封存檔內缺少可讀取的 project.json',
     invalidProjectJson: '備份封存檔內的 project.json 格式無效',
-    unsupportedSchemaVersion: (version) =>
-      `備份封存檔專案格式版本不受支援（schemaVersion=${String(version)}，目前需要 2）`,
+    unsupportedSchemaVersion: () => '備份封存檔來自不相容的格式版本，無法還原。',
     missingContentDir: '備份封存檔內缺少 content/ 內容目錄',
     invalidArchiveExtension: '只支援還原 .tar.gz 或 .tgz 格式的網站備份封存檔。',
     archiveNotFound: '找不到所選的備份檔案，請重新選擇。',
@@ -904,9 +894,9 @@ const EN_MESSAGES: DesktopMessages = {
     siteDirInvalid:
       'This site folder is no longer valid or is missing project.json. Choose another site.',
     actionCanceled: 'Canceled.',
-    processExitedTitle: (label) => `${label} exited`,
-    processExitedBody: (label, code) =>
-      `${label} exited unexpectedly (exit code ${String(code)}). Restart the service, open logs, or quit.`,
+    processExitedTitle: () => 'Local service stopped unexpectedly',
+    processExitedBody: (_label, code) =>
+      `Try restarting the service. If it keeps happening, open the logs folder (error code ${String(code)}).`,
     processRestartButton: 'Restart',
     processOpenLogsButton: 'Open Logs',
     processQuitButton: 'Quit',
@@ -972,9 +962,9 @@ const EN_MESSAGES: DesktopMessages = {
     externalHistory:
       'Pre-existing Git history was found in the target folder. Nothing was deleted and the site was not created; choose an empty folder and try again.',
     indexUnaligned:
-      'Site files and the initial commit were written, but the Git staging index could not be synced. No cleanup was performed to avoid data loss; do not keep saving here and try a fresh empty folder.',
+      'Site setup did not finish. The folder was preserved intact; please try a new empty folder.',
     refUnknown:
-      'The initial commit may have been written, but its ref transaction could not be confirmed. All files, history, index, and lock were preserved; try a fresh empty folder instead.',
+      'Site setup result could not be confirmed. The folder was preserved intact; please try a new empty folder.',
     initEnvelopeMissing: (exitCode) =>
       `Initialization did not return a parseable result (exit code ${String(exitCode)}). Site was not created.`,
     alreadyProject: 'This folder already contains a site. Use "Open Site" instead.',
@@ -995,8 +985,7 @@ const EN_MESSAGES: DesktopMessages = {
       'Permission denied when writing to the selected folder. Choose a folder with write access.',
     diskFull: 'Insufficient disk space. Site was not created.',
     envUnsatisfied: 'Environment requirements were not met. Site was not created.',
-    locked:
-      'The target folder is locked by another process (.lock exists). Please try again shortly.',
+    locked: 'This folder is being used by another window. Please try again shortly.',
     versionUnsupported:
       'The target folder uses a project schema version newer than this app supports.',
     schemaFailed: 'Project schema validation failed after initialization. Site was not created.',
@@ -1008,8 +997,8 @@ const EN_MESSAGES: DesktopMessages = {
     bundledGitMissingPath: (command) => `Bundled Git is unavailable: ${command}`,
     cannotReadGitHistory: 'Unable to read site Git history',
     gitHistoryCountInvalid: (count) => `Expected exactly 1 initial Git commit, found ${count}`,
-    missingGitHead: 'Missing .git/HEAD (initial Git commit was not completed)',
-    gitHeadNotBranchRef: '.git/HEAD does not point to a branch ref (initial commit incomplete)',
+    missingGitHead: 'Site setup did not finish; folder contents were preserved.',
+    gitHeadNotBranchRef: 'Site setup did not finish; folder contents were preserved.',
     gitRefMissing: (ref) => `Git ref ${ref} does not exist (initial commit incomplete)`,
     isolationFailedDuringLaunch: (detail) =>
       `Could not start the isolated init environment (${detail}), and files appeared in the target folder; everything was kept untouched.`,
@@ -1039,8 +1028,7 @@ const EN_MESSAGES: DesktopMessages = {
       `Could not read target folder (${detail}); files were preserved untouched.`,
     cleanupKeptUnexpected:
       'Files appeared in the target folder that could not be attributed to this run; everything was preserved untouched.',
-    cleanupVerifiedSuggestOpen:
-      'The target folder passed site verification (project.json v2 + 1 commit). Use "Open Site" to inspect it.',
+    cleanupVerifiedSuggestOpen: 'A site was created in this folder. Use "Open Site" to confirm it.',
     cleanupRemoveDirError: (detail) =>
       `Could not remove empty root folder (${detail}); preserved as-is.`,
     auditKeptEmpty: 'Preserved .lock and folder per initial-commit safety rules.',
@@ -1052,9 +1040,9 @@ const EN_MESSAGES: DesktopMessages = {
       'The target folder still contains files; please inspect before retrying (nothing was deleted).',
   },
   restoreProject: {
-    paxMissingDelimiter: 'Invalid backup archive: PAX header missing length delimiter',
-    paxOutOfBounds: 'Invalid backup archive: PAX header length out of bounds',
-    paxInvalidSize: 'Invalid backup archive: invalid PAX size',
+    paxMissingDelimiter: 'This backup archive is damaged or unsupported.',
+    paxOutOfBounds: 'This backup archive is damaged or unsupported.',
+    paxInvalidSize: 'This backup archive is damaged or unsupported.',
     illegalPath: (rawPath) => `Backup archive contains an illegal path: ${rawPath}`,
     illegalDrivePath: (rawPath) => `Backup archive contains an illegal drive path: ${rawPath}`,
     invalidFilePath: (rawPath) => `Backup archive contains an invalid file path: ${rawPath}`,
@@ -1065,13 +1053,12 @@ const EN_MESSAGES: DesktopMessages = {
     archiveIncomplete: 'Backup archive is incomplete or ended unexpectedly',
     archiveFileTruncated: 'A file entry inside the backup archive is truncated',
     archivePaddingTruncated: 'Tar padding block in backup archive is truncated',
-    invalidTarChecksum: 'Corrupted backup archive (tar checksum mismatch)',
-    invalidEntrySize: 'Invalid entry size field in backup archive',
-    paxMetadataTooLarge: 'PAX metadata block in backup archive is too large',
-    globalPaxMetadataTooLarge: 'Global PAX metadata block in backup archive is too large',
-    gnuLongNameTooLarge: 'GNU LongName metadata block in backup archive is too large',
-    forbiddenEntryType: (typeFlag) =>
-      `Backup archive contains a forbidden entry type (such as symlink or special node): ${typeFlag}`,
+    invalidTarChecksum: 'This backup archive is damaged or unsupported.',
+    invalidEntrySize: 'This backup archive is damaged or unsupported.',
+    paxMetadataTooLarge: 'This backup archive is damaged or unsupported.',
+    globalPaxMetadataTooLarge: 'This backup archive is damaged or unsupported.',
+    gnuLongNameTooLarge: 'This backup archive is damaged or unsupported.',
+    forbiddenEntryType: () => 'This backup archive contains unsafe files and was rejected.',
     tooManyEntries: 'Backup archive exceeds the maximum allowed entry count',
     blockExistingProject:
       'The selected folder already contains a photography site and cannot be overwritten. Choose an empty folder.',
@@ -1082,8 +1069,7 @@ const EN_MESSAGES: DesktopMessages = {
       'The selected target folder is unavailable. Choose an empty folder and try again.',
     missingProjectJson: 'Backup archive is missing a readable project.json',
     invalidProjectJson: 'project.json inside the backup archive is invalid',
-    unsupportedSchemaVersion: (version) =>
-      `Unsupported project schema version in backup (schemaVersion=${String(version)}, expected 2)`,
+    unsupportedSchemaVersion: () => 'This backup archive uses an incompatible format version.',
     missingContentDir: 'Backup archive is missing the content/ directory',
     invalidArchiveExtension: 'Only .tar.gz or .tgz site backup archives are supported.',
     archiveNotFound: 'Selected backup archive was not found. Please pick it again.',
@@ -1175,9 +1161,9 @@ const JA_MESSAGES: DesktopMessages = {
     siteDirInvalid:
       'このサイトフォルダーは無効か project.json がありません。別のサイトを選択してください。',
     actionCanceled: 'キャンセルされました。',
-    processExitedTitle: (label) => `${label}が終了しました`,
-    processExitedBody: (label, code) =>
-      `${label}が予期せず終了しました（終了コード ${String(code)}）。再起動・ログ確認・終了を選択できます。`,
+    processExitedTitle: () => 'ローカルサービスが予期せず停止しました',
+    processExitedBody: (_label, code) =>
+      `再起動を試してください。繰り返し発生する場合はログフォルダーを確認してください（エラーコード ${String(code)}）。`,
     processRestartButton: '再起動',
     processOpenLogsButton: 'ログを開く',
     processQuitButton: '終了',
@@ -1243,9 +1229,9 @@ const JA_MESSAGES: DesktopMessages = {
     externalHistory:
       '対象フォルダーに既存の Git 履歴が見つかりました。何も削除せず作成を中止しました。空のフォルダーで再試行してください。',
     indexUnaligned:
-      'サイトファイルと初回履歴は書き込まれましたが、Git ステージ領域の同期に失敗しました。破損を防ぐためクリーンアップは行っていません。別の空フォルダーで作り直してください。',
+      'サイトの初期設定が完了しませんでした。フォルダーは削除せず保持しています。別の空フォルダーでお試しください。',
     refUnknown:
-      '初回コミットが書き込まれた可能性がありますが、参照トランザクションの結果を確認できませんでした。すべてのファイルとロックは保持されています。別の空フォルダーで作り直してください。',
+      'サイトの初期設定結果を確認できませんでした。フォルダーは削除せず保持しています。別の空フォルダーでお試しください。',
     initEnvelopeMissing: (exitCode) =>
       `初期化コマンドが解析可能な結果を返しませんでした（終了コード ${String(exitCode)}）。サイトは作成されていません。`,
     alreadyProject: 'このフォルダーはすでにサイトです。「サイトを開く」を使用してください。',
@@ -1266,8 +1252,7 @@ const JA_MESSAGES: DesktopMessages = {
       '選択したフォルダーへの書き込み権限がありません。書き込み可能なフォルダーを選び直してください。',
     diskFull: 'ディスク容量が不足しているため、サイトを作成できませんでした。',
     envUnsatisfied: '初期化環境の条件を満たしていないため、サイトを作成できませんでした。',
-    locked:
-      '対象フォルダーが別プロセスによってロックされています（.lock 存在）。しばらくしてから再試行してください。',
+    locked: '対象フォルダーは別のウィンドウで使用中です。しばらくしてから再試行してください。',
     versionUnsupported:
       '対象フォルダーのプロジェクト形式バージョンが、現在のアプリでサポートされているバージョンより新しいため作成できません。',
     schemaFailed: '初期化後のプロジェクトスキーマ検証に失敗しました。サイトは作成されていません。',
@@ -1281,8 +1266,8 @@ const JA_MESSAGES: DesktopMessages = {
     cannotReadGitHistory: 'サイトの Git 履歴を読み取れません',
     gitHistoryCountInvalid: (count) =>
       `サイトの Git 履歴がちょうど 1 コミットではありません（${count}）`,
-    missingGitHead: '.git/HEAD がありません（初回 Git コミット未完了）',
-    gitHeadNotBranchRef: '.git/HEAD がブランチ参照を指していません（初回コミット未完了）',
+    missingGitHead: 'サイトの初期設定が完了しませんでした。フォルダーは保持しています。',
+    gitHeadNotBranchRef: 'サイトの初期設定が完了しませんでした。フォルダーは保持しています。',
     gitRefMissing: (ref) => `Git 参照 ${ref} が存在しません（初回コミット未完了）`,
     isolationFailedDuringLaunch: (detail) =>
       `隔離初期化環境を起動できませんでした（${detail}）。対象フォルダーに内容が現れたため、ファイルを削除せずそのまま保持しました。`,
@@ -1313,7 +1298,7 @@ const JA_MESSAGES: DesktopMessages = {
     cleanupKeptUnexpected:
       '今回の初期化で生成されたと証明できない内容がフォルダー内に見つかったため、何も削除せずすべて保持しました。',
     cleanupVerifiedSuggestOpen:
-      '対象フォルダーはサイト検証に合格しています（project.json v2 + 1 コミット）。「サイトを開く」で確認してください。',
+      '対象フォルダーにサイトが作成されています。「サイトを開く」で確認してください。',
     cleanupRemoveDirError: (detail) =>
       `空のルートフォルダーを削除できませんでした（${detail}）。現状を保持しました。`,
     auditKeptEmpty: '初回コミット保護ルールに従い、.lock と現状を保持しました。',
@@ -1324,9 +1309,9 @@ const JA_MESSAGES: DesktopMessages = {
       '対象フォルダーにファイルが残っています。確認してから再試行してください（ファイルは削除していません）。',
   },
   restoreProject: {
-    paxMissingDelimiter: 'バックアップ形式が不正です：PAX レコードに長さ区切りがありません',
-    paxOutOfBounds: 'バックアップ形式が不正です：PAX レコード長が範囲外です',
-    paxInvalidSize: 'バックアップ形式が不正です：PAX size が無効です',
+    paxMissingDelimiter: 'バックアップファイルが破損しているか未対応の形式です。',
+    paxOutOfBounds: 'バックアップファイルが破損しているか未対応の形式です。',
+    paxInvalidSize: 'バックアップファイルが破損しているか未対応の形式です。',
     illegalPath: (rawPath) => `バックアップに不正なパスが含まれています：${rawPath}`,
     illegalDrivePath: (rawPath) => `バックアップに不正なドライブパスが含まれています：${rawPath}`,
     invalidFilePath: (rawPath) => `バックアップに無効なファイルパスが含まれています：${rawPath}`,
@@ -1338,13 +1323,12 @@ const JA_MESSAGES: DesktopMessages = {
     archiveIncomplete: 'バックアップデータが不完全か途中で終了しています',
     archiveFileTruncated: 'バックアップ内のファイル内容が途中で切れています',
     archivePaddingTruncated: 'バックアップのパディングブロックが途中で切れています',
-    invalidTarChecksum: 'バックアップが破損しています（tar チェックサム不一致）',
-    invalidEntrySize: 'バックアップのエントリサイズ欄が無効です',
-    paxMetadataTooLarge: 'バックアップの PAX メタデータブロックが大きすぎます',
-    globalPaxMetadataTooLarge: 'バックアップのグローバル PAX メタデータブロックが大きすぎます',
-    gnuLongNameTooLarge: 'バックアップの GNU LongName メタデータブロックが大きすぎます',
-    forbiddenEntryType: (typeFlag) =>
-      `バックアップに禁止されたエントリ種別（シンボリックリンクや特殊ノード等）が含まれています：${typeFlag}`,
+    invalidTarChecksum: 'バックアップファイルが破損しているか未対応の形式です。',
+    invalidEntrySize: 'バックアップファイルが破損しているか未対応の形式です。',
+    paxMetadataTooLarge: 'バックアップファイルが破損しているか未対応の形式です。',
+    globalPaxMetadataTooLarge: 'バックアップファイルが破損しているか未対応の形式です。',
+    gnuLongNameTooLarge: 'バックアップファイルが破損しているか未対応の形式です。',
+    forbiddenEntryType: () => 'バックアップに安全でないファイルが含まれるため拒否しました。',
     tooManyEntries: 'バックアップ内のエントリ数が上限を超えています',
     blockExistingProject:
       '選択したフォルダーにはすでに写真サイトが存在し、上書き復元できません。空のフォルダーを選び直してください。',
@@ -1356,8 +1340,7 @@ const JA_MESSAGES: DesktopMessages = {
       '選択した対象フォルダーは使用できません。空のフォルダーで再試行してください。',
     missingProjectJson: 'バックアップ内に読み取り可能な project.json がありません',
     invalidProjectJson: 'バックアップ内の project.json 形式が無効です',
-    unsupportedSchemaVersion: (version) =>
-      `バックアップのプロジェクト形式バージョンが未対応です（schemaVersion=${String(version)}、2 が必要）`,
+    unsupportedSchemaVersion: () => 'このバックアップは非対応の形式バージョンです。',
     missingContentDir: 'バックアップ内に content/ ディレクトリがありません',
     invalidArchiveExtension: '.tar.gz または .tgz 形式のサイトバックアップのみ復元できます。',
     archiveNotFound: '選択したバックアップファイルが見つかりません。選び直してください。',

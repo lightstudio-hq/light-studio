@@ -376,7 +376,7 @@ describe('Standalone F2 Modals SSR rendering', () => {
     expect(html).toContain('data-psb="create-page-placement-nav"');
     expect(html).toContain('data-psb="create-page-placement-standalone"');
     expect(html).toContain('显示在网站顶部菜单');
-    expect(html).toContain('仅作独立页面');
+    expect(html).toContain('不加入顶部菜单（独立页）');
   });
 
   it('StyleSwapDialog renders 3 tiers cleanly', () => {

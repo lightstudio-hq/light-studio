@@ -203,7 +203,6 @@ describe('ImportView（队列网格、筛选与底部操作栏）', () => {
     expect(html).toContain('data-state="dup"');
     expect(html).toContain('data-status="skipped"');
     expect(html).toContain('已存在');
-    expect(html).toContain(messages.import.duplicateMark);
     expect(html).toContain('class="imp-bottom-bar"');
   });
 
@@ -234,8 +233,6 @@ describe('ImportView（队列网格、筛选与底部操作栏）', () => {
     expect(html).toContain('全部 <span class="num">(1)</span>');
     expect(html).toContain('未导入 <span class="num">(1)</span>');
     expect(html).toContain('已导入 <span class="num">(0)</span>');
-    expect(html).toContain('总计 1');
-    expect(html).toContain('已选 1');
     expect(html).toContain('另有 4 个不支持或损坏文件已跳过');
     expect(html).toContain('<strong class="imp-gold-num num">1</strong>');
   });
@@ -255,7 +252,7 @@ describe('ImportView（队列网格、筛选与底部操作栏）', () => {
       applying: true,
     });
     expect(applying).toContain('正在导入…');
-    expect(applying).toContain('正在导入项目（1 张）…');
+    expect(applying).toContain('正在导入（1 张）…');
     expect(applying).toContain('role="progressbar"');
     expect(applying).toContain('data-status="running"');
     expect(applying).toMatch(/class="[^"]*imp-cta-btn"[^>]*disabled=""/);
@@ -299,7 +296,6 @@ describe('ImportView（应用结果与错误态）', () => {
     expect(html).toContain('已跳过');
     expect(html).toContain('IMG_0002.png');
     expect(html).toContain(messages.import.skipReasons.duplicate);
-    expect(html).toContain(messages.import.duplicateMark);
     expect(html).toContain('href="#/preview"');
     expect(html).toContain('href="#/media"');
   });
@@ -620,7 +616,7 @@ describe('自托管浏览器分片上传校验与队列工作区', () => {
       }),
     );
     expect(html).toContain('sunset.jpg');
-    expect(html).toContain(messages.import.uploadDuplicate);
+    expect(html).toContain('已存在');
     expect(html).toContain('broken.png');
     expect(html).toContain('网络中断');
     expect(html).toContain('role="alert"');

@@ -368,7 +368,7 @@ test.describe('Wave 1-Merge 跨轨集成端到端验收（1A+1B+1C+1D+1E）', ()
     await expect(blockEditor).toBeVisible({ timeout: 20_000 });
 
     const pill = page.locator('[data-psb="collab-pill"]');
-    await expect(pill).toHaveAttribute('data-state', 'idle');
+    await expect(pill).toHaveCount(0);
 
     const lockPath = join(PROJECT_DIR, '.lock');
     const sessionId = '01JD8Q2W3X4Y5Z6A7B8C9DW1M1';
@@ -494,7 +494,7 @@ test.describe('Wave 1-Merge 跨轨集成端到端验收（1A+1B+1C+1D+1E）', ()
     });
     expect(releaseNotify.status()).toBe(200);
 
-    await expect(pill).toHaveAttribute('data-state', 'idle', { timeout: 3_000 });
+    await expect(pill).toHaveCount(0, { timeout: 3_000 });
     await expect(page.locator('[data-psb="collab-banner"]')).toHaveCount(0);
 
     // 退出全屏页面编辑器以展示主侧边栏，校验「提案箱」角标并打开 ProposalsDrawer

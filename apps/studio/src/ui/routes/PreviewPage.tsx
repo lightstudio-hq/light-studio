@@ -446,7 +446,10 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
   const readOnly = props.readOnly === true;
   const showLocaleSelector = effectiveLocales.length > 1;
   const statusLine = statusText(effectiveProbe, props.build);
-  const showActiveBanner = effectiveProbe.state === 'ready' && props.build.status !== 'idle';
+  const showActiveBanner =
+    (effectiveProbe.state === 'ready' && props.build.status !== 'idle') ||
+    props.build.status === 'failed' ||
+    props.build.status === 'running';
 
   const handleRefresh = (): void => {
     setRefreshTick((n) => n + 1);
@@ -655,10 +658,6 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 <DeviceDesktopIcon />
               </div>
               <p className="pub-preview-empty-title">{messages.preview.pendingTitle}</p>
-              <p className="pub-preview-empty-desc">{messages.preview.pendingDescription}</p>
-              <p className="psb-preview-status pub-preview-empty-status" role="status">
-                {statusLine}
-              </p>
             </div>
           )}
         </div>
@@ -703,7 +702,7 @@ function statusText(probe: PreviewProbe, build: BuildViewState): string {
   }
   const base = probeText(probe);
   if (build.status === 'done' && probe.state === 'ready') {
-    return `${base} ${messages.preview.buildReady}`;
+    return messages.preview.buildReady;
   }
   return base;
 }

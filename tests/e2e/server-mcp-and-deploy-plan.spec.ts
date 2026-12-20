@@ -337,7 +337,8 @@ test.describe('Track 2C 真实自托管服务器远程 MCP 与部署规划 E2E',
     await page.locator('.psb-nav-item[href="#/ai"]').click();
     const aiHub = page.locator('[data-psb="ai-hub-page"]');
     await expect(aiHub).toBeVisible({ timeout: 15_000 });
-    await expect(page.locator('[data-psb="ai-hub-server-notice"]')).toBeVisible();
+    await expect(page.locator('[data-psb="ai-hub-server-notice"]')).toHaveCount(0);
+    await expect(page.locator('[data-psb="ai-wizard-guide"]')).toContainText('远程 AI');
 
     await expect(page.locator('[data-psb="ai-wizard-tab-desktop"]')).toHaveCount(0);
     await expect(page.locator('[data-psb="ai-wizard-tab-cli"]')).toHaveCount(0);

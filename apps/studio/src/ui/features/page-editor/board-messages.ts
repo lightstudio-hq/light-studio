@@ -79,8 +79,8 @@ const zh = {
   assetsGoLibrary: '前往素材库管理',
 
   // 右栏检查器 & 预览
-  readOnlyBannerTitle: '项目当前处于只读保护（存在未关闭的写入锁）',
-  readOnlyBannerDetail: '当前不可修改或保存页面结构，请先结束其他客户端或终端里的写入操作。',
+  readOnlyBannerTitle: '只读模式',
+  readOnlyBannerDetail: '当前只读：项目正被其他窗口占用，暂不可修改。',
   entityLabels: {
     page: '站内页面',
     site: '全站信息',
@@ -100,8 +100,8 @@ const zh = {
   boardOrphanHelper: '当前没有顶部菜单或页内按钮指向该页面',
   boardPutInNav: '放入顶栏',
   boardOutgoingTitle: '页面出口',
-  boardNoOutgoing: '暂无对外跳转（可在编辑器为按钮或板块绑目标）',
-  boardConnectingFrom: '正在从「{title}」选择跳转终点 — 点击右侧任意目标卡片完成连线，或点此取消',
+  boardNoOutgoing: '暂无跳出链接',
+  boardConnectingFrom: '从「{title}」连线：点选目标卡片',
   boardCancelConnect: '取消连线',
   boardSameTargetAlert: '不能把页面连向自身。',
   boardEditPageBtn: '编辑此页',
@@ -191,8 +191,8 @@ const zhTW: typeof zh = {
   assetsPickSuccess: '已填入目前板塊槽位',
   assetsGoLibrary: '前往素材庫管理',
 
-  readOnlyBannerTitle: '專案目前處於唯讀保護（存在未關閉的寫入鎖）',
-  readOnlyBannerDetail: '目前不可修改或儲存頁面結構，請先結束其他用戶端或終端裡的寫入操作。',
+  readOnlyBannerTitle: '唯讀模式',
+  readOnlyBannerDetail: '目前唯讀：專案正被其他視窗佔用，暫不可修改。',
   entityLabels: {
     page: '站內頁面',
     site: '全站資訊',
@@ -211,8 +211,8 @@ const zhTW: typeof zh = {
   boardOrphanHelper: '目前沒有頂部選單或頁內按鈕指向該頁面',
   boardPutInNav: '放入頂欄',
   boardOutgoingTitle: '頁面出口',
-  boardNoOutgoing: '暫無對外跳轉（可在編輯器為按鈕或板塊綁定目標）',
-  boardConnectingFrom: '正在從「{title}」選擇跳轉終點 — 點擊右側任意目標卡片完成連線，或點此取消',
+  boardNoOutgoing: '暫無跳出連結',
+  boardConnectingFrom: '從「{title}」連線：點選目標卡片',
   boardCancelConnect: '取消連線',
   boardSameTargetAlert: '不能把頁面連向自身。',
   boardEditPageBtn: '編輯此頁',
@@ -301,8 +301,8 @@ const en: typeof zh = {
   assetsPickSuccess: 'Applied to selected block slot',
   assetsGoLibrary: 'Open Media Library',
 
-  readOnlyBannerTitle: 'Read-only protection active (write lock held)',
-  readOnlyBannerDetail: 'Editing and saving are disabled until the existing lock is released.',
+  readOnlyBannerTitle: 'Read-only',
+  readOnlyBannerDetail: 'Read-only: another window is using this project.',
   entityLabels: {
     page: 'Site Page',
     site: 'Site Info',
@@ -322,8 +322,8 @@ const en: typeof zh = {
   boardOrphanHelper: 'No top-nav item or page link reaches this page',
   boardPutInNav: 'Put in Top Nav',
   boardOutgoingTitle: 'Outgoing links',
-  boardNoOutgoing: 'No outgoing links yet',
-  boardConnectingFrom: 'Linking from "{title}" — click a destination card, or click here to cancel',
+  boardNoOutgoing: 'No outgoing links',
+  boardConnectingFrom: 'Linking from "{title}": select a target card',
   boardCancelConnect: 'Cancel link',
   boardSameTargetAlert: 'A page cannot link to itself.',
   boardEditPageBtn: 'Edit Page',
@@ -415,8 +415,8 @@ const ja: typeof zh = {
   assetsPickSuccess: '現在のブロックスロットに設定しました',
   assetsGoLibrary: 'ライブラリーで管理',
 
-  readOnlyBannerTitle: '読み取り専用保護中（書き込みロックが有効）',
-  readOnlyBannerDetail: '別のウィンドウまたは端末での書き込みが終了するまで編集・保存できません。',
+  readOnlyBannerTitle: '読み取り専用',
+  readOnlyBannerDetail: '読み取り専用：別のウィンドウで開かれているため編集できません。',
   entityLabels: {
     page: 'サイトページ',
     site: 'サイト情報',
@@ -436,9 +436,8 @@ const ja: typeof zh = {
   boardOrphanHelper: '上部メニューからも他ページのボタンからもリンクされていません',
   boardPutInNav: '上部ナビへ追加',
   boardOutgoingTitle: '外部・ページ遷移',
-  boardNoOutgoing: '遷移先リンクはまだありません',
-  boardConnectingFrom:
-    '「{title}」からの接続先を選択中 — 右のカードをクリック（またはここでキャンセル）',
+  boardNoOutgoing: '遷移先リンクなし',
+  boardConnectingFrom: '「{title}」から接続：対象カードを選択',
   boardCancelConnect: '接続をキャンセル',
   boardSameTargetAlert: '同じページ自身にはリンクできません。',
   boardEditPageBtn: 'このページを編集',

@@ -380,7 +380,7 @@ describe('视图（选中详情 / 作品网格 / 未归类 / 只读与失败提�
       }),
     );
     expect(riverside).toContain('data-psb="collection-crumb-parent"');
-    expect(riverside).toContain('隶属「山野合集」');
+    expect(riverside).not.toContain('隶属「山野合集」');
     expect(riverside).toContain('data-psb="collection-works-empty"');
     expect(riverside).toContain(TEXT.worksEmpty);
     expect(riverside).toContain('data-psb="collection-empty-add"');

@@ -171,19 +171,16 @@ describe('PageCreatePanel（renderToStaticMarkup，Portal 外的纯内容）', (
     );
   }
 
-  it('步 1：五张卡——首页恒置灰（含原因），四类可选；未选类型时下一步禁用', () => {
+  it('步 1：四张可选卡（移除不可选首页灰卡）；未选类型时下一步禁用', () => {
     const html = render();
     expect(html).toContain('data-psb="page-create-kind"');
-    expect(html).toContain('data-kind="home"');
-    expect(html).toContain('aria-disabled="true"');
-    expect(html).toContain(TEXT.homeDisabled);
+    expect(html).not.toContain('data-kind="home"');
     expect(html).toContain(TEXT.cards.about.title);
     expect(html).toContain(TEXT.cards.gallery.title);
     expect(html).toContain(TEXT.cards['detail-preset'].title);
     expect(html).toContain(TEXT.cards.custom.title);
-    // 卡面写「建议包含哪些板块」，不承诺自动生成
-    expect(html).toContain(TEXT.modulesHint);
-    expect(html).toContain(TEXT.cards.about.modules);
+    expect(html).not.toContain(TEXT.modulesHint);
+    expect(html).not.toContain(TEXT.cards.about.modules);
     // 未选类型：下一步禁用
     expect(html).toContain('data-psb="page-create-next"');
     expect(html).toContain('disabled');
@@ -304,19 +301,19 @@ describe('W12 S10 配方卡片与模板能力（SSR 渲染）', () => {
     );
   }
 
-  it('步 1 卡面：配方 chips 预览（关于 = 章节×2；画廊 = 目录 + 展列；自定义 = 章节）', () => {
+  it('步 1 卡面：不包含配方 chips，只展示简洁类型标题与说明', () => {
     const out = renderPanel();
-    expect(out).toContain('data-psb="page-create-recipe"');
+    expect(out).not.toContain('data-psb="page-create-recipe"');
     expect(out).toContain('data-kind="about"');
-    // 章节标签共三处（关于配方两个 + 自定义配方一个），目录与展列各一处（画廊）。
-    expect(out.split('>章节<').length - 1).toBe(3);
-    expect(out.split('>目录<').length - 1).toBe(1);
-    expect(out.split('>展列<').length - 1).toBe(1);
+    expect(out).toContain('data-kind="gallery"');
+    expect(out).toContain('data-kind="custom"');
   });
 
-  it('步 1 卡面：详情预设配方为空，给「无模块（由模板渲染）」', () => {
+  it('步 1 卡面：仅渲染可新建类型并显示简洁一句话描述', () => {
     const out = renderPanel();
-    expect(out).toContain('无模块（由模板渲染）');
+    expect(out).not.toContain('data-kind="home"');
+    expect(out).not.toContain('无模块（由模板渲染）');
+    expect(out).toContain('单件作品的共用详情页版式。');
   });
 });
 

@@ -703,7 +703,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   const wizardGuideLine =
     effectiveTab === 'prompt'
-      ? copy.promptGuide
+      ? isServerMode
+        ? copy.promptGuideServer
+        : copy.promptGuide
       : effectiveTab === 'cli'
         ? copy.cliGuide
         : effectiveTab === 'bundle'
@@ -756,9 +758,6 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       <section aria-label={copy.safetyTitle} className="psb-ai-panel" data-psb="ai-hub-safety">
         <div className="psb-ai-panel-head">
           <h2 className="psb-ai-section-title">{copy.safetyTitle}</h2>
-          <span className="psb-ai-badge psb-ai-badge--ok" data-psb="ai-safety-badge">
-            {copy.safetySavedBadge}
-          </span>
         </div>
 
         <div className="psb-ai-tier-grid" role="radiogroup" aria-label={copy.safetyTitle}>
@@ -815,12 +814,6 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             })}
           </div>
         </div>
-
-        {isServerMode ? (
-          <div className="psb-ai-notice" data-psb="ai-hub-server-notice" role="status">
-            {copy.serverModeHint}
-          </div>
-        ) : null}
 
         {effectiveTab === 'desktop' || effectiveTab === 'remote' ? (
           <div className="psb-ai-clients" data-psb="ai-client-selector">
@@ -1074,6 +1067,10 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <span>{copy.retryBtn}</span>
             </button>
           </div>
+        ) : effectiveTab === 'bundle' ? (
+          <div className="psb-ai-meta-path" data-psb="ai-config-snippet">
+            <code>{copy.bundleSummary}</code>
+          </div>
         ) : (
           <pre className="psb-ai-code-block" data-psb="ai-config-snippet">
             <code>{wizardDisplayCode}</code>
@@ -1137,32 +1134,34 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               </button>
             ) : null}
 
-            <button
-              className="btn btn-secondary"
-              data-psb="ai-copy-config-btn"
-              onClick={() => {
-                void handleCopy(`config:${effectiveTab}:${activeClientId}`, configSnippetText);
-              }}
-              type="button"
-            >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="14"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                viewBox="0 0 24 24"
-                width="14"
+            {effectiveTab === 'bundle' ? null : (
+              <button
+                className="btn btn-secondary"
+                data-psb="ai-copy-config-btn"
+                onClick={() => {
+                  void handleCopy(`config:${effectiveTab}:${activeClientId}`, configSnippetText);
+                }}
+                type="button"
               >
-                <rect height="13" rx="2" width="13" x="9" y="9" />
-                <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-              </svg>
-              <span>
-                {copiedId === `config:${effectiveTab}:${activeClientId}`
-                  ? copy.copiedBtn
-                  : copy.copyConfigBtn}
-              </span>
-            </button>
+                <svg
+                  aria-hidden="true"
+                  fill="none"
+                  height="14"
+                  stroke="currentColor"
+                  strokeWidth="1.8"
+                  viewBox="0 0 24 24"
+                  width="14"
+                >
+                  <rect height="13" rx="2" width="13" x="9" y="9" />
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                </svg>
+                <span>
+                  {copiedId === `config:${effectiveTab}:${activeClientId}`
+                    ? copy.copiedBtn
+                    : copy.copyConfigBtn}
+                </span>
+              </button>
+            )}
 
             {effectiveTab === 'bundle' && !isServerMode ? (
               <button
@@ -1297,29 +1296,27 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         <section aria-label={copy.tasteTitle} className="psb-ai-panel" data-psb="ai-hub-taste">
           <div className="psb-ai-panel-head">
             <h2 className="psb-ai-section-title">{copy.tasteTitle}</h2>
-            <span
-              className={
-                tasteStatus === 'saved'
-                  ? 'psb-ai-badge psb-ai-badge--ok'
-                  : tasteStatus === 'dirty' || tasteStatus === 'saving'
-                    ? 'psb-ai-badge psb-ai-badge--warn'
-                    : tasteStatus === 'error'
-                      ? 'psb-ai-badge psb-ai-badge--error'
-                      : 'psb-ai-badge'
-              }
-              data-psb="ai-taste-status"
-              role="status"
-            >
-              {tasteStatus === 'saved'
-                ? copy.tasteStatusSaved
-                : tasteStatus === 'dirty'
-                  ? copy.tasteStatusDirty
-                  : tasteStatus === 'saving'
-                    ? copy.tasteStatusSaving
-                    : tasteStatus === 'error'
-                      ? copy.tasteStatusError
-                      : copy.tasteStatusLocal}
-            </span>
+            {tasteStatus === 'local' ? null : (
+              <span
+                className={
+                  tasteStatus === 'saved'
+                    ? 'psb-ai-badge psb-ai-badge--ok'
+                    : tasteStatus === 'dirty' || tasteStatus === 'saving'
+                      ? 'psb-ai-badge psb-ai-badge--warn'
+                      : 'psb-ai-badge psb-ai-badge--error'
+                }
+                data-psb="ai-taste-status"
+                role="status"
+              >
+                {tasteStatus === 'saved'
+                  ? copy.tasteStatusSaved
+                  : tasteStatus === 'dirty'
+                    ? copy.tasteStatusDirty
+                    : tasteStatus === 'saving'
+                      ? copy.tasteStatusSaving
+                      : copy.tasteStatusError}
+              </span>
+            )}
           </div>
 
           <div className="psb-ai-form-grid">

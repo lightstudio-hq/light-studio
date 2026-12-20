@@ -107,6 +107,7 @@ interface LibraryExtraText {
   readonly tagUsedSeries: string;
   readonly tagUnused: string;
   readonly videoBadge: string;
+  readonly previewUnavailable: string;
   readonly coverBadge: string;
   readonly setAsCover: string;
   readonly rawDeleteNote: string;
@@ -155,6 +156,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSeries: '组照 · {count}',
     tagUnused: '未入作',
     videoBadge: '▶ 视频',
+    previewUnavailable: '无法预览',
     coverBadge: '封面',
     setAsCover: '设为组照封面',
     rawDeleteNote: '原始照片文件请在项目文件夹内管理，这里仅支持移出展出作品。',
@@ -201,6 +203,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSeries: '組照 · {count}',
     tagUnused: '未入作',
     videoBadge: '▶ 影片',
+    previewUnavailable: '無法預覽',
     coverBadge: '封面',
     setAsCover: '設為組照封面',
     rawDeleteNote: '原始照片檔案請在專案資料夾內管理，這裡僅支援移出展出作品。',
@@ -247,6 +250,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSeries: 'Series · {count}',
     tagUnused: 'Unused',
     videoBadge: '▶ Video',
+    previewUnavailable: 'Preview unavailable',
     coverBadge: 'Cover',
     setAsCover: 'Set as cover',
     rawDeleteNote:
@@ -294,6 +298,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSeries: '組写真 · {count}',
     tagUnused: '未展示',
     videoBadge: '▶ 動画',
+    previewUnavailable: 'プレビュー不可',
     coverBadge: 'カバー',
     setAsCover: '組写真のカバーに設定',
     rawDeleteNote:
@@ -1469,7 +1474,9 @@ function LibraryInspectorPane(props: {
   }
 
   const info = props.detail.detail;
-  const exifRows = buildExifRows(props.asset?.exif ?? info.exif, copy.media.techNoExif);
+  const effectiveExif = props.asset?.exif ?? info.exif;
+  const hasExif = effectiveExif !== undefined && effectiveExif !== null && effectiveExif.readOk;
+  const exifRows = hasExif ? buildExifRows(effectiveExif, '—') : [];
   const assetParams =
     props.asset?.params !== undefined && props.asset.params.length > 0
       ? props.asset.params
@@ -1606,12 +1613,19 @@ function LibraryInspectorPane(props: {
         <dl className="media-detail-kv">
           <dt>{messages.library.detailLabels.dimensions}</dt>
           <dd>{info.width > 0 && info.height > 0 ? `${info.width}×${info.height}` : '—'}</dd>
-          {exifRows.map((row) => (
-            <div key={row.key} style={{ display: 'contents' }}>
-              <dt>{exifLabels[row.key]}</dt>
-              <dd>{row.value}</dd>
+          {exifRows.length === 0 ? (
+            <div style={{ display: 'contents' }}>
+              <dt>EXIF</dt>
+              <dd>{copy.media.techNoExif}</dd>
             </div>
-          ))}
+          ) : (
+            exifRows.map((row) => (
+              <div key={row.key} style={{ display: 'contents' }}>
+                <dt>{exifLabels[row.key]}</dt>
+                <dd>{row.value}</dd>
+              </div>
+            ))
+          )}
         </dl>
       </div>
 
@@ -1648,9 +1662,6 @@ function LibraryInspectorPane(props: {
           placeholder={copy.media.locationPlaceholder}
           value={locationDraft}
         />
-        <p className="media-empty-desc" data-psb="asset-privacy-note">
-          {messages.library.privacyNotice}
-        </p>
         <textarea
           aria-label={copy.media.assetDescLabel}
           className="field-input"
@@ -1742,7 +1753,7 @@ function LibraryNativeLightbox(props: {
   const singleWorkId = usage?.singleWorkId ?? null;
   const unused = usage === undefined || !isUsed(usage);
   const selected = props.selectedIds.has(current.id);
-  const exifRows = buildExifRows(current.exif, copy.media.techNoExif);
+  const exifRows = buildExifRows(current.exif, '—');
   const dimText =
     current.width > 0 && current.height > 0 ? `${current.width}×${current.height}` : null;
   const headerInfo = [title, dimText, `${props.index + 1} / ${props.assets.length}`]
@@ -1834,7 +1845,7 @@ function LibraryNativeLightbox(props: {
         {isVideo ? (
           <p className="lb-fallback">{extra.videoBadge}</p>
         ) : imageUrl === null ? (
-          <p className="lb-fallback">{copy.media.techNoExif}</p>
+          <p className="lb-fallback">{extra.previewUnavailable}</p>
         ) : (
           <img alt={title} data-psb="lightbox-image" src={imageUrl} />
         )}
@@ -1866,7 +1877,7 @@ function LibraryNativeLightbox(props: {
         ) : null}
         <div className="lb-exif-strip">
           {exifRows
-            .filter((row) => row.key !== 'capturedAt' && row.value !== copy.media.techNoExif)
+            .filter((row) => row.key !== 'capturedAt' && row.value !== '—')
             .map((row) => (
               <span key={row.key}>{row.value}</span>
             ))}

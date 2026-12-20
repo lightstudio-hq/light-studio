@@ -148,7 +148,7 @@ export const jaMessages = {
     setupSubmitting: '設定中…',
     loginTitle: 'オーナーログイン',
     loginDescription: 'オーナーパスワードを入力してワークベンチをロック解除します。',
-    loginPasswordPlaceholder: 'オーナーパスワードを入力',
+    loginPasswordPlaceholder: 'パスワードを入力',
     loginSubmit: 'ログイン',
     loginSubmitting: 'ログイン中…',
     sessionExpired: 'セッションの有効期限が切れました。再ログインしてください。',
@@ -167,12 +167,12 @@ export const jaMessages = {
       'サーバーフォルダーにまだプロジェクトがありません。新規作成するか .tar.gz バックアップから復元できます。',
     logout: 'ログアウト',
     tabCreate: '新規写真サイトを作成',
-    tabRestore: '.tar.gz バックアップから復元',
+    tabRestore: 'バックアップから復元',
     createSubmit: 'サイトを作成してスタジオへ',
     creating: 'サイト作成中…',
     restoreFileLabel: '完全バックアップ（.tar.gz / .tgz）を選択',
     restorePickFile: 'バックアップファイルを選択',
-    restoreNoFile: '.tar.gz バックアップが未選択です',
+    restoreNoFile: 'ファイル未選択',
     restoreSubmit: 'アップロードしてサイトを復元',
     restoring: 'アップロード・復元中…',
     restoreHashing: 'バックアップを検証中…',
@@ -375,8 +375,7 @@ export const jaMessages = {
     dissolve: '組写真を解散',
     dissolveHint:
       '解散すると組写真ファイルはプロジェクトのゴミ箱（.trash/）へ移動します（写真素材は保持）。',
-    dissolveConfirm:
-      '本当に解散しますか？組写真データはプロジェクトのゴミ箱（.trash/）に移動し、写真素材は残ります。ゴミ箱機能はこのPC上のプロジェクトフォルダーが完全な間のみ有効です。',
+    dissolveConfirm: 'この組写真を解散しますか？元の写真はライブラリーにそのまま残ります。',
     dissolveConfirmYes: '解散する',
     dissolveCancel: 'キャンセル',
     dissolving: '解散中…',
@@ -483,11 +482,11 @@ export const jaMessages = {
     uploadDuplicate: '同じ写真がすでにサイト内に存在するためスキップしました。',
     uploadStatusLabels: {
       queued: '待機中',
-      hashing: 'チェックサム計算中…',
-      uploading: 'チャンク送信中',
-      committing: 'ライブラリー登録中…',
+      hashing: '準備中…',
+      uploading: 'アップロード中',
+      committing: '保存中…',
       done: '登録完了',
-      duplicate: '既存（高速スキップ）',
+      duplicate: '既存',
       failed: 'アップロード失敗',
     },
   },
@@ -553,8 +552,8 @@ export const jaMessages = {
     exifAperture: '絞り',
     exifShutter: 'シャッター',
     exifIso: 'ISO 感度',
-    locationNameLabel: '撮影地（テキスト）',
-    locationNamePlaceholder: '例：東京駅周辺（テキストのみ、GPS 緯度経度は読み書きしません）',
+    locationNameLabel: '撮影地',
+    locationNamePlaceholder: '例：東京駅周辺',
     captionLabel: '素材メモ',
     captionPlaceholder: 'この写真または動画の背景メモを入力',
     privacyNotice:
@@ -568,8 +567,7 @@ export const jaMessages = {
     heading: 'コレクション',
     total: '全 {count} 件',
     emptyTitle: 'コレクションがありません',
-    emptyDescription:
-      '作品を整理するコレクションを作成します。階層化できるため、まずルートから作成してください。',
+    emptyDescription: '',
     treeLabel: 'コレクションツリー',
     memberCount: '{count} 作品',
     createHeading: '新規コレクション',
@@ -590,7 +588,7 @@ export const jaMessages = {
     moveUp: '上へ',
     moveDown: '下へ',
     worksHeading: '所属作品',
-    worksEmpty: 'このコレクションにはまだ作品がありません。',
+    worksEmpty: '作品はまだありません',
     deleteHeading: 'コレクションを削除',
     delete: '削除',
     deleteConfirm:
@@ -918,7 +916,7 @@ export const jaMessages = {
     updateCardDescription:
       '手動で新バージョンを確認します（自動ダウンロードやインストールは行いません）。',
     updateUrlLabel: '更新マニフェスト URL',
-    updateUrlHint: '配布ページの https マニフェスト URL を入力（ローカルストレージに保存）。',
+    updateUrlHint: 'この端末に保存され、自動ダウンロードは行いません。',
     updateCheck: '更新を確認',
     updateChecking: '確認中…',
     updateIdleHint: '更新マニフェスト URL を入力してから確認してください。',
@@ -946,7 +944,7 @@ export const jaMessages = {
     backupCardDescription:
       '原画・コンテンツ・設定を含む完全アーカイブ（.tar.gz）をダウンロード、またはアップロードしてサイトを復元・移行します。',
     backupIncludeGit: 'Git 履歴（.git）を含める',
-    backupDownload: '完全バックアップ（.tar.gz）をダウンロード',
+    backupDownload: 'バックアップをダウンロード (.tar.gz)',
     backupDownloading: 'アーカイブ作成中…',
     backupDone: 'バックアップを保存しました：{file}',
     backupFailed: 'バックアップダウンロード失敗',
@@ -1016,7 +1014,7 @@ export const jaMessages = {
     buildSubmitted: 'ビルドを送信しました。完了後に「更新」をクリックしてください。',
     buildFailed: 'ビルド送信に失敗しました。',
     buildRunning: 'プレビュービルド中（{phase} {done}/{total}）…',
-    buildReady: 'ビルド完了。プレビューを自動更新しました。',
+    buildReady: 'プレビューを更新しました',
     buildFailedDetail: 'ビルド失敗（{kind}）。修正して再試行してください。',
     phaseLabels: {
       queued: '待機中',
@@ -1267,9 +1265,8 @@ export const jaMessages = {
       },
       'detail-preset': {
         title: '作品詳細プリセット',
-        description:
-          'テンプレートの作品詳細レイアウトで描画され、ページ上にモジュールは置きません。',
-        modules: 'おすすめ構成：なし（テンプレート描画）',
+        description: '個別作品の詳細ページ共通レイアウト。',
+        modules: 'おすすめ構成：なし',
       },
       custom: {
         title: 'カスタム',
@@ -1448,7 +1445,7 @@ export const jaMessages = {
     exifFrameThemePaper: 'ペーパーホワイト',
     exifFrameThemeInk: 'ダークインク',
     exifFrameBorderRatio: '枠の高さ比率',
-    exifFrameFields: '表示項目（GPS は非対応）',
+    exifFrameFields: '表示項目',
     fieldCamera: 'カメラ機種',
     fieldLens: 'レンズ',
     fieldExposure: '焦点距離 / 絞り / シャッター / ISO',
@@ -1457,8 +1454,7 @@ export const jaMessages = {
     fieldAuthor: '撮影者名',
     antiTheftGroup: '閲覧者向け保存防止',
     antiTheftEnable: '画像の右クリック・ドラッグ保存を無効化',
-    antiTheftEnableDesc:
-      '厳格な CSP（同一オリジンの外部スクリプト）に準拠し、リンクやキーボード操作は妨げません。',
+    antiTheftEnableDesc: 'リンクやキーボード操作は妨げません。',
     antiTheftContextMenu: '画像上の右クリックメニューを抑制',
     antiTheftDrag: '画像のドラッグ保存を禁止',
     antiTheftNotice: '右クリック時の通知メッセージ（任意）',
@@ -1473,8 +1469,7 @@ export const jaMessages = {
     reapplying: '再生成中…',
     reapplyResult: '{total} 枚を処理：再生成 {rebuilt} 枚、キャッシュ利用 {cached} 枚。',
     reapplyFailed: '派生画像の再生成に失敗しました。ロック状態を確認してください。',
-    gpsBoundaryNote:
-      'プライバシー保護：GPS 位置情報は読み取り時に除去され、フレームや書き出し HTML には一切含まれません。',
+    gpsBoundaryNote: 'プライバシー保護：GPS 座標は読み取り・出力されません。',
   },
 } as const satisfies StudioMessagesShape;
 

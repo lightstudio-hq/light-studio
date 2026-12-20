@@ -12,7 +12,7 @@ RUN apt-get update \
   && corepack enable \
   && corepack prepare pnpm@12.14.0 --activate
 
-WORKDIR /app
+WORKDIR /build/light-studio
 
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json tsconfig.json ./
 COPY packages ./packages
@@ -39,15 +39,15 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY --from=builder /app/apps/studio/dist-server/package.json /app/package.json
-COPY --from=builder /app/apps/studio/dist-server/server.mjs /app/server/server.mjs
-COPY --from=builder /app/apps/studio/dist-server/images /app/server/images
-COPY --from=builder /app/apps/studio/dist-server/node_modules /app/server/node_modules
-COPY --from=builder /app/apps/studio/dist /app/ui
-COPY --from=builder /app/apps/studio/scripts/server-password.mjs /app/apps/studio/scripts/server-password.mjs
-COPY --from=builder /app/apps/site-runtime/style-families /app/style-families
-COPY --from=builder /app/apps/site-runtime/runtime-vendors /app/runtime-vendors
-COPY --from=builder /app/.agents /app/.agents
+COPY --from=builder /build/light-studio/apps/studio/dist-server/package.json /app/package.json
+COPY --from=builder /build/light-studio/apps/studio/dist-server/server.mjs /app/server/server.mjs
+COPY --from=builder /build/light-studio/apps/studio/dist-server/images /app/server/images
+COPY --from=builder /build/light-studio/apps/studio/dist-server/node_modules /app/server/node_modules
+COPY --from=builder /build/light-studio/apps/studio/dist /app/ui
+COPY --from=builder /build/light-studio/apps/studio/scripts/server-password.mjs /app/apps/studio/scripts/server-password.mjs
+COPY --from=builder /build/light-studio/apps/site-runtime/style-families /app/style-families
+COPY --from=builder /build/light-studio/apps/site-runtime/runtime-vendors /app/runtime-vendors
+COPY --from=builder /build/light-studio/.agents /app/.agents
 
 ENV NODE_ENV=production \
     PSB_RUNTIME_MODE=server \

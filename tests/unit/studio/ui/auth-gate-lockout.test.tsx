@@ -52,7 +52,7 @@ describe('U2 AuthGate 锁定倒计时归零与引导细节', () => {
     );
     expect(lockedHtml).toContain('psb-onb-gate');
     expect(lockedHtml).toContain('data-psb="auth-locked-alert"');
-    expect(lockedHtml).toContain('data-psb="auth-security-bar"');
+    expect(lockedHtml).not.toContain('data-psb="auth-security-bar"');
     expect(lockedHtml).toMatch(/data-psb="auth-login-password"[^>]*disabled=""/);
     expect(lockedHtml).toMatch(/data-psb="auth-login-submit"[^>]*disabled=""/);
 

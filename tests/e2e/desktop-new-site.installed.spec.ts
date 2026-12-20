@@ -185,13 +185,13 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
           .filter({ has: page.locator('.outline-title', { hasText: /^作品集开场$/u }) })
           .click();
         const replacement = inspector.getByLabel('替换板块');
-        await replacement.selectOption({ label: '主题入口 (官方板块)' });
+        await replacement.selectOption({ label: '主题入口' });
         await expect(
           outline
             .locator('.outline-row')
             .filter({ has: page.locator('.outline-title', { hasText: /^主题入口$/u }) }),
         ).toHaveCount(3);
-        await replacement.selectOption({ label: '作品集开场 (官方板块)' });
+        await replacement.selectOption({ label: '作品集开场' });
         await inspector
           .getByRole('group', { name: '主标题', exact: true })
           .getByRole('combobox')

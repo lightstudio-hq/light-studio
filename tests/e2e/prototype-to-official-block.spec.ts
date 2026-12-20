@@ -327,7 +327,7 @@ test.describe('Track 2B 原型工坊 -> 正式板块全链路 E2E', () => {
     await draftBtn.click();
     await page.locator('[data-psb="proto-run-check"]').click();
     await expect(page.locator('[data-psb="proto-lamp"]')).toHaveAttribute('data-verdict', 'green');
-    await expect(page.locator('[data-psb="proto-clean-pass"]')).toBeVisible();
+    await expect(page.locator('[data-psb="proto-clean-pass"]')).toHaveCount(0);
 
     const stateRes = await request.get('/api/state', {
       headers: { 'x-psb-token': studioToken },

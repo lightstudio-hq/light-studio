@@ -81,6 +81,7 @@ export interface AiHubCopy {
   readonly wizardTitle: string;
   readonly tabs: Readonly<Record<AiHubWizardTabId, string>>;
   readonly promptGuide: string;
+  readonly promptGuideServer: string;
   readonly desktopGuide: string;
   readonly desktopManualGuide: string;
   readonly cliGuide: string;
@@ -199,13 +200,14 @@ const ZH_CN: AiHubCopy = {
     tokens: '连接令牌',
   },
   promptGuide: '复制下方指令发给任意本地 AI，自动完成接入',
+  promptGuideServer: '复制下方指令发给远程 AI，使用已签发令牌接入',
   desktopGuide: '自动跟随当前打开的站点，换站免重配',
   desktopManualGuide: '复制下方配置，粘贴进该客户端的工具设置里',
   cliGuide: '在站点目录内运行，挪文件夹不失效',
   bundleGuide: '下载扩展包并导入支持安装包的客户端',
   remoteGuide: '复制下方远程配置，将令牌替换为你签发的独立连接令牌',
   tokensGuide: '令牌仅在签发当次展示完整明文，失效后请直接吊销',
-  bundleSummary: 'light-studio.mcpb\n├─ 站点读写接口\n├─ 摄影师技能规范\n└─ 动态跟随活跃站点',
+  bundleSummary: 'light-studio.mcpb',
   copyPromptBtn: '复制接入指令',
   writeConfigBtn: '写入配置',
   writingConfigBtn: '正在写入',
@@ -370,13 +372,14 @@ const ZH_TW: AiHubCopy = {
     tokens: '連線權杖',
   },
   promptGuide: '複製下方指令發給任意本機 AI，自動完成接入',
+  promptGuideServer: '複製下方指令發給遠端 AI，使用已簽發權杖接入',
   desktopGuide: '自動跟隨目前開啟的站點，換站免重設',
   desktopManualGuide: '複製下方設定，貼進該用戶端的工具設定裡',
   cliGuide: '在站點目錄內執行，搬移資料夾不失效',
   bundleGuide: '下載擴充包並匯入支援安裝包的用戶端',
   remoteGuide: '複製下方遠端設定，將權杖替換為你簽發的獨立連線權杖',
   tokensGuide: '權杖僅在簽發當次顯示完整明文，失效後請直接撤銷',
-  bundleSummary: 'light-studio.mcpb\n├─ 站點讀寫介面\n├─ 攝影師技能規範\n└─ 動態跟隨活躍站點',
+  bundleSummary: 'light-studio.mcpb',
   copyPromptBtn: '複製接入指令',
   writeConfigBtn: '寫入設定',
   writingConfigBtn: '正在寫入',
@@ -541,14 +544,14 @@ const EN: AiHubCopy = {
     tokens: 'Tokens',
   },
   promptGuide: 'Copy and send this prompt to your local AI app to connect automatically',
+  promptGuideServer: 'Copy and send this prompt to a remote AI client with your issued token',
   desktopGuide: 'Follows your active site automatically across switches',
   desktopManualGuide: 'Copy the snippet below and paste it into your client MCP settings',
   cliGuide: 'Run inside your site folder without hardcoding paths',
   bundleGuide: 'Download the bundle and import it into a compatible AI client',
   remoteGuide: 'Copy the remote config below and replace the placeholder with your issued token',
   tokensGuide: 'Plaintext tokens appear once on creation and can be revoked anytime',
-  bundleSummary:
-    'light-studio.mcpb\n├─ Site read and write tools\n├─ Photography skill specs\n└─ Active site pointer',
+  bundleSummary: 'light-studio.mcpb',
   copyPromptBtn: 'Copy Prompt',
   writeConfigBtn: 'Write Config',
   writingConfigBtn: 'Saving',
@@ -714,14 +717,14 @@ const JA: AiHubCopy = {
     tokens: 'トークン',
   },
   promptGuide: '下の指示をローカル AI に送ると自動で接続設定を進めます',
+  promptGuideServer: '下の指示と発行済みトークンをリモート AI に送って接続します',
   desktopGuide: '開いているサイトに自動追従し、切り替え時も再設定不要です',
   desktopManualGuide: '下の設定をコピーしてクライアントのツール設定へ貼り付けます',
   cliGuide: 'サイトフォルダー内で実行し、パス固定なしで動作します',
   bundleGuide: '拡張パックをダウンロードして対応クライアントに読み込みます',
   remoteGuide: '下の設定をコピーし、発行したトークンに置き換えて接続します',
   tokensGuide: 'トークン平文は発行時のみ表示され、不要時はすぐ失効できます',
-  bundleSummary:
-    'light-studio.mcpb\n├─ サイト読み書きツール\n├─ 写真スキル仕様\n└─ アクティブサイト追従',
+  bundleSummary: 'light-studio.mcpb',
   copyPromptBtn: '指示をコピー',
   writeConfigBtn: '設定書込',
   writingConfigBtn: '書込中',

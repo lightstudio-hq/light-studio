@@ -222,7 +222,7 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
             </button>
           </div>
         </div>
-        <SurfaceCard title={text.title} description={text.description}>
+        <SurfaceCard title={text.title}>
           <div className="psb-onboarding-body">
             <div className="psb-auth-mode-tabs" role="tablist">
               <button
@@ -304,13 +304,6 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
                       value={siteAuthor}
                     />
                   </FieldGroup>
-                </div>
-
-                <div className="psb-onb-lang-note">
-                  <span className="psb-onb-lang-pill">
-                    {extraCopy.languageLabel} · {extraCopy.languageCurrent}
-                  </span>
-                  <span className="psb-onb-lang-hint">{extraCopy.languageHint}</span>
                 </div>
 
                 <FieldGroup label={authText.starterTemplateLabel}>

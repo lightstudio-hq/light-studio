@@ -137,9 +137,8 @@ interface FlowBoardLocaleCopy {
 
 const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
   'zh-CN': {
-    nonPageSlotProtected:
-      '该位置已配置了作品/外部链接，白板已保护不予直接覆写；请在页面编辑器新增跳转槽位。',
-    noAvailableLinkSlot: '该页面暂无可供写入的跳转槽位，请先双击进入页面添加按钮或开场板块。',
+    nonPageSlotProtected: '该按钮已指向其他内容，请先在页面编辑中新增按钮后再连线。',
+    noAvailableLinkSlot: '该页面暂无可连线的按钮，请先双击进入页面添加按钮或开场板块。',
     addedToTopNav: '已将「{title}」放入顶部导航。',
     removedFromTopNav: '已将「{title}」移出顶部导航。',
     duplicatedPage: '已复制页面「{title}」。',
@@ -158,8 +157,8 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     unsavedDraft: '有待保存修改',
     whiteboardAria: '全站动线白板',
     boardLinkHint: '拖拽圆点或先点圆点再点卡片即可连线',
-    orphanCheckTitle: '点击定位当前没有访问入口的孤岛页面',
-    orphanSummary: '孤岛排查：{count} 页暂无入口',
+    orphanCheckTitle: '点击定位当前没有访问入口的页面',
+    orphanSummary: '{count} 页暂无入口',
     allPagesLinked: '各页均有访问入口',
     canvasZoomAria: '画布缩放',
     zoomOutAria: '缩小画布',
@@ -173,9 +172,8 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     menuOrderBtn: '菜单顺序与名称',
   },
   'zh-TW': {
-    nonPageSlotProtected:
-      '該位置已設定作品／外部連結，白板已保護不予直接覆寫；請在頁面編輯器新增跳轉槽位。',
-    noAvailableLinkSlot: '該頁面尚無可供寫入的跳轉槽位，請先雙擊進入頁面新增按鈕或開場板塊。',
+    nonPageSlotProtected: '該按鈕已指向其他內容，請先在頁面編輯中新增按鈕後再連線。',
+    noAvailableLinkSlot: '該頁面尚無可連線的按鈕，請先雙擊進入頁面新增按鈕或開場板塊。',
     addedToTopNav: '已將「{title}」放入頂部導覽。',
     removedFromTopNav: '已將「{title}」移出頂部導覽。',
     duplicatedPage: '已複製頁面「{title}」。',
@@ -194,8 +192,8 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     unsavedDraft: '有待儲存修改',
     whiteboardAria: '全站動線白板',
     boardLinkHint: '拖曳圓點或先點圓點再點卡片即可連線',
-    orphanCheckTitle: '點擊定位目前沒有造訪入口的孤島頁面',
-    orphanSummary: '孤島排查：{count} 頁暫無入口',
+    orphanCheckTitle: '點擊定位目前沒有造訪入口的頁面',
+    orphanSummary: '{count} 頁暫無入口',
     allPagesLinked: '各頁均有造訪入口',
     canvasZoomAria: '畫布縮放',
     zoomOutAria: '縮小畫布',
@@ -210,9 +208,9 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
   },
   en: {
     nonPageSlotProtected:
-      'Existing non-page link slot is protected; add a link slot inside the page editor first.',
+      'This button already points elsewhere. Add a new button in the page editor first.',
     noAvailableLinkSlot:
-      'No linkable block slot available on this page yet. Add a CTA/hero block inside the page editor first.',
+      'No button available on this page yet. Double-click to open it and add a button or hero block.',
     addedToTopNav: 'Added "{title}" to top navigation.',
     removedFromTopNav: 'Removed "{title}" from top navigation.',
     duplicatedPage: 'Duplicated "{title}".',
@@ -232,7 +230,7 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     whiteboardAria: 'Site flow whiteboard',
     boardLinkHint: 'Drag an anchor dot or click a dot then a card to link',
     orphanCheckTitle: 'Click to locate unreachable pages',
-    orphanSummary: 'Orphan check: {count} unreachable',
+    orphanSummary: '{count} unreachable',
     allPagesLinked: 'All pages linked',
     canvasZoomAria: 'Canvas zoom',
     zoomOutAria: 'Zoom out',
@@ -247,9 +245,9 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
   },
   ja: {
     nonPageSlotProtected:
-      'このスロットには作品／外部リンクが設定されており保護されています。ページエディターで新しいリンク枠を追加してください。',
+      'このボタンは別のリンク先に設定済みです。ページエディターで新しいボタンを追加してください。',
     noAvailableLinkSlot:
-      'このページには利用可能なリンク枠がまだありません。先にページを開いてボタンやヒーローブロックを追加してください。',
+      'このページにはリンク可能なボタンがまだありません。ページを開いて追加してください。',
     addedToTopNav: '「{title}」をトップナビに追加しました。',
     removedFromTopNav: '「{title}」をトップナビから外しました。',
     duplicatedPage: 'ページ「{title}」を複製しました。',
@@ -269,7 +267,7 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     whiteboardAria: 'サイト導線ホワイトボード',
     boardLinkHint: 'ドットをドラッグ、またはドットとカードを順にクリックしてリンク',
     orphanCheckTitle: 'クリックして未接続ページへ移動',
-    orphanSummary: '孤立チェック：未接続 {count} ページ',
+    orphanSummary: '未接続 {count} ページ',
     allPagesLinked: 'すべてのページに接続あり',
     canvasZoomAria: 'キャンバス倍率',
     zoomOutAria: 'キャンバスを縮小',
@@ -1223,16 +1221,11 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
       {/* 原型 .board-toolbar：将全部画布工具、孤岛排查、缩放与建页操作收归白板内部 */}
       <div className="board-toolbar" data-psb="board-toolbar">
         <div className="board-toolbar-left">
-          <span
-            className={`board-mode-badge${connecting !== null ? ' is-linking' : ''}`}
-            data-psb="board-mode-badge"
-          >
-            {connecting !== null
-              ? formatBoardMsg(bt.boardConnectingFrom, { title: connecting.fromTitle })
-              : readOnly
-                ? bt.boardHintReadOnly
-                : ft.boardLinkHint}
-          </span>
+          {connecting !== null ? (
+            <span className="board-mode-badge is-linking" data-psb="board-mode-badge">
+              {formatBoardMsg(bt.boardConnectingFrom, { title: connecting.fromTitle })}
+            </span>
+          ) : null}
           {connecting !== null ? (
             <button
               className="btn btn-sm"
@@ -1257,12 +1250,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
               <span aria-hidden="true" className="board-status-dot is-orphan" />
               <span>{interpolate(ft.orphanSummary, { count: orphanCount })}</span>
             </button>
-          ) : (
-            <span className="board-orphan-summary is-ok" data-psb="board-orphan-summary">
-              <span aria-hidden="true" className="board-status-dot is-ok" />
-              <span>{ft.allPagesLinked}</span>
-            </span>
-          )}
+          ) : null}
         </div>
 
         <div className="board-toolbar-right">
@@ -1399,7 +1387,6 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
       {readOnly ? (
         <div className="readonly-banner board-readonly-banner" role="status">
           <div className="readonly-banner-info">
-            <span className="readonly-banner-badge">{bt.readOnlyBannerTitle}</span>
             <span className="readonly-banner-sub">{bt.readOnlyBannerDetail}</span>
           </div>
         </div>

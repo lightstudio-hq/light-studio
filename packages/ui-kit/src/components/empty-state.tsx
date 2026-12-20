@@ -8,7 +8,7 @@ import type { ReactElement, ReactNode } from 'react';
 
 export interface EmptyStateProps {
   readonly title: string;
-  readonly description: string;
+  readonly description?: string;
   readonly action?: ReactNode;
   readonly icon?: ReactNode;
   readonly compact?: boolean;
@@ -27,7 +27,9 @@ export function EmptyState(props: EmptyStateProps): ReactElement {
         </div>
       )}
       <h2 className="psb-empty-state-title">{props.title}</h2>
-      <p className="psb-empty-state-description">{props.description}</p>
+      {props.description !== undefined && props.description.trim().length > 0 ? (
+        <p className="psb-empty-state-description">{props.description}</p>
+      ) : null}
       {props.action === undefined ? null : (
         <div className="psb-empty-state-action" data-psb="empty-state-action">
           {props.action}

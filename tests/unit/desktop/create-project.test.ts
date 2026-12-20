@@ -185,7 +185,7 @@ describe('buildInitInvocation', () => {
 
   it('macOS 打包态走内核 --init-mode，不注入 Windows MinGit 路径', () => {
     const resources = '/Applications/LightStudio.app/Contents/Resources';
-    const invocation = buildInitInvocation(
+    const cleanInvocation = buildInitInvocation(
       {
         root: '/tmp/my-site',
         packaged: true,
@@ -193,10 +193,25 @@ describe('buildInitInvocation', () => {
         repoRoot: '/tmp/repo',
       },
       'darwin',
+      { exists: () => false, hasXcodeClt: () => false },
     );
-    expect(invocation.env['PSB_PRODUCTION_STYLE_FAMILIES']).toBe(join(resources, 'style-families'));
-    expect(invocation.env['PSB_RUNTIME_VENDORS']).toBe(join(resources, 'runtime-vendors'));
-    expect(invocation.env['PSB_GIT_EXECUTABLE']).toBeUndefined();
+    expect(cleanInvocation.env['PSB_PRODUCTION_STYLE_FAMILIES']).toBe(
+      join(resources, 'style-families'),
+    );
+    expect(cleanInvocation.env['PSB_RUNTIME_VENDORS']).toBe(join(resources, 'runtime-vendors'));
+    expect(cleanInvocation.env['PSB_GIT_EXECUTABLE']).toBeUndefined();
+
+    const homebrewInvocation = buildInitInvocation(
+      {
+        root: '/tmp/my-site',
+        packaged: true,
+        resourcesPath: resources,
+        repoRoot: '/tmp/repo',
+      },
+      'darwin',
+      { exists: (p) => p === '/opt/homebrew/bin/git', hasXcodeClt: () => false },
+    );
+    expect(homebrewInvocation.env['PSB_GIT_EXECUTABLE']).toBe('/opt/homebrew/bin/git');
   });
 
   it('两条路都剔除外部 Git 定位变量，避免泄漏到站点目标', () => {
@@ -867,7 +882,8 @@ describe('mapInitFailure：首提交三类失败（r93）', () => {
       4,
     );
     expect(mapped.code).toBe('init-index-unaligned');
-    expect(mapped.message).toContain('不要在这个文件夹里继续保存');
+    expect(mapped.message).toContain('已保留文件夹现场');
+    expect(mapped.message).toContain('请另选空文件夹重试');
   });
 
   it('引用事务结果无法确认：整体保留，不误报 Git 不可用', () => {
@@ -878,7 +894,8 @@ describe('mapInitFailure：首提交三类失败（r93）', () => {
       4,
     );
     expect(mapped.code).toBe('init-ref-unknown');
-    expect(mapped.message).toContain('已整体保留');
+    expect(mapped.message).toContain('已保留文件夹现场');
+    expect(mapped.message).toContain('请另选空文件夹重试');
     expect(mapped.message).not.toContain('找不到或无法执行 Git');
   });
 

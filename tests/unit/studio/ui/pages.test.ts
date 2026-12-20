@@ -824,7 +824,8 @@ describe('SettingsPage', () => {
     // 未配置地址：按钮禁用 + 置灰说明在场；检查结果区还没东西。
     expect(html).toContain('data-testid="settings-update-check"');
     expect(html).toContain('disabled=""');
-    expect(html).toContain(messages.settings.updateIdleHint);
+    expect(html).toContain(messages.settings.updateUrlHint);
+    expect(html).not.toContain(messages.settings.updateIdleHint);
     expect(html).not.toContain('data-testid="settings-update-result"');
   });
 
@@ -935,7 +936,7 @@ describe('PreviewPage', () => {
       }),
     );
     expect(html).toContain(messages.preview.pendingTitle);
-    expect(html).toContain(messages.preview.statusMissing);
+    expect(html).not.toContain(messages.preview.pendingDescription);
     expect(html).not.toContain('<iframe');
     expect(html).toContain(messages.preview.build);
   });

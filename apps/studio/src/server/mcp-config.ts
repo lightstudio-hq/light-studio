@@ -829,7 +829,7 @@ export async function probeMcpConnection(options?: {
         }
       : resolveDesktopCommand(options?.env);
 
-  const timeoutMs = options?.timeoutMs ?? 8000;
+  const timeoutMs = options?.timeoutMs ?? 15000;
   let spawnCmd = spec.command;
   let spawnArgs = [...spec.args];
   if (resolvedEnv.platform === 'win32' && /\.(?:cmd|bat)$/iu.test(spawnCmd)) {

@@ -24,13 +24,6 @@ const UNTITLED_WORK_LABELS: Readonly<Record<Locale, string>> = {
   ja: '無題の作品',
 };
 
-const UNASSIGNED_ORIGINAL_LABELS: Readonly<Record<Locale, string>> = {
-  'zh-CN': '未引用原图',
-  'zh-TW': '未引用原圖',
-  en: 'Unassigned original',
-  ja: '未参照の原版',
-};
-
 export type UnifiedMediaItemType = 'single' | 'series' | 'raw';
 export type UnifiedMediaKind = 'all' | UnifiedMediaItemType;
 export type UnifiedStatusFilter = 'all' | 'public' | 'withdrawn';
@@ -367,7 +360,7 @@ export function buildUnifiedMediaItems(params: {
       asset: a,
       coverAssetId: a.id,
       title: fileLabel,
-      subtitleLeft: pickText(UNASSIGNED_ORIGINAL_LABELS, lang),
+      subtitleLeft: '',
       subtitleRight: dimText,
       searchText: [a.title, fileNameOf(a.path), a.exif?.camera ?? '', locText, captionText]
         .join(' ')

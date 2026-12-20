@@ -61,13 +61,8 @@ import {
   PHOTO_TRAITS,
   resolveBlockItemKey,
   resolveCompositionItemKey,
-  summarizeBlockTraits,
 } from './template-filters.js';
-import {
-  getTemplateLibraryCopy,
-  type PhotoTrait,
-  type TemplateLibraryCopy,
-} from './template-library-messages.js';
+import { getTemplateLibraryCopy, type PhotoTrait } from './template-library-messages.js';
 import {
   loadTemplatePrefs,
   recordRecentId,
@@ -251,14 +246,6 @@ function useContainerMasonryGeometry(
     Math.floor((containerWidth - MASONRY_GAP_PX * (columns - 1)) / columns),
   );
   return { columns, columnWidth };
-}
-
-function getBlockCapacityTag(block: BlockManifestView, copy: TemplateLibraryCopy): string {
-  const traits = summarizeBlockTraits(block);
-  if (traits.min === 2 && traits.max === 2) return copy.capacity.pair;
-  if (traits.prefersMulti) return copy.capacity.multi;
-  if (traits.hasStoryInput && !traits.prefersSingle) return copy.capacity.textFocus;
-  return copy.capacity.single;
 }
 
 export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactElement {
@@ -820,7 +807,6 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     );
     const isFav = favoriteSet.has(itemKey);
     const interactive = blockHasInteractiveScript(block);
-    const capacityTag = getBlockCapacityTag(block, copy);
 
     return (
       <article
@@ -872,9 +858,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             <h3 className="tl-card-title">{title}</h3>
           </div>
           <div className="tl-chip-row">
-            <span className="tl-chip">{famLabel}</span>
-            <span className="tl-chip">{fineLabel}</span>
-            <span className="tl-chip">{capacityTag}</span>
+            <span className="tl-chip">{`${famLabel} · ${fineLabel}`}</span>
             {interactive ? (
               <span className="tl-chip tl-chip-accent">{copy.blocksTab.interactiveBadge}</span>
             ) : null}
@@ -1086,7 +1070,6 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
       <header className="tl-page-header">
         <div>
           <h1 className="tl-page-title">{copy.pageTitle}</h1>
-          <p className="tl-page-subtitle">{copy.pageSubtitle}</p>
         </div>
       </header>
 

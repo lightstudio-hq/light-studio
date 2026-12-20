@@ -528,19 +528,17 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
   }, [canSave, props]);
 
   const statusText =
-    ready === null
+    ready === null || readOnly
       ? ''
-      : readOnly
-        ? copy.common.readonlyBanner
-        : ready.saving
-          ? copy.common.saving
-          : ready.outcome?.kind === 'failed'
-            ? msg.series.errorKinds[ready.outcome.errorKind]
-            : dirty
-              ? extra.dirtyLabel
-              : ready.savedAt !== undefined
-                ? interpolate(extra.savedLabel, { time: ready.savedAt })
-                : extra.cleanLabel;
+      : ready.saving
+        ? copy.common.saving
+        : ready.outcome?.kind === 'failed'
+          ? msg.series.errorKinds[ready.outcome.errorKind]
+          : dirty
+            ? extra.dirtyLabel
+            : ready.savedAt !== undefined
+              ? interpolate(extra.savedLabel, { time: ready.savedAt })
+              : extra.cleanLabel;
 
   const statusTone =
     ready === null
@@ -1378,7 +1376,6 @@ function ReadySeriesBody(props: {
         <div className="ed-section">
           <div className="ed-dissolve-box">
             <h2 className="ed-section-title">{msg.series.dissolveHeading}</h2>
-            <p className="media-empty-desc">{msg.series.dissolveHint}</p>
             {props.state.dissolve.phase === 'running' ? (
               <p className="ed-status-text" data-tone="saving" role="status">
                 {msg.series.dissolving}

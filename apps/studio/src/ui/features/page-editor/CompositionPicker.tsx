@@ -102,12 +102,6 @@ export function CompositionPicker(props: {
         >
           <p>{text.compositionDiff}</p>
           <p>
-            {props.currentBlocks?.join(', ')} →{' '}
-            {pending.recipe.entries
-              .map((entry) => entry.blockId + ' / ' + entry.variantId)
-              .join(', ')}
-          </p>
-          <p>
             {props.blockCount} → {pending.recipe.entries.length} {text.blocks}
           </p>
           <div className="psb-composition-dialog-actions">

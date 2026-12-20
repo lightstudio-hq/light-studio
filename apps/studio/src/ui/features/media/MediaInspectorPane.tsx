@@ -175,7 +175,7 @@ interface InspectorText {
 
 const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
   'zh-CN': {
-    exifDetailsSummary: '文件与相机参数（EXIF）',
+    exifDetailsSummary: '文件信息',
     sourceFile: '对应原图',
     resolution: '分辨率',
     format: '格式',
@@ -241,7 +241,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     leaveConfirm: '右侧面板还有未保存的更改，确定离开当前页面？',
   },
   'zh-TW': {
-    exifDetailsSummary: '檔案與相機參數（EXIF）',
+    exifDetailsSummary: '檔案資訊',
     sourceFile: '對應原圖',
     resolution: '解析度',
     format: '格式',
@@ -307,7 +307,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     leaveConfirm: '右側面板還有未儲存的變更，確定離開目前頁面？',
   },
   en: {
-    exifDetailsSummary: 'File & camera info (EXIF)',
+    exifDetailsSummary: 'File info',
     sourceFile: 'Source file',
     resolution: 'Resolution',
     format: 'Format',
@@ -374,7 +374,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     leaveConfirm: 'You have unsaved edits in the inspector. Leave this page anyway?',
   },
   ja: {
-    exifDetailsSummary: 'ファイルとカメラ情報（EXIF）',
+    exifDetailsSummary: 'ファイル情報',
     sourceFile: '元ファイル',
     resolution: '解像度',
     format: '形式',
@@ -473,6 +473,22 @@ function readNestedLocalizedMap(raw: unknown): Record<string, Record<string, str
   return out;
 }
 
+function friendlyFormatLabel(mime: string): string {
+  const normalized = mime.trim().toLowerCase();
+  if (normalized === 'image/jpeg' || normalized === 'image/jpg') return 'JPEG';
+  if (normalized === 'image/png') return 'PNG';
+  if (normalized === 'image/webp') return 'WebP';
+  if (normalized === 'image/heic' || normalized === 'image/heif') return 'HEIC';
+  if (normalized === 'image/tiff') return 'TIFF';
+  if (normalized === 'image/gif') return 'GIF';
+  if (normalized === 'image/avif') return 'AVIF';
+  const slash = normalized.indexOf('/');
+  if (slash >= 0 && slash < normalized.length - 1) {
+    return normalized.slice(slash + 1).toUpperCase();
+  }
+  return mime;
+}
+
 function renderExifDetails(
   asset: AssetSummaryView | null,
   detail: AssetDetailPayload | null,
@@ -484,7 +500,8 @@ function renderExifDetails(
   const copy = u3Copy(lang);
   const text = pickText(INSPECTOR_TEXT, lang);
   const exif = asset?.exif ?? detail?.exif ?? null;
-  const rows = buildExifRows(exif, copy.media.techNoExif);
+  const hasExif = exif !== null && exif.readOk;
+  const rows = hasExif ? buildExifRows(exif, '—') : [];
   const exifLabels: Readonly<Record<ExifDisplayFieldKey, string>> = {
     capturedAt: messages.library.exifCapturedAt,
     camera: messages.library.exifCamera,
@@ -497,7 +514,6 @@ function renderExifDetails(
   const params =
     asset?.params !== undefined && asset.params.length > 0 ? asset.params : (detail?.params ?? []);
   const filePath = asset?.path ?? detail?.path ?? '';
-  const sha = asset?.sha256 ?? detail?.sha256 ?? '';
   const width = asset?.width ?? detail?.width ?? 0;
   const height = asset?.height ?? detail?.height ?? 0;
   const mime = asset?.mime ?? detail?.mime ?? '';
@@ -523,7 +539,7 @@ function renderExifDetails(
         {mime.length > 0 ? (
           <div className="meta-row">
             <span className="meta-k">{text.format}</span>
-            <span className="meta-v num">{mime}</span>
+            <span className="meta-v num">{friendlyFormatLabel(mime)}</span>
           </div>
         ) : null}
         {rows.length === 0 ? (
@@ -545,14 +561,6 @@ function renderExifDetails(
             <span className="meta-v">{p.value}</span>
           </div>
         ))}
-        {sha.length > 0 ? (
-          <div className="meta-row">
-            <span className="meta-k">SHA-256</span>
-            <span className="meta-v num" title={sha}>
-              {`${sha.slice(0, 12)}…`}
-            </span>
-          </div>
-        ) : null}
       </div>
     </details>
   );
@@ -892,7 +900,7 @@ function RawAssetInspector(props: {
         </div>
         <div className="meta-row" style={{ borderBottom: 0 }}>
           <span className="meta-k">{text.format}</span>
-          <span className="meta-v num">{asset.mime}</span>
+          <span className="meta-v num">{friendlyFormatLabel(asset.mime)}</span>
         </div>
       </div>
 
@@ -1025,19 +1033,12 @@ function RawAssetInspector(props: {
             value={activeCaptionValue}
           />
         </div>
-        <p className="mi-note-sub" data-psb="asset-privacy-note" style={{ margin: '0 0 10px' }}>
-          {messages.library.privacyNotice}
-        </p>
         <button className="btn btn-sm" disabled={props.readOnly || savingMeta} type="submit">
           {savingMeta ? copy.common.saving : messages.library.metaSave}
         </button>
       </form>
 
       {renderExifDetails(asset, props.assetDetail, lang)}
-
-      <div className="mi-footer-actions">
-        <div className="mi-note-sub">{text.rawFooterNote}</div>
-      </div>
     </aside>
   );
 }
@@ -2113,9 +2114,6 @@ function WorkQuickInspector(props: {
           <label className="ui-switch-row">
             <span className="ui-switch-copy">
               <span className="ui-switch-title">{text.hideFromSiteTitle}</span>
-              <span className="ui-switch-desc">
-                {isSeries ? text.hideSeriesDesc : text.hideSingleDesc}
-              </span>
             </span>
             <span className="ui-switch">
               <input

@@ -205,7 +205,7 @@ interface CollectionsExtraText {
 
 const COLLECTIONS_EXTRA_TEXT: Readonly<Record<Locale, CollectionsExtraText>> = {
   'zh-CN': {
-    emptyColWithName: '「{name}」还没有放入作品（{empty}）',
+    emptyColWithName: '「{name}」暂无作品',
     addWorksBtn: '添加作品',
     alsoInCols: '亦在 {names}',
     openWorkAria: '打开作品 {title}',
@@ -267,7 +267,7 @@ const COLLECTIONS_EXTRA_TEXT: Readonly<Record<Locale, CollectionsExtraText>> = {
     collapseSidebarAria: '折叠合集目录',
   },
   'zh-TW': {
-    emptyColWithName: '「{name}」還沒有放入作品（{empty}）',
+    emptyColWithName: '「{name}」暫無作品',
     addWorksBtn: '加入作品',
     alsoInCols: '亦在 {names}',
     openWorkAria: '開啟作品 {title}',
@@ -862,9 +862,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
     if (workIds.length === 0) {
       return (
         <div className="col-empty-box empty-state" data-psb="collection-works-empty">
-          <span>
-            {interpolate(extra.emptyColWithName, { name: targetColName, empty: text.worksEmpty })}
-          </span>
+          <span>{interpolate(extra.emptyColWithName, { name: targetColName })}</span>
           {readOnly ? null : (
             <button
               className="btn btn-primary btn-with-icon"
@@ -1434,7 +1432,6 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             <div className="col-scroll">
               <div className="col-empty-box empty-state">
                 <strong>{props.rows.length === 0 ? text.emptyTitle : text.detailEmpty}</strong>
-                <span>{text.emptyDescription}</span>
                 {readOnly ? null : (
                   <button
                     className="btn btn-primary btn-with-icon"
@@ -1480,10 +1477,6 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                 {directChildren.length > 0 ? (
                   <div className="col-subhint">
                     {interpolate(extra.subCollectionCount, { count: directChildren.length })}
-                  </div>
-                ) : selected.parentName !== null ? (
-                  <div className="col-subhint">
-                    {interpolate(extra.underParent, { name: selected.parentName })}
                   </div>
                 ) : null}
               </div>
@@ -1962,7 +1955,6 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                 </option>
               ))}
             </select>
-            <div className="col-modal-hint">{text.reparentHint}</div>
           </div>
           {props.outcome?.kind === 'failed' ? (
             <p className="col-modal-error" role="alert">

@@ -2109,7 +2109,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                           {item.title}
                         </div>
                         <div className="media-list-cell-muted num">{kindText}</div>
-                        <div className="media-list-cell-muted">{item.subtitleLeft}</div>
+                        <div className="media-list-cell-muted">{item.subtitleLeft || '—'}</div>
                         <div className="media-list-cell-muted" style={{ color: statusColor }}>
                           {statusText}
                         </div>

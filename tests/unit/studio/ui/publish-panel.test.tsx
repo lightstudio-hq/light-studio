@@ -274,12 +274,9 @@ describe('S5 成功与失败', () => {
     expect(out).toContain(OK_RECORD.publishId);
   });
 
-  it('「下一步上线」三行齐全', () => {
+  it('已移除第 3 步折叠冗余说明区', () => {
     const out = html(viewProps());
-    expect(out).toContain(TEXT.nextHeading);
-    for (const item of TEXT.nextItems) {
-      expect(out).toContain(item);
-    }
+    expect(out).not.toContain(TEXT.nextHeading);
   });
 });
 

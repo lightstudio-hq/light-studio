@@ -436,12 +436,6 @@ export function AuthGate(props: AuthGateProps): ReactElement {
                       />
                     </FieldGroup>
                   </div>
-                  <div className="psb-onb-lang-note">
-                    <span className="psb-onb-lang-pill">
-                      {extraCopy.languageLabel} · {extraCopy.languageCurrent}
-                    </span>
-                    <span className="psb-onb-lang-hint">{extraCopy.languageHint}</span>
-                  </div>
                   <FieldGroup label={text.starterTemplateLabel}>
                     <StarterTemplatePicker
                       disabled={submitting}
@@ -475,12 +469,8 @@ export function AuthGate(props: AuthGateProps): ReactElement {
     <div className="psb-auth-gate psb-onb-gate" data-onb-theme={theme} data-psb="auth-login-gate">
       <div className="psb-auth-card">
         {gateHeader}
-        <SurfaceCard title={text.loginTitle} description={text.loginDescription}>
+        <SurfaceCard title={text.loginTitle}>
           <form className="psb-auth-form" onSubmit={submitLogin}>
-            <div className="psb-onb-security-bar" data-psb="auth-security-bar">
-              {securityIcon}
-              <span>{extraCopy.securityBarLogin}</span>
-            </div>
             {alertNode}
             <FieldGroup htmlFor="psb-auth-login-password" label={text.passwordLabel} required>
               <input

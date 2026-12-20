@@ -284,7 +284,6 @@ function StyleSwapBody(props: Omit<StyleSwapDialogProps, 'open'>): ReactElement 
 
         {tier === 'rebuild-starter' ? (
           <div className="tl-swap-pane" data-psb="swap-pane-starter">
-            <p className="tl-swap-desc">{copy.styleSwap.tier3Summary}</p>
             <div className="tl-notice tl-notice-warn">{copy.styleSwap.tier3Warning}</div>
             <div className="tl-starter-pick-list">
               {starters.map((starter) => {

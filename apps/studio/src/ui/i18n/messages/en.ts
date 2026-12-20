@@ -148,7 +148,7 @@ export const enMessages = {
     setupSubmitting: 'Saving…',
     loginTitle: 'Owner sign in',
     loginDescription: 'Enter your password to unlock the self-hosted workbench.',
-    loginPasswordPlaceholder: 'Enter owner password',
+    loginPasswordPlaceholder: 'Enter password',
     loginSubmit: 'Sign in',
     loginSubmitting: 'Signing in…',
     sessionExpired: 'Your session has expired. Please sign in again.',
@@ -167,12 +167,12 @@ export const enMessages = {
       'The server folder does not contain a project yet. Create a new site or restore from a .tar.gz backup archive.',
     logout: 'Sign out',
     tabCreate: 'Create new site',
-    tabRestore: 'Restore from .tar.gz archive',
+    tabRestore: 'Restore from backup',
     createSubmit: 'Create site & enter workbench',
     creating: 'Creating site…',
     restoreFileLabel: 'Select a full project backup (.tar.gz / .tgz)',
     restorePickFile: 'Choose backup file',
-    restoreNoFile: 'No .tar.gz backup file chosen',
+    restoreNoFile: 'No file chosen',
     restoreSubmit: 'Upload archive & restore site',
     restoring: 'Uploading and restoring…',
     restoreHashing: 'Verifying backup checksum…',
@@ -377,7 +377,7 @@ export const enMessages = {
     dissolveHint:
       'Dissolving moves the series into the project folder trash (.trash/); the photos are kept.',
     dissolveConfirm:
-      'Dissolve for sure? The work moves into the project folder\u2019s trash (.trash/); the photos stay. The trash only works while the project folder on this machine stays complete.',
+      'Dissolve this series? All original photos will remain safely in your library.',
     dissolveConfirmYes: 'Dissolve',
     dissolveCancel: 'Cancel',
     dissolving: 'Dissolving…',
@@ -482,11 +482,11 @@ export const enMessages = {
     uploadDuplicate: 'Already exists in library; upload skipped.',
     uploadStatusLabels: {
       queued: 'Queued',
-      hashing: 'Hashing…',
-      uploading: 'Uploading chunks',
-      committing: 'Finalizing…',
+      hashing: 'Preparing…',
+      uploading: 'Uploading',
+      committing: 'Saving…',
       done: 'Imported',
-      duplicate: 'Duplicate',
+      duplicate: 'Exists',
       failed: 'Failed',
     },
   },
@@ -552,8 +552,8 @@ export const enMessages = {
     exifAperture: 'Aperture',
     exifShutter: 'Shutter',
     exifIso: 'ISO',
-    locationNameLabel: 'Location name',
-    locationNamePlaceholder: 'e.g. The Bund, Shanghai (manual text only)',
+    locationNameLabel: 'Location',
+    locationNamePlaceholder: 'e.g. The Bund, Shanghai',
     captionLabel: 'Asset caption',
     captionPlaceholder: 'Add notes or caption for this asset',
     privacyNotice:
@@ -567,8 +567,7 @@ export const enMessages = {
     heading: 'Collections',
     total: '{count} collection(s)',
     emptyTitle: 'No collections yet',
-    emptyDescription:
-      'Create a collection to organise works; collections nest, so start with a root and add children.',
+    emptyDescription: '',
     treeLabel: 'Collection tree',
     memberCount: '{count} work(s)',
     createHeading: 'Create collection',
@@ -590,7 +589,7 @@ export const enMessages = {
     moveUp: 'Move up',
     moveDown: 'Move down',
     worksHeading: 'Works in this collection',
-    worksEmpty: 'No works in this collection yet.',
+    worksEmpty: 'No works yet',
     deleteHeading: 'Delete collection',
     delete: 'Delete collection',
     deleteConfirm:
@@ -922,8 +921,7 @@ export const enMessages = {
     updateCardTitle: 'Check for updates',
     updateCardDescription: 'Check once, by hand; nothing is downloaded or installed automatically.',
     updateUrlLabel: 'Update manifest address',
-    updateUrlHint:
-      'Paste the https manifest address from the release page; it is saved in this browser local storage.',
+    updateUrlHint: 'Saved locally; never downloads or installs automatically.',
     updateCheck: 'Check for updates',
     updateChecking: 'Checking…',
     updateIdleHint: 'Fill in the update manifest address first, then check.',
@@ -951,7 +949,7 @@ export const enMessages = {
     backupCardDescription:
       'Download a full archive (.tar.gz) for migration, or upload a backup archive to restore this site.',
     backupIncludeGit: 'Include Git history (.git)',
-    backupDownload: 'Download full backup archive (.tar.gz)',
+    backupDownload: 'Download backup (.tar.gz)',
     backupDownloading: 'Preparing archive…',
     backupDone: 'Backup downloaded: {file}',
     backupFailed: 'Backup download failed',
@@ -1017,7 +1015,7 @@ export const enMessages = {
     buildSubmitted: 'Build submitted; click "Refresh" when it finishes.',
     buildFailed: 'Could not submit the build.',
     buildRunning: 'Building preview ({phase} {done}/{total})…',
-    buildReady: 'Build finished; the preview was refreshed automatically.',
+    buildReady: 'Preview updated',
     buildFailedDetail: 'Build failed ({kind}); fix it and retry.',
     phaseLabels: {
       queued: 'Queued',
@@ -1274,8 +1272,8 @@ export const enMessages = {
       },
       'detail-preset': {
         title: 'Detail preset',
-        description: 'Rendered by the template’s detail layout; no modules on the page.',
-        modules: 'Suggested blocks: none (template-rendered)',
+        description: 'Shared layout for individual work detail pages.',
+        modules: 'Suggested blocks: none',
       },
       custom: {
         title: 'Custom',
@@ -1456,7 +1454,7 @@ export const enMessages = {
     exifFrameThemePaper: 'Paper white',
     exifFrameThemeInk: 'Dark ink',
     exifFrameBorderRatio: 'Frame height ratio',
-    exifFrameFields: 'Displayed fields (GPS never included)',
+    exifFrameFields: 'Displayed fields',
     fieldCamera: 'Camera model',
     fieldLens: 'Lens model',
     fieldExposure: 'Focal / Aperture / Shutter / ISO',
@@ -1465,8 +1463,7 @@ export const enMessages = {
     fieldAuthor: 'Photographer credit',
     antiTheftGroup: 'Visitor Anti-Theft Guard',
     antiTheftEnable: 'Disable image context menu & drag-save',
-    antiTheftEnableDesc:
-      'Served as an external module under strict CSP (script-src self) without blocking links, buttons, or keyboard navigation.',
+    antiTheftEnableDesc: 'Does not block links, paging, or keyboard navigation.',
     antiTheftContextMenu: 'Block image context menu',
     antiTheftDrag: 'Disable image drag-to-save',
     antiTheftNotice: 'Right-click notice (optional)',
@@ -1481,8 +1478,7 @@ export const enMessages = {
     reapplying: 'Rebuilding variants…',
     reapplyResult: 'Processed {total} photos: rebuilt {rebuilt}, cached {cached}.',
     reapplyFailed: 'Failed to rebuild variants; check project lock or permissions.',
-    gpsBoundaryNote:
-      'Privacy boundary: GPS coordinates are stripped at read time and never rendered in EXIF frames or exported sites.',
+    gpsBoundaryNote: 'Privacy boundary: GPS coordinates are never read or exported.',
   },
 } as const satisfies StudioMessagesShape;
 

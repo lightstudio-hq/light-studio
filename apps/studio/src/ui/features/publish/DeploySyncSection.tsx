@@ -288,14 +288,6 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
           })}
         </div>
 
-        <div className="pub-sync-root-note">
-          <p className="pub-muted-note">
-            <strong>{copy.rootDirLabel}</strong>
-            {messages.app.colon}
-            {copy.rootDirHint}
-          </p>
-        </div>
-
         <div className="pub-sync-fields">
           {props.platform === 'cloudflare-pages' ? (
             <>
@@ -681,15 +673,9 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
 
         {props.plan !== null ? (
           <div className="pub-export-check" data-testid="deploy-plan-summary">
-            <p>
-              {interpolate(copy.diffDialog.summaryCounts, {
-                added: props.plan.diff.added.length,
-                updated: props.plan.diff.updated.length,
-                deleted: props.plan.diff.deleted.length,
-                unchanged: props.plan.diff.unchangedCount,
-              })}
+            <p className="num">
+              {`+${props.plan.diff.added.length} / ~${props.plan.diff.updated.length} / -${props.plan.diff.deleted.length} · =${props.plan.diff.unchangedCount}`}
             </p>
-            <p className="pub-muted-note">{copy.diffDialog.safeDeleteNote}</p>
           </div>
         ) : null}
 

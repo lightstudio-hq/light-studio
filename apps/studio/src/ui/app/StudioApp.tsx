@@ -1291,17 +1291,18 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       : collabStatus.state === 'locked'
         ? collabCopy.pillLocked
         : collabCopy.pillIdle;
-  const topbarCollabSlot: ReactElement = (
-    <span
-      className="psb-topbar-check-pill"
-      data-psb="collab-pill"
-      data-state={collabStatus.state}
-      data-tone={collabPillTone}
-    >
-      <span aria-hidden="true" className="psb-topbar-check-dot" />
-      <span>{collabPillLabel}</span>
-    </span>
-  );
+  const topbarCollabSlot: ReactElement | null =
+    collabStatus.state === 'idle' ? null : (
+      <span
+        className="psb-topbar-check-pill"
+        data-psb="collab-pill"
+        data-state={collabStatus.state}
+        data-tone={collabPillTone}
+      >
+        <span aria-hidden="true" className="psb-topbar-check-dot" />
+        <span>{collabPillLabel}</span>
+      </span>
+    );
   const proposalsLabel = pickText(PROPOSALS_NAV_TEXT, uiLang);
   const proposalsNavSlot: ReactElement = (
     <li className="psb-nav-group" data-psb="proposals-nav-slot">

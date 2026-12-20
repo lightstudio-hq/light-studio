@@ -1028,7 +1028,7 @@ function BindingField(props: {
       ) : null}
 
       <label className="psb-bi-select-row">
-        {text.bindings}
+        {text.bindingSource}
         <select
           value={binding === undefined ? '' : selectedType}
           onChange={(event) =>
@@ -1047,12 +1047,6 @@ function BindingField(props: {
           ))}
         </select>
       </label>
-
-      {binding === undefined && !input.required ? (
-        <div className="psb-bi-empty-slot" data-psb="optional-empty-slot">
-          {text.optionalEmptyPlaceholder}
-        </div>
-      ) : null}
 
       {binding?.type === 'text' ? (
         <div className="psb-bi-richtext-wrap">
@@ -1198,10 +1192,6 @@ function BindingField(props: {
             </div>
           )}
         </div>
-      ) : null}
-
-      {binding === undefined && input.type === 'text' && !input.required ? (
-        <p role="status">{text.defaultEmpty}</p>
       ) : null}
 
       {binding?.type === 'entity-field' ? (
@@ -2214,12 +2204,6 @@ export function BlockInspector(props: {
         </div>
       ) : null}
 
-      {variant?.header?.suppressesPageHeading ? (
-        <p className="psb-bi-advisory" role="status">
-          {text.headerSuppressesNotice}
-        </p>
-      ) : null}
-
       {hasHeaderGroupInSchema && variant?.paramsSchema !== undefined ? (
         <ParamsFields
           id={'block-header-' + props.block.instanceId}
@@ -2262,13 +2246,9 @@ export function BlockInspector(props: {
           <div className="psb-bi-surface-row">
             <div className="psb-bi-surface-head">
               <span>{text.surfaceToneLabel}</span>
-              <span
-                className={
-                  toneVal === 'follow' ? 'psb-bi-surface-badge' : 'psb-bi-surface-badge is-override'
-                }
-              >
-                {toneVal === 'follow' ? text.surfaceFollow : text.surfaceOverride}
-              </span>
+              {toneVal === 'follow' ? null : (
+                <span className="psb-bi-surface-badge is-override">{text.surfaceOverride}</span>
+              )}
             </div>
             <Select
               label={text.surfaceToneLabel}
@@ -2289,15 +2269,9 @@ export function BlockInspector(props: {
           <div className="psb-bi-surface-row">
             <div className="psb-bi-surface-head">
               <span>{text.surfaceSpacingLabel}</span>
-              <span
-                className={
-                  spacingVal === 'follow'
-                    ? 'psb-bi-surface-badge'
-                    : 'psb-bi-surface-badge is-override'
-                }
-              >
-                {spacingVal === 'follow' ? text.surfaceFollow : text.surfaceOverride}
-              </span>
+              {spacingVal === 'follow' ? null : (
+                <span className="psb-bi-surface-badge is-override">{text.surfaceOverride}</span>
+              )}
             </div>
             <Select
               label={text.surfaceSpacingLabel}
@@ -2318,15 +2292,9 @@ export function BlockInspector(props: {
           <div className="psb-bi-surface-row">
             <div className="psb-bi-surface-head">
               <span>{text.surfaceWidthLabel}</span>
-              <span
-                className={
-                  widthVal === 'follow'
-                    ? 'psb-bi-surface-badge'
-                    : 'psb-bi-surface-badge is-override'
-                }
-              >
-                {widthVal === 'follow' ? text.surfaceFollow : text.surfaceOverride}
-              </span>
+              {widthVal === 'follow' ? null : (
+                <span className="psb-bi-surface-badge is-override">{text.surfaceOverride}</span>
+              )}
             </div>
             <Select
               label={text.surfaceWidthLabel}
@@ -2347,13 +2315,9 @@ export function BlockInspector(props: {
           <div className="psb-bi-surface-row">
             <div className="psb-bi-surface-head">
               <span>{text.surfaceSeamLabel}</span>
-              <span
-                className={
-                  seamVal === 'follow' ? 'psb-bi-surface-badge' : 'psb-bi-surface-badge is-override'
-                }
-              >
-                {seamVal === 'follow' ? text.surfaceFollow : text.surfaceOverride}
-              </span>
+              {seamVal === 'follow' ? null : (
+                <span className="psb-bi-surface-badge is-override">{text.surfaceOverride}</span>
+              )}
             </div>
             <Select
               label={text.surfaceSeamLabel}
@@ -2374,15 +2338,9 @@ export function BlockInspector(props: {
           <div className="psb-bi-surface-row">
             <div className="psb-bi-surface-head">
               <span>{text.scrollTransitionLabel}</span>
-              <span
-                className={
-                  transitionVal === 'none'
-                    ? 'psb-bi-surface-badge'
-                    : 'psb-bi-surface-badge is-override'
-                }
-              >
-                {transitionVal === 'none' ? text.surfaceFollow : text.surfaceOverride}
-              </span>
+              {transitionVal === 'none' ? null : (
+                <span className="psb-bi-surface-badge is-override">{text.surfaceOverride}</span>
+              )}
             </div>
             <Select
               label={text.scrollTransitionLabel}
@@ -2569,10 +2527,16 @@ export function BlockInspector(props: {
     >
       <div className="psb-bi-top">
         <div className="psb-bi-top-head">
-          <h2>{text.inspector}</h2>
-          <span className="psb-block-origin" data-origin={currentOrigin}>
-            {currentOrigin === 'project' ? text.originProject : text.originOfficial}
-          </span>
+          <h2>
+            {props.manifest === undefined
+              ? text.inspector
+              : localizedName(props.manifest.manifest.name, uiLang)}
+          </h2>
+          {currentOrigin === 'project' ? (
+            <span className="psb-block-origin" data-origin={currentOrigin}>
+              {text.originProject}
+            </span>
+          ) : null}
         </div>
         <label className="psb-bi-select-row">
           {text.replace}
@@ -2589,11 +2553,10 @@ export function BlockInspector(props: {
           >
             <option value="">{text.choose}</option>
             {props.manifests.map((entry) => {
-              const originLabel =
-                entry.origin === 'project' ? text.originProject : text.originOfficial;
+              const label = localizedName(entry.manifest.name, uiLang);
               return (
                 <option key={blockCatalogKey(entry)} value={blockCatalogKey(entry)}>
-                  {`${localizedName(entry.manifest.name, uiLang)} (${originLabel})`}
+                  {entry.origin === 'project' ? `${label} (${text.originProject})` : label}
                 </option>
               );
             })}

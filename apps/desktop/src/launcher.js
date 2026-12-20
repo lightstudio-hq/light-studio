@@ -88,8 +88,7 @@
       pickSeedFiles: '添加照片文件',
       pickSeedDir: '选择照片文件夹',
       clearSeed: '清空已选照片',
-      seedNote:
-        '支持 JPG / PNG / WebP / TIFF / 苹果 HEIC 与 8 种相机 RAW（DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2）。苹果 HEIC 原图与相机 RAW 会自动轻量提取预览图并剔除 GPS 定位信息，原片保留在本地。',
+      seedNote: '支持常见图片、HEIC 与主流相机 RAW；原片留在本地，导入时自动清除 GPS 定位。',
       footerSelectedPrefix: '已选：',
       footerDirReady: '目标空文件夹已就绪',
       footerDirExisting: '目标为已有站点',
@@ -250,8 +249,7 @@
       pickSeedFiles: '新增照片檔案',
       pickSeedDir: '選擇照片資料夾',
       clearSeed: '清空已選照片',
-      seedNote:
-        '支援 JPG / PNG / WebP / TIFF / 蘋果 HEIC 與 8 種相機 RAW（DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2）。蘋果 HEIC 原圖與相機 RAW 會自動輕量擷取預覽圖並剔除 GPS 定位資訊，原片保留在本機。',
+      seedNote: '支援常見圖片、HEIC 與主流相機 RAW；原片留在本機，匯入時自動清除 GPS 定位。',
       footerSelectedPrefix: '已選：',
       footerDirReady: '目標空資料夾已就緒',
       footerDirExisting: '目標為已有網站',
@@ -417,7 +415,7 @@
       pickSeedDir: 'Choose Photo Folder',
       clearSeed: 'Clear Selection',
       seedNote:
-        'Supports JPG, PNG, WebP, TIFF, Apple HEIC, and 8 camera RAW formats (DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2). Lightweight previews are generated while originals stay local with GPS stripped.',
+        'Supports common images, HEIC, and major camera RAW formats. Originals stay local with GPS stripped on import.',
       footerSelectedPrefix: 'Selected: ',
       footerDirReady: 'Empty folder ready',
       footerDirExisting: 'Existing site selected',
@@ -582,7 +580,7 @@
       pickSeedDir: '写真フォルダーを選択',
       clearSeed: '選択をクリア',
       seedNote:
-        'JPG / PNG / WebP / TIFF / Apple HEIC および 8 種のカメラ RAW（DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2）に対応。位置情報を除いた軽量プレビューを生成し、原板はローカルに保持されます。',
+        '一般的な画像・HEIC・主要カメラ RAW に対応。原板はローカルに保持し、GPS 位置情報は取り込み時に自動で削除します。',
       footerSelectedPrefix: '選択中：',
       footerDirReady: '空フォルダー準備完了',
       footerDirExisting: '既存サイトを指定中',

@@ -69,7 +69,7 @@ export function CullingToolbar(props: {
               disabled={props.disabled}
               key={star}
               onClick={() => props.onUpdate({ rating: props.rating === star ? 0 : star })}
-              title={messages.culling.ratingStars.replace('{n}', String(star))}
+              title={`${messages.culling.ratingStars.replace('{n}', String(star))} (${star})`}
               type="button"
             >
               {active ? '★' : '☆'} {star}
@@ -83,7 +83,7 @@ export function CullingToolbar(props: {
           data-psb={`${prefix}-rate-0`}
           disabled={props.disabled || props.rating === 0}
           onClick={() => props.onUpdate({ rating: 0 })}
-          title={messages.culling.ratingClear}
+          title={`${messages.culling.ratingClear} (0)`}
           type="button"
         >
           0
@@ -99,6 +99,7 @@ export function CullingToolbar(props: {
           data-tone="picked"
           disabled={props.disabled}
           onClick={() => props.onUpdate({ pickFlag: 'picked' })}
+          title={`${messages.culling.flagPicked} (P)`}
           type="button"
         >
           ✓ {messages.culling.flagPicked}
@@ -111,6 +112,7 @@ export function CullingToolbar(props: {
           data-tone="rejected"
           disabled={props.disabled}
           onClick={() => props.onUpdate({ pickFlag: 'rejected' })}
+          title={`${messages.culling.flagRejected} (X)`}
           type="button"
         >
           ✕ {messages.culling.flagRejected}
@@ -122,6 +124,7 @@ export function CullingToolbar(props: {
           data-psb={`${prefix}-flag-unflagged`}
           disabled={props.disabled || props.pickFlag === 'unflagged'}
           onClick={() => props.onUpdate({ pickFlag: 'unflagged' })}
+          title={`${messages.culling.flagUnflagged} (U)`}
           type="button"
         >
           ○ {messages.culling.flagUnflagged}
@@ -137,12 +140,6 @@ export function CullingToolbar(props: {
           />
           <span>{messages.culling.autoAdvance}</span>
         </label>
-      ) : null}
-
-      {!compact ? (
-        <span className="psb-cull-hint" data-psb={`${prefix}-shortcut-hint`}>
-          {messages.culling.shortcutHint}
-        </span>
       ) : null}
     </div>
   );

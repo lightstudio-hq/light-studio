@@ -258,7 +258,7 @@ describe('NavigationPage 动线白板（Stage U4 renderToStaticMarkup）', () =>
   it('只读锁保护：readOnly 为 true 时呈现只读提示横幅、禁用写按钮并移除连线改动入口', () => {
     const html = render({ readOnly: true });
     expect(html).toContain('data-readonly="true"');
-    expect(html).toContain('只读保护');
+    expect(html).toContain('当前只读');
     expect(html).toMatch(/data-psb="board-create-page"[^>]*disabled/u);
     expect(html).toMatch(/data-psb="board-footer-open"[^>]*disabled/u);
     expect(html).toMatch(/data-psb="board-put-in-nav"[^>]*disabled/u);

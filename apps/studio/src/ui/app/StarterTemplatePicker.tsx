@@ -87,7 +87,7 @@ export function StarterTemplatePicker(props: StarterTemplatePickerProps): ReactE
   const lang = useUiLanguage();
   const text = messages.auth;
   const extraCopy = getOnboardingCopy(lang);
-  const [detailOpen, setDetailOpen] = useState(true);
+  const [detailOpen, setDetailOpen] = useState(false);
   const selectedOption = text.starterOptions[props.value];
   const selectedDetail = extraCopy.starterDetails[props.value];
 
@@ -157,10 +157,6 @@ export function StarterTemplatePicker(props: StarterTemplatePickerProps): ReactE
                 </span>
               ))}
             </div>
-            <p className="psb-starter-look-text">
-              <span className="psb-starter-detail-label">{extraCopy.previewHeadingLook}</span>
-              {selectedDetail.look}
-            </p>
           </div>
         ) : null}
       </div>

@@ -301,7 +301,6 @@ describe('LibraryView 详情卡', () => {
     expect(html).toContain('手动补充');
     expect(html).toContain('上海外滩');
     expect(html).toContain('清晨光影');
-    expect(html).toContain(TEXT.privacyNotice);
     expect(html).not.toContain('31.2304');
     expect(html).not.toContain('121.4737');
   });

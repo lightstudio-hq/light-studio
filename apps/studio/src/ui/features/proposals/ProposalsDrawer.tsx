@@ -378,41 +378,39 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
             </button>
           </div>
           <div className="psb-proposals-list">
-            {proposals.length === 0 ? (
-              <div className="psb-proposals-empty">{copy.emptyList}</div>
-            ) : (
-              proposals.map((proposal) => {
-                const active = activeProposal?.id === proposal.id;
-                return (
-                  <button
-                    key={proposal.id}
-                    type="button"
-                    className={`psb-proposals-item-btn${active ? ' is-active' : ''}`}
-                    onClick={() => {
-                      setActiveId(proposal.id);
-                      setErrorText(null);
-                    }}
-                    data-psb={`proposal-item-${proposal.id}`}
-                  >
-                    <svg
-                      width="15"
-                      height="15"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
+            {proposals.length === 0
+              ? null
+              : proposals.map((proposal) => {
+                  const active = activeProposal?.id === proposal.id;
+                  return (
+                    <button
+                      key={proposal.id}
+                      type="button"
+                      className={`psb-proposals-item-btn${active ? ' is-active' : ''}`}
+                      onClick={() => {
+                        setActiveId(proposal.id);
+                        setErrorText(null);
+                      }}
+                      data-psb={`proposal-item-${proposal.id}`}
                     >
-                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                    </svg>
-                    <span className="psb-proposals-item-name">{proposal.title}</span>
-                    <span className={statusPillClass(proposal.status)}>
-                      {statusTextOf(proposal.status, copy)}
-                    </span>
-                  </button>
-                );
-              })
-            )}
+                      <svg
+                        width="15"
+                        height="15"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        aria-hidden="true"
+                      >
+                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                      </svg>
+                      <span className="psb-proposals-item-name">{proposal.title}</span>
+                      <span className={statusPillClass(proposal.status)}>
+                        {statusTextOf(proposal.status, copy)}
+                      </span>
+                    </button>
+                  );
+                })}
           </div>
         </aside>
 
@@ -526,7 +524,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
 
           <div className="psb-proposals-stage-scroll">
             {activeProposal === null ? (
-              <div className="psb-proposals-empty">{copy.selectPrompt}</div>
+              <div className="psb-proposals-empty">{copy.emptyList}</div>
             ) : loadingPreview && activePreview === null ? (
               <div className="psb-proposals-empty">{copy.loadingPreview}</div>
             ) : diffMode === 'wipe' ? (
@@ -616,7 +614,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
             ) : null}
           </div>
           <div className="psb-proposals-check-stack">
-            {activeProposal === null ? (
+            {activeProposal === null ? null : activeProposal.items.length === 0 ? (
               <div className="psb-proposals-empty">{copy.emptyItems}</div>
             ) : (
               activeProposal.items.map((item) => {

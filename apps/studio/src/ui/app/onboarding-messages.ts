@@ -69,7 +69,7 @@ const zhCNExtraCopy: OnboardingExtraCopy = {
     },
   },
   dropzonePrompt: '把 .tar.gz 或 .tgz 备份包拖到这里，或点击选择文件',
-  dropzoneSub: '恢复时会自动校验备份完整度并补齐历史记录，不会保留或覆盖旧登录凭据。',
+  dropzoneSub: '仅恢复站点内容，不影响当前登录密码。',
   clearFile: '清除重选',
 };
 
@@ -115,7 +115,7 @@ const zhTWExtraCopy: OnboardingExtraCopy = {
     },
   },
   dropzonePrompt: '把 .tar.gz 或 .tgz 備份包拖到這裡，或點擊選擇檔案',
-  dropzoneSub: '還原時會自動校驗備份完整度並補齊歷史紀錄，不會保留或覆蓋舊登入憑證。',
+  dropzoneSub: '僅還原網站內容，不影響目前登入密碼。',
   clearFile: '清除重選',
 };
 
@@ -162,8 +162,7 @@ const enExtraCopy: OnboardingExtraCopy = {
     },
   },
   dropzonePrompt: 'Drop a .tar.gz or .tgz backup archive here, or pick a file',
-  dropzoneSub:
-    'Archive integrity and version history are prepared safely without exposing old tokens.',
+  dropzoneSub: 'Restores site content only; your current login password stays unchanged.',
   clearFile: 'Clear selection',
 };
 
@@ -210,7 +209,7 @@ const jaExtraCopy: OnboardingExtraCopy = {
     },
   },
   dropzonePrompt: '.tar.gz または .tgz バックアップをドロップ、またはファイルを選択',
-  dropzoneSub: '復元時に整合性と履歴を安全に検証し、古い認証情報は上書きしません。',
+  dropzoneSub: 'サイト内容のみを復元し、現在のログインパスワードには影響しません。',
   clearFile: '選択をクリア',
 };
 

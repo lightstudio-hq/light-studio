@@ -103,7 +103,7 @@ describe('DeploySyncSection 一键同步上线界面（第 2 期）', () => {
     const copy = deploySyncCopy('zh-CN');
 
     expect(out).toContain(copy.heading);
-    expect(out).toContain(copy.rootDirLabel);
+    expect(out).not.toContain(copy.rootDirLabel);
     expect(out).toContain('data-psb="publish-step-sync-item"');
     expect(out).toContain('data-step-state="done"');
     expect(out).toContain(copy.platformTabLabels['cloudflare-pages']);

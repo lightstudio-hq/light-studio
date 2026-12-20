@@ -219,8 +219,19 @@ await build({
 const text = readFileSync(outfile, 'utf8');
 const failures = [];
 const normalizedRepoRoot = repoRoot.replaceAll('\\', '/');
-for (const needle of [repoRoot, normalizedRepoRoot, normalizedRepoRoot.toLowerCase()]) {
-  if (text.toLowerCase().includes(needle.toLowerCase())) {
+const isSingleSegmentPosixRoot =
+  normalizedRepoRoot.startsWith('/') && normalizedRepoRoot.split('/').filter(Boolean).length < 2;
+const rawNeedles = isSingleSegmentPosixRoot
+  ? [
+      `${normalizedRepoRoot}/apps/`,
+      `${normalizedRepoRoot}/packages/`,
+      `${repoRoot}\\apps\\`,
+      `${repoRoot}\\packages\\`,
+    ]
+  : [repoRoot, normalizedRepoRoot, normalizedRepoRoot.toLowerCase()];
+const lowerText = text.toLowerCase();
+for (const needle of new Set(rawNeedles)) {
+  if (lowerText.includes(needle.toLowerCase())) {
     failures.push(`产物含仓库绝对路径：${needle}`);
   }
 }

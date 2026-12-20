@@ -169,7 +169,6 @@ export function MediaProtectionSection(props: {
       <div className="st-row-spread">
         <div className="st-row-spread-text st-row-info">
           <span className="st-row-main">{mp.watermarkEnable}</span>
-          <span className="st-row-sub">{mp.watermarkEnableDesc}</span>
         </div>
         <div className="st-row-actions st-row-control">
           <button
@@ -368,7 +367,6 @@ export function MediaProtectionSection(props: {
       <div className="st-row-spread">
         <div className="st-row-spread-text st-row-info">
           <span className="st-row-main">{mp.exifFrameEnable}</span>
-          <span className="st-row-sub">{mp.exifFrameEnableDesc}</span>
         </div>
         <div className="st-row-actions st-row-control">
           <button
@@ -493,29 +491,43 @@ export function MediaProtectionSection(props: {
 
       {normalized.antiTheft.enabled ? (
         <>
-          <div className="st-row">
-            <div className="st-row-info">
-              <span className="st-row-label">{mp.antiTheftContextMenu}</span>
+          <div className="st-row-spread">
+            <div className="st-row-spread-text st-row-info">
+              <span className="st-row-main">{mp.antiTheftContextMenu}</span>
             </div>
-            <div className="st-row-ctrl st-row-control">
-              <Checkbox
-                checked={normalized.antiTheft.disableContextMenu}
+            <div className="st-row-actions st-row-control">
+              <button
+                aria-checked={normalized.antiTheft.disableContextMenu}
+                aria-label={mp.antiTheftContextMenu}
+                className="st-switch"
                 disabled={props.disabled}
-                label={mp.antiTheftContextMenu}
-                onCheckedChange={(checked) => updateAntiTheft({ disableContextMenu: checked })}
+                onClick={() =>
+                  updateAntiTheft({
+                    disableContextMenu: !normalized.antiTheft.disableContextMenu,
+                  })
+                }
+                role="switch"
+                type="button"
               />
             </div>
           </div>
-          <div className="st-row">
-            <div className="st-row-info">
-              <span className="st-row-label">{mp.antiTheftDrag}</span>
+          <div className="st-row-spread">
+            <div className="st-row-spread-text st-row-info">
+              <span className="st-row-main">{mp.antiTheftDrag}</span>
             </div>
-            <div className="st-row-ctrl st-row-control">
-              <Checkbox
-                checked={normalized.antiTheft.disableDrag}
+            <div className="st-row-actions st-row-control">
+              <button
+                aria-checked={normalized.antiTheft.disableDrag}
+                aria-label={mp.antiTheftDrag}
+                className="st-switch"
                 disabled={props.disabled}
-                label={mp.antiTheftDrag}
-                onCheckedChange={(checked) => updateAntiTheft({ disableDrag: checked })}
+                onClick={() =>
+                  updateAntiTheft({
+                    disableDrag: !normalized.antiTheft.disableDrag,
+                  })
+                }
+                role="switch"
+                type="button"
               />
             </div>
           </div>

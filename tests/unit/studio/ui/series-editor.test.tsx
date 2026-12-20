@@ -343,7 +343,7 @@ describe('移出与解散', () => {
   it('解散区：idle 有入口；armed / running 禁用入口；failed 列出引用文件', () => {
     const idle = renderView(baseProps());
     expect(idle).toContain(TEXT.dissolveHeading);
-    expect(idle).toContain(TEXT.dissolveHint);
+    expect(idle).not.toContain(TEXT.dissolveHint);
     expect(buttonTags(idle, 'series-dissolve-trigger')).toHaveLength(1);
     expect(buttonTags(idle, 'series-dissolve-trigger')[0]).not.toContain('disabled');
 

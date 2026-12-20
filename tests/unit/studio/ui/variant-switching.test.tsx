@@ -251,7 +251,8 @@ describe('multi-variant Studio UI switching, thumb cache & localized rendering',
     );
     // 'en' uiLang resolves 'en-US' via pickLocalizedText BCP-47 fallback even when site sourceLocale is 'zh-CN'
     expect(enDefaultHtml).toContain('Default Aperture');
-    expect(enDefaultHtml).toContain('Scroll Aperture Hero (Official block)');
+    expect(enDefaultHtml).toContain('Scroll Aperture Hero');
+    expect(enDefaultHtml).not.toContain('Scroll Aperture Hero (Official block)');
     expect(enDefaultHtml).toContain('data-psb="inspector-variant-description"');
     expect(enDefaultHtml).toContain('Scroll-driven expanding centerpiece.');
     expect(enDefaultHtml).toContain('data-psb="inspector-variant-thumb"');

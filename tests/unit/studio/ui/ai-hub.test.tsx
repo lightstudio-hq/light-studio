@@ -174,7 +174,8 @@ describe('AiHub 四语词典与组件渲染', () => {
       ),
     );
 
-    expect(html).toContain('data-psb="ai-hub-server-notice"');
+    expect(html).not.toContain('data-psb="ai-hub-server-notice"');
+    expect(html).toContain('remote AI client');
     expect(html).toContain('AI Assistant');
     expect(html).toContain('Taste Profile');
     expect(html).not.toContain('data-psb="ai-auto-apply-btn"');

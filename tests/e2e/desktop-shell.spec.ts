@@ -223,7 +223,9 @@ test('拖拽：CDP 注入项目内图片路径 → 导入页扫描到 11 张', a
 
     // 路径由 webUtils.getPathForFile 从真实 drag 数据里取；目录收敛到 assets/originals。
     await expect(page.locator('#imp-top-meta')).toHaveText(assetDir, { timeout: 120_000 });
-    await expect(page.locator('.imp-bar-stats')).toContainText('总计 11', { timeout: 120_000 });
+    await expect(page.locator('[data-ifilt="all"]')).toContainText('全部 (11)', {
+      timeout: 120_000,
+    });
   } finally {
     await cdp.detach().catch(() => undefined);
   }

@@ -19,7 +19,6 @@ import type {
   WorkSummaryView,
 } from '../data/types.js';
 import { IconCamera, IconChevronRight } from '../features/library/u3-icons.js';
-import { useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { useSafeAssetImageUrl } from '../features/library/use-safe-image.js';
 import { useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
 import { formatCommitSummary } from './project-overview-model.js';
@@ -226,7 +225,6 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
   const copy = getOverviewCopy(lang);
   const [changelogCollapsed, setChangelogCollapsed] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
-  const { locked } = useReadOnlyLock();
 
   const assets = props.assets ?? [];
   const recentAssets = assets.slice(0, RECENT_LIMIT);
@@ -282,12 +280,6 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
       data-right-collapsed={changelogCollapsed ? 'true' : 'false'}
     >
       <div className="overview-left">
-        {locked ? (
-          <div className="overview-readonly-banner" role="status">
-            {copy.readonlyBanner}
-          </div>
-        ) : null}
-
         <div className="overview-head">
           <h1 className="overview-title">{siteName}</h1>
           <div className="overview-head-actions">
