@@ -460,6 +460,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         return;
       }
       ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${id}` });
+      await ctx.deps.collabSync?.refreshBaseline();
       sendEnvelope(ctx.res, { ok: true, value: outcome.value });
     });
     return true;
@@ -506,6 +507,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         type: 'file.changed',
         path: `.studio/ai-prototypes/${newProtoId}`,
       });
+      await ctx.deps.collabSync?.refreshBaseline();
       sendEnvelope(ctx.res, { ok: true, value: outcome.value });
     });
     return true;
@@ -797,6 +799,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
           return;
         }
         ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${protoId}` });
+        await ctx.deps.collabSync?.refreshBaseline();
         sendEnvelope(ctx.res, {
           ok: true,
           value: { prototype: saved },
@@ -825,6 +828,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
             type: 'file.changed',
             path: `.studio/ai-prototypes/${protoId}`,
           });
+          await ctx.deps.collabSync?.refreshBaseline();
         }
         sendEnvelope(ctx.res, { ok: true, value: outcome.value });
         return;
@@ -867,6 +871,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
             title: `转正组件 ${resolvedBlockId}`,
             itemCount: 1,
           });
+          await ctx.deps.collabSync?.refreshBaseline();
         } else if (outcome.value['mode'] === 'promoted') {
           const resolvedTargetDir =
             typeof outcome.value['targetDir'] === 'string'
@@ -877,6 +882,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
             type: 'file.changed',
             path: resolvedTargetDir,
           });
+          await ctx.deps.collabSync?.refreshBaseline();
         }
 
         const envelope: StudioEnvelope = { ok: true, value: outcome.value };
@@ -896,6 +902,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
           return;
         }
         ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${protoId}` });
+        await ctx.deps.collabSync?.refreshBaseline();
         sendEnvelope(ctx.res, {
           ok: true,
           value: { deleted, protoId },

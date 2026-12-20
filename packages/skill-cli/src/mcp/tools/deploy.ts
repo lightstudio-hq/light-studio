@@ -2,10 +2,11 @@
  * `psb mcp` 构建、发布、部署体检与上线档案域工具集（Track 2C 扩展）。
  */
 
-import { isProjectRoot } from '@psb/project-io';
+import { isProjectRoot, readAiPolicy } from '@psb/project-io';
 
 import { DEPLOY_CHECK_PLATFORMS, type DeployCheckPlatform } from '../../args.js';
 import { runBuild } from '../../commands/build.js';
+import { runCheck } from '../../commands/check.js';
 import { DEFAULT_LIVE_PROBE_TIMEOUT_MS, runDeployCheck } from '../../commands/deploy-check.js';
 import { runExport } from '../../commands/export.js';
 import { runPublish } from '../../commands/publish.js';
@@ -16,6 +17,7 @@ import {
   isDeployVerifyStatus,
   readDeployLedger,
   recordDeployLedgerEntry,
+  validateDeployLedgerEntryInput,
   type RecordDeployEntryInput,
 } from '../../deploy-ledger.js';
 import {
@@ -29,10 +31,12 @@ import {
   type DeployDiffSummary,
   type SyncPlatform,
 } from '../../deploy-sync/index.js';
-import { preconditionError } from '../../errors.js';
+import { preconditionError, type CliFailure } from '../../errors.js';
+import { classifyWriteIntent, shouldStageProposal, stageProposal } from '../../proposal-engine.js';
 import type { CommandOutcome } from '../../types.js';
 import {
   assertNoServerRootOverride,
+  effectiveDeps,
   errorResult,
   isRecord,
   isServerMode,
@@ -45,6 +49,13 @@ import {
   type McpToolCallResult,
   type McpToolEntry,
 } from './shared.js';
+
+function isBlockingPublishCheckFailure(failure: CliFailure): boolean {
+  if (failure.errorKind !== 'diagnostics') {
+    return true;
+  }
+  return (failure.diagnostics ?? []).some((diag) => diag.severity === 'error');
+}
 
 function redactServerValue(value: unknown, ctx: McpRuntimeContext): unknown {
   if (!isServerMode(ctx) || value === null || value === undefined) {
@@ -87,8 +98,87 @@ async function handleBuildOrPublish(
     : [];
   const allowPartial = args['allowPartial'] === true;
   const noCommit = args['noCommit'] === true;
-  const cmdCtx = makeCommandContext(root, ctx.deps);
+  const deps = effectiveDeps(ctx.deps);
+  const cmdCtx = makeCommandContext(root, deps);
   const global = makeGlobalArgs(root, true, noCommit, ctx.sessionId);
+
+  if (mode === 'export' || mode === 'build' || mode === 'publish') {
+    const policyRes = await readAiPolicy(root, deps.now);
+    const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+
+    if (mode === 'export' && safetyTier === 'staging') {
+      return errorResult(
+        '全部暂存档位下禁止 AI 直接导出离线压缩包，请在工作台手动导出或调整安全档位',
+        {
+          errorKind: 'precondition',
+          precondition: {
+            reason: 'human-approval-required',
+            path: '.studio/ai-policy.json',
+            safetyTier,
+          },
+        },
+      );
+    }
+
+    if (mode === 'build' || mode === 'publish') {
+      const intentSize = classifyWriteIntent('publish-site', 1, { subOp: mode });
+      if (shouldStageProposal(safetyTier, intentSize)) {
+        if (mode === 'publish') {
+          const checkOutcome = await runCheck(cmdCtx, {
+            global: makeGlobalArgs(root, true, false),
+            check: { levels: ['publish'], only: [], assertWritable: false },
+          });
+          if (
+            checkOutcome.failure !== undefined &&
+            isBlockingPublishCheckFailure(checkOutcome.failure)
+          ) {
+            return errorResult('publish 预检未通过', redactServerValue(checkOutcome.failure, ctx));
+          }
+        }
+        const staged = await stageProposal(
+          root,
+          {
+            title: mode === 'publish' ? '正式发布站点产物' : '生成正式静态构建',
+            summary: mode === 'publish' ? '待人类确认后执行正式发布' : '待人类确认后执行静态构建',
+            items: [
+              {
+                id: `publish-${deps.newId()}`,
+                title: mode === 'publish' ? '正式发布站点产物' : '生成正式静态构建',
+                operation: 'publish-site',
+                targetKind: 'deploy',
+                targetId: mode,
+                targetPath: 'dist',
+                risk: mode === 'publish' ? 'high' : 'medium',
+                patch: { mode, locales, allowPartial, noCommit },
+                selectedByDefault: true,
+              },
+            ],
+            safetyTier,
+          },
+          deps,
+        );
+        if (!staged.ok) {
+          return errorResult('暂存构建发布提案未通过校验', redactServerValue(staged.failure, ctx));
+        }
+        return okResult({
+          staged: true,
+          mode,
+          safetyTier,
+          intentSize,
+          proposalId: staged.value.proposal.id,
+          proposal: redactServerValue(staged.value.proposal, ctx),
+          overlay: staged.value.overlay,
+          revision: staged.value.revision,
+          event: {
+            type: 'proposal.created',
+            proposalId: staged.value.proposal.id,
+            title: staged.value.proposal.title,
+            itemCount: staged.value.proposal.items.length,
+          },
+        });
+      }
+    }
+  }
 
   let outcome: CommandOutcome;
   if (mode === 'preview' || mode === 'build') {
@@ -250,7 +340,59 @@ async function handleRecordDeployment(
     ...(typeof args['note'] === 'string' ? { note: args['note'] } : {}),
   };
 
-  const res = await recordDeployLedgerEntry(root, input, { now: ctx.deps.now });
+  const validated = validateDeployLedgerEntryInput(input);
+  if (!validated.ok) {
+    return errorResult(redactHostPath(validated.error, ctx));
+  }
+
+  const deps = effectiveDeps(ctx.deps);
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+  const intentSize = classifyWriteIntent('record-deployment', 1);
+  if (shouldStageProposal(safetyTier, intentSize)) {
+    const staged = await stageProposal(
+      root,
+      {
+        title: `记录上线档案 ${validated.value.platform}`,
+        summary: `登记发版地址 ${validated.value.url}`,
+        items: [
+          {
+            id: `deploy-rec-${deps.newId()}`,
+            title: `记录上线档案 ${validated.value.platform}`,
+            operation: 'record-deployment',
+            targetKind: 'deploy',
+            targetId: validated.value.platform,
+            targetPath: '.studio/deployments.json',
+            risk: 'medium',
+            patch: { ...validated.value },
+            selectedByDefault: true,
+          },
+        ],
+        safetyTier,
+      },
+      deps,
+    );
+    if (!staged.ok) {
+      return errorResult('暂存上线档案提案未通过校验', redactServerValue(staged.failure, ctx));
+    }
+    return okResult({
+      staged: true,
+      safetyTier,
+      intentSize,
+      proposalId: staged.value.proposal.id,
+      proposal: redactServerValue(staged.value.proposal, ctx),
+      overlay: staged.value.overlay,
+      revision: staged.value.revision,
+      event: {
+        type: 'proposal.created',
+        proposalId: staged.value.proposal.id,
+        title: staged.value.proposal.title,
+        itemCount: staged.value.proposal.items.length,
+      },
+    });
+  }
+
+  const res = await recordDeployLedgerEntry(root, input, { now: deps.now, newId: deps.newId });
   if (!res.ok) {
     return errorResult(redactHostPath(res.error, ctx));
   }
@@ -441,8 +583,24 @@ async function handlePublishAndDeploy(
     });
   }
 
-  const cmdCtx = makeCommandContext(root, ctx.deps);
+  const deps = effectiveDeps(ctx.deps);
+  const cmdCtx = makeCommandContext(root, deps);
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
   if (action === 'export') {
+    if (safetyTier === 'staging') {
+      return errorResult(
+        '全部暂存档位下禁止 AI 直接导出离线压缩包，请在工作台手动导出或调整安全档位',
+        {
+          errorKind: 'precondition',
+          precondition: {
+            reason: 'human-approval-required',
+            path: '.studio/ai-policy.json',
+            safetyTier,
+          },
+        },
+      );
+    }
     const outZipPath = typeof args['outZipPath'] === 'string' ? args['outZipPath'].trim() : '';
     if (outZipPath === '') {
       return errorResult('action=export 时必须提供 outZipPath（输出的 .zip 文件路径）');
@@ -465,7 +623,60 @@ async function handlePublishAndDeploy(
   const locales = Array.isArray(args['locales'])
     ? args['locales'].filter((item): item is string => typeof item === 'string')
     : [];
+  const allowPartial = args['allowPartial'] === true;
   const noCommit = args['noCommit'] === true;
+  const intentSize = classifyWriteIntent('publish-site', 1, { subOp: 'publish' });
+  if (shouldStageProposal(safetyTier, intentSize)) {
+    const checkOutcome = await runCheck(cmdCtx, {
+      global: makeGlobalArgs(root, true, false),
+      check: { levels: ['publish'], only: [], assertWritable: false },
+    });
+    if (checkOutcome.failure !== undefined && isBlockingPublishCheckFailure(checkOutcome.failure)) {
+      return errorResult('publish 预检未通过', redactServerValue(checkOutcome.failure, ctx));
+    }
+    const staged = await stageProposal(
+      root,
+      {
+        title: `正式发布站点并规划 ${platform}`,
+        summary: '待人类确认后执行正式发布',
+        items: [
+          {
+            id: `publish-${deps.newId()}`,
+            title: `正式发布站点并规划 ${platform}`,
+            operation: 'publish-site',
+            targetKind: 'deploy',
+            targetId: platform,
+            targetPath: 'dist',
+            risk: 'high',
+            patch: { mode: 'publish', locales, allowPartial, noCommit, platform },
+            selectedByDefault: true,
+          },
+        ],
+        safetyTier,
+      },
+      deps,
+    );
+    if (!staged.ok) {
+      return errorResult('暂存发布提案未通过校验', redactServerValue(staged.failure, ctx));
+    }
+    return okResult({
+      staged: true,
+      action: 'publish',
+      platform,
+      safetyTier,
+      intentSize,
+      proposalId: staged.value.proposal.id,
+      proposal: redactServerValue(staged.value.proposal, ctx),
+      overlay: staged.value.overlay,
+      revision: staged.value.revision,
+      event: {
+        type: 'proposal.created',
+        proposalId: staged.value.proposal.id,
+        title: staged.value.proposal.title,
+        itemCount: staged.value.proposal.items.length,
+      },
+    });
+  }
   const publishOutcome = await runPublish(cmdCtx, {
     global: makeGlobalArgs(root, true, noCommit, ctx.sessionId),
     publish: {

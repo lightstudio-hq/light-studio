@@ -166,6 +166,48 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
     () => prototypes.find((p) => p.id === selectedId) ?? null,
     [prototypes, selectedId],
   );
+  const selectedRef = useRef<{ readonly id: string | null; readonly updatedAt: string | null }>({
+    id: null,
+    updatedAt: null,
+  });
+  useEffect(() => {
+    selectedRef.current = { id: selected?.id ?? null, updatedAt: selected?.updatedAt ?? null };
+  }, [selected]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const onStateChanged = (): void => {
+      if (busy) {
+        return;
+      }
+      void client.list().then((res) => {
+        if (!res.ok) {
+          return;
+        }
+        const list = res.value.prototypes;
+        const prev = selectedRef.current;
+        setPrototypes(list);
+        setSelectedId((curr) => {
+          if (curr !== null && list.some((p) => p.id === curr)) {
+            return curr;
+          }
+          return list[0]?.id ?? null;
+        });
+        if (prev.id !== null) {
+          const updated = list.find((p) => p.id === prev.id);
+          if (updated !== undefined && updated.updatedAt !== prev.updatedAt) {
+            setPreviewRev((rev) => rev + 1);
+          }
+        }
+      });
+    };
+    window.addEventListener('psb:state-changed', onStateChanged);
+    return () => {
+      window.removeEventListener('psb:state-changed', onStateChanged);
+    };
+  }, [busy, client]);
 
   const report = selected !== null ? (reportsByProto[selected.id] ?? null) : null;
   const feedback =

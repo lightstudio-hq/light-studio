@@ -19,8 +19,10 @@ import { createUlid } from '@psb/skill-cli';
 import { generateToken, writeSessionFile } from './auth.js';
 import { BackupRestoreManager } from './backup-restore.js';
 import { BlockPreviewAssetStore } from './block-preview.js';
+import { CollabSyncTracker } from './collab-sync.js';
 import { DeployTaskRegistry } from './deploy-sync.js';
 import { sendEnvelope } from './http.js';
+import { getRemoteMcpSessionStore } from './mcp-sessions.js';
 import { MediaSession } from './media.js';
 import { handleRequest, type RouterDeps } from './routes.js';
 import { ServerAuthManager } from './server-auth.js';
@@ -143,9 +145,16 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
   const media = new MediaSession();
   const blockPreviewAssets = new BlockPreviewAssetStore();
   const deployTaskRegistry = new DeployTaskRegistry();
-  const watcher = new ProjectWatcher((path) => {
-    hub.broadcast({ type: 'file.changed', path });
-  });
+  const collabSync = new CollabSyncTracker({ hub, now });
+  const watcher = new ProjectWatcher(
+    (path) => {
+      hub.broadcast({ type: 'file.changed', path });
+    },
+    Date.now,
+    () => {
+      collabSync.scheduleSync();
+    },
+  );
   const service = new StudioService({
     appVersion: options.appVersion ?? SERVICE_APP_VERSION,
     now,
@@ -230,6 +239,11 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
       pinnedProjectRoot: root,
       lifecycleMutex,
       deployTaskRegistry,
+      collabSync,
+      onProjectOpened: async (openedRoot) => {
+        watcher.start(openedRoot);
+        await collabSync.initialize(openedRoot);
+      },
       ...(options.deployFetchImpl === undefined
         ? {}
         : { deployFetchImpl: options.deployFetchImpl }),
@@ -264,6 +278,7 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
   if (authMode === 'desktop-token') {
     await writeSessionFile(root, { token, pid: process.pid, startedAt, port });
   }
+  await collabSync.initialize(root);
   watcher.start(root);
 
   let orphanTimer: NodeJS.Timeout | null = null;
@@ -301,6 +316,8 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
         return;
       }
       closed = true;
+      collabSync.stop();
+      getRemoteMcpSessionStore(service).clear();
       await closeServer(server, watcher, hub, orphanTimer);
     },
   };

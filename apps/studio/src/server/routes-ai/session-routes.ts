@@ -222,6 +222,7 @@ async function handleCollabFocus(ctx: AiRouteContext): Promise<boolean> {
     };
 
     const saved = await writeAiFocus(root, selection);
+    await ctx.deps.collabSync?.refreshBaseline();
     sendEnvelope(ctx.res, { ok: true, value: { focus: saved } });
   });
   return true;
@@ -334,6 +335,7 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
     }
 
     await rm(lockFilePath(root), { force: true });
+    await ctx.deps.collabSync?.refreshBaseline();
     const sessionId = description.lock?.sessionId ?? '';
     ctx.deps.hub.broadcast({
       type: 'session.released',
@@ -386,6 +388,7 @@ async function handleCollabSessionBroadcast(ctx: AiRouteContext): Promise<boolea
         startedAt,
         ...(task === undefined ? {} : { task }),
       });
+      await ctx.deps.collabSync?.refreshBaseline();
       sendEnvelope(ctx.res, { ok: true, value: { broadcasted: true, type: 'session.locked' } });
       return;
     }
@@ -401,6 +404,7 @@ async function handleCollabSessionBroadcast(ctx: AiRouteContext): Promise<boolea
         releasedAt,
         ...(proposalId === undefined ? {} : { proposalId }),
       });
+      await ctx.deps.collabSync?.refreshBaseline();
       sendEnvelope(ctx.res, { ok: true, value: { broadcasted: true, type: 'session.released' } });
       return;
     }

@@ -244,6 +244,10 @@ export const PROTOTYPE_TOOL_ENTRIES: readonly McpToolEntry[] = [
           addToPageId: { type: 'string', description: '可选转正后挂载到的页面 ID（如 home）' },
           dryRun: { type: 'boolean', description: '为 true 时仅执行检查与打包预览，零写盘' },
           noCommit: { type: 'boolean', description: '仅 auto 档位直写时跳过自动 git 提交' },
+          sessionId: {
+            type: 'string',
+            description: '可选：当前活跃 AI 协作会话 ID（用于重入同会话写入锁）',
+          },
           root: { type: 'string', description: '可选项目根目录（仅 stdio 本机模式）' },
         },
       },

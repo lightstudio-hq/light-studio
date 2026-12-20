@@ -1228,6 +1228,7 @@ interface PreviewSiteState {
   readonly pages: Map<string, PageV2>;
   readonly works: Map<string, Work>;
   collections: Collection[];
+  readonly assets: Map<string, Asset>;
 }
 
 function isPreviewRecord(value: unknown): value is Record<string, unknown> {
@@ -1531,6 +1532,40 @@ function applyProposalItemToPreviewState(state: PreviewSiteState, item: Proposal
       return;
     }
 
+    case 'curate-media': {
+      const updates = Array.isArray(patch?.['updates'])
+        ? patch['updates'].filter(isPreviewRecord)
+        : patch !== undefined && typeof patch['assetId'] === 'string'
+          ? [patch]
+          : [];
+      for (const update of updates) {
+        const assetId = typeof update['assetId'] === 'string' ? update['assetId'] : undefined;
+        if (assetId === undefined) continue;
+        const current = state.assets.get(assetId);
+        if (current === undefined) continue;
+        state.assets.set(assetId, {
+          ...current,
+          ...(typeof update['title'] === 'string' ? { title: update['title'] } : {}),
+          ...(update['rotation'] === 0 ||
+          update['rotation'] === 90 ||
+          update['rotation'] === 180 ||
+          update['rotation'] === 270
+            ? { rotation: update['rotation'] }
+            : {}),
+          ...(isPreviewRecord(update['focalPoint']) &&
+          typeof update['focalPoint']['x'] === 'number' &&
+          typeof update['focalPoint']['y'] === 'number'
+            ? { focalPoint: { x: update['focalPoint']['x'], y: update['focalPoint']['y'] } }
+            : {}),
+        });
+      }
+      return;
+    }
+
+    case 'publish-site':
+    case 'record-deployment':
+      return;
+
     case 'promote-block':
     case 'custom': {
       if (isPreviewRecord(patch?.['page']) && typeof patch['page']['id'] === 'string') {
@@ -1826,11 +1861,17 @@ export async function renderProposalPreview(
     beforeWorks.set(work.id, structuredClone(work));
   }
 
+  const beforeAssets = new Map<string, Asset>();
+  for (const asset of content.value.assets) {
+    beforeAssets.set(asset.id, structuredClone(asset));
+  }
+
   const beforeState: PreviewSiteState = {
     project: structuredClone(projectDoc.value.value),
     pages: beforePages,
     works: beforeWorks,
     collections: structuredClone([...content.value.collections]),
+    assets: beforeAssets,
   };
 
   const afterState: PreviewSiteState = {
@@ -1842,6 +1883,9 @@ export async function renderProposalPreview(
       [...beforeState.works.entries()].map(([id, work]) => [id, structuredClone(work)]),
     ),
     collections: structuredClone(beforeState.collections),
+    assets: new Map(
+      [...beforeState.assets.entries()].map(([id, asset]) => [id, structuredClone(asset)]),
+    ),
   };
 
   const selectedSet =
@@ -1937,7 +1981,7 @@ export async function renderProposalPreview(
       state: afterState,
       targetPageId: candidatePageId,
       locale,
-      assets: content.value.assets,
+      assets: [...afterState.assets.values()],
       previewAssetFiles,
       mediaFiles,
       productionStyleFamilyRoots: options.productionStyleFamilyRoots,

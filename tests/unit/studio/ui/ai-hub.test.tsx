@@ -71,6 +71,8 @@ describe('AiHub 四语词典与组件渲染', () => {
         copy.tasteTitle,
         copy.tasteSaveBtn,
         copy.remoteTransportLabel,
+        copy.remoteOriginUnsetWarning,
+        copy.remoteConnectorGuide,
         copy.tokenScopeLabel,
         copy.tokenScopeReadOnly,
         copy.tokenScopeReadWrite,
@@ -98,6 +100,8 @@ describe('AiHub 四语词典与组件渲染', () => {
         expect(
           copy.buildFallbackPromptDesktop('psb mcp --follow-active', 'psb', copy.tiers[1]!.title),
         ).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(copy.remoteOriginUnsetWarning).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(copy.remoteConnectorGuide).not.toMatch(/[\u4e00-\u9fff]/u);
       }
       if (locale === 'ja') {
         expect(

@@ -101,6 +101,8 @@ export interface AiHubCopy {
   readonly remoteEndpointLabel: string;
   readonly remoteAuthLabel: string;
   readonly remoteTransportLabel: string;
+  readonly remoteOriginUnsetWarning: string;
+  readonly remoteConnectorGuide: string;
   readonly tokenLabelField: string;
   readonly tokenLabelPlaceholder: string;
   readonly tokenScopeLabel: string;
@@ -220,6 +222,10 @@ const ZH_CN: AiHubCopy = {
   remoteEndpointLabel: '远程地址',
   remoteAuthLabel: '验证请求头',
   remoteTransportLabel: 'HTTP JSON-RPC',
+  remoteOriginUnsetWarning:
+    '服务端尚未配置 PSB_ADMIN_ORIGIN，当前已按浏览器访问地址自动补全远程接入地址；若经反向代理访问，请在服务端环境变量中设置 PSB_ADMIN_ORIGIN。',
+  remoteConnectorGuide:
+    '此客户端的远程接入建议在设置里的自定义连接器面板填写上方远程地址与令牌，或在配置文件中粘贴下方配置。',
   tokenLabelField: '令牌用途',
   tokenLabelPlaceholder: '例如 Cursor 或 Claude',
   tokenScopeLabel: '权限',
@@ -392,6 +398,10 @@ const ZH_TW: AiHubCopy = {
   remoteEndpointLabel: '遠端位址',
   remoteAuthLabel: '驗證標頭',
   remoteTransportLabel: 'HTTP JSON-RPC',
+  remoteOriginUnsetWarning:
+    '伺服端尚未設定 PSB_ADMIN_ORIGIN，目前已依瀏覽器存取位址自動補全遠端接取位址；若經反向代理存取，請在伺服端環境變數中設定 PSB_ADMIN_ORIGIN。',
+  remoteConnectorGuide:
+    '此用戶端的遠端接取建議在設定中的自訂連接器面板填寫上方遠端位址與權杖，或在設定檔中貼上下方設定。',
   tokenLabelField: '權杖用途',
   tokenLabelPlaceholder: '例如 Cursor 或 Claude',
   tokenScopeLabel: '權限',
@@ -564,6 +574,10 @@ const EN: AiHubCopy = {
   remoteEndpointLabel: 'Endpoint',
   remoteAuthLabel: 'Auth header',
   remoteTransportLabel: 'HTTP JSON-RPC',
+  remoteOriginUnsetWarning:
+    'PSB_ADMIN_ORIGIN is not configured on the server. The remote endpoint below uses the current browser origin; set PSB_ADMIN_ORIGIN when running behind a reverse proxy.',
+  remoteConnectorGuide:
+    'For this client, add the remote endpoint and bearer token in its custom connector settings panel, or paste the snippet below into the config file.',
   tokenLabelField: 'Token label',
   tokenLabelPlaceholder: 'Cursor or Claude',
   tokenScopeLabel: 'Scope',
@@ -737,6 +751,10 @@ const JA: AiHubCopy = {
   remoteEndpointLabel: '接続先',
   remoteAuthLabel: '認証ヘッダー',
   remoteTransportLabel: 'HTTP JSON-RPC',
+  remoteOriginUnsetWarning:
+    'サーバーに PSB_ADMIN_ORIGIN が未設定のため、現在のブラウザー接続元から遠隔接続先を補完しました。リバースプロキシ経由の場合は PSB_ADMIN_ORIGIN を設定してください。',
+  remoteConnectorGuide:
+    'このクライアントでは、設定のカスタムコネクタ欄に上記の接続先とトークンを入力するか、下記の設定を設定ファイルへ貼り付けてください。',
   tokenLabelField: 'トークン用途',
   tokenLabelPlaceholder: '例 Cursor または Claude',
   tokenScopeLabel: '権限',

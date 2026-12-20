@@ -122,7 +122,9 @@ import {
   getMcpSecurityGuard,
   isMcpCallAllowedForScope,
 } from './mcp-security.js';
+import { getRemoteMcpSessionStore } from './mcp-sessions.js';
 import { McpTokenManager } from './mcp-tokens.js';
+import type { CollabSyncTracker } from './collab-sync.js';
 import { extractTrustedClientIp } from './server-auth.js';
 import { handleAssetTrashRoutes } from './asset-trash-routes.js';
 import { handleTimelineRestoreRoutes } from './timeline-restore-routes.js';
@@ -188,6 +190,8 @@ export interface RouterDeps {
   readonly mcpConfigEnv?: McpConfigEnv;
   readonly deployFetchImpl?: typeof fetch;
   readonly deployTaskRegistry?: DeployTaskRegistry;
+  readonly collabSync?: CollabSyncTracker;
+  readonly onProjectOpened?: (root: string) => Promise<void>;
 }
 
 function isDesktopOnlyRoute(pathname: string): boolean {
@@ -388,6 +392,7 @@ export async function handleRequest(
         });
         return;
       }
+      getRemoteMcpSessionStore(deps.service).revokeToken(revoked.tokenId);
       sendEnvelope(res, {
         ok: true,
         value: {
@@ -1554,7 +1559,11 @@ export async function handleRequest(
           sendEnvelope(res, usageFailure('root', 'string', describeType(root)));
           return;
         }
-        sendEnvelope(res, await deps.service.open(root));
+        const opened = await deps.service.open(root);
+        if (opened.ok && deps.service.root !== null) {
+          await deps.onProjectOpened?.(deps.service.root);
+        }
+        sendEnvelope(res, opened);
       });
       return;
     case '/api/state':
@@ -3209,13 +3218,54 @@ async function handleRemoteMcpRoute(
     return;
   }
 
-  const mcpServer = createMcpServer({
-    root: deps.service.root,
-    quiet: true,
-    serverMode: true,
-    deps: deps.service.kernelDeps,
-  });
-  const rpcResponse = await mcpServer.handleRequest({
+  const headerSessionIdRaw = req.headers['mcp-session-id'];
+  const headerSessionId =
+    typeof headerSessionIdRaw === 'string' && headerSessionIdRaw.trim().length > 0
+      ? headerSessionIdRaw.trim()
+      : undefined;
+  const sessionStore = getRemoteMcpSessionStore(deps.service);
+  const activeProjectRoot = deps.service.root;
+  const createSessionServer = () =>
+    createMcpServer({
+      root: activeProjectRoot,
+      quiet: true,
+      serverMode: true,
+      deps: deps.service.kernelDeps,
+    });
+
+  let activeSession;
+  if (rpcMethod === 'initialize') {
+    activeSession = sessionStore.createSession(tokenMeta.tokenId, createSessionServer, nowMs);
+  } else {
+    const resolved = sessionStore.resolveSession(
+      tokenMeta.tokenId,
+      headerSessionId,
+      createSessionServer,
+      nowMs,
+    );
+    if (!resolved.ok) {
+      await writeAudit({
+        tokenId: tokenMeta.tokenId,
+        label: tokenMeta.label,
+        method: rpcMethod,
+        ...(toolName === undefined ? {} : { tool: toolName }),
+        outcome: 'invalid-session',
+        status: 404,
+      });
+      sendRawJson(res, 404, {
+        jsonrpc: '2.0',
+        id,
+        error: {
+          code: -32001,
+          message: 'Unknown or expired Mcp-Session-Id; call initialize to start a new session',
+        },
+      });
+      return;
+    }
+    activeSession = resolved.entry;
+  }
+
+  const rpcResponse = await activeSession.server.handleRequest({
     jsonrpc: '2.0',
     ...(hasId ? { id } : {}),
     method: rpcMethod,
@@ -3235,6 +3285,7 @@ async function handleRemoteMcpRoute(
       res.writeHead(202, {
         'cache-control': 'no-store',
         'content-length': '0',
+        'mcp-session-id': activeSession.mcpSessionId,
       });
       res.end();
     }
@@ -3247,6 +3298,15 @@ async function handleRemoteMcpRoute(
     'result' in rpcResponse &&
     isRecord(rpcResponse.result) &&
     rpcResponse.result['isError'] === true;
+
+  if (rpcMethod === 'tools/call' && !isRpcError && !isToolError) {
+    const isReadOnlyTool = isMcpCallAllowedForScope('read-only', rpcMethod, rpcParams).allowed;
+    if (!isReadOnlyTool) {
+      deps.service.bumpRevision();
+    }
+    await deps.collabSync?.syncNow();
+  }
+
   await writeAudit({
     tokenId: tokenMeta.tokenId,
     label: tokenMeta.label,
@@ -3256,5 +3316,7 @@ async function handleRemoteMcpRoute(
     status: 200,
   });
 
-  sendRawJson(res, 200, redactRemoteRpcValue(rpcResponse, deps.service.root));
+  sendRawJson(res, 200, redactRemoteRpcValue(rpcResponse, deps.service.root), {
+    'mcp-session-id': activeSession.mcpSessionId,
+  });
 }

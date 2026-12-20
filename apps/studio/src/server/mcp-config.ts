@@ -82,6 +82,7 @@ export interface McpClientPresetItem {
   readonly exists: boolean | null;
   readonly snippet: string;
   readonly canAutoApply: boolean;
+  readonly remoteConfigMode?: 'json-config' | 'toml-config' | 'connector-ui';
 }
 
 export interface McpPresetsPayload {
@@ -97,6 +98,7 @@ export interface McpPresetsPayload {
   readonly genericJson: string;
   readonly clients: readonly McpClientPresetItem[];
   readonly remoteEndpointUrl?: string;
+  readonly remoteOriginConfigured?: boolean;
   readonly remoteTransport?: 'http-json-rpc';
   readonly bearerHeaderName?: 'Authorization';
 }
@@ -345,12 +347,45 @@ function buildRemoteCodexTomlSnippet(endpointUrl: string): string {
   ].join('\n');
 }
 
+function buildRemoteTypedJsonSnippet(
+  endpointUrl: string,
+  typeValue: 'http' | 'streamableHttp',
+): string {
+  const entry = {
+    type: typeValue,
+    url: endpointUrl,
+    headers: {
+      Authorization: 'Bearer <MCP_TOKEN>',
+    },
+  };
+  return `${JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: entry } }, null, 2)}\n`;
+}
+
+function buildRemoteServerUrlJsonSnippet(endpointUrl: string): string {
+  const entry = {
+    serverUrl: endpointUrl,
+    headers: {
+      Authorization: 'Bearer <MCP_TOKEN>',
+    },
+  };
+  return `${JSON.stringify({ mcpServers: { [MCP_SERVER_NAME]: entry } }, null, 2)}\n`;
+}
+
 function remoteSnippetForClient(clientId: McpClientId, endpointUrl: string): string {
   if (clientId === 'codex') {
     return buildRemoteCodexTomlSnippet(endpointUrl);
   }
   if (clientId === 'vscode') {
     return buildRemoteVsCodeSnippet(endpointUrl);
+  }
+  if (clientId === 'claude-code') {
+    return buildRemoteTypedJsonSnippet(endpointUrl, 'http');
+  }
+  if (clientId === 'windsurf' || clientId === 'antigravity') {
+    return buildRemoteServerUrlJsonSnippet(endpointUrl);
+  }
+  if (clientId === 'cherry-studio') {
+    return buildRemoteTypedJsonSnippet(endpointUrl, 'streamableHttp');
   }
   return buildRemoteJsonSnippet(endpointUrl);
 }
@@ -439,6 +474,8 @@ export async function buildMcpPresets(options: {
       exists: null,
       snippet: remoteSnippetForClient(id, remoteEndpointUrl),
       canAutoApply: false,
+      remoteConfigMode:
+        id === 'codex' ? 'toml-config' : id === 'claude-desktop' ? 'connector-ui' : 'json-config',
     }));
 
     return {
@@ -454,6 +491,7 @@ export async function buildMcpPresets(options: {
       genericJson,
       clients,
       remoteEndpointUrl,
+      remoteOriginConfigured: normalizedAdminOrigin !== null,
       remoteTransport: 'http-json-rpc',
       bearerHeaderName: 'Authorization',
     };

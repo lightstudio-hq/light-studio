@@ -34,6 +34,7 @@ export interface AiOnboardingPromptView {
   readonly args: readonly string[];
   readonly cliCommand: string;
   readonly remoteEndpointUrl?: string;
+  readonly remoteOriginConfigured?: boolean;
   readonly remoteTransport?: 'http-json-rpc';
   readonly bearerHeaderName?: 'Authorization';
 }

@@ -197,6 +197,21 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   }, [isOpen, onCloseCallback]);
 
   useEffect(() => {
+    if (!isOpen || props.initialProposals !== undefined || typeof window === 'undefined') {
+      return;
+    }
+    const onProposalsChanged = (): void => {
+      if (!submitting) {
+        void loadList();
+      }
+    };
+    window.addEventListener('psb:proposals-changed', onProposalsChanged);
+    return () => {
+      window.removeEventListener('psb:proposals-changed', onProposalsChanged);
+    };
+  }, [isOpen, loadList, props.initialProposals, submitting]);
+
+  useEffect(() => {
     if (!isOpen || props.initialProposals !== undefined) {
       return;
     }

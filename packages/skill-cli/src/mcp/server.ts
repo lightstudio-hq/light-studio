@@ -25,10 +25,11 @@ import {
 } from './protocol.js';
 import { MCP_RESOURCES, readMcpResource } from './resources.js';
 import { MCP_TOOLS, callMcpTool, type McpRuntimeContext } from './tools.js';
-import { redactHostPath } from './tools/shared.js';
+import { redactHostPath, type McpToolCallResult } from './tools/shared.js';
 
-const SUPPORTED_PROTOCOL_VERSIONS = ['2025-03-26', '2024-11-05'] as const;
-const DEFAULT_PROTOCOL_VERSION = '2025-03-26';
+const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
+const DEFAULT_PROTOCOL_VERSION = '2025-06-18';
+type SupportedProtocolVersion = (typeof SUPPORTED_PROTOCOL_VERSIONS)[number];
 
 export interface McpServerOptions {
   readonly root: string;
@@ -47,14 +48,44 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function negotiateProtocolVersion(params: unknown): string {
+function negotiateProtocolVersion(params: unknown): SupportedProtocolVersion {
   if (isRecord(params) && typeof params['protocolVersion'] === 'string') {
     const requested = params['protocolVersion'];
     if ((SUPPORTED_PROTOCOL_VERSIONS as readonly string[]).includes(requested)) {
-      return requested;
+      return requested as SupportedProtocolVersion;
     }
   }
   return DEFAULT_PROTOCOL_VERSION;
+}
+
+function adaptToolResultForProtocolVersion(
+  result: McpToolCallResult,
+  protocolVersion: SupportedProtocolVersion,
+): McpToolCallResult {
+  if (protocolVersion === '2025-06-18') {
+    return result;
+  }
+  const nextContent = result.content.map((item) => {
+    const raw = item as unknown as Record<string, unknown>;
+    if (raw['type'] === 'resource_link' && typeof raw['uri'] === 'string') {
+      const name =
+        typeof raw['name'] === 'string' && raw['name'].length > 0 ? raw['name'] : raw['uri'];
+      const desc =
+        typeof raw['description'] === 'string' && raw['description'].length > 0
+          ? ` — ${raw['description']}`
+          : '';
+      return {
+        type: 'text' as const,
+        text: `[resource] ${name}: ${raw['uri']}${desc}`,
+      };
+    }
+    return item;
+  });
+  const { structuredContent: _omitted, ...rest } = result;
+  return {
+    ...rest,
+    content: nextContent,
+  };
 }
 
 export function createMcpServer(options: McpServerOptions): McpServerInstance {
@@ -62,6 +93,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
   let manualSwitchRoot: string | null = null;
   let lastPointerUpdatedAt: string | null = null;
   let supportsElicitation = false;
+  let negotiatedProtocolVersion: SupportedProtocolVersion = DEFAULT_PROTOCOL_VERSION;
   const serverMode = options.serverMode === true;
 
   const ctx: McpRuntimeContext = {
@@ -137,6 +169,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
         case 'initialize': {
           await refreshFollowActiveRoot();
           const protocolVersion = negotiateProtocolVersion(request.params);
+          negotiatedProtocolVersion = protocolVersion;
           const clientCapabilities = isRecord(request.params)
             ? request.params['capabilities']
             : undefined;
@@ -178,7 +211,10 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
             request.params['name'],
             request.params['arguments'],
           );
-          return formatJsonRpcSuccess(id, result);
+          return formatJsonRpcSuccess(
+            id,
+            adaptToolResultForProtocolVersion(result, negotiatedProtocolVersion),
+          );
         }
 
         case 'resources/list':

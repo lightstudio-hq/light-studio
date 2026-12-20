@@ -424,6 +424,7 @@ export async function runWithV2WriteLock<T>(
   ) => Promise<
     { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: unknown }
   >,
+  sessionIdOverride?: string,
 ): Promise<McpToolCallResult> {
   if (!(await isProjectRoot(root))) {
     return errorResult('目标目录不是有效的摄影站点项目（缺少 project.json）', { root });
@@ -433,13 +434,20 @@ export async function runWithV2WriteLock<T>(
     return errorResult('仅支持 v2 板块站点写入操作', projectDoc.failure);
   }
   const deps = effectiveDeps(ctx.deps);
+  const rawSessionId = sessionIdOverride ?? ctx.sessionId;
+  const effectiveSessionId =
+    typeof rawSessionId === 'string' && rawSessionId.trim() !== ''
+      ? rawSessionId.trim()
+      : undefined;
   const locked = await withWriteLock(
     root,
-    { appVersion: deps.appVersion },
+    {
+      appVersion: deps.appVersion,
+      ...(effectiveSessionId === undefined ? {} : { sessionId: effectiveSessionId }),
+    },
     {
       waitSeconds: 0,
       purpose: 'block-project',
-      ...(ctx.sessionId === undefined || ctx.sessionId === '' ? {} : { sessionId: ctx.sessionId }),
     },
     async () => {
       const sourceGate = await cliSourceWriteGate(root);

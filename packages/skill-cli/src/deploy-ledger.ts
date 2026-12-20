@@ -317,42 +317,54 @@ export async function readDeployLedger(root: string): Promise<ReadDeployLedgerRe
   return { ok: true, exists: true, path, ledger };
 }
 
-export async function recordDeployLedgerEntry(
-  root: string,
-  input: RecordDeployEntryInput,
-  options?: { readonly now?: () => Date; readonly newId?: () => string },
-): Promise<RecordDeployLedgerResult> {
-  const ledgerPath = join(root, '.studio', 'deployments.json');
+export interface ValidatedDeployEntryFields {
+  readonly platform: DeployPlatform;
+  readonly url: string;
+  readonly customDomain?: string;
+  readonly basePath: string;
+  readonly projectOrBucket: string;
+  readonly editionTag?: string;
+  readonly verifyStatus: DeployVerifyStatus;
+  readonly filesCount?: number;
+  readonly note?: string;
+  readonly remoteDeploymentId?: string;
+  readonly commitSha?: string;
+  readonly snapshotId?: string;
+}
 
+export function validateDeployLedgerEntryInput(
+  input: RecordDeployEntryInput,
+):
+  | { readonly ok: true; readonly value: ValidatedDeployEntryFields }
+  | { readonly ok: false; readonly error: string } {
   if (!isDeployPlatform(input.platform)) {
     return {
       ok: false,
-      path: ledgerPath,
       error: `platform 必须是 ${DEPLOY_PLATFORMS.join(' | ')} 之一`,
     };
   }
 
   const urlCheck = validateSafeUrl(input.url);
   if (!urlCheck.ok) {
-    return { ok: false, path: ledgerPath, error: urlCheck.error };
+    return { ok: false, error: urlCheck.error };
   }
 
   const basePathCheck = normalizeBasePath(input.basePath);
   if (!basePathCheck.ok) {
-    return { ok: false, path: ledgerPath, error: basePathCheck.error };
+    return { ok: false, error: basePathCheck.error };
   }
 
   const projectCheck = validateOptionalText('projectOrBucket', input.projectOrBucket, 120);
   if (!projectCheck.ok) {
-    return { ok: false, path: ledgerPath, error: projectCheck.error };
+    return { ok: false, error: projectCheck.error };
   }
   if (projectCheck.value === undefined) {
-    return { ok: false, path: ledgerPath, error: 'projectOrBucket 不能为空' };
+    return { ok: false, error: 'projectOrBucket 不能为空' };
   }
 
   const domainCheck = validateOptionalText('customDomain', input.customDomain, 160);
   if (!domainCheck.ok) {
-    return { ok: false, path: ledgerPath, error: domainCheck.error };
+    return { ok: false, error: domainCheck.error };
   }
   if (
     domainCheck.value !== undefined &&
@@ -362,19 +374,18 @@ export async function recordDeployLedgerEntry(
   ) {
     return {
       ok: false,
-      path: ledgerPath,
       error: 'customDomain 请只填纯域名（例如 photos.example.com），不要带 http:// 或账号信息',
     };
   }
 
   const editionCheck = validateOptionalText('editionTag', input.editionTag, 64);
   if (!editionCheck.ok) {
-    return { ok: false, path: ledgerPath, error: editionCheck.error };
+    return { ok: false, error: editionCheck.error };
   }
 
   const noteCheck = validateOptionalText('note', input.note, 280);
   if (!noteCheck.ok) {
-    return { ok: false, path: ledgerPath, error: noteCheck.error };
+    return { ok: false, error: noteCheck.error };
   }
 
   const remoteDeploymentIdCheck = validateOptionalText(
@@ -383,24 +394,23 @@ export async function recordDeployLedgerEntry(
     120,
   );
   if (!remoteDeploymentIdCheck.ok) {
-    return { ok: false, path: ledgerPath, error: remoteDeploymentIdCheck.error };
+    return { ok: false, error: remoteDeploymentIdCheck.error };
   }
 
   const commitShaCheck = validateOptionalText('commitSha', input.commitSha, 80);
   if (!commitShaCheck.ok) {
-    return { ok: false, path: ledgerPath, error: commitShaCheck.error };
+    return { ok: false, error: commitShaCheck.error };
   }
 
   const snapshotIdCheck = validateOptionalText('snapshotId', input.snapshotId, 80);
   if (!snapshotIdCheck.ok) {
-    return { ok: false, path: ledgerPath, error: snapshotIdCheck.error };
+    return { ok: false, error: snapshotIdCheck.error };
   }
 
   const verifyStatus = input.verifyStatus ?? 'unverified';
   if (!isDeployVerifyStatus(verifyStatus)) {
     return {
       ok: false,
-      path: ledgerPath,
       error: `verifyStatus 必须是 ${DEPLOY_VERIFY_STATUSES.join(' | ')} 之一`,
     };
   }
@@ -408,9 +418,42 @@ export async function recordDeployLedgerEntry(
   let filesCount: number | undefined;
   if (input.filesCount !== undefined) {
     if (!Number.isInteger(input.filesCount) || input.filesCount < 0) {
-      return { ok: false, path: ledgerPath, error: 'filesCount 必须是非负整数' };
+      return { ok: false, error: 'filesCount 必须是非负整数' };
     }
     filesCount = input.filesCount;
+  }
+
+  return {
+    ok: true,
+    value: {
+      platform: input.platform,
+      url: urlCheck.value,
+      ...(domainCheck.value === undefined ? {} : { customDomain: domainCheck.value }),
+      basePath: basePathCheck.value,
+      projectOrBucket: projectCheck.value,
+      ...(editionCheck.value === undefined ? {} : { editionTag: editionCheck.value }),
+      verifyStatus,
+      ...(filesCount === undefined ? {} : { filesCount }),
+      ...(noteCheck.value === undefined ? {} : { note: noteCheck.value }),
+      ...(remoteDeploymentIdCheck.value === undefined
+        ? {}
+        : { remoteDeploymentId: remoteDeploymentIdCheck.value }),
+      ...(commitShaCheck.value === undefined ? {} : { commitSha: commitShaCheck.value }),
+      ...(snapshotIdCheck.value === undefined ? {} : { snapshotId: snapshotIdCheck.value }),
+    },
+  };
+}
+
+export async function recordDeployLedgerEntry(
+  root: string,
+  input: RecordDeployEntryInput,
+  options?: { readonly now?: () => Date; readonly newId?: () => string },
+): Promise<RecordDeployLedgerResult> {
+  const ledgerPath = join(root, '.studio', 'deployments.json');
+
+  const validated = validateDeployLedgerEntryInput(input);
+  if (!validated.ok) {
+    return { ok: false, path: ledgerPath, error: validated.error };
   }
 
   const existing = await readDeployLedger(root);
@@ -423,21 +466,8 @@ export async function recordDeployLedgerEntry(
 
   const entry: DeployLedgerEntry = {
     id,
-    platform: input.platform,
-    url: urlCheck.value,
-    ...(domainCheck.value === undefined ? {} : { customDomain: domainCheck.value }),
-    basePath: basePathCheck.value,
-    projectOrBucket: projectCheck.value,
-    ...(editionCheck.value === undefined ? {} : { editionTag: editionCheck.value }),
+    ...validated.value,
     publishedAt: nowIso,
-    verifyStatus,
-    ...(filesCount === undefined ? {} : { filesCount }),
-    ...(noteCheck.value === undefined ? {} : { note: noteCheck.value }),
-    ...(remoteDeploymentIdCheck.value === undefined
-      ? {}
-      : { remoteDeploymentId: remoteDeploymentIdCheck.value }),
-    ...(commitShaCheck.value === undefined ? {} : { commitSha: commitShaCheck.value }),
-    ...(snapshotIdCheck.value === undefined ? {} : { snapshotId: snapshotIdCheck.value }),
   };
 
   const history = [entry, ...existing.ledger.history].slice(0, MAX_DEPLOY_HISTORY);

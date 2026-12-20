@@ -34,6 +34,7 @@ import {
   canonicalJson,
   originalsDirPath,
   publicDirPath,
+  readAiPolicy,
   renameWithRetry,
   writeAssetsIndex,
 } from '@psb/project-io';
@@ -45,7 +46,15 @@ import {
 } from '../../commands/media-protection.js';
 import { loadBlockContent } from '../../project.js';
 import {
+  checkExpectedRevision,
+  classifyWriteIntent,
+  shouldStageProposal,
+  stageProposal,
+  validateProposalOverlay,
+} from '../../proposal-engine.js';
+import {
   assertNoServerRootOverride,
+  effectiveDeps,
   errorResult,
   isRecord,
   isServerMode,
@@ -634,6 +643,9 @@ async function handleCurateMedia(
   }
   const root = targetRootOf(ctx, args);
   const noCommit = args['noCommit'] === true;
+  const dryRun = args['dryRun'] === true;
+  const expectedRevision =
+    typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
 
   const patches: CuratePatchItem[] = [];
   if (Array.isArray(args['updates']) && args['updates'].length > 0) {
@@ -663,6 +675,81 @@ async function handleCurateMedia(
     }
   } else {
     return errorResult('请传入 assetIds 数组或 updates 数组');
+  }
+
+  const deps = effectiveDeps(ctx.deps);
+  const preRev = await checkExpectedRevision(root, expectedRevision);
+  if (!preRev.ok) {
+    return redactToolResult(errorResult('内容修订指纹冲突或项目不可读', preRev.failure), ctx);
+  }
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+  const intentSize = classifyWriteIntent('curate-media', patches.length);
+  const shouldStage = shouldStageProposal(safetyTier, intentSize);
+
+  if (dryRun || shouldStage) {
+    const proposalItem = {
+      id: `curate-${deps.newId()}`,
+      title: `调整 ${String(patches.length)} 张照片信息`,
+      operation: 'curate-media' as const,
+      targetKind: 'asset' as const,
+      targetId: patches[0]!.assetId,
+      targetPath: 'content/assets.json',
+      risk: patches.length >= 5 ? ('medium' as const) : ('low' as const),
+      patch: { updates: patches },
+      selectedByDefault: true,
+    };
+    if (dryRun) {
+      const validated = await validateProposalOverlay(root, [proposalItem], deps);
+      if (!validated.ok) {
+        return redactToolResult(errorResult('试运行校验未通过', validated.failure), ctx);
+      }
+      return redactToolResult(
+        okResult({
+          dryRun: true,
+          staged: false,
+          wouldStage: shouldStage,
+          safetyTier,
+          intentSize,
+          revision: preRev.currentRevision,
+          overlay: validated.overlay,
+          updatedCount: patches.length,
+        }),
+        ctx,
+      );
+    }
+    const staged = await stageProposal(
+      root,
+      {
+        title: `批量选片与构图调整 ${String(patches.length)} 张`,
+        summary: `调整 ${String(patches.length)} 张照片的元数据`,
+        items: [proposalItem],
+        safetyTier,
+        ...(expectedRevision === undefined ? {} : { expectedRevision }),
+      },
+      deps,
+    );
+    if (!staged.ok) {
+      return redactToolResult(errorResult('暂存提案未通过校验', staged.failure), ctx);
+    }
+    return redactToolResult(
+      okResult({
+        staged: true,
+        safetyTier,
+        intentSize,
+        proposalId: staged.value.proposal.id,
+        proposal: staged.value.proposal,
+        overlay: staged.value.overlay,
+        revision: staged.value.revision,
+        event: {
+          type: 'proposal.created',
+          proposalId: staged.value.proposal.id,
+          title: staged.value.proposal.title,
+          itemCount: staged.value.proposal.items.length,
+        },
+      }),
+      ctx,
+    );
   }
 
   return redactToolResult(
@@ -862,6 +949,145 @@ async function handleImportAndRescan(
 
   if (directory === undefined && !rescanExif) {
     return errorResult('请传入 directory 导入目录，或设置 rescanExif: true 补扫相机 EXIF');
+  }
+
+  const deps = effectiveDeps(ctx.deps);
+  const policyRes = await readAiPolicy(root, deps.now);
+  const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
+
+  if ((directory !== undefined || explicitFiles !== undefined) && safetyTier === 'staging') {
+    return redactToolResult(
+      errorResult(
+        '全部暂存档位下禁止 AI 直接写入素材原片目录，请在工作台手动导入或由人类调整安全档位',
+        {
+          errorKind: 'precondition',
+          precondition: {
+            reason: 'human-approval-required',
+            path: '.studio/ai-policy.json',
+            safetyTier,
+          },
+        },
+      ),
+      ctx,
+    );
+  }
+
+  if (directory === undefined && rescanExif) {
+    const loaded = await loadBlockContent(root, { includePages: false });
+    if (!loaded.ok) {
+      return redactToolResult(errorResult('无法读取站点素材目录', loaded.failure), ctx);
+    }
+    let scanned = 0;
+    const rescannedUpdates: Array<{
+      readonly assetId: string;
+      readonly exif: Asset['exif'];
+      readonly params: Asset['params'];
+    }> = [];
+    for (const asset of loaded.value.assets) {
+      if (asset.exif !== null && asset.exif.readOk) {
+        continue;
+      }
+      scanned += 1;
+      const absOriginal = resolve(root, ...asset.originalPath.split('/'));
+      const relOriginal = relative(resolve(root), absOriginal);
+      if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
+        continue;
+      }
+      const origStat = await stat(absOriginal).catch(() => null);
+      if (origStat === null || !origStat.isFile()) {
+        continue;
+      }
+      const extracted = await extractImageExif(absOriginal);
+      const manualParams = asset.params.filter((p) => p.source === 'manual');
+      const manualKeys = new Set(manualParams.map((p) => p.key));
+      const nextExifParams: ParamItem[] = extracted.params
+        .filter((p) => !manualKeys.has(p.key))
+        .map((p) => ({ ...p }));
+      const nextExif = { ...extracted.exif, location: null };
+      const nextParams = [...nextExifParams, ...manualParams];
+      const parsed = AssetSchema.safeParse({
+        ...asset,
+        exif: nextExif,
+        params: nextParams,
+      });
+      if (!parsed.success) {
+        continue;
+      }
+      if (canonicalJson(parsed.data) !== canonicalJson(asset)) {
+        rescannedUpdates.push({
+          assetId: asset.id,
+          exif: parsed.data.exif,
+          params: parsed.data.params,
+        });
+      }
+    }
+    if (rescannedUpdates.length === 0) {
+      return redactToolResult(
+        okResult({
+          root: isServerMode(ctx) ? '.' : root,
+          imported: [],
+          skipped: [],
+          rescanned: {
+            scanned,
+            updated: 0,
+            updatedIds: [],
+          },
+          totalAssets: loaded.value.assets.length,
+        }),
+        ctx,
+      );
+    }
+    const intentSize = classifyWriteIntent('curate-media', rescannedUpdates.length);
+    if (shouldStageProposal(safetyTier, intentSize)) {
+      const staged = await stageProposal(
+        root,
+        {
+          title: `补扫 ${String(rescannedUpdates.length)} 张照片相机参数`,
+          summary: `EXIF 补扫结果（已剥离 GPS）`,
+          items: [
+            {
+              id: `rescan-${deps.newId()}`,
+              title: `补扫 ${String(rescannedUpdates.length)} 张照片 EXIF`,
+              operation: 'curate-media',
+              targetKind: 'asset',
+              targetId: rescannedUpdates[0]!.assetId,
+              targetPath: 'content/assets.json',
+              risk: rescannedUpdates.length >= 5 ? 'medium' : 'low',
+              patch: { updates: rescannedUpdates },
+              selectedByDefault: true,
+            },
+          ],
+          safetyTier,
+        },
+        deps,
+      );
+      if (!staged.ok) {
+        return redactToolResult(errorResult('暂存补扫提案未通过校验', staged.failure), ctx);
+      }
+      return redactToolResult(
+        okResult({
+          staged: true,
+          safetyTier,
+          intentSize,
+          proposalId: staged.value.proposal.id,
+          proposal: staged.value.proposal,
+          overlay: staged.value.overlay,
+          revision: staged.value.revision,
+          rescanned: {
+            scanned,
+            updated: rescannedUpdates.length,
+            updatedIds: rescannedUpdates.map((item) => item.assetId),
+          },
+          event: {
+            type: 'proposal.created',
+            proposalId: staged.value.proposal.id,
+            title: staged.value.proposal.title,
+            itemCount: staged.value.proposal.items.length,
+          },
+        }),
+        ctx,
+      );
+    }
   }
 
   return redactToolResult(
@@ -1203,6 +1429,11 @@ export const MEDIA_TOOL_ENTRIES: readonly McpToolEntry[] = [
               additionalProperties: false,
             },
           },
+          expectedRevision: {
+            type: 'string',
+            description: 'If-Match 乐观并发修订指纹，不一致时拒绝写入或暂存。',
+          },
+          dryRun: { type: 'boolean', default: false },
           noCommit: { type: 'boolean' },
         },
         additionalProperties: false,

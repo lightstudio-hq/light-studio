@@ -675,10 +675,16 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       }
       if (event.type === 'proposal.created') {
         refreshProposalCount();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('psb:proposals-changed'));
+        }
         return;
       }
       if (event.type === 'proposal.resolved') {
         refreshProposalCount();
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('psb:proposals-changed'));
+        }
         scheduleHotRefresh(false);
         return;
       }

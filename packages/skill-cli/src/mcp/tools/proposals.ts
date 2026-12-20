@@ -254,6 +254,10 @@ export const PROPOSALS_TOOL_ENTRIES: readonly McpToolEntry[] = [
             description: '仅保留参数占位：MCP 禁止调用 set_policy 修改安全档位。',
           },
           noCommit: { type: 'boolean', default: false },
+          sessionId: {
+            type: 'string',
+            description: '可选：当前活跃 AI 协作会话 ID（用于重入同会话写入锁）。',
+          },
         },
         additionalProperties: false,
       },

@@ -12,11 +12,13 @@ import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path';
 
 import {
+  AssetSchema,
   CollectionSchema,
   DIAGNOSTIC_CODES,
   PageV2Schema,
   ProjectV2Schema,
   WorkSchema,
+  type Asset,
   type BlockInstance,
   type BlockResourceView,
   type Collection,
@@ -49,6 +51,7 @@ import {
   readPrototype,
   renameWithRetry,
   worksDirPath,
+  writeAssetsIndex,
   writeFrontMatter,
   writeProjectV2,
   writeProposal,
@@ -76,12 +79,21 @@ import {
   createNodeResourceSource,
   loadBlockSource,
 } from './block-source.js';
+import { runBuild } from './commands/build.js';
+import { runCheck } from './commands/check.js';
 import {
   cliSourceWriteGate,
   commitChanges,
   ioFailureOf,
   pendingHistoryGate,
 } from './commands/content-shared.js';
+import { renderSingleAssetPublicVariants } from './commands/media-protection.js';
+import { runPublish } from './commands/publish.js';
+import {
+  recordDeployLedgerEntry,
+  validateDeployLedgerEntryInput,
+  type RecordDeployEntryInput,
+} from './deploy-ledger.js';
 import { preconditionError, schemaError, usageError, type CliFailure } from './errors.js';
 import { withWriteLock } from './lock.js';
 import { loadBlockContent } from './project.js';
@@ -99,6 +111,7 @@ const ALWAYS_LARGE_OPERATIONS = new Set<string>([
   'rebuild-starter',
   'promote-block',
   'enable-custom-block',
+  'publish-site',
   'deploy',
   'replace_all',
   'reorder',
@@ -120,6 +133,9 @@ export function classifyWriteIntent(
 ): WriteIntentSize {
   if (entityCount >= 5) {
     return 'large';
+  }
+  if (op === 'publish-site' && options?.subOp === 'build') {
+    return 'small';
   }
   if (ALWAYS_LARGE_OPERATIONS.has(op)) {
     return 'large';
@@ -212,20 +228,70 @@ export interface StagedPrototypeUpdate {
   readonly version: string;
 }
 
+export interface PendingPublishAction {
+  readonly mode: 'build' | 'publish';
+  readonly locales: readonly string[];
+  readonly allowPartial: boolean;
+  readonly noCommit: boolean;
+  readonly platform?: string;
+}
+
 export interface MemorySiteState {
   project: ProjectV2;
   readonly pages: Map<string, { page: PageV2; body: string }>;
   readonly works: Map<string, { work: Work; body: string }>;
   collections: Collection[];
+  assets: Asset[];
   readonly deletedPageIds: Set<string>;
   readonly deletedWorkIds: Set<string>;
   readonly deletedCollectionIds: Set<string>;
   readonly touchedPageIds: Set<string>;
   readonly touchedWorkIds: Set<string>;
+  readonly rotatedAssetIds: Set<string>;
   readonly stagedBlocks: Map<string, StagedProjectBlockEntry>;
   readonly stagedProtoUpdates: Map<string, StagedPrototypeUpdate>;
+  readonly pendingPublishes: PendingPublishAction[];
+  readonly pendingDeployRecords: RecordDeployEntryInput[];
   touchedProject: boolean;
   touchedCollections: boolean;
+  touchedAssets: boolean;
+}
+
+class ProposalInvalidPatchError extends Error {
+  constructor(
+    readonly arg: string,
+    readonly expected: string,
+    readonly received: string,
+  ) {
+    super(`invalid proposal patch for ${arg}`);
+  }
+}
+
+function mergeAssetLocalizedPatch(
+  existing: Readonly<Record<string, string | undefined>> | undefined,
+  incoming: unknown,
+  dropEmpty: boolean,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (existing !== undefined) {
+    for (const [k, v] of Object.entries(existing)) {
+      if (typeof v === 'string') {
+        out[k] = v;
+      }
+    }
+  }
+  if (isRecord(incoming)) {
+    for (const [loc, val] of Object.entries(incoming)) {
+      if (typeof val !== 'string') continue;
+      const trimmed = val.trim();
+      if (dropEmpty && trimmed === '') {
+        delete out[loc];
+      } else {
+        out[loc] = dropEmpty ? trimmed : val;
+      }
+    }
+  }
+  return out;
 }
 
 export interface OverlayValidationOutput {
@@ -309,15 +375,20 @@ async function readCurrentMemoryState(
       pages,
       works,
       collections: structuredClone([...content.value.collections]),
+      assets: structuredClone([...content.value.assets]),
       deletedPageIds: new Set(),
       deletedWorkIds: new Set(),
       deletedCollectionIds: new Set(),
       touchedPageIds: new Set(),
       touchedWorkIds: new Set(),
+      rotatedAssetIds: new Set(),
       stagedBlocks: new Map(),
       stagedProtoUpdates: new Map(),
+      pendingPublishes: [],
+      pendingDeployRecords: [],
       touchedProject: false,
       touchedCollections: false,
+      touchedAssets: false,
     },
   };
 }
@@ -872,6 +943,106 @@ function applyItemToMemoryState(state: MemorySiteState, item: ProposalItem): voi
       return;
     }
 
+    case 'curate-media': {
+      const updates = Array.isArray(patch?.['updates'])
+        ? patch['updates'].filter(isRecord)
+        : patch !== undefined && typeof patch['assetId'] === 'string'
+          ? [patch]
+          : [];
+      if (updates.length === 0) {
+        throw new ProposalInvalidPatchError('curate-media.updates', 'non-empty array', 'empty');
+      }
+      const indexById = new Map(state.assets.map((asset, idx) => [asset.id, idx]));
+      for (const update of updates) {
+        const assetId = typeof update['assetId'] === 'string' ? update['assetId'] : '';
+        const idx = indexById.get(assetId);
+        if (idx === undefined) {
+          throw new ProposalTargetNotFoundError('asset', assetId, 'content/assets.json');
+        }
+        const current = state.assets[idx]!;
+        const prevRotation = current.rotation ?? 0;
+        const candidate: Record<string, unknown> = {
+          ...current,
+          ...(update['rating'] === undefined ? {} : { rating: update['rating'] }),
+          ...(update['pickFlag'] === undefined ? {} : { pickFlag: update['pickFlag'] }),
+          ...(update['rotation'] === undefined ? {} : { rotation: update['rotation'] }),
+          ...(update['focalPoint'] === undefined ? {} : { focalPoint: update['focalPoint'] }),
+          ...(update['title'] === undefined ? {} : { title: update['title'] }),
+          ...(update['exif'] === undefined ? {} : { exif: update['exif'] }),
+          ...(update['params'] === undefined ? {} : { params: update['params'] }),
+          ...(update['text'] === undefined
+            ? {}
+            : { text: mergeAssetLocalizedPatch(current.text, update['text'], false) }),
+        };
+        if (update['locationName'] !== undefined) {
+          const mergedLoc = mergeAssetLocalizedPatch(
+            current.locationName,
+            update['locationName'],
+            true,
+          );
+          if (Object.keys(mergedLoc).length === 0) {
+            delete candidate['locationName'];
+          } else {
+            candidate['locationName'] = mergedLoc;
+          }
+        }
+        const parsed = AssetSchema.safeParse(candidate);
+        if (!parsed.success) {
+          throw new ProposalInvalidPatchError(
+            'curate-media',
+            'valid Asset',
+            parsed.error.issues.map((i) => i.message).join('; '),
+          );
+        }
+        if (canonicalJson(parsed.data) !== canonicalJson(current)) {
+          state.assets[idx] = parsed.data;
+          state.touchedAssets = true;
+          if ((parsed.data.rotation ?? 0) !== prevRotation) {
+            state.rotatedAssetIds.add(parsed.data.id);
+          }
+        }
+      }
+      return;
+    }
+
+    case 'publish-site': {
+      const mode = patch?.['mode'];
+      if (mode !== 'build' && mode !== 'publish') {
+        throw new ProposalInvalidPatchError('publish-site.mode', 'build | publish', String(mode));
+      }
+      const locales = Array.isArray(patch?.['locales'])
+        ? patch['locales'].filter((entry): entry is string => typeof entry === 'string')
+        : [];
+      const allowPartial = patch?.['allowPartial'] === true;
+      const noCommit = patch?.['noCommit'] === true;
+      const platform = typeof patch?.['platform'] === 'string' ? patch['platform'] : undefined;
+      state.pendingPublishes.push({
+        mode,
+        locales,
+        allowPartial,
+        noCommit,
+        ...(platform === undefined ? {} : { platform }),
+      });
+      return;
+    }
+
+    case 'record-deployment': {
+      if (patch === undefined) {
+        throw new ProposalInvalidPatchError('record-deployment', 'object', 'undefined');
+      }
+      const candidate = patch as unknown as RecordDeployEntryInput;
+      const checked = validateDeployLedgerEntryInput(candidate);
+      if (!checked.ok) {
+        throw new ProposalInvalidPatchError(
+          'record-deployment',
+          'valid deploy entry',
+          checked.error,
+        );
+      }
+      state.pendingDeployRecords.push(candidate);
+      return;
+    }
+
     case 'custom': {
       if (patch !== undefined) {
         if (isRecord(patch['project'])) {
@@ -1205,6 +1376,17 @@ export async function validateProposalOverlay(
         overlay: { passed: false, errorCount: 1, warningCount: 0 },
       };
     }
+    if (error instanceof ProposalInvalidPatchError) {
+      return {
+        ok: false,
+        failure: usageError({
+          arg: error.arg,
+          expected: error.expected,
+          received: error.received,
+        }),
+        overlay: { passed: false, errorCount: 1, warningCount: 0 },
+      };
+    }
     throw error;
   }
 
@@ -1240,6 +1422,22 @@ export async function validateProposalOverlay(
     }
   } else {
     state.collections = collectionsCheck.data;
+  }
+
+  if (state.touchedAssets) {
+    const assetsCheck = AssetSchema.array().safeParse(state.assets);
+    if (!assetsCheck.success) {
+      for (const issue of assetsCheck.error.issues) {
+        schemaIssues.push({
+          path: issue.path.join('.'),
+          expected: 'valid Asset[]',
+          received: issue.message,
+          sourceFile: 'content/assets.json',
+        });
+      }
+    } else {
+      state.assets = assetsCheck.data;
+    }
   }
 
   for (const [workId, entry] of state.works) {
@@ -1353,13 +1551,44 @@ export async function validateProposalOverlay(
     pages: overlayPages,
     works: overlayWorks,
     collections: state.collections,
+    assets: state.assets,
     resources: collected.resources,
   });
   const localesToCheck =
     state.project.site.locales.length > 0
       ? state.project.site.locales
       : [state.project.site.sourceLocale];
+  const activeWorks = overlayWorks.filter((work) => !work.withdrawn);
   for (const page of pagesToResolve) {
+    if (page.kind === 'detail-preset') {
+      if (activeWorks.length > 0) {
+        for (const work of activeWorks) {
+          for (const locale of localesToCheck) {
+            const resolved = resolvePageBlocks(page, overlaySnapshot, {
+              locale,
+              purpose: 'production',
+              sha256Hex,
+              currentWorkId: work.id,
+            });
+            rawDiagnostics.push(...resolved.diagnostics);
+          }
+        }
+      } else if (state.touchedPageIds.has(page.id)) {
+        for (const locale of localesToCheck) {
+          const resolved = resolvePageBlocks(page, overlaySnapshot, {
+            locale,
+            purpose: 'production',
+            sha256Hex,
+          });
+          rawDiagnostics.push(
+            ...resolved.diagnostics.filter(
+              (d) => !(d.code === 'block.binding_missing' && d.params['kind'] === 'current-work'),
+            ),
+          );
+        }
+      }
+      continue;
+    }
     for (const locale of localesToCheck) {
       const resolved = resolvePageBlocks(page, overlaySnapshot, {
         locale,
@@ -1501,6 +1730,42 @@ export async function validateProposalOverlay(
     };
   }
 
+  const hasContentOverlay =
+    state.touchedProject ||
+    state.touchedCollections ||
+    state.touchedAssets ||
+    state.touchedPageIds.size > 0 ||
+    state.touchedWorkIds.size > 0 ||
+    state.deletedPageIds.size > 0 ||
+    state.deletedWorkIds.size > 0 ||
+    state.deletedCollectionIds.size > 0 ||
+    state.stagedBlocks.size > 0;
+  if (!hasContentOverlay && state.pendingPublishes.some((entry) => entry.mode === 'publish')) {
+    const checkOutcome = await runCheck(
+      { cwd: root, deps, json: true },
+      {
+        global: { root, waitSeconds: 0, noCommit: false, quiet: true },
+        check: { levels: ['publish'], only: [], assertWritable: false },
+      },
+    );
+    if (
+      checkOutcome.failure !== undefined &&
+      (checkOutcome.failure.errorKind !== 'diagnostics' ||
+        (checkOutcome.failure.diagnostics ?? []).some((diag) => diag.severity === 'error'))
+    ) {
+      const diagCount = checkOutcome.failure.diagnostics?.length ?? 1;
+      return {
+        ok: false,
+        failure: checkOutcome.failure,
+        overlay: {
+          ...overlay,
+          passed: false,
+          errorCount: diagCount,
+        },
+      };
+    }
+  }
+
   return {
     ok: true,
     overlay,
@@ -1610,6 +1875,24 @@ export async function commitMemorySiteStateToDisk(
       touched.add('content/collections.json');
     }
 
+    if (state.touchedAssets) {
+      await writeAssetsIndex(root, state.assets);
+      touched.add('content/assets.json');
+      const allWorks = [...state.works.values()].map((entry) => entry.work);
+      for (const assetId of state.rotatedAssetIds) {
+        const asset = state.assets.find((item) => item.id === assetId);
+        if (asset !== undefined) {
+          await renderSingleAssetPublicVariants(
+            root,
+            state.project,
+            asset,
+            state.assets,
+            allWorks,
+          ).catch(() => undefined);
+        }
+      }
+    }
+
     for (const pageId of state.touchedPageIds) {
       const entry = state.pages.get(pageId);
       if (entry === undefined) continue;
@@ -1687,6 +1970,19 @@ export async function commitMemorySiteStateToDisk(
     touched.add(res.record.originalPath);
   }
 
+  for (const entry of state.pendingDeployRecords) {
+    const recorded = await recordDeployLedgerEntry(root, entry, {
+      now: deps.now,
+      newId: deps.newId,
+    });
+    if (!recorded.ok) {
+      return {
+        ok: false,
+        failure: preconditionError('invalid-state', '.studio/deployments.json'),
+      };
+    }
+  }
+
   return { ok: true, touchedPaths: [...touched].sort() };
 }
 
@@ -1710,6 +2006,7 @@ export interface ApplyProposalResult {
   readonly commitId: string | null;
   readonly revision: string;
   readonly touchedPaths: readonly string[];
+  readonly publishResults?: readonly Readonly<Record<string, unknown>>[];
 }
 
 /**
@@ -1754,6 +2051,16 @@ export async function applyProposal(
     };
   }
 
+  type DeferredPublishPayload = {
+    readonly proposal: ProposalRecord;
+    readonly allAppliedIds: ReadonlySet<string>;
+    readonly nextStatus: ProposalRecord['status'];
+    readonly commitId: string | null;
+    readonly currentRevision: string;
+    readonly touchedPaths: readonly string[];
+    readonly pendingPublishes: readonly PendingPublishAction[];
+  };
+
   const locked = await withWriteLock(
     root,
     {
@@ -1763,6 +2070,7 @@ export async function applyProposal(
     { waitSeconds: 0, purpose: 'block-project' },
     async (): Promise<
       | { readonly ok: true; readonly value: ApplyProposalResult }
+      | { readonly ok: true; readonly deferred: DeferredPublishPayload }
       | { readonly ok: false; readonly failure: CliFailure }
     > => {
       const sourceGate = await cliSourceWriteGate(root);
@@ -1841,22 +2149,40 @@ export async function applyProposal(
       const nextStatus: ProposalRecord['status'] =
         allAppliedIds.size >= proposal.items.length ? 'applied' : 'partially-applied';
 
-      const committed = await commitChanges({
-        root,
-        command: 'ai proposal apply',
-        summary: deterministicCommitSummary(proposal.id, selectedItems.length),
-        details: {
-          proposal: ID_PATTERN.test(proposal.id)
-            ? proposal.id
-            : deterministicCommitSummary(proposal.id, selectedItems.length),
-          items: selectedItems.length,
-          status: nextStatus,
-        },
-        paths: written.touchedPaths,
-        noCommit: options.noCommit === true,
-      });
+      const committed =
+        written.touchedPaths.length > 0
+          ? await commitChanges({
+              root,
+              command: 'ai proposal apply',
+              summary: deterministicCommitSummary(proposal.id, selectedItems.length),
+              details: {
+                proposal: ID_PATTERN.test(proposal.id)
+                  ? proposal.id
+                  : deterministicCommitSummary(proposal.id, selectedItems.length),
+                items: selectedItems.length,
+                status: nextStatus,
+              },
+              paths: written.touchedPaths,
+              noCommit: options.noCommit === true,
+            })
+          : { ok: true as const, commitId: null };
       if (!committed.ok) {
         return { ok: false, failure: committed.failure };
+      }
+
+      if (validated.state.pendingPublishes.length > 0) {
+        return {
+          ok: true,
+          deferred: {
+            proposal,
+            allAppliedIds,
+            nextStatus,
+            commitId: committed.commitId,
+            currentRevision,
+            touchedPaths: written.touchedPaths,
+            pendingPublishes: validated.state.pendingPublishes,
+          },
+        };
       }
 
       const nextRev = await computeContentRevision(root, deps.now);
@@ -1908,7 +2234,95 @@ export async function applyProposal(
   if (!locked.ok) {
     return { ok: false, failure: locked.failure };
   }
-  return locked.value;
+  if (!locked.value.ok) {
+    return locked.value;
+  }
+  if (!('deferred' in locked.value)) {
+    return locked.value;
+  }
+
+  // 非会话锁已释放，此时调用 runBuild / runPublish 不会与 applyProposal 自身的 process 锁死锁；
+  // 若外部传入了 sessionId，session 锁仍保持持有，runBuild / runPublish 会按同一 sessionId 重入。
+  const { deferred } = locked.value;
+  const cmdCtx = { cwd: root, deps, json: true };
+  const publishResults: Record<string, unknown>[] = [];
+  for (const action of deferred.pendingPublishes) {
+    const global = {
+      root,
+      waitSeconds: 0,
+      noCommit: options.noCommit === true || action.noCommit,
+      quiet: true,
+      ...(options.sessionId === undefined ? {} : { session: options.sessionId }),
+    };
+    const outcome =
+      action.mode === 'build'
+        ? await runBuild(cmdCtx, {
+            global,
+            build: {
+              locales: [...action.locales],
+              preview: false,
+              allowPartial: action.allowPartial,
+            },
+          })
+        : await runPublish(cmdCtx, {
+            global,
+            publish: {
+              locales: [...action.locales],
+              excludes: [],
+            },
+          });
+    if (outcome.failure !== undefined) {
+      return { ok: false, failure: outcome.failure };
+    }
+    publishResults.push({
+      mode: action.mode,
+      ...(isRecord(outcome.value) ? outcome.value : {}),
+    });
+  }
+
+  const nextRev = await computeContentRevision(root, deps.now);
+  const resolvedRevision = nextRev.ok ? nextRev.value.revision : deferred.currentRevision;
+  const updatedItems: ProposalItem[] = deferred.proposal.items.map((item) => {
+    if (deferred.allAppliedIds.has(item.id)) {
+      return { ...item, status: 'applied' };
+    }
+    if (item.status === 'discarded') {
+      return item;
+    }
+    return {
+      ...item,
+      status: deferred.nextStatus === 'partially-applied' ? 'pending' : 'skipped',
+    };
+  });
+
+  const updatedProposal: ProposalRecord = {
+    ...deferred.proposal,
+    status: deferred.nextStatus,
+    ...(deferred.nextStatus === 'partially-applied' ? { baseRevision: resolvedRevision } : {}),
+    updatedAt: deps.now().toISOString(),
+    items: updatedItems,
+    appliedItemIds: [...deferred.allAppliedIds],
+    ...(deferred.commitId === null ? {} : { commitId: deferred.commitId }),
+  };
+
+  const savedProposal = await writeProposal(root, updatedProposal);
+  if (!savedProposal.ok) {
+    return {
+      ok: false,
+      failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      proposal: savedProposal.value,
+      commitId: deferred.commitId,
+      revision: resolvedRevision,
+      touchedPaths: deferred.touchedPaths,
+      publishResults,
+    },
+  };
 }
 
 /** 丢弃暂存提案：仅标记 `'discarded'`，绝不触碰任何正式文件。 */

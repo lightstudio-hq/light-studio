@@ -121,6 +121,9 @@ export type ProposalOperationKind =
   | 'style-swap'
   | 'update-copy-i18n'
   | 'update-media-protection'
+  | 'curate-media'
+  | 'publish-site'
+  | 'record-deployment'
   | 'promote-block'
   | 'custom';
 

@@ -82,6 +82,7 @@ interface PresetClientItemLike {
   readonly exists: boolean | null;
   readonly snippet: string;
   readonly canAutoApply?: boolean;
+  readonly remoteConfigMode?: 'json-config' | 'toml-config' | 'connector-ui';
 }
 
 async function copyTextSafe(text: string): Promise<boolean> {
@@ -130,11 +131,14 @@ function buildFallbackPrompt(
   copy: AiHubCopy,
   presets: McpPresetsPayload | null,
   isServerMode: boolean,
+  resolvedRemoteEndpointUrl: string,
 ): string {
   const tierMeta = copy.tiers.find((item) => item.id === tier) ?? copy.tiers[1]!;
   if (isServerMode) {
-    const endpoint = presets?.remoteEndpointUrl ?? '/api/mcp';
-    return copy.buildFallbackPromptRemote(endpoint, tierMeta.title);
+    return copy.buildFallbackPromptRemote(
+      resolvedRemoteEndpointUrl || presets?.remoteEndpointUrl || '/api/mcp',
+      tierMeta.title,
+    );
   }
   const entryCmd =
     presets !== null && presets.command.length > 0
@@ -344,18 +348,31 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   useEffect(() => {
     let alive = true;
-    void onboardingClient.getAiPolicy().then((result) => {
-      if (!alive) {
-        return;
-      }
-      if (result.ok) {
-        setSafetyTier(result.value.safetyTier);
-      } else {
-        setSafetyTier('tiered');
-      }
-    });
+    const loadPolicy = (): void => {
+      void onboardingClient.getAiPolicy().then((result) => {
+        if (!alive) {
+          return;
+        }
+        if (result.ok) {
+          setSafetyTier(result.value.safetyTier);
+        } else {
+          setSafetyTier('tiered');
+        }
+      });
+    };
+    loadPolicy();
+    if (typeof window === 'undefined') {
+      return () => {
+        alive = false;
+      };
+    }
+    const onStateChanged = (): void => {
+      loadPolicy();
+    };
+    window.addEventListener('psb:state-changed', onStateChanged);
     return () => {
       alive = false;
+      window.removeEventListener('psb:state-changed', onStateChanged);
     };
   }, [onboardingClient, props.siteContext.projectRoot]);
 
@@ -677,20 +694,66 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     presetsData.canAutoApply &&
     activeClientPreset?.canAutoApply === true;
 
+  const browserOrigin =
+    typeof window !== 'undefined' && /^https?:\/\//u.test(window.location.origin)
+      ? window.location.origin
+      : '';
+  const rawRemoteEndpointUrl = presetsData?.remoteEndpointUrl ?? '/api/mcp';
+  const isRemoteOriginUnset = isServerMode && presetsData?.remoteOriginConfigured === false;
+  const resolvedRemoteEndpointUrl =
+    isServerMode && rawRemoteEndpointUrl === '/api/mcp' && browserOrigin !== ''
+      ? `${browserOrigin}/api/mcp`
+      : rawRemoteEndpointUrl;
+
+  const replaceRelativeEndpoint = useCallback(
+    (text: string): string => {
+      if (
+        isServerMode &&
+        rawRemoteEndpointUrl === '/api/mcp' &&
+        resolvedRemoteEndpointUrl !== '/api/mcp'
+      ) {
+        return text.replaceAll('/api/mcp', resolvedRemoteEndpointUrl);
+      }
+      return text;
+    },
+    [isServerMode, rawRemoteEndpointUrl, resolvedRemoteEndpointUrl],
+  );
+
   const promptText = useMemo(
-    () => dynamicPrompt ?? buildFallbackPrompt(safetyTier, copy, presetsData, isServerMode),
-    [copy, dynamicPrompt, isServerMode, presetsData, safetyTier],
+    () =>
+      dynamicPrompt !== null
+        ? replaceRelativeEndpoint(dynamicPrompt)
+        : buildFallbackPrompt(
+            safetyTier,
+            copy,
+            presetsData,
+            isServerMode,
+            resolvedRemoteEndpointUrl,
+          ),
+    [
+      copy,
+      dynamicPrompt,
+      isServerMode,
+      presetsData,
+      replaceRelativeEndpoint,
+      resolvedRemoteEndpointUrl,
+      safetyTier,
+    ],
   );
 
   const presetsWithCli: (McpPresetsPayload & { readonly cliCommand?: string }) | null = presetsData;
   const cliCommandText = isServerMode ? '' : (presetsWithCli?.cliCommand ?? DEFAULT_FALLBACK_CLI);
 
-  const configSnippetText =
+  const rawConfigSnippetText =
     effectiveTab === 'cli'
       ? cliCommandText
       : effectiveTab === 'desktop' || effectiveTab === 'remote'
         ? (activeClientPreset?.snippet ?? presetsData?.genericJson ?? '')
         : (presetsData?.genericJson ?? '');
+  const configSnippetText =
+    effectiveTab === 'remote'
+      ? replaceRelativeEndpoint(rawConfigSnippetText)
+      : rawConfigSnippetText;
 
   const wizardDisplayCode =
     effectiveTab === 'prompt'
@@ -874,20 +937,35 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         ) : null}
 
         {effectiveTab === 'remote' && presetsState.status === 'ready' ? (
-          <div className="psb-ai-meta-row" data-psb="ai-remote-meta">
-            <div className="psb-ai-meta-path">
-              <span className="psb-ai-meta-label">{copy.remoteEndpointLabel}</span>
-              <code className="psb-ai-path-code" data-psb="ai-remote-endpoint">
-                {presetsData?.remoteEndpointUrl ?? '/api/mcp'}
-              </code>
+          <>
+            <div className="psb-ai-meta-row" data-psb="ai-remote-meta">
+              <div className="psb-ai-meta-path">
+                <span className="psb-ai-meta-label">{copy.remoteEndpointLabel}</span>
+                <code className="psb-ai-path-code" data-psb="ai-remote-endpoint">
+                  {resolvedRemoteEndpointUrl}
+                </code>
+              </div>
+              <span className="psb-ai-badge" data-psb="ai-remote-transport">
+                {copy.remoteTransportLabel}
+              </span>
+              <span className="psb-ai-badge psb-ai-badge--ok">
+                {`${copy.remoteAuthLabel} ${presetsData?.bearerHeaderName ?? 'Authorization'}`}
+              </span>
             </div>
-            <span className="psb-ai-badge" data-psb="ai-remote-transport">
-              {copy.remoteTransportLabel}
-            </span>
-            <span className="psb-ai-badge psb-ai-badge--ok">
-              {`${copy.remoteAuthLabel} ${presetsData?.bearerHeaderName ?? 'Authorization'}`}
-            </span>
-          </div>
+            {isRemoteOriginUnset ? (
+              <div
+                className="psb-ai-feedback psb-ai-feedback--error"
+                data-psb="ai-remote-origin-warning"
+              >
+                {copy.remoteOriginUnsetWarning}
+              </div>
+            ) : null}
+            {activeClientPreset?.remoteConfigMode === 'connector-ui' ? (
+              <div className="psb-ai-guide" data-psb="ai-remote-connector-guide">
+                {copy.remoteConnectorGuide}
+              </div>
+            ) : null}
+          </>
         ) : null}
 
         {effectiveTab === 'tokens' ? (

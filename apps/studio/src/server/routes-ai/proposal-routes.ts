@@ -74,6 +74,7 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
           sendEnvelope(ctx.res, ioFailure(new Error('无法写入 .studio/ai-policy.json')));
           return;
         }
+        await ctx.deps.collabSync?.refreshBaseline();
         sendEnvelope(ctx.res, { ok: true, value: written.value });
       });
       return true;
@@ -256,6 +257,29 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
 
       const proposal: ProposalRecord = outcome.value.proposal;
       const touchedPaths = outcome.value.touchedPaths;
+      const publishResults = outcome.value.publishResults;
+      if (publishResults !== undefined) {
+        for (const pub of publishResults) {
+          if (
+            pub['mode'] === 'publish' &&
+            typeof pub['publishId'] === 'string' &&
+            Array.isArray(pub['locales'])
+          ) {
+            const locales = pub['locales'].filter(
+              (entry): entry is string => typeof entry === 'string',
+            );
+            const synced = await ctx.deps.service.notifyPublished({
+              root,
+              publishId: pub['publishId'],
+              locales,
+            });
+            if (!synced.ok) {
+              sendEnvelope(ctx.res, preconditionFailure('invalid-state', synced.errorKind));
+              return;
+            }
+          }
+        }
+      }
       if (touchedPaths.length > 0) {
         ctx.deps.service.importDeps.onFilesWritten(touchedPaths);
       }
@@ -270,6 +294,7 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         proposalId: proposal.id,
         status: resolvedStatus,
       });
+      await ctx.deps.collabSync?.refreshBaseline();
 
       const envelope: StudioEnvelope = {
         ok: true,
@@ -278,6 +303,7 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
           commitId: outcome.value.commitId ?? null,
           revision: outcome.value.revision ?? null,
           touchedPaths,
+          ...(publishResults === undefined ? {} : { publishResults }),
         },
       };
       sendEnvelope(ctx.res, envelope);
@@ -322,6 +348,7 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         proposalId: proposal.id,
         status: 'discarded',
       });
+      await ctx.deps.collabSync?.refreshBaseline();
 
       sendEnvelope(ctx.res, {
         ok: true,

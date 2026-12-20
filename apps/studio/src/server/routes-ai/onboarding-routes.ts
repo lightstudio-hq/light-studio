@@ -313,6 +313,9 @@ export async function handleOnboardingRoutes(ctx: AiRouteContext): Promise<boole
           ...(presets.remoteEndpointUrl === undefined
             ? {}
             : { remoteEndpointUrl: presets.remoteEndpointUrl }),
+          ...(presets.remoteOriginConfigured === undefined
+            ? {}
+            : { remoteOriginConfigured: presets.remoteOriginConfigured }),
           ...(presets.remoteTransport === undefined
             ? {}
             : { remoteTransport: presets.remoteTransport }),

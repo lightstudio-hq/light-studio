@@ -316,6 +316,17 @@ export class StudioService {
     this.revision += 1;
   }
 
+  async notifyPublished(info: {
+    readonly root: string;
+    readonly publishId: string;
+    readonly locales: readonly string[];
+  }): Promise<{ readonly ok: true } | { readonly ok: false; readonly errorKind: string }> {
+    if (this.options.onPublished === undefined) {
+      return { ok: true };
+    }
+    return this.options.onPublished(info);
+  }
+
   /** 已打开的项目根；还没 `open` 过就是 `null`（preview 等路由据此 404）。 */
   get root(): string | null {
     return this.activeRoot;

@@ -37,6 +37,7 @@ export class ProjectWatcher {
   constructor(
     private readonly onChange: (path: string) => void,
     private readonly now: () => number = Date.now,
+    private readonly onCollabChange?: (path: string) => void,
   ) {}
 
   start(root: string): void {
@@ -86,6 +87,9 @@ export class ProjectWatcher {
       return;
     }
     const relative = filename.split('\\').join('/').replace(/^\.\//u, '');
+    if (isCollabWatchedPath(relative)) {
+      this.onCollabChange?.(relative);
+    }
     if (isIgnored(relative)) {
       return;
     }
@@ -134,6 +138,26 @@ export class ProjectWatcher {
     }
     this.onChange(relative);
   }
+}
+
+/**
+ * 协作状态旁路监听白名单：仅通知 `CollabSyncTracker` 刷新对比，绝不触发 `file.changed`。
+ * 保留 `.lock` 与 `.studio/**` 在 `isIgnored` 中，确保 `watch.test.ts` 契约不受影响。
+ */
+function isCollabWatchedPath(relative: string): boolean {
+  if (relative.endsWith('.tmp') || relative.includes('.tmp.')) {
+    return false;
+  }
+  return (
+    relative === '.lock' ||
+    relative === '.studio' ||
+    relative === '.studio/ai-proposals' ||
+    relative.startsWith('.studio/ai-proposals/') ||
+    relative === '.studio/ai-prototypes' ||
+    relative.startsWith('.studio/ai-prototypes/') ||
+    relative === '.studio/ai-focus.json' ||
+    relative === '.studio/ai-policy.json'
+  );
 }
 
 /** 目录本身与目录下的东西都算（`dist` 与 `dist/…` 都不进事件）；`.tmp` 是原子写的中转文件。 */

@@ -696,7 +696,22 @@ describe('buildMcpPresets 与 GET /api/ai/prompt 服务端零宿主路径泄露'
       projectRoot: null,
     });
     expect(noOriginPresets.remoteEndpointUrl).toBe('/api/mcp');
+    expect(noOriginPresets.remoteOriginConfigured).toBe(false);
     expect(noOriginPresets.cliCommand).toBe('');
+    expect(presets.remoteOriginConfigured).toBe(true);
+
+    const byId = new Map(presets.clients.map((item) => [item.id, item]));
+    expect(byId.get('codex')?.format).toBe('toml');
+    expect(byId.get('codex')?.remoteConfigMode).toBe('toml-config');
+    expect(byId.get('codex')?.snippet).toContain('[mcp_servers."light-studio"]');
+    expect(byId.get('vscode')?.snippet).toContain('"servers"');
+    expect(byId.get('vscode')?.snippet).toContain('"type": "http"');
+    expect(byId.get('claude-code')?.snippet).toContain('"mcpServers"');
+    expect(byId.get('claude-code')?.snippet).toContain('"type": "http"');
+    expect(byId.get('windsurf')?.snippet).toContain('"serverUrl"');
+    expect(byId.get('antigravity')?.snippet).toContain('"serverUrl"');
+    expect(byId.get('cherry-studio')?.snippet).toContain('"type": "streamableHttp"');
+    expect(byId.get('claude-desktop')?.remoteConfigMode).toBe('connector-ui');
   });
 
   it('GET /api/mcp/presets 与 GET /api/ai/prompt 在 server 模式下不泄露任何宿主硬盘路径', async () => {
@@ -993,5 +1008,213 @@ describe('psb_publish_and_deploy action=plan 离线无密钥差量规划', () =>
 
     // 额外确认：写入额外文件不影响只读约束
     expect(existsSync(join(root, 'project.json'))).toBe(true);
+  });
+});
+
+describe('F-02 远程 MCP 会话持久化、Mcp-Session-Id 与跨令牌隔离', () => {
+  it('initialize 签发 Mcp-Session-Id 并保持 sessionId 与 supportsElicitation，支持无头默认回落、跨令牌 404 与吊销清理', async () => {
+    const { server, root, cookie } = await setupServerModeStudio({
+      name: 'remote-mcp-sessions',
+      kind: 'v2',
+      adminOrigin: 'https://photos.example.com',
+    });
+
+    const issueToken = async (label: string): Promise<{ tokenId: string; plaintext: string }> => {
+      const res = await fetch(`${server.url}/api/mcp/tokens`, {
+        method: 'POST',
+        headers: {
+          cookie,
+          origin: 'https://photos.example.com',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ label, scope: 'read-write' }),
+      });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        ok: true;
+        value: { token: { tokenId: string }; plaintextToken: string };
+      };
+      return { tokenId: json.value.token.tokenId, plaintext: json.value.plaintextToken };
+    };
+
+    const tokenA = await issueToken('Agent A');
+    const tokenB = await issueToken('Agent B');
+
+    const postMcp = (
+      token: string,
+      body: Record<string, unknown>,
+      sessionId?: string,
+    ): Promise<Response> =>
+      fetch(`${server.url}/api/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          ...(sessionId === undefined ? {} : { 'mcp-session-id': sessionId }),
+        },
+        body: JSON.stringify(body),
+      });
+
+    // 1. Token A initialize (含 elicitation 能力与 2025-06-18 版本)
+    const initRes = await postMcp(tokenA.plaintext, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: {
+        protocolVersion: '2025-06-18',
+        capabilities: { elicitation: {} },
+        clientInfo: { name: 'agent-a', version: '1.0' },
+      },
+    });
+    expect(initRes.status).toBe(200);
+    const sessionIdA = initRes.headers.get('mcp-session-id');
+    expect(sessionIdA).toBeTruthy();
+    const initJson = (await initRes.json()) as { result: { protocolVersion: string } };
+    expect(initJson.result.protocolVersion).toBe('2025-06-18');
+
+    // 2. 携带 Mcp-Session-Id 完成 begin -> write -> elicit -> end（零自锁，elicitation 保留）
+    const beginA = await postMcp(
+      tokenA.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'psb_session_control',
+          arguments: { action: 'begin', task: 'remote session write' },
+        },
+      },
+      sessionIdA!,
+    );
+    expect(beginA.status).toBe(200);
+    const beginAParsed = parseMcpToolPayload((await beginA.json()) as JsonRpcResponse);
+    expect(beginAParsed.isError).toBe(false);
+    const activeSessionIdA =
+      typeof beginAParsed.data['sessionId'] === 'string' ? beginAParsed.data['sessionId'] : '';
+    expect(activeSessionIdA.length).toBeGreaterThan(0);
+
+    const writeA = await postMcp(
+      tokenA.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: {
+          name: 'psb_update_site_theme',
+          arguments: { palette: 'darkroom', noCommit: true },
+        },
+      },
+      sessionIdA!,
+    );
+    expect(writeA.status).toBe(200);
+    expect(parseMcpToolPayload((await writeA.json()) as JsonRpcResponse).isError).toBe(false);
+
+    const elicitA = await postMcp(
+      tokenA.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'psb_compose_page_blocks',
+          arguments: {
+            operation: 'elicit_layout',
+            elicitationOptions: [
+              { id: 'opt-a', label: 'Hero A' },
+              { id: 'opt-b', label: 'Hero B' },
+            ],
+          },
+        },
+      },
+      sessionIdA!,
+    );
+    expect(elicitA.status).toBe(200);
+    const elicitParsed = parseMcpToolPayload((await elicitA.json()) as JsonRpcResponse);
+    expect(elicitParsed.isError).toBe(false);
+    expect(elicitParsed.data['supportsElicitation']).toBe(true);
+    expect(elicitParsed.data['mode']).toBe('elicitation');
+
+    const endA = await postMcp(
+      tokenA.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 5,
+        method: 'tools/call',
+        params: {
+          name: 'psb_session_control',
+          arguments: { action: 'end', sessionId: activeSessionIdA },
+        },
+      },
+      sessionIdA!,
+    );
+    expect(endA.status).toBe(200);
+    expect(parseMcpToolPayload((await endA.json()) as JsonRpcResponse).isError).toBe(false);
+
+    // 3. 跨令牌隔离：Token B 持 Token A 的 Mcp-Session-Id 必须返回 404
+    const crossToken = await postMcp(
+      tokenB.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 6,
+        method: 'tools/list',
+      },
+      sessionIdA!,
+    );
+    expect(crossToken.status).toBe(404);
+    const crossJson = (await crossToken.json()) as { error: { code: number } };
+    expect(crossJson.error.code).toBe(-32001);
+
+    // 4. 不携带 Mcp-Session-Id 的默认回落同样可完成 begin -> write -> end
+    const beginFallback = await postMcp(tokenA.plaintext, {
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'tools/call',
+      params: {
+        name: 'psb_session_control',
+        arguments: { action: 'begin', task: 'no header fallback' },
+      },
+    });
+    expect(beginFallback.status).toBe(200);
+    expect(parseMcpToolPayload((await beginFallback.json()) as JsonRpcResponse).isError).toBe(
+      false,
+    );
+
+    const writeFallback = await postMcp(tokenA.plaintext, {
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: {
+        name: 'psb_update_site_theme',
+        arguments: { palette: 'paper', noCommit: true },
+      },
+    });
+    expect(writeFallback.status).toBe(200);
+    expect(parseMcpToolPayload((await writeFallback.json()) as JsonRpcResponse).isError).toBe(
+      false,
+    );
+
+    // 5. 吊销 Token A 不删除磁盘 .lock（红线 7），但 Token A 的请求被 401 拒绝
+    expect(existsSync(join(root, '.lock'))).toBe(true);
+    const revokeRes = await fetch(
+      `${server.url}/api/mcp/tokens/${encodeURIComponent(tokenA.tokenId)}/revoke`,
+      {
+        method: 'POST',
+        headers: {
+          cookie,
+          origin: 'https://photos.example.com',
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({}),
+      },
+    );
+    expect(revokeRes.status).toBe(200);
+    expect(existsSync(join(root, '.lock'))).toBe(true);
+
+    const afterRevoke = await postMcp(
+      tokenA.plaintext,
+      { jsonrpc: '2.0', id: 9, method: 'tools/list' },
+      sessionIdA!,
+    );
+    expect(afterRevoke.status).toBe(401);
   });
 });

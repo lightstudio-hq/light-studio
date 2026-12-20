@@ -1217,6 +1217,7 @@ export interface McpClientPresetView {
   readonly exists: boolean | null;
   readonly snippet: string;
   readonly canAutoApply: boolean;
+  readonly remoteConfigMode?: 'json-config' | 'toml-config' | 'connector-ui';
 }
 
 /** `GET /api/mcp/presets` 载荷。 */
@@ -1233,6 +1234,7 @@ export interface McpPresetsPayload {
   readonly genericJson: string;
   readonly clients: readonly McpClientPresetView[];
   readonly remoteEndpointUrl?: string;
+  readonly remoteOriginConfigured?: boolean;
   readonly remoteTransport?: 'http-json-rpc';
   readonly bearerHeaderName?: 'Authorization';
 }
