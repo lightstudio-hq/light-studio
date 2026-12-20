@@ -25,7 +25,8 @@ export interface RemoteMcpSessionEntry {
 export class RemoteMcpSessionStore {
   private readonly sessions = new Map<string, RemoteMcpSessionEntry>();
   private readonly defaultSessionIdByToken = new Map<string, string>();
-  private inFlightWrites = 0;
+  private writeActive = false;
+  private readonly writeWaiters: Array<() => void> = [];
   private unlockGate: { readonly promise: Promise<void>; readonly resolve: () => void } | null =
     null;
 
@@ -35,26 +36,42 @@ export class RemoteMcpSessionStore {
   ) {}
 
   hasInFlightWrites(): boolean {
-    return this.inFlightWrites > 0 || this.unlockGate !== null;
+    return this.writeActive || this.writeWaiters.length > 0 || this.unlockGate !== null;
   }
 
-  async acquireWriteSlot(): Promise<() => void> {
-    while (this.unlockGate !== null) {
-      await this.unlockGate.promise;
-    }
-    this.inFlightWrites += 1;
+  private makeWriteRelease(): () => void {
     let released = false;
     return () => {
       if (released) {
         return;
       }
       released = true;
-      this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
+      const next = this.writeWaiters.shift();
+      if (next !== undefined) {
+        // 接力交棒：保持 writeActive=true，避免新请求或 unlock 在微任务缝隙插队
+        next();
+        return;
+      }
+      this.writeActive = false;
     };
   }
 
+  async acquireWriteSlot(): Promise<() => void> {
+    while (this.unlockGate !== null) {
+      await this.unlockGate.promise;
+    }
+    if (!this.writeActive) {
+      this.writeActive = true;
+      return this.makeWriteRelease();
+    }
+    await new Promise<void>((resolve) => {
+      this.writeWaiters.push(resolve);
+    });
+    return this.makeWriteRelease();
+  }
+
   tryBeginUnlock(): (() => void) | null {
-    if (this.inFlightWrites > 0 || this.unlockGate !== null) {
+    if (this.writeActive || this.writeWaiters.length > 0 || this.unlockGate !== null) {
       return null;
     }
     let resolveGate!: () => void;
@@ -166,7 +183,8 @@ export class RemoteMcpSessionStore {
   clear(): void {
     this.sessions.clear();
     this.defaultSessionIdByToken.clear();
-    this.inFlightWrites = 0;
+    this.writeActive = false;
+    this.writeWaiters.length = 0;
     if (this.unlockGate !== null) {
       const gate = this.unlockGate;
       this.unlockGate = null;

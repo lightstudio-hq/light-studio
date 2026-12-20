@@ -20,6 +20,7 @@ import {
   runGit,
 } from '@psb/git-service';
 import {
+  acquireLockFileExclusive,
   draftsDirPath,
   gitDirPath,
   isProjectRoot,
@@ -27,7 +28,7 @@ import {
   readLockInfo,
   readSchemaVersion,
   resolveWritePermission,
-  writeTextAtomic,
+  type ExclusiveLockAcquireResult,
   type LockInfo,
   type LockTransport,
 } from '@psb/project-io';
@@ -335,8 +336,9 @@ export async function beginAiSession(
     ...(options.transport === undefined ? {} : { transport: options.transport }),
   };
 
+  let acquireResult: ExclusiveLockAcquireResult;
   try {
-    await writeTextAtomic(lockFilePath(root), `${JSON.stringify(record, null, 2)}\n`);
+    acquireResult = await acquireLockFileExclusive(root, record);
   } catch (error) {
     return {
       ok: false,
@@ -344,6 +346,13 @@ export async function beginAiSession(
         reason: 'io-error',
         stderrTail: error instanceof Error ? error.message : String(error),
       }),
+    };
+  }
+  if (!acquireResult.acquired) {
+    const winner = acquireResult.existing.ok ? acquireResult.existing.value : null;
+    return {
+      ok: false,
+      failure: lockedError(winner === null ? null : toLockSnapshot(winner)),
     };
   }
 

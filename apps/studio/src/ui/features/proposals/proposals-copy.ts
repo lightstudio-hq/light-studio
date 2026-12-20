@@ -37,9 +37,12 @@ export interface ProposalsCopy {
   readonly opUpdateSiteTheme: string;
   readonly opUpdateCopy: string;
   readonly opUpsertWork: string;
+  readonly opDeleteWork: string;
   readonly opUpsertCollection: string;
+  readonly opDeleteCollection: string;
   readonly opManageCollection: string;
   readonly opManagePage: string;
+  readonly opDeletePage: string;
   readonly opUpdateMediaProtection: string;
   readonly opPromoteBlock: string;
   readonly opGenericChange: string;
@@ -116,9 +119,12 @@ const ZH_CN: ProposalsCopy = {
   opUpdateSiteTheme: '全站主题',
   opUpdateCopy: '多语文案',
   opUpsertWork: '作品更新',
+  opDeleteWork: '删除作品',
   opUpsertCollection: '合集更新',
+  opDeleteCollection: '删除合集',
   opManageCollection: '合集调整',
   opManagePage: '页面调整',
+  opDeletePage: '删除页面',
   opUpdateMediaProtection: '版权保护',
   opPromoteBlock: '板块晋升',
   opGenericChange: '站点改动',
@@ -195,9 +201,12 @@ const ZH_TW: ProposalsCopy = {
   opUpdateSiteTheme: '全站主題',
   opUpdateCopy: '多語文案',
   opUpsertWork: '作品更新',
+  opDeleteWork: '刪除作品',
   opUpsertCollection: '合集更新',
+  opDeleteCollection: '刪除合集',
   opManageCollection: '合集調整',
   opManagePage: '頁面調整',
+  opDeletePage: '刪除頁面',
   opUpdateMediaProtection: '版權保護',
   opPromoteBlock: '版塊晉升',
   opGenericChange: '站點改動',
@@ -274,9 +283,12 @@ const EN: ProposalsCopy = {
   opUpdateSiteTheme: 'Site theme',
   opUpdateCopy: 'Copy text',
   opUpsertWork: 'Work edit',
+  opDeleteWork: 'Delete work',
   opUpsertCollection: 'Collection edit',
+  opDeleteCollection: 'Delete collection',
   opManageCollection: 'Collection',
   opManagePage: 'Page edit',
+  opDeletePage: 'Delete page',
   opUpdateMediaProtection: 'Protection',
   opPromoteBlock: 'Promote block',
   opGenericChange: 'Site edit',
@@ -353,9 +365,12 @@ const JA: ProposalsCopy = {
   opUpdateSiteTheme: 'テーマ',
   opUpdateCopy: '多言語文言',
   opUpsertWork: '作品更新',
+  opDeleteWork: '作品削除',
   opUpsertCollection: '特集更新',
+  opDeleteCollection: '特集削除',
   opManageCollection: '特集調整',
   opManagePage: 'ページ調整',
+  opDeletePage: 'ページ削除',
   opUpdateMediaProtection: '透かし保護',
   opPromoteBlock: 'ブロック昇格',
   opGenericChange: 'サイト変更',
@@ -408,4 +423,44 @@ const COPY_BY_LOCALE: Readonly<Record<Locale, ProposalsCopy>> = {
 
 export function getProposalsCopy(locale: Locale): ProposalsCopy {
   return COPY_BY_LOCALE[locale] ?? ZH_CN;
+}
+
+export function operationTextOf(operation: string, copy: ProposalsCopy): string {
+  switch (operation) {
+    case 'curate-media':
+      return copy.opCurateMedia;
+    case 'publish-site':
+      return copy.opPublishSite;
+    case 'record-deployment':
+      return copy.opRecordDeployment;
+    case 'update-page-blocks':
+      return copy.opUpdatePageBlocks;
+    case 'update-site-theme':
+    case 'style-swap':
+      return copy.opUpdateSiteTheme;
+    case 'update-copy-i18n':
+    case 'update-copy':
+      return copy.opUpdateCopy;
+    case 'upsert-work':
+      return copy.opUpsertWork;
+    case 'delete-work':
+      return copy.opDeleteWork;
+    case 'upsert-collection':
+      return copy.opUpsertCollection;
+    case 'delete-collection':
+      return copy.opDeleteCollection;
+    case 'manage-collection':
+      return copy.opManageCollection;
+    case 'upsert-page':
+    case 'manage-page':
+      return copy.opManagePage;
+    case 'delete-page':
+      return copy.opDeletePage;
+    case 'update-media-protection':
+      return copy.opUpdateMediaProtection;
+    case 'promote-block':
+      return copy.opPromoteBlock;
+    default:
+      return copy.opGenericChange;
+  }
 }

@@ -2001,12 +2001,18 @@ export interface ApplyProposalOptions {
   readonly sessionId?: string;
 }
 
+const NON_SOURCE_MUTATING_OPERATIONS: ReadonlySet<ProposalOperationKind> = new Set([
+  'publish-site',
+  'record-deployment',
+]);
+
 export interface ApplyProposalResult {
   readonly proposal: ProposalRecord;
   readonly commitId: string | null;
   readonly revision: string;
   readonly touchedPaths: readonly string[];
   readonly publishResults?: readonly Readonly<Record<string, unknown>>[];
+  readonly rebasedFromRevision?: string;
 }
 
 /**
@@ -2057,6 +2063,7 @@ export async function applyProposal(
     readonly nextStatus: ProposalRecord['status'];
     readonly commitId: string | null;
     readonly currentRevision: string;
+    readonly rebasedFromRevision?: string;
     readonly touchedPaths: readonly string[];
     readonly pendingPublishes: readonly PendingPublishAction[];
   };
@@ -2097,19 +2104,6 @@ export async function applyProposal(
         };
       }
 
-      const revRes = await computeContentRevision(root, deps.now);
-      if (!revRes.ok) {
-        return { ok: false, failure: preconditionError('not-a-project', root) };
-      }
-      const currentRevision = revRes.value.revision;
-      const expected = options.expectedRevision ?? proposal.baseRevision;
-      if (expected !== currentRevision) {
-        return {
-          ok: false,
-          failure: revisionConflictFailure(expected, currentRevision),
-        };
-      }
-
       const requestedIds =
         selectedItemIds !== undefined
           ? selectedItemIds
@@ -2121,6 +2115,31 @@ export async function applyProposal(
         (item) =>
           selectedSet.has(item.id) && item.status !== 'applied' && item.status !== 'discarded',
       );
+
+      const revRes = await computeContentRevision(root, deps.now);
+      if (!revRes.ok) {
+        return { ok: false, failure: preconditionError('not-a-project', root) };
+      }
+      const currentRevision = revRes.value.revision;
+      const isNonSourceOnly =
+        selectedItems.length > 0 &&
+        selectedItems.every((item) => NON_SOURCE_MUTATING_OPERATIONS.has(item.operation));
+      const expected = options.expectedRevision ?? proposal.baseRevision;
+      const allowRebasedNonSource =
+        isNonSourceOnly &&
+        (options.expectedRevision === undefined ||
+          options.expectedRevision === proposal.baseRevision);
+      if (expected !== currentRevision && !allowRebasedNonSource) {
+        return {
+          ok: false,
+          failure: revisionConflictFailure(expected, currentRevision),
+        };
+      }
+      const rebasedFromRevision =
+        proposal.baseRevision !== currentRevision && allowRebasedNonSource
+          ? proposal.baseRevision
+          : undefined;
+
       if (selectedItems.length === 0) {
         return {
           ok: false,
@@ -2179,6 +2198,7 @@ export async function applyProposal(
             nextStatus,
             commitId: committed.commitId,
             currentRevision,
+            ...(rebasedFromRevision === undefined ? {} : { rebasedFromRevision }),
             touchedPaths: written.touchedPaths,
             pendingPublishes: validated.state.pendingPublishes,
           },
@@ -2204,7 +2224,9 @@ export async function applyProposal(
       const updatedProposal: ProposalRecord = {
         ...proposal,
         status: nextStatus,
-        ...(nextStatus === 'partially-applied' ? { baseRevision: resolvedRevision } : {}),
+        ...(nextStatus === 'partially-applied' || rebasedFromRevision !== undefined
+          ? { baseRevision: resolvedRevision }
+          : {}),
         updatedAt: deps.now().toISOString(),
         items: updatedItems,
         appliedItemIds: [...allAppliedIds],
@@ -2226,6 +2248,7 @@ export async function applyProposal(
           commitId: committed.commitId,
           revision: resolvedRevision,
           touchedPaths: written.touchedPaths,
+          ...(rebasedFromRevision === undefined ? {} : { rebasedFromRevision }),
         },
       };
     },
@@ -2298,7 +2321,9 @@ export async function applyProposal(
   const updatedProposal: ProposalRecord = {
     ...deferred.proposal,
     status: deferred.nextStatus,
-    ...(deferred.nextStatus === 'partially-applied' ? { baseRevision: resolvedRevision } : {}),
+    ...(deferred.nextStatus === 'partially-applied' || deferred.rebasedFromRevision !== undefined
+      ? { baseRevision: resolvedRevision }
+      : {}),
     updatedAt: deps.now().toISOString(),
     items: updatedItems,
     appliedItemIds: [...deferred.allAppliedIds],
@@ -2321,6 +2346,9 @@ export async function applyProposal(
       revision: resolvedRevision,
       touchedPaths: deferred.touchedPaths,
       publishResults,
+      ...(deferred.rebasedFromRevision === undefined
+        ? {}
+        : { rebasedFromRevision: deferred.rebasedFromRevision }),
     },
   };
 }

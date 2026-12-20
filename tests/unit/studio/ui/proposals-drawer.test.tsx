@@ -1,12 +1,17 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
+import type { ProposalOperationKind } from '../../../../packages/project-io/src/index.js';
+
 import { setUiLanguage } from '../../../../apps/studio/src/ui/app/messages.js';
 import type {
   ProposalPreviewPayload,
   ProposalRecordView,
 } from '../../../../apps/studio/src/ui/data/proposals-client.js';
 import { ProposalsDrawer } from '../../../../apps/studio/src/ui/features/proposals/ProposalsDrawer.js';
-import { getProposalsCopy } from '../../../../apps/studio/src/ui/features/proposals/proposals-copy.js';
+import {
+  getProposalsCopy,
+  operationTextOf,
+} from '../../../../apps/studio/src/ui/features/proposals/proposals-copy.js';
 import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src/ui/testing.js';
 
 const SAMPLE_PROPOSAL: ProposalRecordView = {
@@ -190,5 +195,43 @@ describe('ProposalsDrawer 四语本地化与卷帘标签条（R2-B）', () => {
     expect(enHtml).toContain('data-psb="diff-details-shell"');
     expect(enHtml).not.toMatch(/[\u4e00-\u9fff]/u);
     expect(enHtml).not.toMatch(/[()（）]/u);
+  });
+
+  it('S-04: 所有非 custom 的 ProposalOperationKind 在四语下均有专属标签且 custom 落入通用标签', () => {
+    const specificOps: readonly Exclude<ProposalOperationKind, 'custom'>[] = [
+      'update-page-blocks',
+      'upsert-page',
+      'delete-page',
+      'upsert-work',
+      'delete-work',
+      'upsert-collection',
+      'delete-collection',
+      'update-site-theme',
+      'style-swap',
+      'update-copy-i18n',
+      'update-media-protection',
+      'curate-media',
+      'publish-site',
+      'record-deployment',
+      'promote-block',
+    ];
+
+    for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja'] as const) {
+      const copy = getProposalsCopy(locale);
+      for (const op of specificOps) {
+        const label = operationTextOf(op, copy);
+        expect(label, `${locale}:${op}`).not.toBe(copy.opGenericChange);
+        expect(label, `${locale}:${op}`).not.toMatch(/[()（）]/u);
+        if (locale === 'en') {
+          expect(label, `${locale}:${op}`).not.toMatch(/[\u4e00-\u9fff]/u);
+        }
+      }
+      expect(operationTextOf('update-copy-i18n', copy)).toBe(copy.opUpdateCopy);
+      expect(operationTextOf('delete-work', copy)).toBe(copy.opDeleteWork);
+      expect(operationTextOf('delete-collection', copy)).toBe(copy.opDeleteCollection);
+      expect(operationTextOf('delete-page', copy)).toBe(copy.opDeletePage);
+      expect(operationTextOf('upsert-page', copy)).toBe(copy.opManagePage);
+      expect(operationTextOf('custom', copy)).toBe(copy.opGenericChange);
+    }
   });
 });

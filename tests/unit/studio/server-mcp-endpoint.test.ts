@@ -13,7 +13,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createStudioServer, type StudioServer } from '../../../apps/studio/src/server/index.js';
 import { buildMcpPresets, type McpConfigEnv } from '../../../apps/studio/src/server/mcp-config.js';
-import { getRemoteMcpSessionStore } from '../../../apps/studio/src/server/mcp-sessions.js';
+import {
+  RemoteMcpSessionStore,
+  getRemoteMcpSessionStore,
+} from '../../../apps/studio/src/server/mcp-sessions.js';
 import { McpTokenManager, extractBearerToken } from '../../../apps/studio/src/server/mcp-tokens.js';
 import { handleSessionRoutes } from '../../../apps/studio/src/server/routes-ai/session-routes.js';
 import { ServerAuthManager } from '../../../apps/studio/src/server/server-auth.js';
@@ -1823,5 +1826,150 @@ describe('F-02 远程 MCP 会话持久化、Mcp-Session-Id 与跨令牌隔离', 
     expect(auditJson.value.events.some((e) => e.outcome === 'unsupported-protocol-version')).toBe(
       true,
     );
+  });
+
+  it('S-01: RemoteMcpSessionStore.acquireWriteSlot 按 FIFO 严格串行化并发写入', async () => {
+    const store = new RemoteMcpSessionStore();
+    const order: string[] = [];
+
+    const release1 = await store.acquireWriteSlot();
+    order.push('enter-1');
+    expect(store.hasInFlightWrites()).toBe(true);
+
+    let entered2 = false;
+    const p2 = store.acquireWriteSlot().then((rel) => {
+      entered2 = true;
+      order.push('enter-2');
+      return rel;
+    });
+    let entered3 = false;
+    const p3 = store.acquireWriteSlot().then((rel) => {
+      entered3 = true;
+      order.push('enter-3');
+      return rel;
+    });
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(entered2).toBe(false);
+    expect(entered3).toBe(false);
+    expect(store.tryBeginUnlock()).toBeNull();
+
+    release1();
+    const release2 = await p2;
+    expect(entered2).toBe(true);
+    expect(entered3).toBe(false);
+    expect(store.hasInFlightWrites()).toBe(true);
+    expect(store.tryBeginUnlock()).toBeNull();
+
+    release2();
+    const release3 = await p3;
+    expect(entered3).toBe(true);
+    expect(store.hasInFlightWrites()).toBe(true);
+
+    release3();
+    expect(store.hasInFlightWrites()).toBe(false);
+    expect(order).toEqual(['enter-1', 'enter-2', 'enter-3']);
+  });
+
+  it('S-01: 双远程 AI 令牌并发调用 psb_session_control(begin) 时仅一方成功且 .lock 与获胜方一致', async () => {
+    const { server, root, cookie } = await setupServerModeStudio({
+      name: 'server-s01-dual-race',
+      kind: 'v2',
+    });
+
+    const createRwToken = async (label: string): Promise<string> => {
+      const res = await fetch(`${server.url}/api/mcp/tokens`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', cookie },
+        body: JSON.stringify({ label, scope: 'read-write' }),
+      });
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { value: { plaintextToken: string } }).value.plaintextToken;
+    };
+
+    const initSession = async (token: string, clientName: string): Promise<string> => {
+      const res = await fetch(`${server.url}/api/mcp`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'initialize',
+          params: { protocolVersion: '2025-06-18', clientInfo: { name: clientName, version: '1' } },
+        }),
+      });
+      expect(res.status).toBe(200);
+      return res.headers.get('mcp-session-id') ?? '';
+    };
+
+    const callBegin = async (token: string, sessionId: string, clientName: string) => {
+      const res = await fetch(`${server.url}/api/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${token}`,
+          'mcp-session-id': sessionId,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 2,
+          method: 'tools/call',
+          params: {
+            name: 'psb_session_control',
+            arguments: { action: 'begin', task: `race-${clientName}`, clientName },
+          },
+        }),
+      });
+      expect(res.status).toBe(200);
+      const rpc = (await res.json()) as {
+        result: { isError?: boolean; content?: Array<{ type: string; text?: string }> };
+      };
+      const text = rpc.result.content?.find((item) => item.type === 'text')?.text ?? '{}';
+      return {
+        clientName,
+        isError: rpc.result.isError === true,
+        payload: JSON.parse(text) as Record<string, unknown>,
+      };
+    };
+
+    const [alphaToken, betaToken] = await Promise.all([
+      createRwToken('alpha-rw'),
+      createRwToken('beta-rw'),
+    ]);
+    const [alphaSid, betaSid] = await Promise.all([
+      initSession(alphaToken, 'AlphaClient'),
+      initSession(betaToken, 'BetaClient'),
+    ]);
+
+    const [alphaRes, betaRes] = await Promise.all([
+      callBegin(alphaToken, alphaSid, 'AlphaClient'),
+      callBegin(betaToken, betaSid, 'BetaClient'),
+    ]);
+
+    const outcomes = [alphaRes, betaRes];
+    const winners = outcomes.filter((item) => !item.isError);
+    const losers = outcomes.filter((item) => item.isError);
+
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+
+    const winner = winners[0]!;
+    const loser = losers[0]!;
+    const winnerSessionId =
+      typeof winner.payload['sessionId'] === 'string' ? winner.payload['sessionId'] : '';
+    expect(winnerSessionId.length).toBeGreaterThan(0);
+
+    const diskLock = await readLockInfo(root);
+    expect(diskLock.ok).toBe(true);
+    if (diskLock.ok) {
+      expect(diskLock.value?.sessionId).toBe(winnerSessionId);
+      expect(diskLock.value?.clientName).toBe(winner.clientName);
+    }
+
+    const loserDetails = loser.payload['details'] as
+      { errorKind?: string; lock?: { sessionId?: string } } | undefined;
+    expect(loserDetails?.errorKind).toBe('locked');
+    expect(loserDetails?.lock?.sessionId).toBe(winnerSessionId);
   });
 });

@@ -112,6 +112,188 @@ export function richOkResult(
   };
 }
 
+export interface ZodIssueLike {
+  readonly code: string;
+  readonly path: readonly PropertyKey[];
+  readonly message: string;
+}
+
+export interface ReadableSchemaIssue {
+  readonly path: string;
+  readonly message: string;
+  readonly code: string;
+}
+
+const FIELD_LABELS: Readonly<Record<string, string>> = {
+  id: '编号(id)',
+  assetId: '照片编号(assetId)',
+  assetIds: '照片编号(assetIds)',
+  members: '组照成员(members)',
+  coverAssetId: '封面照片(coverAssetId)',
+  palette: '色盘(palette)',
+  fontPair: '字体搭配(fontPair)',
+  radiusTier: '圆角档位(radiusTier)',
+  buttonKit: '按钮样式(buttonKit)',
+  scalePreset: '字号比例(scalePreset)',
+  mediaProtection: '版权保护(mediaProtection)',
+  localeSwitcher: '语言切换(localeSwitcher)',
+  navigation: '导航(navigation)',
+  pageId: '页面编号(pageId)',
+  pageKind: '页面类型(pageKind)',
+  kind: '类型(kind)',
+  title: '标题(title)',
+  name: '名称(name)',
+  order: '排序(order)',
+  url: '网址(url)',
+  position: '位置(position)',
+  text: '文案(text)',
+};
+
+const EXPECTED_TYPE_LABELS: Readonly<Record<string, string>> = {
+  string: '文本',
+  number: '数字',
+  integer: '整数',
+  boolean: '布尔值',
+  array: '列表',
+  object: '对象',
+};
+
+function fieldLabelOf(path: readonly PropertyKey[]): string {
+  if (path.length === 0) {
+    return '根参数';
+  }
+  const formattedPath = path.map((segment) => String(segment)).join('.');
+  const lastKey = String(path[path.length - 1]);
+  const mapped = FIELD_LABELS[lastKey];
+  if (mapped === undefined) {
+    return formattedPath;
+  }
+  return path.length === 1 ? mapped : `${formattedPath}（${mapped}）`;
+}
+
+function extractAllowedValues(issue: ZodIssueLike): string[] {
+  const extra = issue as unknown as Record<string, unknown>;
+  const raw = Array.isArray(extra['values'])
+    ? extra['values']
+    : Array.isArray(extra['options'])
+      ? extra['options']
+      : null;
+  if (raw !== null) {
+    return raw.map((item) => String(item));
+  }
+  const match = /expected one of (.+)$/iu.exec(issue.message);
+  if (match?.[1] !== undefined) {
+    const tokens = [...match[1].matchAll(/"([^"]+)"|'([^']+)'/gu)].map(
+      (hit) => hit[1] ?? hit[2] ?? '',
+    );
+    if (tokens.length > 0) {
+      return tokens;
+    }
+  }
+  return [];
+}
+
+export function isZodIssueArray(value: unknown): value is readonly ZodIssueLike[] {
+  if (!Array.isArray(value) || value.length === 0) {
+    return false;
+  }
+  return value.every(
+    (entry) =>
+      isRecord(entry) &&
+      typeof entry['code'] === 'string' &&
+      Array.isArray(entry['path']) &&
+      typeof entry['message'] === 'string',
+  );
+}
+
+export function formatZodIssuesForHumans(issues: readonly ZodIssueLike[]): {
+  readonly summary: string;
+  readonly readableIssues: readonly ReadableSchemaIssue[];
+  readonly issues: readonly ZodIssueLike[];
+} {
+  const readableIssues: ReadableSchemaIssue[] = issues.map((issue) => {
+    const path = issue.path.length === 0 ? '' : issue.path.map((seg) => String(seg)).join('.');
+    const label = fieldLabelOf(issue.path);
+    const extra = issue as unknown as Record<string, unknown>;
+    let message: string;
+
+    if (issue.code === 'invalid_value' || issue.code === 'invalid_enum_value') {
+      const vals = extractAllowedValues(issue);
+      message =
+        vals.length > 0
+          ? `字段「${label}」取值不受支持，可选值：${vals.join(' / ')}`
+          : `字段「${label}」取值不受支持`;
+    } else if (issue.code === 'invalid_format' || issue.code === 'invalid_string') {
+      const pattern = typeof extra['pattern'] === 'string' ? extra['pattern'] : '';
+      const format = typeof extra['format'] === 'string' ? extra['format'] : '';
+      if (
+        pattern.includes('0-9A-HJKMNP-TV-Z') ||
+        pattern.includes('{26}') ||
+        issue.message.includes('0-9A-HJKMNP-TV-Z') ||
+        issue.message.includes('{26}')
+      ) {
+        message = `字段「${label}」必须是 26 位有效编号（请直接使用工具返回的真实 ID，勿自行编造）`;
+      } else if (format === 'url') {
+        message = `字段「${label}」必须是合法网址`;
+      } else if (format === 'datetime') {
+        message = `字段「${label}」必须是合法日期时间`;
+      } else {
+        message = `字段「${label}」格式不符合要求`;
+      }
+    } else if (issue.code === 'invalid_type') {
+      const expectedRaw = typeof extra['expected'] === 'string' ? extra['expected'] : '';
+      const expectedCn = EXPECTED_TYPE_LABELS[expectedRaw] ?? expectedRaw;
+      message =
+        expectedCn !== ''
+          ? `字段「${label}」类型不正确，需要${expectedCn}`
+          : `字段「${label}」类型不正确`;
+    } else if (issue.code === 'too_small') {
+      const minVal = extra['minimum'];
+      const minText =
+        typeof minVal === 'number' || typeof minVal === 'bigint' || typeof minVal === 'string'
+          ? String(minVal)
+          : '';
+      message = `字段「${label}」内容过短或数值过小（至少 ${minText}）`;
+    } else if (issue.code === 'too_big') {
+      const maxVal = extra['maximum'];
+      const maxText =
+        typeof maxVal === 'number' || typeof maxVal === 'bigint' || typeof maxVal === 'string'
+          ? String(maxVal)
+          : '';
+      message = `字段「${label}」内容过长或数值过大（最多 ${maxText}）`;
+    } else if (issue.code === 'unrecognized_keys') {
+      const keys = Array.isArray(extra['keys']) ? extra['keys'].map((k) => String(k)) : [];
+      message = `包含不支持的多余字段：${keys.join('、')}`;
+    } else {
+      message = `字段「${label}」未通过校验（${issue.message}）`;
+    }
+
+    return { path, message, code: issue.code };
+  });
+
+  const shown = readableIssues.slice(0, 3).map((item) => item.message);
+  const summary =
+    readableIssues.length > 3
+      ? `${shown.join('；')} 等共 ${String(readableIssues.length)} 处`
+      : shown.join('；');
+
+  return { summary, readableIssues, issues };
+}
+
+export function schemaValidationErrorResult(
+  title: string,
+  issues: readonly ZodIssueLike[],
+  extraDetails?: Record<string, unknown>,
+): McpToolCallResult {
+  const formatted = formatZodIssuesForHumans(issues);
+  return errorResult(formatted.summary !== '' ? `${title}：${formatted.summary}` : title, {
+    ...(extraDetails ?? {}),
+    summary: formatted.summary,
+    readableIssues: formatted.readableIssues,
+    issues: formatted.issues,
+  });
+}
+
 export function errorResult(message: string, details?: unknown): McpToolCallResult {
   return {
     content: [
@@ -474,6 +656,19 @@ export async function runWithV2WriteLock<T>(
     );
   }
   if (!locked.value.ok) {
+    if (isZodIssueArray(locked.value.failure)) {
+      return schemaValidationErrorResult(
+        '操作未通过参数校验，未写入任何文件',
+        locked.value.failure,
+      );
+    }
+    if (isRecord(locked.value.failure) && isZodIssueArray(locked.value.failure['issues'])) {
+      return schemaValidationErrorResult(
+        '操作未通过参数校验，未写入任何文件',
+        locked.value.failure['issues'],
+        locked.value.failure,
+      );
+    }
     return errorResult('操作未通过校验，未写入任何文件', locked.value.failure);
   }
   return okResult(locked.value.value);

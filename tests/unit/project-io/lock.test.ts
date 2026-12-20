@@ -274,6 +274,41 @@ describe('withProjectLock：取锁与释放', () => {
     );
     expect(result.ok).toBe(false);
   });
+
+  it('并发 withProjectLock 竞态下仅允许一个获胜方，失败方返回 git.lock_conflict 且不覆盖 .lock', async () => {
+    const root = await makeTempDir('lock-race', created);
+    const [resA, resB] = await Promise.all([
+      withProjectLock(root, { appVersion: '0.1.0', mode: 'session', sessionId: 'S-A' }, () =>
+        resolves('winner-A'),
+      ),
+      withProjectLock(root, { appVersion: '0.1.0', mode: 'session', sessionId: 'S-B' }, () =>
+        resolves('winner-B'),
+      ),
+    ]);
+
+    const winners = [
+      { id: 'S-A', res: resA },
+      { id: 'S-B', res: resB },
+    ].filter((entry) => entry.res.ok);
+    const losers = [
+      { id: 'S-A', res: resA },
+      { id: 'S-B', res: resB },
+    ].filter((entry) => !entry.res.ok);
+
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+    const loserRes = losers[0]!.res;
+    expect(loserRes.ok).toBe(false);
+    if (!loserRes.ok) {
+      expect(loserRes.diagnostics[0]?.code).toBe('git.lock_conflict');
+    }
+
+    const current = await readLockInfo(root);
+    expect(current.ok).toBe(true);
+    if (current.ok) {
+      expect(current.value?.sessionId).toBe(winners[0]!.id);
+    }
+  });
 });
 
 describe('isPidAlive', () => {

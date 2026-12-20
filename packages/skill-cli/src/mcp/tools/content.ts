@@ -72,6 +72,7 @@ import {
   pageAddressesOf,
   readSiteSnapshot,
   runWithV2WriteLock,
+  schemaValidationErrorResult,
   targetRootOf,
   type McpRuntimeContext,
   type McpToolCallResult,
@@ -368,7 +369,7 @@ async function handleCreateWork(
 
     const parsed = WorkSchema.safeParse(candidate);
     if (!parsed.success) {
-      return errorResult('作品校验失败', parsed.error.issues);
+      return schemaValidationErrorResult('作品校验失败', parsed.error.issues);
     }
 
     const item: ProposalItem = {
@@ -1213,7 +1214,7 @@ async function handleUpdateSiteTheme(
   }
   const patchCheck = SiteThemeSchema.safeParse(themePatch);
   if (!patchCheck.success) {
-    return errorResult('主题参数不合法', patchCheck.error.issues);
+    return schemaValidationErrorResult('主题参数不合法', patchCheck.error.issues);
   }
 
   const deps = effectiveDeps(ctx.deps);
@@ -1437,7 +1438,7 @@ async function handleUpsertWorksAndCollections(
 
     const parsed = WorkSchema.safeParse(nextWork);
     if (!parsed.success) {
-      return errorResult('作品校验失败', parsed.error.issues);
+      return schemaValidationErrorResult('作品校验失败', parsed.error.issues);
     }
     workMap.set(workId, parsed.data);
     const body = typeof raw['body'] === 'string' ? raw['body'] : undefined;
@@ -1516,7 +1517,7 @@ async function handleUpsertWorksAndCollections(
     };
     const parsedCol = CollectionSchema.safeParse(nextCol);
     if (!parsedCol.success) {
-      return errorResult('合集校验失败', parsedCol.error.issues);
+      return schemaValidationErrorResult('合集校验失败', parsedCol.error.issues);
     }
     if (existingIdx >= 0) {
       workingCollections[existingIdx] = parsedCol.data;
@@ -1770,7 +1771,7 @@ async function handleManagePagesAndNav(
   } else if (action === 'set_navigation') {
     const navParsed = NavigationItemSchema.array().safeParse(args['navigation']);
     if (!navParsed.success) {
-      return errorResult('navigation 参数不合法', navParsed.error.issues);
+      return schemaValidationErrorResult('navigation 参数不合法', navParsed.error.issues);
     }
     const orders = navParsed.data.map((n) => n.order);
     if (new Set(orders).size !== orders.length) {
@@ -2042,7 +2043,7 @@ async function handleUpdateCopyAndI18n(
     if (raw['localeSwitcher'] !== undefined) {
       const modeCheck = LocaleSwitcherModeSchema.safeParse(raw['localeSwitcher']);
       if (!modeCheck.success) {
-        return errorResult('非法的 localeSwitcher 模式');
+        return schemaValidationErrorResult('localeSwitcher 参数不合法', modeCheck.error.issues);
       }
     }
 
@@ -2115,7 +2116,7 @@ async function handleStyleAndProtection(
   if (isRecord(args['theme'])) {
     const themeCheck = SiteThemeSchema.safeParse(args['theme']);
     if (!themeCheck.success) {
-      return errorResult('theme 参数不合法', themeCheck.error.issues);
+      return schemaValidationErrorResult('theme 参数不合法', themeCheck.error.issues);
     }
     items.push({
       id: deps.newId(),
@@ -2137,7 +2138,7 @@ async function handleStyleAndProtection(
   if (isRecord(args['mediaProtection'])) {
     const mpCheck = MediaProtectionSettingsSchema.safeParse(args['mediaProtection']);
     if (!mpCheck.success) {
-      return errorResult('mediaProtection 参数不合法', mpCheck.error.issues);
+      return schemaValidationErrorResult('mediaProtection 参数不合法', mpCheck.error.issues);
     }
     protectionPatch['mediaProtection'] = mpCheck.data;
   }
@@ -2147,7 +2148,7 @@ async function handleStyleAndProtection(
   if (args['localeSwitcher'] !== undefined) {
     const lsCheck = LocaleSwitcherModeSchema.safeParse(args['localeSwitcher']);
     if (!lsCheck.success) {
-      return errorResult('localeSwitcher 参数不合法', lsCheck.error.issues);
+      return schemaValidationErrorResult('localeSwitcher 参数不合法', lsCheck.error.issues);
     }
     protectionPatch['localeSwitcher'] = lsCheck.data;
   }

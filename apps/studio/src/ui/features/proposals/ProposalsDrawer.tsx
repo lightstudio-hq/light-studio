@@ -15,7 +15,7 @@ import {
   type ProposalsApiFailure,
   type ProposalsClient,
 } from '../../data/proposals-client.js';
-import { getProposalsCopy, type ProposalsCopy } from './proposals-copy.js';
+import { getProposalsCopy, operationTextOf, type ProposalsCopy } from './proposals-copy.js';
 
 export interface ProposalsDrawerProps {
   readonly open?: boolean;
@@ -51,37 +51,6 @@ function isPureNonVisualProposal(proposal: ProposalRecordView | null): boolean {
     proposal.items.length > 0 &&
     proposal.items.every((item) => NON_VISUAL_OPERATIONS.has(item.operation))
   );
-}
-
-function operationTextOf(operation: string, copy: ProposalsCopy): string {
-  switch (operation) {
-    case 'curate-media':
-      return copy.opCurateMedia;
-    case 'publish-site':
-      return copy.opPublishSite;
-    case 'record-deployment':
-      return copy.opRecordDeployment;
-    case 'update-page-blocks':
-      return copy.opUpdatePageBlocks;
-    case 'update-site-theme':
-      return copy.opUpdateSiteTheme;
-    case 'update-copy':
-      return copy.opUpdateCopy;
-    case 'upsert-work':
-      return copy.opUpsertWork;
-    case 'upsert-collection':
-      return copy.opUpsertCollection;
-    case 'manage-collection':
-      return copy.opManageCollection;
-    case 'manage-page':
-      return copy.opManagePage;
-    case 'update-media-protection':
-      return copy.opUpdateMediaProtection;
-    case 'promote-block':
-      return copy.opPromoteBlock;
-    default:
-      return copy.opGenericChange;
-  }
 }
 
 function riskTextOf(risk: ProposalRiskLevelView, copy: ProposalsCopy): string {

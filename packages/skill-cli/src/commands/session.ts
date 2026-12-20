@@ -17,13 +17,14 @@ import { hostname } from 'node:os';
 
 import {
   SUPPORTED_SCHEMA_VERSION,
+  acquireLockFileExclusive,
   isPidAlive,
   isProjectRoot,
   lockFilePath,
   readLockInfo,
   readSchemaVersion,
   resolveWritePermission,
-  writeTextAtomic,
+  type ExclusiveLockAcquireResult,
   type LockInfo,
 } from '@psb/project-io';
 
@@ -125,12 +126,15 @@ async function runBegin(ctx: CommandContext, input: SessionInput): Promise<Comma
     ...(input.session.task === undefined ? {} : { task: input.session.task }),
   };
 
+  let acquireResult: ExclusiveLockAcquireResult;
   try {
-    // 与 project-io 的 `serializeLock` 同形（2 空格缩进 + 末尾换行）：`.lock` 是给人看的，
-    // 崩溃现场里它常常是唯一能读的东西（§4.3 约定 4）。
-    await writeTextAtomic(lockFilePath(root), `${JSON.stringify(record, null, 2)}\n`);
+    acquireResult = await acquireLockFileExclusive(root, record);
   } catch (error) {
     return failed(envError({ reason: 'io-error', stderrTail: messageOf(error) }));
+  }
+  if (!acquireResult.acquired) {
+    const winner = acquireResult.existing.ok ? acquireResult.existing.value : null;
+    return failed(lockedError(winner === null ? null : toLockSnapshot(winner)));
   }
 
   say(ctx, input.global, `psb: 已写入 .lock（mode=session，sessionId=${sessionId}）\n`);

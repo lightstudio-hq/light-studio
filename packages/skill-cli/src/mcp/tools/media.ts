@@ -16,8 +16,12 @@ import {
   type AssetRating,
   type AssetRotation,
   type ParamItem,
+  type Project,
+  type ProjectV2,
+  type Work,
 } from '@psb/core-schema';
 import {
+  createWorkerPool,
   extractAmbientColors,
   extractImageExif,
   generateContactSheet,
@@ -471,6 +475,13 @@ async function handleQueryLibrary(
         cells: sheet.cells,
         missingPublicWebpAssetIds,
       },
+      ...(missingPublicWebpAssetIds.length > 0
+        ? {
+            contactSheetHint:
+              `已为 ${String(sheet.cells.length)} 张照片合成联系表，另有 ${String(missingPublicWebpAssetIds.length)} 张缺少 assets/public/ 公开派生图。` +
+              '可调用 psb_import_and_rescan(ensurePublicVariants: true) 为缺失素材只读生成公开派生图（不修改原片、不提交进 Git）。',
+          }
+        : {}),
     };
     return richOkResult(
       [
@@ -491,6 +502,13 @@ async function handleQueryLibrary(
     assets: assetItems,
     contactSheet: null,
     missingPublicWebpAssetIds,
+    ...(includeContactSheet && missingPublicWebpAssetIds.length > 0
+      ? {
+          contactSheetHint:
+            `当前页有 ${String(missingPublicWebpAssetIds.length)} 张照片缺少 assets/public/ 公开缩略图（例如通过命令行 init --assets 导入后尚未生成公开派生图），因此无法合成联系表拼图。` +
+            '可先调用 psb_import_and_rescan(ensurePublicVariants: true) 为缺失素材只读生成公开派生图（不修改原片、不提交进 Git），再重新调用 psb_query_library(includeContactSheet: true)。',
+        }
+      : {}),
   });
 }
 
@@ -918,6 +936,74 @@ async function copyNewOriginalWriteProtected(
   }
 }
 
+interface EnsurePublicVariantsSummary {
+  readonly checked: number;
+  readonly generated: number;
+  readonly skippedExisting: number;
+  readonly skippedMissingOriginal: number;
+  readonly failed: number;
+  readonly generatedAssetIds: readonly string[];
+  readonly failedAssetIds: readonly string[];
+}
+
+async function ensureMissingPublicVariants(
+  root: string,
+  project: Project | ProjectV2,
+  assets: readonly Asset[],
+  works: readonly Work[],
+): Promise<EnsurePublicVariantsSummary> {
+  const publicDir = publicDirPath(root);
+  const pool = createWorkerPool();
+  let checked = 0;
+  let generated = 0;
+  let skippedExisting = 0;
+  let skippedMissingOriginal = 0;
+  let failed = 0;
+  const generatedAssetIds: string[] = [];
+  const failedAssetIds: string[] = [];
+
+  for (const asset of assets) {
+    if (!asset.mime.startsWith('image/')) {
+      continue;
+    }
+    checked += 1;
+    const existing = await pickPublicWebpVariant(publicDir, asset.sha256, 480);
+    if (existing !== null) {
+      skippedExisting += 1;
+      continue;
+    }
+    try {
+      const rendered = await renderSingleAssetPublicVariants(
+        root,
+        project,
+        asset,
+        assets,
+        works,
+        pool,
+      );
+      if (rendered.skipped) {
+        skippedMissingOriginal += 1;
+      } else {
+        generated += 1;
+        generatedAssetIds.push(asset.id);
+      }
+    } catch {
+      failed += 1;
+      failedAssetIds.push(asset.id);
+    }
+  }
+
+  return {
+    checked,
+    generated,
+    skippedExisting,
+    skippedMissingOriginal,
+    failed,
+    generatedAssetIds,
+    failedAssetIds,
+  };
+}
+
 async function handleImportAndRescan(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
@@ -942,13 +1028,16 @@ async function handleImportAndRescan(
       ? resolve(ctx.deps.cwd, args['directory'].trim())
       : undefined;
   const rescanExif = args['rescanExif'] === true;
+  const ensurePublicVariants = args['ensurePublicVariants'] === true;
   const noCommit = args['noCommit'] === true;
   const explicitFiles = Array.isArray(args['files'])
     ? args['files'].filter((item): item is string => typeof item === 'string')
     : undefined;
 
-  if (directory === undefined && !rescanExif) {
-    return errorResult('请传入 directory 导入目录，或设置 rescanExif: true 补扫相机 EXIF');
+  if (directory === undefined && !rescanExif && !ensurePublicVariants) {
+    return errorResult(
+      '请传入 directory 导入目录，或设置 rescanExif: true 补扫相机 EXIF，或设置 ensurePublicVariants: true 补齐公开派生图',
+    );
   }
 
   const deps = effectiveDeps(ctx.deps);
@@ -1021,7 +1110,7 @@ async function handleImportAndRescan(
         });
       }
     }
-    if (rescannedUpdates.length === 0) {
+    if (rescannedUpdates.length === 0 && !ensurePublicVariants) {
       return redactToolResult(
         okResult({
           root: isServerMode(ctx) ? '.' : root,
@@ -1037,56 +1126,58 @@ async function handleImportAndRescan(
         ctx,
       );
     }
-    const intentSize = classifyWriteIntent('curate-media', rescannedUpdates.length);
-    if (shouldStageProposal(safetyTier, intentSize)) {
-      const staged = await stageProposal(
-        root,
-        {
-          title: `补扫 ${String(rescannedUpdates.length)} 张照片相机参数`,
-          summary: `EXIF 补扫结果（已剥离 GPS）`,
-          items: [
-            {
-              id: `rescan-${deps.newId()}`,
-              title: `补扫 ${String(rescannedUpdates.length)} 张照片 EXIF`,
-              operation: 'curate-media',
-              targetKind: 'asset',
-              targetId: rescannedUpdates[0]!.assetId,
-              targetPath: 'content/assets.json',
-              risk: rescannedUpdates.length >= 5 ? 'medium' : 'low',
-              patch: { updates: rescannedUpdates },
-              selectedByDefault: true,
-            },
-          ],
-          safetyTier,
-        },
-        deps,
-      );
-      if (!staged.ok) {
-        return redactToolResult(errorResult('暂存补扫提案未通过校验', staged.failure), ctx);
-      }
-      return redactToolResult(
-        okResult({
-          staged: true,
-          safetyTier,
-          intentSize,
-          proposalId: staged.value.proposal.id,
-          proposal: staged.value.proposal,
-          overlay: staged.value.overlay,
-          revision: staged.value.revision,
-          rescanned: {
-            scanned,
-            updated: rescannedUpdates.length,
-            updatedIds: rescannedUpdates.map((item) => item.assetId),
+    if (rescannedUpdates.length > 0) {
+      const intentSize = classifyWriteIntent('curate-media', rescannedUpdates.length);
+      if (shouldStageProposal(safetyTier, intentSize)) {
+        const staged = await stageProposal(
+          root,
+          {
+            title: `补扫 ${String(rescannedUpdates.length)} 张照片相机参数`,
+            summary: `EXIF 补扫结果（已剥离 GPS）`,
+            items: [
+              {
+                id: `rescan-${deps.newId()}`,
+                title: `补扫 ${String(rescannedUpdates.length)} 张照片 EXIF`,
+                operation: 'curate-media',
+                targetKind: 'asset',
+                targetId: rescannedUpdates[0]!.assetId,
+                targetPath: 'content/assets.json',
+                risk: rescannedUpdates.length >= 5 ? 'medium' : 'low',
+                patch: { updates: rescannedUpdates },
+                selectedByDefault: true,
+              },
+            ],
+            safetyTier,
           },
-          event: {
-            type: 'proposal.created',
+          deps,
+        );
+        if (!staged.ok) {
+          return redactToolResult(errorResult('暂存补扫提案未通过校验', staged.failure), ctx);
+        }
+        return redactToolResult(
+          okResult({
+            staged: true,
+            safetyTier,
+            intentSize,
             proposalId: staged.value.proposal.id,
-            title: staged.value.proposal.title,
-            itemCount: staged.value.proposal.items.length,
-          },
-        }),
-        ctx,
-      );
+            proposal: staged.value.proposal,
+            overlay: staged.value.overlay,
+            revision: staged.value.revision,
+            rescanned: {
+              scanned,
+              updated: rescannedUpdates.length,
+              updatedIds: rescannedUpdates.map((item) => item.assetId),
+            },
+            event: {
+              type: 'proposal.created',
+              proposalId: staged.value.proposal.id,
+              title: staged.value.proposal.title,
+              itemCount: staged.value.proposal.items.length,
+            },
+          }),
+          ctx,
+        );
+      }
     }
   }
 
@@ -1284,6 +1375,15 @@ async function handleImportAndRescan(
         return { ok: false, failure: committed.failure };
       }
 
+      const publicVariants = ensurePublicVariants
+        ? await ensureMissingPublicVariants(
+            root,
+            loaded.value.project,
+            nextAssets,
+            loaded.value.works,
+          )
+        : undefined;
+
       return {
         ok: true,
         value: {
@@ -1295,6 +1395,7 @@ async function handleImportAndRescan(
             updated: rescannedIds.length,
             updatedIds: rescannedIds,
           },
+          ...(publicVariants === undefined ? {} : { publicVariants }),
           totalAssets: nextAssets.length,
           ...(committed.commitId === null ? {} : { commit: committed.commitId }),
         },
@@ -1445,7 +1546,7 @@ export const MEDIA_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_import_and_rescan',
       description:
-        '从本地目录导入新照片并生成首档公开 WebP 派生图，或对缺参数老照片补扫相机 EXIF；强制剥离 GPS 坐标并对既有 assets/originals/ 原片保持严格写保护。',
+        '从本地目录导入新照片并生成首档公开 WebP 派生图，或对缺参数老照片补扫相机 EXIF，或为既有素材补齐公开 WebP 派生图；强制剥离 GPS 坐标并对既有 assets/originals/ 原片保持严格写保护。',
       annotations: {
         title: '导入照片与 EXIF 补扫',
         readOnlyHint: false,
@@ -1461,6 +1562,11 @@ export const MEDIA_TOOL_ENTRIES: readonly McpToolEntry[] = [
           rescanExif: {
             type: 'boolean',
             description: '是否同时对缺 EXIF 的既有资产只读补扫相机参数。',
+          },
+          ensurePublicVariants: {
+            type: 'boolean',
+            description:
+              '是否为缺少公开派生图的既有素材补齐 assets/public/ 公开 WebP 派生图（原片只读、不改 content/assets.json、不提交进 Git）。',
           },
           noCommit: { type: 'boolean' },
         },

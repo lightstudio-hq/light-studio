@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  computeContentRevision,
   listProposals,
   lockFilePath,
   readLockInfo,
@@ -22,6 +23,7 @@ import {
   type JsonRpcResponse,
 } from '../../../packages/skill-cli/src/index.js';
 import { applyProposal } from '../../../packages/skill-cli/src/proposal-engine.js';
+import { beginAiSession } from '../../../packages/skill-cli/src/session-lifecycle.js';
 import { upgradeDirToV2 } from '../../support/block-build-fixture.js';
 import { deriveOriginals } from '../../visual/prepare-site.entry.js';
 import { FIXED_NOW, REPO_ROOT, copyMinimalFixture, makeDeps, removeDir } from './helpers.js';
@@ -649,5 +651,287 @@ describe('外部 AI 协作修复回归（F-01 / F-03 / F-05 / F-06）', () => {
       expect(text, `${promptName} missing session_control`).toContain('psb_session_control');
       expect(text, `${promptName} missing studio selection`).toContain('psb://studio/selection');
     }
+  });
+
+  it('S-01: 并发 beginAiSession 独占创建 .lock，仅一方成功且失败方收到获胜方锁快照', async () => {
+    const root = await createV2Site('s01-begin-race');
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+
+    const [resAlpha, resBeta] = await Promise.all([
+      beginAiSession(root, {
+        clientName: 'Alpha',
+        sessionId: '01ARZ3NDEKTSV4RRFFQ69G5PA1',
+        deps,
+      }),
+      beginAiSession(root, {
+        clientName: 'Beta',
+        sessionId: '01ARZ3NDEKTSV4RRFFQ69G5PB2',
+        deps,
+      }),
+    ]);
+
+    const outcomes = [
+      { id: '01ARZ3NDEKTSV4RRFFQ69G5PA1', client: 'Alpha', res: resAlpha },
+      { id: '01ARZ3NDEKTSV4RRFFQ69G5PB2', client: 'Beta', res: resBeta },
+    ];
+    const winners = outcomes.filter((entry) => entry.res.ok);
+    const losers = outcomes.filter((entry) => !entry.res.ok);
+
+    expect(winners).toHaveLength(1);
+    expect(losers).toHaveLength(1);
+
+    const winner = winners[0]!;
+    const loser = losers[0]!;
+    expect(loser.res.ok).toBe(false);
+    if (!loser.res.ok) {
+      expect(loser.res.failure.errorKind).toBe('locked');
+      if (loser.res.failure.errorKind === 'locked') {
+        expect(loser.res.failure.lock?.sessionId).toBe(winner.id);
+      }
+    }
+
+    const diskLock = await readLockInfo(root);
+    expect(diskLock.ok).toBe(true);
+    if (diskLock.ok) {
+      expect(diskLock.value?.sessionId).toBe(winner.id);
+      expect(diskLock.value?.clientName).toBe(winner.client);
+    }
+  });
+
+  it('S-02: publish-site 在前序提案推进修订号后可安全基于当前内容续接采纳，内容型与外部错位修订号仍拦截', async () => {
+    const root = await createV2Site('s02-rebased-publish');
+    const assets = JSON.parse(
+      await readFile(join(root, 'content', 'assets.json'), 'utf8'),
+    ) as Array<{ id: string }>;
+    const firstAssetId = assets[0]!.id;
+    await writeAiPolicy(root, 'staging', () => FIXED_NOW);
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, deps });
+
+    const r0Res = await computeContentRevision(root, () => FIXED_NOW);
+    expect(r0Res.ok).toBe(true);
+    if (!r0Res.ok) return;
+    const r0 = r0Res.value.revision;
+
+    const curateStaged = await callTool(server, 1, 'psb_curate_media', {
+      assetIds: [firstAssetId],
+      rating: 5,
+      noCommit: true,
+    });
+    expect(curateStaged.isError, JSON.stringify(curateStaged.data)).toBe(false);
+    const curateId = String(curateStaged.data['proposalId']);
+
+    const publishStaged = await callTool(server, 2, 'psb_publish_and_deploy', {
+      action: 'publish',
+      platform: 'cloudflare-pages',
+      noCommit: true,
+    });
+    expect(publishStaged.isError, JSON.stringify(publishStaged.data)).toBe(false);
+    const publishId = String(publishStaged.data['proposalId']);
+
+    const recordStaged = await callTool(server, 3, 'psb_record_deployment', {
+      platform: 'cloudflare-pages',
+      url: 'https://photos.example.com',
+      projectOrBucket: 'demo-gallery',
+      verifyStatus: 'passed',
+    });
+    expect(recordStaged.isError, JSON.stringify(recordStaged.data)).toBe(false);
+    const recordId = String(recordStaged.data['proposalId']);
+
+    const themeStaged = await callTool(server, 4, 'psb_update_site_theme', {
+      palette: 'darkroom',
+      noCommit: true,
+    });
+    expect(themeStaged.isError, JSON.stringify(themeStaged.data)).toBe(false);
+    const themeId = String(themeStaged.data['proposalId']);
+
+    // 先采纳 record-deployment（R0 -> R0）和 curate-media（R0 -> R1）
+    const appliedRecord = await applyProposal(root, recordId, undefined, deps, {
+      expectedRevision: r0,
+      noCommit: true,
+    });
+    expect(appliedRecord.ok, JSON.stringify(appliedRecord)).toBe(true);
+    const appliedCurate = await applyProposal(root, curateId, undefined, deps, {
+      expectedRevision: r0,
+      noCommit: true,
+    });
+    expect(appliedCurate.ok, JSON.stringify(appliedCurate)).toBe(true);
+
+    const r1Res = await computeContentRevision(root, () => FIXED_NOW);
+    expect(r1Res.ok).toBe(true);
+    if (!r1Res.ok) return;
+    expect(r1Res.value.revision).not.toBe(r0);
+
+    // 传入无关错位修订号时，publish-site 仍必须被 revision-conflict 拦截
+    const wrongRevPublish = await applyProposal(root, publishId, undefined, deps, {
+      expectedRevision: 'wrong-etag',
+      noCommit: true,
+    });
+    expect(wrongRevPublish.ok).toBe(false);
+    if (!wrongRevPublish.ok) {
+      expect(wrongRevPublish.failure).toMatchObject({
+        errorKind: 'precondition',
+        precondition: { reason: 'revision-conflict' },
+      });
+    }
+
+    // 传入提案自身的旧 baseRevision（R0，模拟工作台抽屉提交）可成功基于 R1 重建发布
+    const rebasedPublish = await applyProposal(root, publishId, undefined, deps, {
+      expectedRevision: r0,
+      noCommit: true,
+    });
+    expect(rebasedPublish.ok, JSON.stringify(rebasedPublish)).toBe(true);
+    if (rebasedPublish.ok) {
+      expect(rebasedPublish.value.rebasedFromRevision).toBe(r0);
+      expect(rebasedPublish.value.proposal.status).toBe('applied');
+      expect(rebasedPublish.value.proposal.baseRevision).toBe(rebasedPublish.value.revision);
+    }
+    expect(existsSync(join(root, 'dist', 'zh-CN', 'index.html'))).toBe(true);
+
+    // 内容型过期提案 update-site-theme 仍必须被 revision-conflict 拦截
+    const staleTheme = await applyProposal(root, themeId, undefined, deps, {
+      expectedRevision: r0,
+      noCommit: true,
+    });
+    expect(staleTheme.ok).toBe(false);
+    if (!staleTheme.ok) {
+      expect(staleTheme.failure).toMatchObject({
+        errorKind: 'precondition',
+        precondition: { reason: 'revision-conflict' },
+      });
+    }
+  });
+
+  it('S-03: 缺失公开派生图时返回联系表中文引导，serverMode staging 下可安全补齐且不改原片与素材索引', async () => {
+    const root = await createV2Site('s03-public-variants');
+    await rm(join(root, 'assets', 'public'), { recursive: true, force: true });
+    await writeAiPolicy(root, 'staging', () => FIXED_NOW);
+
+    const assetsBeforeRaw = await readFile(join(root, 'content', 'assets.json'), 'utf8');
+    const assets = JSON.parse(assetsBeforeRaw) as Array<{ id: string; originalPath: string }>;
+    const firstOriginalAbs = join(root, ...assets[0]!.originalPath.split('/'));
+    const firstOriginalBefore = await readFile(firstOriginalAbs);
+
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, serverMode: true, deps });
+
+    const beforeQuery = await callTool(server, 1, 'psb_query_library', {
+      includeContactSheet: true,
+      pageSize: 8,
+    });
+    expect(beforeQuery.isError, JSON.stringify(beforeQuery.data)).toBe(false);
+    expect(beforeQuery.data['contactSheet']).toBeNull();
+    const missingIds = beforeQuery.data['missingPublicWebpAssetIds'] as string[];
+    expect(missingIds.length).toBeGreaterThan(0);
+    expect(
+      typeof beforeQuery.data['contactSheetHint'] === 'string'
+        ? beforeQuery.data['contactSheetHint']
+        : '',
+    ).toContain('psb_import_and_rescan(ensurePublicVariants: true)');
+
+    const rebuilt = await callTool(server, 2, 'psb_import_and_rescan', {
+      ensurePublicVariants: true,
+    });
+    expect(rebuilt.isError, JSON.stringify(rebuilt.data)).toBe(false);
+    const pv = rebuilt.data['publicVariants'] as {
+      checked: number;
+      generated: number;
+      failed: number;
+    };
+    expect(pv.checked).toBeGreaterThan(0);
+    expect(pv.generated).toBeGreaterThan(0);
+    expect(pv.failed).toBe(0);
+    expect(rebuilt.data['commit']).toBeUndefined();
+
+    expect(await readFile(join(root, 'content', 'assets.json'), 'utf8')).toBe(assetsBeforeRaw);
+    expect((await readFile(firstOriginalAbs)).equals(firstOriginalBefore)).toBe(true);
+
+    const afterQuery = await callTool(server, 3, 'psb_query_library', {
+      includeContactSheet: true,
+      pageSize: 8,
+    });
+    expect(afterQuery.isError, JSON.stringify(afterQuery.data)).toBe(false);
+    const content = (afterQuery.raw['content'] ?? []) as Array<{ type: string; mimeType?: string }>;
+    expect(content.some((item) => item.type === 'image' && item.mimeType === 'image/webp')).toBe(
+      true,
+    );
+    const sheet = afterQuery.data['contactSheet'] as {
+      frameCount: number;
+      missingPublicWebpAssetIds: string[];
+    };
+    expect(sheet.frameCount).toBeGreaterThan(0);
+    expect(sheet.missingPublicWebpAssetIds).toEqual([]);
+    expect(afterQuery.data['contactSheetHint']).toBeUndefined();
+  });
+
+  it('S-05: 参数校验失败时返回可读中文摘要与 readableIssues，同时保留原始 issues', async () => {
+    const root = await createV2Site('s05-readable-zod');
+    const assets = JSON.parse(
+      await readFile(join(root, 'content', 'assets.json'), 'utf8'),
+    ) as Array<{ id: string }>;
+    const firstAssetId = assets[0]!.id;
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, deps });
+
+    const badTheme = await callTool(server, 1, 'psb_style_and_protection', {
+      theme: { palette: 'neon-rainbow' },
+    });
+    expect(badTheme.isError).toBe(true);
+    const badThemeMsg = typeof badTheme.data['error'] === 'string' ? badTheme.data['error'] : '';
+    expect(badThemeMsg).toContain('palette');
+    expect(badThemeMsg).toContain('可选值');
+    expect(badThemeMsg).not.toContain('Invalid option');
+    const badThemeDetails = badTheme.data['details'] as {
+      readableIssues: Array<{ message: string }>;
+      issues: unknown[];
+    };
+    expect(badThemeDetails.readableIssues.length).toBeGreaterThan(0);
+    expect(badThemeDetails.issues.length).toBeGreaterThan(0);
+
+    const badWork = await callTool(server, 2, 'psb_upsert_works_and_collections', {
+      works: [
+        {
+          title: 'Bad Cover Work',
+          assetIds: [firstAssetId, firstAssetId],
+          coverAssetId: 'not-a-valid-ulid',
+        },
+      ],
+    });
+    expect(badWork.isError).toBe(true);
+    const badWorkMsg = typeof badWork.data['error'] === 'string' ? badWork.data['error'] : '';
+    expect(badWorkMsg).toContain('26 位有效编号');
+    expect(badWorkMsg).not.toContain('0-9A-HJKMNP-TV-Z');
+    const badWorkDetails = badWork.data['details'] as {
+      readableIssues: Array<{ message: string }>;
+      issues: unknown[];
+    };
+    expect(badWorkDetails.readableIssues.length).toBeGreaterThan(0);
+    expect(badWorkDetails.issues.length).toBeGreaterThan(0);
+
+    const badPageKind = await callTool(server, 3, 'psb_discover_blocks', {
+      pageKind: 'blog',
+    });
+    expect(badPageKind.isError).toBe(true);
+    const badPageKindMsg =
+      typeof badPageKind.data['error'] === 'string' ? badPageKind.data['error'] : '';
+    expect(badPageKindMsg).toContain('可选值');
+    const badPageKindDetails = badPageKind.data['details'] as {
+      readableIssues: Array<{ message: string }>;
+      issues: unknown[];
+    };
+    expect(badPageKindDetails.readableIssues.length).toBeGreaterThan(0);
+    expect(badPageKindDetails.issues.length).toBeGreaterThan(0);
   });
 });

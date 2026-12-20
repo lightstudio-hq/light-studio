@@ -83,6 +83,7 @@ import {
   okResult,
   redactHostPath,
   richOkResult,
+  schemaValidationErrorResult,
   targetRootOf,
   type McpRichContentItem,
   type McpRuntimeContext,
@@ -99,7 +100,7 @@ async function handleSearchBlocksCatalog(
   if (args['pageKind'] !== undefined) {
     const parsed = PageKindSchema.safeParse(args['pageKind']);
     if (!parsed.success) {
-      return errorResult(`无效的 pageKind：${JSON.stringify(args['pageKind'])}`);
+      return schemaValidationErrorResult('无效的 pageKind', parsed.error.issues);
     }
     pageKind = parsed.data;
   }
@@ -131,7 +132,7 @@ async function handleDiscoverBlocks(
   if (args['pageKind'] !== undefined) {
     const parsed = PageKindSchema.safeParse(args['pageKind']);
     if (!parsed.success) {
-      return errorResult(`无效的 pageKind：${JSON.stringify(args['pageKind'])}`);
+      return schemaValidationErrorResult('无效的 pageKind', parsed.error.issues);
     }
     pageKind = parsed.data;
   }

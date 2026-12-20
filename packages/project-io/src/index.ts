@@ -122,7 +122,9 @@ export {
 } from './project-blocks.js';
 
 // —— 项目锁（project-layout.md §7、skill-commands.md §4、ADR-0003 / D-039）——
+export type { ExclusiveLockAcquireResult } from './lock.js';
 export {
+  acquireLockFileExclusive,
   describeLock,
   isPidAlive,
   lockConflictDiagnostic,

@@ -13,11 +13,11 @@
  * `--ack-i-checked`）。在这里加一个 `clearStaleLock` 就等于实现了一条红线禁止的路径。
  */
 
-import { rm } from 'node:fs/promises';
-import { readFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, type FileHandle } from 'node:fs/promises';
 import { hostname } from 'node:os';
+import { dirname } from 'node:path';
 
-import { errorMessage, writeTextAtomic } from './atomic.js';
+import { errorMessage } from './atomic.js';
 import { lockFilePath } from './paths.js';
 import { SUPPORTED_SCHEMA_VERSION } from './project.js';
 import { readProjectDocument, readSchemaVersion } from './project-file.js';
@@ -181,6 +181,55 @@ function buildLockRecord(context: LockContext, mode: LockMode): LockInfo {
   return record;
 }
 
+export type ExclusiveLockAcquireResult =
+  | { readonly acquired: true }
+  | { readonly acquired: false; readonly existing: Result<LockInfo | null> };
+
+async function readContendingLockInfo(root: string): Promise<Result<LockInfo | null>> {
+  let latest = await readLockInfo(root);
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    if (latest.ok && latest.value !== null) return latest;
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    latest = await readLockInfo(root);
+  }
+  return latest;
+}
+
+/**
+ * 原子独占创建 `.lock`（OS 级 `O_CREAT | O_EXCL` / `'wx'`）。
+ * 若 `.lock` 已存在则绝不覆盖，返回 `{ acquired: false, existing }`（带短退避读取获胜方锁信息，
+ * 避免在获胜方刚创建空文件、200 字节正文尚未刷完的极短窗口内误读成空文件）。
+ */
+export async function acquireLockFileExclusive(
+  root: string,
+  record: LockInfo,
+): Promise<ExclusiveLockAcquireResult> {
+  const file = lockFilePath(root);
+  await mkdir(dirname(file), { recursive: true });
+  let handle: FileHandle;
+  try {
+    handle = await open(file, 'wx');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      const existing = await readContendingLockInfo(root);
+      return { acquired: false, existing };
+    }
+    throw error;
+  }
+
+  let wrote = false;
+  try {
+    await handle.writeFile(serializeLock(record), { encoding: 'utf8' });
+    wrote = true;
+  } finally {
+    await handle.close().catch(() => undefined);
+    if (!wrote) {
+      await rm(file, { force: true }).catch(() => undefined);
+    }
+  }
+  return { acquired: true };
+}
+
 /**
  * 只删「确认是自己刚写的那把锁」。
  *
@@ -235,10 +284,27 @@ export async function withProjectLock<T>(
   }
 
   const record = buildLockRecord(context, mode);
+  let acquireResult: ExclusiveLockAcquireResult;
   try {
-    await writeTextAtomic(lockFilePath(root), serializeLock(record));
+    acquireResult = await acquireLockFileExclusive(root, record);
   } catch (error) {
     throw new Error(`failed to write .lock: ${errorMessage(error)}`, { cause: error });
+  }
+  if (!acquireResult.acquired) {
+    if (!acquireResult.existing.ok) {
+      return { ok: false, diagnostics: acquireResult.existing.diagnostics };
+    }
+    const winner = acquireResult.existing.value;
+    if (winner !== null) {
+      return {
+        ok: false,
+        diagnostics: [lockConflictDiagnostic(lockFilePath(root), winner.pid, winner.host)],
+      };
+    }
+    return {
+      ok: false,
+      diagnostics: [lockConflictDiagnostic(lockFilePath(root), 0, 'contended')],
+    };
   }
 
   let keepLock = false;
