@@ -703,6 +703,12 @@ async function runPreDeployCheck(
     });
     virtualSizes.push({ name: 'index.html', bytes: Buffer.byteLength(gatewayHtml, 'utf8') });
   }
+  if (layout === 'multi-locale' && !existingNames.has('robots.txt')) {
+    virtualSizes.push({
+      name: 'robots.txt',
+      bytes: Buffer.byteLength('User-agent: *\nAllow: /\n', 'utf8'),
+    });
+  }
 
   let totalBytes = 0;
   let maxFileBytes = 0;

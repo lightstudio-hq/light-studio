@@ -174,6 +174,9 @@ describe('psb init 写入根目录 AGENTS.md 与 19 套技能卡 v4（ADR-0114�
     expect(card).toContain('--delete');
     expect(card).toContain('set-props');
     expect(card).toMatch(/腾讯云 COS.*未完成真机/u);
+    expect(card).toMatch(/staging.*拒绝导出/u);
+    expect(card).toContain('staged: true');
+    expect(card).toMatch(/failed.*warnings.*unverified.*verifyStatus: "passed"/u);
   });
 
   it('首笔提交将根目录 AGENTS.md 与 19 份技能卡一并写入 Git 历史', async () => {

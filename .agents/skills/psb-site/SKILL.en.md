@@ -52,8 +52,8 @@ version: 4
 - Nav placement / 4-mode locale switcher / footer / about & credits pages → `psb-frame`
 - Audit my site / verify edits / exported-site acceptance / post-launch spot check → `psb-audit`
 - Check reported errors / publishing blocked / custom block validation failed → `psb-fix`
-- Local verification, build, and formal publish (`dist/<locale>/`) → `psb-publish`
-- Deploy-ready ZIP export / platform preflight / Desktop sync / live probe & ledger → `psb-deploy`
+- Local verification and formal build to `dist/<locale>/` → `psb-publish`
+- Deploy-ready ZIP export / guided public deploy, updates & rollback / live troubleshooting, probe & secret-free ledger → `psb-deploy`
 
 ## 5. Four Cross-Cutting Rules
 

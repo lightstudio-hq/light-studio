@@ -33,7 +33,7 @@ version: 4
 3. **上线动作**：正式上传、覆盖更新或回退历史版本前，列出目标网址、版本和会被替换或删除的文件，等用户明确同意本次操作。
 
 ### 3. 按平台引导用户操作
-- **导出**：`psb export --out <zip路径>` 或 MCP `psb_build_or_publish`（`mode: "export"`，提供 `outZipPath`）。若进入提案，等用户采纳。只要求导出时交付 ZIP 即停。单语言平铺，多语言上传解压后直接包含根 `index.html`、各语言目录、`.nojekyll` 和 `_headers` 的那一层，别上传工程或原片。
+- **导出**：`psb export --out <zip路径>` 或 MCP `psb_build_or_publish`（`mode: "export"`，提供 `outZipPath`）。全部暂存（`staging`）模式下 MCP 会直接拒绝导出（不会生成提案），此时请引导用户在工作台手动导出或先调整安全档位；`build` / `publish` 进入提案时则等用户在工作台采纳。只要求导出时交付 ZIP 即停。单语言平铺，多语言上传解压后直接包含根 `index.html`、各语言目录、`.nojekyll`、`_headers` 和 `robots.txt` 的那一层，别上传工程或原片。
 - **桌面同步**：Cloudflare Pages、GitHub Pages、阿里云 OSS 也可由用户在「发布 → 一键同步上线」同步或回退，凭据由 Electron 主进程的 `safeStorage` 管理。
 
 **Cloudflare Pages（`cloudflare-pages`）**
@@ -54,12 +54,12 @@ version: 4
 ### 4. 等公网生效，再验收记档
 - 先确认平台部署任务完成。实测刷新约需 12–53 秒，按正式网址无缓存复检，仍是旧版就等待后重试。用本次新增或撤下的作品确认版本，不凭上传成功或 HTTP 200 宣告上线。
 - 调 `psb_deploy_check` 传入 `platform` 和正式 `url`，或运行 `psb deploy-check --platform <平台> --url <正式网址>`。检查根入口、首张 AVIF/WebP 的状态码、MIME、`Cache-Control` 及异常 `attachment`，多语言站还要检查语言跳转入口。按 `items[].scope` 区分本地提醒与公网问题。应有的探测项缺失或公网有告警、错误时先排障再复检。
-- 单纯巡检不记档。桌面同步或回退后重读 `psb_get_deployments`，本次操作已自动记档就不重复追加。档案只保留最近 10 条。
-- 需要记档时，公网检查全部通过且版本吻合后，才调 `psb_record_deployment` 追加无密钥记录。填入实际 `platform`（`generic` 仅用于体检）、`url`、`projectOrBucket`，明确传 `verifyStatus: "passed"`，按实补充 `customDomain`、`basePath`、`editionTag`、`filesCount`、`note`。
+- 单纯巡检不记档。桌面同步或回退后重读 `psb_get_deployments`：仅当本次操作对应的最新记录已是 `verifyStatus: "passed"` 时跳过重复追加；若桌面端首次自动探测因刷新未完成而记下了 `failed` / `warnings` / `unverified`，请在复检全部通过且版本吻合后重新追加一条 `verifyStatus: "passed"` 的记录。档案只保留最近 10 条。
+- 需要记档时，公网检查全部通过且版本吻合后，才调 `psb_record_deployment` 追加无密钥记录。填入实际 `platform`（`generic` 仅用于体检）、`url`、`projectOrBucket`，明确传 `verifyStatus: "passed"`，按实补充 `customDomain`、`basePath`、`editionTag`、`filesCount`、`note`。若返回 `staged: true`（如 `staging` 模式），说明尚未写入 `.studio/deployments.json`，请引导用户在工作台「提案箱」采纳该提案，再重读 `psb_get_deployments` 确认已落盘。
 
 ## 我不干什么
 - 不索要、读取、转述或写入账号密码、API Token、AccessKey、Cookie、`ghp_` / `LTAI` / `AKID` 等密钥或带 `user:pass@` 的 URL，备注也不例外。
 - 不替用户授权、决定公开目标、确认上传或回退，不替用户修改 DNS 或控制台配置。
 
 ## 收工前
-报告实际完成的步骤、体检结果、ZIP 路径或正式网址、是否记档。未通过时说明阻塞项和下一步，不提前宣告成功。
+报告实际完成的步骤、体检结果、ZIP 路径或正式网址、是否记档。若记档返回 `staged: true`，报告待采纳提案编号并提醒采纳前尚未落盘。未通过时说明阻塞项和下一步，不提前宣告成功。
