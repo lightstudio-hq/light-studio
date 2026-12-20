@@ -7,8 +7,10 @@ import { useUiLanguage } from '../../app/messages.js';
 import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 import {
   createProposalsClient,
+  type ProposalItemView,
   type ProposalPreviewPayload,
   type ProposalRecordView,
+  type ProposalRiskLevelView,
   type ProposalStatusView,
   type ProposalsApiFailure,
   type ProposalsClient,
@@ -28,8 +30,219 @@ export interface ProposalsDrawerProps {
   }) => void;
 }
 
-type DiffMode = 'wipe' | 'split';
+type DiffMode = 'wipe' | 'split' | 'details';
 type PreviewViewport = 'desktop' | 'mobile';
+
+const NON_VISUAL_OPERATIONS: ReadonlySet<string> = new Set([
+  'curate-media',
+  'publish-site',
+  'record-deployment',
+]);
+
+const MAX_DETAIL_ROWS = 8;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isPureNonVisualProposal(proposal: ProposalRecordView | null): boolean {
+  return (
+    proposal !== null &&
+    proposal.items.length > 0 &&
+    proposal.items.every((item) => NON_VISUAL_OPERATIONS.has(item.operation))
+  );
+}
+
+function operationTextOf(operation: string, copy: ProposalsCopy): string {
+  switch (operation) {
+    case 'curate-media':
+      return copy.opCurateMedia;
+    case 'publish-site':
+      return copy.opPublishSite;
+    case 'record-deployment':
+      return copy.opRecordDeployment;
+    case 'update-page-blocks':
+      return copy.opUpdatePageBlocks;
+    case 'update-site-theme':
+      return copy.opUpdateSiteTheme;
+    case 'update-copy':
+      return copy.opUpdateCopy;
+    case 'upsert-work':
+      return copy.opUpsertWork;
+    case 'upsert-collection':
+      return copy.opUpsertCollection;
+    case 'manage-collection':
+      return copy.opManageCollection;
+    case 'manage-page':
+      return copy.opManagePage;
+    case 'update-media-protection':
+      return copy.opUpdateMediaProtection;
+    case 'promote-block':
+      return copy.opPromoteBlock;
+    default:
+      return copy.opGenericChange;
+  }
+}
+
+function riskTextOf(risk: ProposalRiskLevelView, copy: ProposalsCopy): string {
+  switch (risk) {
+    case 'low':
+      return copy.riskLow;
+    case 'medium':
+      return copy.riskMedium;
+    case 'high':
+      return copy.riskHigh;
+  }
+}
+
+function formatDetailScalar(value: unknown, copy: ProposalsCopy): string {
+  if (typeof value === 'boolean') {
+    return value ? copy.boolYes : copy.boolNo;
+  }
+  if (typeof value === 'number') {
+    return String(value);
+  }
+  if (typeof value === 'string') {
+    return value.length > 120 ? `${value.slice(0, 117)}…` : value;
+  }
+  if (Array.isArray(value)) {
+    const items = value
+      .slice(0, 6)
+      .map((entry) =>
+        typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean'
+          ? formatDetailScalar(entry, copy)
+          : '…',
+      );
+    const suffix = value.length > 6 ? ` · +${String(value.length - 6)}` : '';
+    return `${items.join(', ')}${suffix}`;
+  }
+  if (isRecord(value)) {
+    if (typeof value['x'] === 'number' && typeof value['y'] === 'number') {
+      return `${value['x'].toFixed(2)}, ${value['y'].toFixed(2)}`;
+    }
+    const pairs = Object.entries(value)
+      .slice(0, 4)
+      .map(([k, v]) => `${k}: ${formatDetailScalar(v, copy)}`);
+    return pairs.join(' · ');
+  }
+  return '';
+}
+
+interface DetailFieldRow {
+  readonly label: string;
+  readonly value: string;
+}
+
+function pushIfPresent(
+  rows: DetailFieldRow[],
+  label: string,
+  value: unknown,
+  copy: ProposalsCopy,
+): void {
+  if (value === undefined || value === null || value === '') {
+    return;
+  }
+  if (Array.isArray(value) && value.length === 0) {
+    return;
+  }
+  const formatted = formatDetailScalar(value, copy);
+  if (formatted !== '') {
+    rows.push({ label, value: formatted });
+  }
+}
+
+function buildDetailRows(item: ProposalItemView, copy: ProposalsCopy): DetailFieldRow[] {
+  const rows: DetailFieldRow[] = [];
+  const patch = isRecord(item.patch) ? item.patch : {};
+
+  if (item.operation === 'publish-site') {
+    const rawMode = patch['mode'];
+    const modeLabel =
+      rawMode === 'publish'
+        ? copy.modePublishLabel
+        : rawMode === 'build'
+          ? copy.modeBuildLabel
+          : rawMode;
+    pushIfPresent(rows, copy.fieldMode, modeLabel, copy);
+    pushIfPresent(rows, copy.fieldPlatform, patch['platform'], copy);
+    pushIfPresent(rows, copy.fieldLocales, patch['locales'], copy);
+    pushIfPresent(rows, copy.fieldAllowPartial, patch['allowPartial'], copy);
+    pushIfPresent(rows, copy.fieldNoCommit, patch['noCommit'], copy);
+    if (item.targetPath) {
+      pushIfPresent(rows, copy.fieldTarget, item.targetPath, copy);
+    }
+    return rows;
+  }
+
+  if (item.operation === 'record-deployment') {
+    pushIfPresent(rows, copy.fieldPlatform, patch['platform'], copy);
+    pushIfPresent(rows, copy.fieldUrl, patch['url'], copy);
+    pushIfPresent(rows, copy.fieldDomain, patch['customDomain'], copy);
+    pushIfPresent(rows, copy.fieldBasePath, patch['basePath'], copy);
+    pushIfPresent(rows, copy.fieldProject, patch['projectOrBucket'], copy);
+    pushIfPresent(rows, copy.fieldVersion, patch['editionTag'], copy);
+    pushIfPresent(rows, copy.fieldVerifyStatus, patch['verifyStatus'], copy);
+    pushIfPresent(rows, copy.fieldFilesCount, patch['filesCount'], copy);
+    pushIfPresent(rows, copy.fieldNote, patch['note'], copy);
+    return rows;
+  }
+
+  if (item.operation !== 'curate-media') {
+    pushIfPresent(rows, copy.fieldTarget, item.targetPath ?? item.targetId, copy);
+    if (item.meta) {
+      pushIfPresent(rows, copy.fieldSummary, item.meta, copy);
+    }
+    for (const [key, val] of Object.entries(patch).slice(0, MAX_DETAIL_ROWS)) {
+      pushIfPresent(rows, key, val, copy);
+    }
+  }
+  return rows;
+}
+
+function buildCurateAssetRows(
+  item: ProposalItemView,
+  copy: ProposalsCopy,
+): { readonly rows: readonly DetailFieldRow[]; readonly remaining: number } {
+  if (item.operation !== 'curate-media' || !isRecord(item.patch)) {
+    return { rows: [], remaining: 0 };
+  }
+  const updates = item.patch['updates'];
+  if (!Array.isArray(updates)) {
+    return { rows: [], remaining: 0 };
+  }
+  const visible = updates.slice(0, MAX_DETAIL_ROWS);
+  const rows: DetailFieldRow[] = [];
+  for (const entry of visible) {
+    if (!isRecord(entry)) {
+      continue;
+    }
+    const assetId = typeof entry['assetId'] === 'string' ? entry['assetId'] : copy.fieldAsset;
+    const parts: string[] = [];
+    if (entry['rating'] !== undefined) {
+      parts.push(`${copy.fieldRating}: ${formatDetailScalar(entry['rating'], copy)}`);
+    }
+    if (entry['pickFlag'] !== undefined) {
+      parts.push(`${copy.fieldPickFlag}: ${formatDetailScalar(entry['pickFlag'], copy)}`);
+    }
+    if (entry['rotation'] !== undefined) {
+      parts.push(`${copy.fieldRotation}: ${formatDetailScalar(entry['rotation'], copy)}`);
+    }
+    if (entry['focalPoint'] !== undefined) {
+      parts.push(`${copy.fieldFocalPoint}: ${formatDetailScalar(entry['focalPoint'], copy)}`);
+    }
+    if (entry['title'] !== undefined) {
+      parts.push(`${copy.fieldTitle}: ${formatDetailScalar(entry['title'], copy)}`);
+    }
+    if (entry['text'] !== undefined) {
+      parts.push(`${copy.fieldText}: ${formatDetailScalar(entry['text'], copy)}`);
+    }
+    if (entry['exif'] !== undefined) {
+      parts.push(`${copy.fieldExif}: ${formatDetailScalar(entry['exif'], copy)}`);
+    }
+    rows.push({ label: assetId, value: parts.join(' · ') });
+  }
+  return { rows, remaining: Math.max(0, updates.length - visible.length) };
+}
 
 function statusTextOf(status: ProposalStatusView, copy: ProposalsCopy): string {
   switch (status) {
@@ -116,7 +329,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   const [selectedByProposal, setSelectedByProposal] = useState<Record<string, string[]>>(() =>
     initialSelectionMap(props.initialProposals ?? []),
   );
-  const [diffMode, setDiffMode] = useState<DiffMode>('wipe');
+  const [diffModeByProposal, setDiffModeByProposal] = useState<Record<string, DiffMode>>({});
   const [viewport, setViewport] = useState<PreviewViewport>('desktop');
   const [wipePercent, setWipePercent] = useState<number>(54);
   const [preview, setPreview] = useState<ProposalPreviewPayload | null>(
@@ -130,6 +343,19 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   const activeProposal = useMemo(
     () => proposals.find((p) => p.id === activeId) ?? proposals[0] ?? null,
     [activeId, proposals],
+  );
+  const pureNonVisual = isPureNonVisualProposal(activeProposal);
+  const defaultDiffMode: DiffMode = pureNonVisual ? 'details' : 'wipe';
+  const diffMode: DiffMode =
+    activeProposal === null ? 'wipe' : (diffModeByProposal[activeProposal.id] ?? defaultDiffMode);
+  const setDiffMode = useCallback(
+    (nextMode: DiffMode): void => {
+      if (activeProposal === null) {
+        return;
+      }
+      setDiffModeByProposal((prev) => ({ ...prev, [activeProposal.id]: nextMode }));
+    },
+    [activeProposal],
   );
 
   const checkedIds = useMemo(() => {
@@ -256,9 +482,11 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     };
   }, [client, isOpen, props.initialProposals]);
 
+  const skipPreviewFetch = pureNonVisual && diffMode === 'details';
   const previewRequestKey =
     isOpen &&
     activeProposal !== null &&
+    !skipPreviewFetch &&
     !(props.initialPreview && props.initialPreview.proposalId === activeProposal.id)
       ? `${activeProposal.id}:${checkedIds.join(',')}`
       : null;
@@ -474,55 +702,82 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 </svg>
                 <span>{copy.modeSplit}</span>
               </button>
+              <button
+                type="button"
+                className={`psb-proposals-seg-btn${diffMode === 'details' ? ' is-active' : ''}`}
+                aria-pressed={diffMode === 'details'}
+                onClick={() => setDiffMode('details')}
+                data-psb="diff-mode-details"
+              >
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  aria-hidden="true"
+                >
+                  <line x1="8" y1="6" x2="21" y2="6" />
+                  <line x1="8" y1="12" x2="21" y2="12" />
+                  <line x1="8" y1="18" x2="21" y2="18" />
+                  <line x1="3" y1="6" x2="3.01" y2="6" />
+                  <line x1="3" y1="12" x2="3.01" y2="12" />
+                  <line x1="3" y1="18" x2="3.01" y2="18" />
+                </svg>
+                <span>{copy.modeDetails}</span>
+              </button>
             </div>
 
             <div className="psb-proposals-bar-group">
-              <div
-                className="psb-proposals-seg-group"
-                role="group"
-                aria-label={copy.viewportGroupAria}
-              >
-                <button
-                  type="button"
-                  className={`psb-proposals-seg-btn${viewport === 'desktop' ? ' is-active' : ''}`}
-                  aria-pressed={viewport === 'desktop'}
-                  onClick={() => setViewport('desktop')}
-                  data-psb="diff-vp-desktop"
+              {diffMode === 'details' ? null : (
+                <div
+                  className="psb-proposals-seg-group"
+                  role="group"
+                  aria-label={copy.viewportGroupAria}
                 >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
+                  <button
+                    type="button"
+                    className={`psb-proposals-seg-btn${viewport === 'desktop' ? ' is-active' : ''}`}
+                    aria-pressed={viewport === 'desktop'}
+                    onClick={() => setViewport('desktop')}
+                    data-psb="diff-vp-desktop"
                   >
-                    <rect x="2" y="3" width="20" height="14" rx="2" />
-                  </svg>
-                  <span>{copy.viewportDesktop}</span>
-                </button>
-                <button
-                  type="button"
-                  className={`psb-proposals-seg-btn${viewport === 'mobile' ? ' is-active' : ''}`}
-                  aria-pressed={viewport === 'mobile'}
-                  onClick={() => setViewport('mobile')}
-                  data-psb="diff-vp-mobile"
-                >
-                  <svg
-                    width="13"
-                    height="13"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      aria-hidden="true"
+                    >
+                      <rect x="2" y="3" width="20" height="14" rx="2" />
+                    </svg>
+                    <span>{copy.viewportDesktop}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`psb-proposals-seg-btn${viewport === 'mobile' ? ' is-active' : ''}`}
+                    aria-pressed={viewport === 'mobile'}
+                    onClick={() => setViewport('mobile')}
+                    data-psb="diff-vp-mobile"
                   >
-                    <rect x="5" y="2" width="14" height="20" rx="2" />
-                  </svg>
-                  <span>{copy.viewportMobile}</span>
-                </button>
-              </div>
+                    <svg
+                      width="13"
+                      height="13"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      aria-hidden="true"
+                    >
+                      <rect x="5" y="2" width="14" height="20" rx="2" />
+                    </svg>
+                    <span>{copy.viewportMobile}</span>
+                  </button>
+                </div>
+              )}
 
               {props.onClose !== undefined ? (
                 <button
@@ -540,6 +795,82 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
           <div className="psb-proposals-stage-scroll">
             {activeProposal === null ? (
               <div className="psb-proposals-empty">{copy.emptyList}</div>
+            ) : diffMode === 'details' ? (
+              <div className="psb-details-shell" data-psb="diff-details-shell">
+                {activeProposal.summary ? (
+                  <p className="psb-details-summary">{activeProposal.summary}</p>
+                ) : null}
+                {activeProposal.items.length === 0 ? (
+                  <div className="psb-proposals-empty">{copy.detailsEmpty}</div>
+                ) : (
+                  activeProposal.items.map((item) => {
+                    const applied = isItemApplied(activeProposal, item);
+                    const checked = !applied && checkedIds.includes(item.id);
+                    const selectionLabel = applied
+                      ? copy.statusApplied
+                      : item.status === 'discarded'
+                        ? copy.statusDiscarded
+                        : checked
+                          ? copy.detailSelected
+                          : copy.detailUnselected;
+                    const rows = buildDetailRows(item, copy);
+                    const curate = buildCurateAssetRows(item, copy);
+                    return (
+                      <article
+                        key={item.id}
+                        className="psb-detail-card"
+                        data-psb={`detail-item-${item.id}`}
+                      >
+                        <header className="psb-detail-card-head">
+                          <h3 className="psb-detail-title">{item.title}</h3>
+                          <div className="psb-detail-badges">
+                            <span className="psb-proposals-tag">
+                              {operationTextOf(item.operation, copy)}
+                            </span>
+                            <span className={`psb-detail-risk is-${item.risk}`}>
+                              {riskTextOf(item.risk, copy)}
+                            </span>
+                            <span
+                              className={`psb-proposals-tag${applied || checked ? ' is-ok' : ''}`}
+                            >
+                              {selectionLabel}
+                            </span>
+                          </div>
+                        </header>
+                        {curate.rows.length > 0 ? (
+                          <div className="psb-detail-sublist">
+                            {curate.rows.map((row, idx) => (
+                              <div
+                                key={`${row.label}-${String(idx)}`}
+                                className="psb-detail-subrow"
+                              >
+                                <span className="psb-detail-label">{row.label}</span>
+                                <span className="psb-detail-value">{row.value}</span>
+                              </div>
+                            ))}
+                            {curate.remaining > 0 ? (
+                              <div className="psb-detail-more">
+                                {`${copy.fieldMoreItems} · ${String(curate.remaining)}`}
+                              </div>
+                            ) : null}
+                          </div>
+                        ) : rows.length > 0 ? (
+                          <dl className="psb-detail-grid">
+                            {rows.map((row) => (
+                              <div key={row.label} className="psb-detail-row">
+                                <dt className="psb-detail-label">{row.label}</dt>
+                                <dd className="psb-detail-value">{row.value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        ) : (
+                          <p className="psb-detail-more">{copy.detailsEmpty}</p>
+                        )}
+                      </article>
+                    );
+                  })
+                )}
+              </div>
             ) : loadingPreview && activePreview === null ? (
               <div className="psb-proposals-empty">{copy.loadingPreview}</div>
             ) : diffMode === 'wipe' ? (

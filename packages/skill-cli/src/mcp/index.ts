@@ -23,7 +23,7 @@ export {
   searchBlocksCatalog,
 } from './catalog.js';
 export type { CatalogBlockSummary, SearchBlocksOptions, SearchBlocksResult } from './catalog.js';
-export { MCP_TOOLS, callMcpTool } from './tools.js';
+export { MCP_TOOLS, callMcpTool, listMcpToolsForContext } from './tools.js';
 export type { McpRuntimeContext, McpToolCallResult, McpToolDefinition } from './tools.js';
 export { MCP_RESOURCES, readMcpResource } from './resources.js';
 export type { McpResourceContent, McpResourceDefinition } from './resources.js';

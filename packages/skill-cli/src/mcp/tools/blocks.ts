@@ -1516,7 +1516,7 @@ export const BLOCKS_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_search_blocks_catalog',
       description:
-        '搜索官方风格族（swiss-editorial / soft-minimal 共 597 块）与站点私有自定义板块（blocks/），返回适用页面类型、变体清单、默认参数与内容输入槽说明。',
+        '搜索官方风格族（swiss-editorial / soft-minimal 共 597 块）与站点私有自定义板块（blocks/），返回适用页面类型、变体清单、默认参数与内容输入槽说明。推荐优先使用 psb_discover_blocks（L1）与 psb_inspect_block（L2）按意图渐进挑块。',
       annotations: {
         title: '搜索板块目录',
         readOnlyHint: true,

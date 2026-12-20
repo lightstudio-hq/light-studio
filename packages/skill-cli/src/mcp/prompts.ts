@@ -39,9 +39,9 @@ const PROMPT_SPECS: readonly InternalPromptSpec[] = [
     },
     render: (args) =>
       [
-        '请先调用 psb_site_overview、psb_list_assets_and_works 和 psb_list_pages_and_collections 读取当前摄影站点情况。',
+        '请先读取资源 psb://site/taste-profile 与 psb://studio/selection，再依次调用 psb_site_overview、psb_query_library 和 psb_list_pages_and_collections 掌握当前站点、摄影品味与工作台选中项。',
         args['focus'] ? `摄影师主要方向：${args['focus']}。` : '',
-        '不要急着改文件，先用通俗中文总结：1）现有未归档照片与画幅分布；2）建议拆分的合集和专题画廊页面；3）建议选用的官方板块风格组合。等我确认后再动手。',
+        '先不要改动文件，请用通俗中文给出规划：1）未归档照片与画幅分布；2）建议拆分的合集、作品与专题画廊页面；3）先用 psb_discover_blocks（L1）筛选再结合 psb_inspect_block（L2）选定的官方板块组合；4）如后续进入多步编辑，提醒我用 psb_session_control(action="begin") 开始并在结束后调用 psb_session_control(action="end")，暂存模式下需在提案箱审阅采纳。',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -50,7 +50,7 @@ const PROMPT_SPECS: readonly InternalPromptSpec[] = [
     definition: {
       name: 'curate-home-blocks',
       description:
-        '按品类挑选并编排首页：从官方 597 块积木中挑选开场、专题入口与精选网格并配置首页。',
+        '按品类挑选并编排首页：先按品味档案与意图筛选候选板块，再精确检查预览并组合首页。',
       arguments: [
         {
           name: 'style',
@@ -61,10 +61,10 @@ const PROMPT_SPECS: readonly InternalPromptSpec[] = [
     },
     render: (args) =>
       [
-        '请先查看 psb_list_pages_and_collections 找到首页 pageId，再调用 psb_list_assets_and_works 查看可展示的作品与封面。',
-        '接着调用 psb_search_blocks_catalog（pageKind="home"）挑选开场（hero）、专题导览与精选作品网格板块。',
+        '请先读取资源 psb://site/taste-profile 与 psb://studio/selection，再调用 psb_list_pages_and_collections 找到首页 pageId，并用 psb_query_library 查看可展示的作品与封面联系表。',
+        '接着先用 psb_discover_blocks（L1，pageKind="home"）筛选 5–8 张候选板块卡，再用 psb_inspect_block（L2）核对选中板块的默认参数、输入槽与双底色预览图。',
         args['style'] ? `期望气质：${args['style']}。` : '',
-        '向我确认模块顺序后，使用 psb_update_page_blocks 更新首页，并运行 psb_run_check 与 psb_build_or_publish(mode="preview") 生成预览。',
+        '如有多套版式可选，先用 psb_compose_page_blocks(operation="elicit_layout") 或清晰选项向我确认；获准后先调用 psb_session_control(action="begin")，用 psb_compose_page_blocks 编排首页，运行 psb_run_check 与 psb_preview_and_audit(target="page") 检查双视口效果，最后调用 psb_session_control(action="end")（若命中暂存或分级把关，提醒我在提案箱查看并采纳）。',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -77,9 +77,9 @@ const PROMPT_SPECS: readonly InternalPromptSpec[] = [
     },
     render: (args) =>
       [
-        '请调用 psb_list_assets_and_works(kind="unassigned") 查找尚未做成作品的照片，读取它们的尺寸、画幅与拍摄日期（严禁猜测或编造未记录的地点）。',
+        '请先读取资源 psb://site/taste-profile 与 psb://studio/selection，再调用 psb_query_library 筛选未归档或同题材照片并查看联系表与不含 GPS 的拍摄参数（严禁猜测或编造未记录的地点）。',
         args['topic'] ? `专题主题参考：${args['topic']}。` : '',
-        '帮我建议哪些照片适合做单图、哪些适合组成组照并选好封面；确认后调用 psb_manage_collection 与 psb_create_work 落盘，再跑 psb_run_check 验证。',
+        '请先建议哪些照片适合做单图、哪些适合组成组照以及封面候选；确认后调用 psb_session_control(action="begin")，使用 psb_upsert_works_and_collections 批量创建或更新作品与合集（必要时先 dryRun 预检），再跑 psb_run_check 与 psb_preview_and_audit 验证，最后调用 psb_session_control(action="end")（如写入提案箱，请提示我去提案箱逐项确认）。',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -91,15 +91,16 @@ const PROMPT_SPECS: readonly InternalPromptSpec[] = [
     },
     render: () =>
       [
-        '请调用 psb_site_overview、psb_list_assets_and_works 和 psb_run_check(level="save")。',
-        '重点核查：1）哪些作品缺少英文或多语说明、标题是否过长；2）是否有单张图误建成组照；3）页脚署名与关于页信息是否完整。列出清单后再告诉我如何补充。',
+        '请先读取资源 psb://site/taste-profile 与 psb://studio/selection，再调用 psb_site_overview、psb_query_library 和 psb_run_check(level="save")。',
+        '重点核查：1）哪些作品缺少多语说明、标题是否过长或存在占位文案；2）是否有单张图误建成组照；3）页脚署名、关于页信息与版权水印设置是否完整。',
+        '列出清单并给出修改方案；获准后先调用 psb_session_control(action="begin")，使用 psb_update_copy_and_i18n 批量补齐文案，再运行 psb_run_check 与 psb_preview_and_audit 检查四语缺口，最后调用 psb_session_control(action="end")（若生成待审提案，提醒我在提案箱采纳）。',
       ].join('\n'),
   },
   {
     definition: {
       name: 'apply-visual-theme',
       description:
-        '改用暗房/瑞士高定/柔弧极简视觉主题：安全切换全站色盘、字体、圆角、按钮套件与字号比例。',
+        '改用暗房/瑞士高定/柔弧极简视觉主题：安全切换全站色盘、字体、圆角、按钮套件、字号比例与版权保护。',
       arguments: [
         {
           name: 'mood',
@@ -110,9 +111,9 @@ const PROMPT_SPECS: readonly InternalPromptSpec[] = [
     },
     render: (args) =>
       [
-        '请先读取资源 psb://site/theme-options 和 psb_site_overview 查看当前主题配置。',
+        '请先读取资源 psb://site/taste-profile、psb://studio/selection 和 psb://site/theme-options，再调用 psb_site_overview 查看当前主题与版权保护配置。',
         args['mood'] ? `我倾向的视觉调性：${args['mood']}。` : '',
-        '给出 2 组搭配建议（色盘 + 字体 + 圆角 + 按钮套件 + 字号比例），我选定后调用 psb_update_site_theme 应用并生成本地预览。',
+        '给出 2 组搭配建议（色盘、字体、圆角、按钮套件、字号比例及无损水印或 EXIF 底框选项）；我选定后先调用 psb_session_control(action="begin")，使用 psb_style_and_protection 统一应用，并调用 psb_preview_and_audit(target="page") 与 psb_run_check 核对效果，最后调用 psb_session_control(action="end")（若命中暂存或分级把关，请提示我在提案箱确认）。',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -121,12 +122,12 @@ const PROMPT_SPECS: readonly InternalPromptSpec[] = [
     definition: {
       name: 'pre-publish-site-audit',
       description:
-        '发布前全站自检：执行 publish 级严格检查，确认零阻断错误后安全构建或导出静态站点包。',
+        '发布前全站自检：执行 publish 级严格检查与部署体检，确认零阻断错误后再安全构建或规划发布。',
     },
     render: () =>
       [
-        '请依次调用 psb_run_check(level="publish") 与 psb_site_overview。',
-        '若存在阻塞问题（error），请用大白话逐条解释原因和对应作品/页面位置；若无阻塞问题，告知我是否可以运行 psb_build_or_publish(mode="publish")。',
+        '请先读取资源 psb://site/taste-profile 与 psb://studio/selection，再依次调用 psb_run_check(level="publish")、psb_preview_and_audit(target="page")、psb_deploy_check 和 psb_publish_and_deploy(action="plan")。',
+        '若存在阻塞问题（error），请用大白话逐条解释原因和对应作品/页面位置；若全部通过，先向我汇总发布差量与注意事项，确认后再用 psb_session_control(action="begin") -> psb_publish_and_deploy(action="publish") -> psb_session_control(action="end") 执行发布（若命中暂存模式，请提醒我在提案箱清单视图核对后采纳）。',
       ].join('\n'),
   },
 ];

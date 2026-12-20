@@ -495,4 +495,159 @@ describe('外部 AI 协作修复回归（F-01 / F-03 / F-05 / F-06）', () => {
     expect(remoteEnd.isError, JSON.stringify(remoteEnd.data)).toBe(false);
     expect(existsSync(lockFilePath(root))).toBe(false);
   });
+
+  it('R3: 服务端模式 tools/list 精简为 32 项并裁剪宿主路径参数，6 套内置提示词升级为现行主推工作流', async () => {
+    const root = await createV2Site('r3-tools-and-prompts');
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+
+    const desktop = createMcpServer({ root, quiet: true, serverMode: false, deps });
+    const server = createMcpServer({ root, quiet: true, serverMode: true, deps });
+
+    const desktopInit = (await desktop.handleRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18' },
+    })) as Extract<JsonRpcResponse, { result: unknown }>;
+    const desktopInstructions = (desktopInit.result as { instructions: string }).instructions;
+    expect(desktopInstructions).toContain('psb://site/taste-profile');
+    expect(desktopInstructions).toContain('psb_query_library');
+    expect(desktopInstructions).toContain('psb_discover_blocks');
+    expect(desktopInstructions).toContain('psb_session_control');
+
+    const serverInit = (await server.handleRequest({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18' },
+    })) as Extract<JsonRpcResponse, { result: unknown }>;
+    const serverInstructions = (serverInit.result as { instructions: string }).instructions;
+    expect(serverInstructions).toContain('Server mode');
+    expect(serverInstructions).toContain('psb://site/taste-profile');
+
+    const desktopList = (await desktop.handleRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+    })) as Extract<JsonRpcResponse, { result: unknown }>;
+    const desktopTools = (
+      desktopList.result as {
+        tools: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }>;
+      }
+    ).tools;
+    expect(desktopTools).toHaveLength(34);
+    expect(desktopTools.some((t) => t.name === 'psb_list_sites')).toBe(true);
+    expect(desktopTools.some((t) => t.name === 'psb_switch_site')).toBe(true);
+    expect(
+      desktopTools.find((t) => t.name === 'psb_import_and_rescan')?.inputSchema.properties?.[
+        'directory'
+      ],
+    ).toBeDefined();
+
+    const serverList = (await server.handleRequest({
+      jsonrpc: '2.0',
+      id: 2,
+      method: 'tools/list',
+    })) as Extract<JsonRpcResponse, { result: unknown }>;
+    const serverTools = (
+      serverList.result as {
+        tools: Array<{
+          name: string;
+          description: string;
+          inputSchema: { properties?: Record<string, Record<string, unknown>> };
+        }>;
+      }
+    ).tools;
+    expect(serverTools).toHaveLength(32);
+    expect(serverTools.some((t) => t.name === 'psb_list_sites')).toBe(false);
+    expect(serverTools.some((t) => t.name === 'psb_switch_site')).toBe(false);
+    for (const tool of serverTools) {
+      expect(tool.inputSchema.properties?.['root'], tool.name).toBeUndefined();
+    }
+    const importTool = serverTools.find((t) => t.name === 'psb_import_and_rescan');
+    expect(importTool?.inputSchema.properties?.['directory']).toBeUndefined();
+    expect(importTool?.inputSchema.properties?.['files']).toBeUndefined();
+    const buildTool = serverTools.find((t) => t.name === 'psb_build_or_publish');
+    expect(buildTool?.inputSchema.properties?.['outZipPath']).toBeUndefined();
+    expect(buildTool?.inputSchema.properties?.['mode']?.['enum']).toEqual([
+      'preview',
+      'build',
+      'publish',
+    ]);
+    const deployTool = serverTools.find((t) => t.name === 'psb_publish_and_deploy');
+    expect(deployTool?.inputSchema.properties?.['outZipPath']).toBeUndefined();
+    expect(deployTool?.inputSchema.properties?.['action']?.['enum']).toEqual(['plan', 'publish']);
+
+    // 隐藏工具在直呼时仍保留处理器并返回明确拒绝
+    const directListSites = await callTool(server, 3, 'psb_list_sites', {});
+    expect(directListSites.isError).toBe(true);
+    const directSwitchSite = await callTool(server, 4, 'psb_switch_site', { root: '/tmp/other' });
+    expect(directSwitchSite.isError).toBe(true);
+
+    // 6 套旧重叠工具描述包含主推新工具指引
+    const hintChecks: Array<[string, string]> = [
+      ['psb_search_blocks_catalog', 'psb_discover_blocks'],
+      ['psb_list_assets_and_works', 'psb_query_library'],
+      ['psb_create_work', 'psb_upsert_works_and_collections'],
+      ['psb_manage_collection', 'psb_upsert_works_and_collections'],
+      ['psb_update_page_blocks', 'psb_compose_page_blocks'],
+      ['psb_update_site_theme', 'psb_style_and_protection'],
+    ];
+    for (const [legacyName, preferredName] of hintChecks) {
+      const def = desktopTools.find((t) => t.name === legacyName) as
+        { description?: string } | undefined;
+      expect(def?.description, legacyName).toContain(preferredName);
+    }
+
+    // 6 套内置 prompt 名称不变且均引导读取品味档案、工作台选区与现行主推工具
+    const promptChecks: Array<[string, string[]]> = [
+      [
+        'plan-photography-site',
+        ['psb://site/taste-profile', 'psb_query_library', 'psb_discover_blocks'],
+      ],
+      [
+        'curate-home-blocks',
+        [
+          'psb://site/taste-profile',
+          'psb_inspect_block',
+          'psb_compose_page_blocks',
+          'elicit_layout',
+        ],
+      ],
+      [
+        'create-series-and-gallery',
+        ['psb://site/taste-profile', 'psb_query_library', 'psb_upsert_works_and_collections'],
+      ],
+      [
+        'audit-multilingual-and-credits',
+        ['psb://site/taste-profile', 'psb_update_copy_and_i18n', 'psb_preview_and_audit'],
+      ],
+      [
+        'apply-visual-theme',
+        ['psb://site/taste-profile', 'psb://site/theme-options', 'psb_style_and_protection'],
+      ],
+      [
+        'pre-publish-site-audit',
+        ['psb://site/taste-profile', 'psb_deploy_check', 'psb_publish_and_deploy'],
+      ],
+    ];
+    for (const [promptName, expectedTokens] of promptChecks) {
+      const res = (await server.handleRequest({
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'prompts/get',
+        params: { name: promptName },
+      })) as Extract<JsonRpcResponse, { result: unknown }>;
+      const text = (res.result as { messages: Array<{ content: { text: string } }> }).messages[0]!
+        .content.text;
+      for (const token of expectedTokens) {
+        expect(text, `${promptName} missing ${token}`).toContain(token);
+      }
+      expect(text, `${promptName} missing session_control`).toContain('psb_session_control');
+      expect(text, `${promptName} missing studio selection`).toContain('psb://studio/selection');
+    }
+  });
 });

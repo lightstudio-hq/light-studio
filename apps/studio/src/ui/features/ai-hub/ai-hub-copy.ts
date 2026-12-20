@@ -129,6 +129,26 @@ export interface AiHubCopy {
   readonly tokenIssueError: string;
   readonly tokenRevokeError: string;
   readonly tokenPrefixLabel: string;
+  readonly auditTitle: string;
+  readonly auditFilterAria: string;
+  readonly auditFilterAll: string;
+  readonly auditFilterBlocked: string;
+  readonly auditRefreshBtn: string;
+  readonly auditLoading: string;
+  readonly auditEmpty: string;
+  readonly auditLoadError: string;
+  readonly auditNoTokenLabel: string;
+  readonly auditOutcomeOk: string;
+  readonly auditOutcomeAuthFailed: string;
+  readonly auditOutcomeAuthLocked: string;
+  readonly auditOutcomeRateLimited: string;
+  readonly auditOutcomeScopeDenied: string;
+  readonly auditOutcomeInvalidSession: string;
+  readonly auditOutcomePayloadTooLarge: string;
+  readonly auditOutcomeInvalidRequest: string;
+  readonly auditOutcomeRpcError: string;
+  readonly auditOutcomeToolError: string;
+  readonly auditOutcomeOther: string;
   readonly retryBtn: string;
   readonly loadingPresets: string;
   readonly loadPresetsFailed: string;
@@ -252,6 +272,26 @@ const ZH_CN: AiHubCopy = {
   tokenIssueError: '签发令牌失败，请填写有效用途名称',
   tokenRevokeError: '吊销令牌失败，请稍后重试',
   tokenPrefixLabel: '前缀',
+  auditTitle: '远程调用日志',
+  auditFilterAria: '筛选调用日志',
+  auditFilterAll: '全部',
+  auditFilterBlocked: '仅异常',
+  auditRefreshBtn: '刷新',
+  auditLoading: '正在读取调用记录…',
+  auditEmpty: '暂无远程调用记录',
+  auditLoadError: '暂时没读取到调用记录',
+  auditNoTokenLabel: '匿名',
+  auditOutcomeOk: '正常',
+  auditOutcomeAuthFailed: '口令无效',
+  auditOutcomeAuthLocked: '已锁定',
+  auditOutcomeRateLimited: '已限流',
+  auditOutcomeScopeDenied: '权限拒绝',
+  auditOutcomeInvalidSession: '会话失效',
+  auditOutcomePayloadTooLarge: '请求过大',
+  auditOutcomeInvalidRequest: '格式错误',
+  auditOutcomeRpcError: '调用出错',
+  auditOutcomeToolError: '工具报错',
+  auditOutcomeOther: '异常',
   retryBtn: '重试',
   loadingPresets: '正在准备接入配置…',
   loadPresetsFailed: '暂时没读取到接入配置。',
@@ -428,6 +468,26 @@ const ZH_TW: AiHubCopy = {
   tokenIssueError: '簽發權杖失敗，請填寫有效用途名稱',
   tokenRevokeError: '撤銷權杖失敗，請稍後重試',
   tokenPrefixLabel: '前綴',
+  auditTitle: '遠端呼叫紀錄',
+  auditFilterAria: '篩選呼叫紀錄',
+  auditFilterAll: '全部',
+  auditFilterBlocked: '僅異常',
+  auditRefreshBtn: '重新整理',
+  auditLoading: '正在讀取呼叫紀錄…',
+  auditEmpty: '暫無遠端呼叫紀錄',
+  auditLoadError: '暫時無法讀取呼叫紀錄',
+  auditNoTokenLabel: '匿名',
+  auditOutcomeOk: '正常',
+  auditOutcomeAuthFailed: '權杖無效',
+  auditOutcomeAuthLocked: '已鎖定',
+  auditOutcomeRateLimited: '已限流',
+  auditOutcomeScopeDenied: '權限拒絕',
+  auditOutcomeInvalidSession: '工作階段失效',
+  auditOutcomePayloadTooLarge: '請求過大',
+  auditOutcomeInvalidRequest: '格式錯誤',
+  auditOutcomeRpcError: '呼叫出錯',
+  auditOutcomeToolError: '工具出錯',
+  auditOutcomeOther: '異常',
   retryBtn: '重試',
   loadingPresets: '正在準備接入設定…',
   loadPresetsFailed: '暫時無法讀取接入設定。',
@@ -604,6 +664,26 @@ const EN: AiHubCopy = {
   tokenIssueError: 'Failed to issue token, enter a valid label',
   tokenRevokeError: 'Failed to revoke token, try again',
   tokenPrefixLabel: 'Prefix',
+  auditTitle: 'Remote Call Log',
+  auditFilterAria: 'Filter call log',
+  auditFilterAll: 'All',
+  auditFilterBlocked: 'Errors',
+  auditRefreshBtn: 'Refresh',
+  auditLoading: 'Loading call log…',
+  auditEmpty: 'No remote calls yet',
+  auditLoadError: 'Could not load call log',
+  auditNoTokenLabel: 'Anonymous',
+  auditOutcomeOk: 'OK',
+  auditOutcomeAuthFailed: 'Auth failed',
+  auditOutcomeAuthLocked: 'Locked',
+  auditOutcomeRateLimited: 'Rate limit',
+  auditOutcomeScopeDenied: 'Denied',
+  auditOutcomeInvalidSession: 'Bad session',
+  auditOutcomePayloadTooLarge: 'Too large',
+  auditOutcomeInvalidRequest: 'Bad request',
+  auditOutcomeRpcError: 'Call error',
+  auditOutcomeToolError: 'Tool error',
+  auditOutcomeOther: 'Error',
   retryBtn: 'Retry',
   loadingPresets: 'Loading setup presets…',
   loadPresetsFailed: 'Could not load setup presets.',
@@ -781,6 +861,26 @@ const JA: AiHubCopy = {
   tokenIssueError: 'トークンの発行に失敗しました',
   tokenRevokeError: 'トークンの失効に失敗しました',
   tokenPrefixLabel: '先頭',
+  auditTitle: 'リモート呼出ログ',
+  auditFilterAria: 'ログ絞り込み',
+  auditFilterAll: 'すべて',
+  auditFilterBlocked: '異常のみ',
+  auditRefreshBtn: '更新',
+  auditLoading: '呼出ログを読込中…',
+  auditEmpty: '呼出記録はまだありません',
+  auditLoadError: 'ログを読み込めませんでした',
+  auditNoTokenLabel: '匿名',
+  auditOutcomeOk: '正常',
+  auditOutcomeAuthFailed: '認証失敗',
+  auditOutcomeAuthLocked: 'ロック中',
+  auditOutcomeRateLimited: '制限中',
+  auditOutcomeScopeDenied: '権限拒否',
+  auditOutcomeInvalidSession: '無効セッション',
+  auditOutcomePayloadTooLarge: 'サイズ超過',
+  auditOutcomeInvalidRequest: '形式不正',
+  auditOutcomeRpcError: '呼出エラー',
+  auditOutcomeToolError: 'ツール異常',
+  auditOutcomeOther: '異常',
   retryBtn: '再試行',
   loadingPresets: '接続設定を準備中…',
   loadPresetsFailed: '接続設定を読み込めませんでした。',

@@ -607,5 +607,20 @@ test.describe('Track 2C 真实自托管服务器远程 MCP 与部署规划 E2E',
     await recoverBtn.click();
     await expect(pill).toHaveCount(0, { timeout: 5_000 });
     await expect(page.locator('[data-psb="collab-banner"]')).toHaveCount(0);
+
+    // 8. 验证远程调用日志面板展示真实调用，且「仅异常」筛选仅保留异常记录，界面维持简洁无括号
+    const auditPanel = page.locator('[data-psb="ai-hub-audit"]');
+    await expect(auditPanel).toBeVisible();
+    await page.locator('[data-psb="ai-audit-refresh-btn"]').click();
+    const auditRows = page.locator('[data-psb="ai-audit-row"]');
+    await expect(auditRows.first()).toBeVisible({ timeout: 5_000 });
+    await expect(auditPanel).toContainText('psb_site_overview');
+    await expect(auditPanel).toContainText('口令无效');
+
+    await page.locator('[data-psb="ai-audit-filter-blocked"]').click();
+    await expect(auditPanel).toContainText('口令无效', { timeout: 5_000 });
+    await expect(auditPanel).not.toContainText('psb_site_overview');
+
+    await assertCleanRemoteAiUi(aiHub, forbiddenFragments);
   });
 });

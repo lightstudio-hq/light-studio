@@ -16,6 +16,8 @@ import { routeToHash } from '../../app/router.js';
 import type { StudioClient } from '../../data/client.js';
 import {
   createOnboardingClient,
+  type McpAuditEntryView,
+  type McpAuditFilterView,
   type McpProbeResultView,
   type McpTokenScopeView,
   type McpTokenSummaryView,
@@ -340,6 +342,13 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   const [revokingTokenId, setRevokingTokenId] = useState<string | null>(null);
   const [issuedPlaintextToken, setIssuedPlaintextToken] = useState<string | null>(null);
   const [tokenActionError, setTokenActionError] = useState<string | null>(null);
+  const [auditFilter, setAuditFilter] = useState<McpAuditFilterView>('all');
+  const [auditReloadSeq, setAuditReloadSeq] = useState(0);
+  const [auditState, setAuditState] = useState<
+    | Readonly<{ status: 'loading' }>
+    | Readonly<{ status: 'error' }>
+    | Readonly<{ status: 'ready'; events: readonly McpAuditEntryView[]; total: number }>
+  >({ status: 'loading' });
 
   const reloadPresets = useCallback((): void => {
     setPresetsState({ status: 'loading' });
@@ -515,6 +524,86 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       alive = false;
     };
   }, [isServerMode, onboardingClient, props.siteContext.projectRoot]);
+
+  const handleSelectAuditFilter = useCallback(
+    (next: McpAuditFilterView): void => {
+      if (next === auditFilter) {
+        return;
+      }
+      setAuditState({ status: 'loading' });
+      setAuditFilter(next);
+    },
+    [auditFilter],
+  );
+
+  const handleReloadAudit = useCallback((): void => {
+    setAuditState({ status: 'loading' });
+    setAuditReloadSeq((seq) => seq + 1);
+  }, []);
+
+  useEffect(() => {
+    if (!isServerMode) {
+      return undefined;
+    }
+    let alive = true;
+    void onboardingClient.listMcpAudit({ limit: 50, filter: auditFilter }).then((result) => {
+      if (!alive) {
+        return;
+      }
+      if (result.ok) {
+        setAuditState({
+          status: 'ready',
+          events: result.value.events,
+          total: result.value.total,
+        });
+      } else {
+        setAuditState({ status: 'error' });
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [auditFilter, auditReloadSeq, isServerMode, onboardingClient, props.siteContext.projectRoot]);
+
+  const formatAuditOutcome = useCallback(
+    (entry: McpAuditEntryView): { readonly label: string; readonly ok: boolean } => {
+      if (entry.outcome === 'ok' && entry.status < 400) {
+        return { label: copy.auditOutcomeOk, ok: true };
+      }
+      if (entry.outcome === 'auth-locked' || entry.outcome.startsWith('auth-locked-')) {
+        return { label: copy.auditOutcomeAuthLocked, ok: false };
+      }
+      if (
+        entry.outcome === 'auth-failed' ||
+        entry.outcome === 'auth-missing' ||
+        entry.outcome === 'auth-invalid' ||
+        entry.outcome === 'auth-expired' ||
+        entry.outcome === 'auth-revoked'
+      ) {
+        return { label: copy.auditOutcomeAuthFailed, ok: false };
+      }
+      switch (entry.outcome) {
+        case 'rate-limited':
+        case 'heavy-rate-limited':
+          return { label: copy.auditOutcomeRateLimited, ok: false };
+        case 'scope-denied':
+          return { label: copy.auditOutcomeScopeDenied, ok: false };
+        case 'invalid-session':
+          return { label: copy.auditOutcomeInvalidSession, ok: false };
+        case 'payload-too-large':
+          return { label: copy.auditOutcomePayloadTooLarge, ok: false };
+        case 'invalid-request':
+          return { label: copy.auditOutcomeInvalidRequest, ok: false };
+        case 'rpc-error':
+          return { label: copy.auditOutcomeRpcError, ok: false };
+        case 'tool-error':
+          return { label: copy.auditOutcomeToolError, ok: false };
+        default:
+          return { label: copy.auditOutcomeOther, ok: false };
+      }
+    },
+    [copy],
+  );
 
   const handleIssueToken = useCallback(async (): Promise<void> => {
     if (tokenBusy) {
@@ -1369,6 +1458,101 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           </div>
         ) : null}
       </section>
+
+      {isServerMode ? (
+        <div className="psb-ai-section" data-psb="ai-hub-audit-slot">
+          <section aria-label={copy.auditTitle} className="psb-ai-panel" data-psb="ai-hub-audit">
+            <div className="psb-ai-panel-head">
+              <h2 className="psb-ai-section-title">{copy.auditTitle}</h2>
+              <div className="psb-ai-audit-controls">
+                <div aria-label={copy.auditFilterAria} className="psb-ai-seg-group" role="group">
+                  <button
+                    aria-pressed={auditFilter === 'all'}
+                    className={`psb-ai-seg-btn${auditFilter === 'all' ? ' psb-ai-seg-btn--active' : ''}`}
+                    data-psb="ai-audit-filter-all"
+                    onClick={() => {
+                      handleSelectAuditFilter('all');
+                    }}
+                    type="button"
+                  >
+                    {copy.auditFilterAll}
+                  </button>
+                  <button
+                    aria-pressed={auditFilter === 'blocked'}
+                    className={`psb-ai-seg-btn${auditFilter === 'blocked' ? ' psb-ai-seg-btn--active' : ''}`}
+                    data-psb="ai-audit-filter-blocked"
+                    onClick={() => {
+                      handleSelectAuditFilter('blocked');
+                    }}
+                    type="button"
+                  >
+                    {copy.auditFilterBlocked}
+                  </button>
+                </div>
+                <button
+                  className="btn btn-sm btn-secondary"
+                  data-psb="ai-audit-refresh-btn"
+                  disabled={auditState.status === 'loading'}
+                  onClick={handleReloadAudit}
+                  type="button"
+                >
+                  {copy.auditRefreshBtn}
+                </button>
+              </div>
+            </div>
+
+            {auditState.status === 'loading' ? (
+              <p className="psb-ai-guide-line">{copy.auditLoading}</p>
+            ) : auditState.status === 'error' ? (
+              <div className="psb-ai-error-box" data-psb="ai-audit-error" role="alert">
+                <span>{copy.auditLoadError}</span>
+                <button
+                  className="btn btn-sm btn-secondary"
+                  onClick={handleReloadAudit}
+                  type="button"
+                >
+                  {copy.retryBtn}
+                </button>
+              </div>
+            ) : auditState.events.length === 0 ? (
+              <p className="psb-ai-guide-line">{copy.auditEmpty}</p>
+            ) : (
+              <ul className="psb-ai-audit-list" data-psb="ai-audit-list">
+                {auditState.events.map((entry, idx) => {
+                  const outcome = formatAuditOutcome(entry);
+                  const displayTime = entry.ts.replace('T', ' ').slice(0, 19);
+                  const target = entry.tool ?? entry.method;
+                  return (
+                    <li
+                      className="psb-ai-audit-row"
+                      data-psb="ai-audit-row"
+                      key={`${entry.ts}-${entry.method}-${String(idx)}`}
+                    >
+                      <div className="psb-ai-audit-main">
+                        <span
+                          className={`psb-ai-badge ${outcome.ok ? 'psb-ai-badge--ok' : 'psb-ai-badge--error'}`}
+                        >
+                          {outcome.label}
+                        </span>
+                        <span className="psb-ai-audit-target">{target}</span>
+                        <span className="psb-ai-audit-meta">
+                          {entry.label ?? copy.auditNoTokenLabel}
+                        </span>
+                      </div>
+                      <div className="psb-ai-audit-sub">
+                        <span className="psb-ai-audit-meta">{entry.source}</span>
+                        <span className="psb-ai-audit-meta">{String(entry.status)}</span>
+                        <span className="psb-ai-audit-meta">{`${String(entry.durationMs)} ms`}</span>
+                        <span className="psb-ai-audit-meta">{displayTime}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
+        </div>
+      ) : null}
 
       <div className="psb-ai-section" data-psb="ai-hub-taste-slot">
         <section aria-label={copy.tasteTitle} className="psb-ai-panel" data-psb="ai-hub-taste">

@@ -8,7 +8,7 @@
  * 4. 审计日志 `<root>/.studio/mcp-audit.jsonl`（权限 `0600`，2 MiB 轮转保留 `.1`）严禁记录明文令牌、Cookie、原始参数或宿主绝对路径。
  */
 
-import { appendFile, chmod, mkdir, rm, stat } from 'node:fs/promises';
+import { appendFile, chmod, mkdir, readFile, rm, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 
 import { renameWithRetry, type McpTokenScope } from '@psb/project-io';
@@ -388,6 +388,114 @@ function runSerializedAudit(root: string, task: () => Promise<void>): Promise<vo
       auditWriteChainsByRoot.delete(key);
     }
   });
+}
+
+export type McpAuditFilter = 'all' | 'blocked';
+
+export interface ReadMcpAuditOptions {
+  readonly limit?: number;
+  readonly filter?: McpAuditFilter;
+  readonly tokenId?: string;
+}
+
+export interface ReadMcpAuditResult {
+  readonly events: readonly McpAuditEntry[];
+  readonly total: number;
+}
+
+const DEFAULT_AUDIT_READ_LIMIT = 50;
+const MAX_AUDIT_READ_LIMIT = 200;
+
+async function readFileTextIfExists(filePath: string): Promise<string> {
+  try {
+    return await readFile(filePath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function parseAuditEntryLine(line: string): McpAuditEntry | null {
+  const trimmed = line.trim();
+  if (trimmed === '') {
+    return null;
+  }
+  let raw: unknown;
+  try {
+    raw = JSON.parse(trimmed);
+  } catch {
+    return null;
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const rec = raw as Record<string, unknown>;
+  if (
+    typeof rec['ts'] !== 'string' ||
+    typeof rec['source'] !== 'string' ||
+    typeof rec['method'] !== 'string' ||
+    typeof rec['outcome'] !== 'string' ||
+    typeof rec['status'] !== 'number' ||
+    !Number.isFinite(rec['status']) ||
+    typeof rec['durationMs'] !== 'number' ||
+    !Number.isFinite(rec['durationMs'])
+  ) {
+    return null;
+  }
+  const tokenId = typeof rec['tokenId'] === 'string' ? scrubAuditText(rec['tokenId'], 64) : null;
+  const label = typeof rec['label'] === 'string' ? scrubAuditText(rec['label'], 80) : null;
+  const tool = typeof rec['tool'] === 'string' ? scrubAuditText(rec['tool'], 80) : undefined;
+  return {
+    ts: scrubAuditText(rec['ts'], 40),
+    tokenId,
+    label,
+    source: scrubSourceForAudit(rec['source']),
+    method: scrubAuditText(rec['method'], 80),
+    ...(tool === undefined ? {} : { tool }),
+    outcome: scrubAuditText(rec['outcome'], 40),
+    status: rec['status'],
+    durationMs: Math.max(0, Math.round(rec['durationMs'])),
+  };
+}
+
+/**
+ * 读取并二次脱敏远程 MCP 审计日志（含 `.1` 轮转文件，按时间倒序返回）。
+ */
+export async function readMcpAuditEvents(
+  root: string,
+  options: ReadMcpAuditOptions = {},
+): Promise<ReadMcpAuditResult> {
+  const rawLimit = options.limit ?? DEFAULT_AUDIT_READ_LIMIT;
+  const limit = Math.min(MAX_AUDIT_READ_LIMIT, Math.max(1, Math.trunc(rawLimit)));
+  const filter = options.filter ?? 'all';
+  const tokenIdFilter =
+    options.tokenId !== undefined && options.tokenId.trim() !== ''
+      ? options.tokenId.trim()
+      : undefined;
+
+  const filePath = mcpAuditFilePath(root);
+  const [rotatedText, currentText] = await Promise.all([
+    readFileTextIfExists(`${filePath}.1`),
+    readFileTextIfExists(filePath),
+  ]);
+  const combinedLines = [...rotatedText.split(/\r?\n/u), ...currentText.split(/\r?\n/u)];
+  const parsed: McpAuditEntry[] = [];
+  for (let i = combinedLines.length - 1; i >= 0; i -= 1) {
+    const entry = parseAuditEntryLine(combinedLines[i] ?? '');
+    if (entry === null) {
+      continue;
+    }
+    if (tokenIdFilter !== undefined && entry.tokenId !== tokenIdFilter) {
+      continue;
+    }
+    if (filter === 'blocked' && entry.outcome === 'ok' && entry.status < 400) {
+      continue;
+    }
+    parsed.push(entry);
+  }
+  return {
+    events: parsed.slice(0, limit),
+    total: parsed.length,
+  };
 }
 
 export interface AppendMcpAuditOptions {

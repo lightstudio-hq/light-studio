@@ -2233,7 +2233,7 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_create_work',
       description:
-        '从已导入的照片素材创建单图作品（1 张）或组照作品（多张），支持填写标题、多语文案、正文并可选归入指定合集，严格复用项目锁与安全把关策略。',
+        '从已导入的照片素材创建单图作品（1 张）或组照作品（多张），支持填写标题、多语文案、正文并可选归入指定合集，严格复用项目锁与安全把关策略。批量或统一编辑推荐优先使用 psb_upsert_works_and_collections。',
       annotations: {
         title: '创建摄影作品',
         readOnlyHint: false,
@@ -2278,7 +2278,7 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_manage_collection',
       description:
-        '创建合集、重命名合集，或调整合集内的作品成员归属与顺序，严格校验树形无环与 schema 后按安全策略直写或暂存。',
+        '创建合集、重命名合集，或调整合集内的作品成员归属与顺序，严格校验树形无环与 schema 后按安全策略直写或暂存。批量或统一编辑推荐优先使用 psb_upsert_works_and_collections。',
       annotations: {
         title: '管理合集与成员',
         readOnlyHint: false,
@@ -2321,7 +2321,7 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_update_page_blocks',
       description:
-        '向指定 v2 页面追加、整页替换、局部替换、重排或移除板块；支持传入简写 official blockId 自动补齐版本/变体/默认参数，按安全策略直写或生成待审提案。',
+        '向指定 v2 页面追加、整页替换、局部替换、重排或移除板块；支持传入简写 official blockId 自动补齐版本/变体/默认参数，按安全策略直写或生成待审提案。推荐优先使用 psb_compose_page_blocks（含局部微调与选项追问）。',
       annotations: {
         title: '更新页面板块',
         readOnlyHint: false,
@@ -2369,7 +2369,7 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_update_site_theme',
       description:
-        '更新 v2 站点的全站 5 项视觉主题配置：palette（色盘）、fontPair（字体搭配）、radiusTier（圆角档位）、buttonKit（按钮套件）、scalePreset（字号比例）。',
+        '更新 v2 站点的全站 5 项视觉主题配置：palette（色盘）、fontPair（字体搭配）、radiusTier（圆角档位）、buttonKit（按钮套件）、scalePreset（字号比例）。推荐优先使用 psb_style_and_protection 统一调整外观与版权保护。',
       annotations: {
         title: '更新全站主题',
         readOnlyHint: false,

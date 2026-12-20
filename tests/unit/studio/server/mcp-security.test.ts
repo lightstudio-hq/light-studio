@@ -9,7 +9,8 @@
  */
 
 import { existsSync } from 'node:fs';
-import { readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -20,6 +21,7 @@ import {
   appendMcpAuditEvent,
   isMcpCallAllowedForScope,
   mcpAuditFilePath,
+  readMcpAuditEvents,
   scrubSourceForAudit,
 } from '../../../../apps/studio/src/server/mcp-security.js';
 import {
@@ -323,6 +325,77 @@ describe('McpSecurityGuard 认证锁定、滑动限流、只读白名单与脱�
     const rotated = await readFile(auditPath, 'utf8');
     expect(rotated).toContain('after-rotate');
     expect(rotated.length).toBeLessThan(1024);
+  });
+
+  it('readMcpAuditEvents 合并 .1 轮转文件、倒序返回、支持 filter/tokenId/limit 并二次脱敏', async () => {
+    const root = await createV2Site('r3-read-audit');
+    dirs.push(root);
+
+    const auditPath = mcpAuditFilePath(root);
+    await mkdir(dirname(auditPath), { recursive: true });
+
+    const rotatedLines = [
+      JSON.stringify({
+        ts: '2026-12-20T01:00:00.000Z',
+        tokenId: 'tok-1',
+        label: 'old-ok',
+        source: '198.51.100.12',
+        method: 'tools/list',
+        outcome: 'ok',
+        status: 200,
+        durationMs: 4,
+      }),
+      '{bad-json-line',
+    ].join('\n');
+    const activeLines = [
+      JSON.stringify({
+        ts: '2026-12-20T01:01:00.000Z',
+        tokenId: 'tok-1',
+        label: `Bearer psb_mcp_${'f'.repeat(32)} C:\\Users\\demo\\secret`,
+        source: '198.51.100.13',
+        method: 'tools/call',
+        tool: 'psb_update_site_theme',
+        outcome: 'scope-denied',
+        status: 403,
+        durationMs: 7,
+      }),
+      JSON.stringify({
+        ts: '2026-12-20T01:02:00.000Z',
+        tokenId: 'tok-2',
+        label: 'writer-ok',
+        source: '127.0.0.1',
+        method: 'tools/call',
+        tool: 'psb_site_overview',
+        outcome: 'ok',
+        status: 200,
+        durationMs: 11,
+      }),
+    ].join('\n');
+
+    await writeFile(`${auditPath}.1`, `${rotatedLines}\n`, 'utf8');
+    await writeFile(auditPath, `${activeLines}\n`, 'utf8');
+
+    const all = await readMcpAuditEvents(root, { limit: 999 });
+    expect(all.total).toBe(3);
+    expect(all.events).toHaveLength(3);
+    expect(all.events[0]?.ts).toBe('2026-12-20T01:02:00.000Z');
+    expect(all.events[2]?.ts).toBe('2026-12-20T01:00:00.000Z');
+    expect(all.events[1]?.label).not.toContain(`psb_mcp_${'f'.repeat(32)}`);
+    expect(all.events[1]?.label).not.toContain('C:\\Users\\demo');
+    expect(all.events[0]?.source).toBe('127.0.0.1');
+    expect(all.events[2]?.source).toBe('198.51.100.x');
+
+    const limited = await readMcpAuditEvents(root, { limit: 0 });
+    expect(limited.events).toHaveLength(1);
+    expect(limited.total).toBe(3);
+
+    const blocked = await readMcpAuditEvents(root, { filter: 'blocked' });
+    expect(blocked.total).toBe(1);
+    expect(blocked.events[0]?.outcome).toBe('scope-denied');
+
+    const byToken = await readMcpAuditEvents(root, { tokenId: 'tok-1' });
+    expect(byToken.total).toBe(2);
+    expect(byToken.events.every((event) => event.tokenId === 'tok-1')).toBe(true);
   });
 });
 

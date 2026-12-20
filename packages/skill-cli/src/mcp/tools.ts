@@ -89,6 +89,111 @@ export const MCP_TOOLS: readonly McpToolDefinition[] = ORDERED_ENTRIES.map(
   (entry) => entry.definition,
 );
 
+const SERVER_MODE_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
+  'psb_list_sites',
+  'psb_switch_site',
+]);
+
+function cloneSchemaWithoutKeys(
+  schema: McpToolDefinition['inputSchema'],
+  removedKeys: ReadonlySet<string>,
+  propertyMutator?: (properties: Record<string, unknown>) => void,
+): McpToolDefinition['inputSchema'] {
+  const nextSchema: Record<string, unknown> = { ...schema };
+  const rawProps = schema['properties'];
+  if (isRecord(rawProps)) {
+    const nextProps: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(rawProps)) {
+      if (removedKeys.has(key)) {
+        continue;
+      }
+      nextProps[key] = isRecord(value) ? { ...value } : value;
+    }
+    propertyMutator?.(nextProps);
+    nextSchema['properties'] = nextProps;
+  }
+  const rawRequired = schema['required'];
+  if (Array.isArray(rawRequired)) {
+    const filtered = rawRequired.filter(
+      (entry): entry is string => typeof entry === 'string' && !removedKeys.has(entry),
+    );
+    if (filtered.length > 0) {
+      nextSchema['required'] = filtered;
+    } else {
+      delete nextSchema['required'];
+    }
+  }
+  return nextSchema;
+}
+
+function adaptToolDefinitionForServerMode(definition: McpToolDefinition): McpToolDefinition {
+  if (definition.name === 'psb_import_and_rescan') {
+    return {
+      ...definition,
+      description:
+        '服务端模式仅支持对站内既有缺 EXIF 照片只读补扫相机参数（强制剥离 GPS 且保护原片）；从宿主本地目录导入照片仅桌面端可用。',
+      inputSchema: cloneSchemaWithoutKeys(
+        definition.inputSchema,
+        new Set(['root', 'directory', 'files']),
+      ),
+    };
+  }
+  if (definition.name === 'psb_build_or_publish') {
+    return {
+      ...definition,
+      description:
+        '执行本地预览构建（preview）、正式静态构建（build）或安全发布（publish），复用锁、检查与指纹新鲜度校验；export 导出本地压缩包仅桌面端可用。',
+      inputSchema: cloneSchemaWithoutKeys(
+        definition.inputSchema,
+        new Set(['root', 'outZipPath']),
+        (props) => {
+          const modeProp = props['mode'];
+          if (isRecord(modeProp)) {
+            props['mode'] = { ...modeProp, enum: ['preview', 'build', 'publish'] };
+          }
+        },
+      ),
+    };
+  }
+  if (definition.name === 'psb_publish_and_deploy') {
+    return {
+      ...definition,
+      description:
+        '离线无密钥构建发布与部署差量规划工具：plan 只读预览 dist/ 就绪度与增删差量；publish 正式发布并更新差量摘要（export 仅桌面端可用）。',
+      inputSchema: cloneSchemaWithoutKeys(
+        definition.inputSchema,
+        new Set(['root', 'outZipPath']),
+        (props) => {
+          const actionProp = props['action'];
+          if (isRecord(actionProp)) {
+            props['action'] = { ...actionProp, enum: ['plan', 'publish'] };
+          }
+        },
+      ),
+    };
+  }
+  return {
+    ...definition,
+    inputSchema: cloneSchemaWithoutKeys(definition.inputSchema, new Set(['root'])),
+  };
+}
+
+/**
+ * 按运行环境返回暴露给 `tools/list` 的工具定义。
+ * 桌面端保留全部 34 项与既有顺序；服务端模式隐藏本机多站切换工具并裁剪宿主路径参数，
+ * 但 `HANDLER_BY_NAME` 仍保留全部处理函数以便直呼时返回明确拒绝提示。
+ */
+export function listMcpToolsForContext(ctx: {
+  readonly serverMode?: boolean;
+}): readonly McpToolDefinition[] {
+  if (ctx.serverMode !== true) {
+    return MCP_TOOLS;
+  }
+  return MCP_TOOLS.filter((definition) => !SERVER_MODE_HIDDEN_TOOLS.has(definition.name)).map(
+    adaptToolDefinitionForServerMode,
+  );
+}
+
 const HANDLER_BY_NAME = new Map<string, McpToolHandler>(
   ORDERED_ENTRIES.map((entry) => [entry.definition.name, entry.handler]),
 );

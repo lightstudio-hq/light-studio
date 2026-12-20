@@ -24,7 +24,7 @@ import {
   type JsonRpcResponse,
 } from './protocol.js';
 import { MCP_RESOURCES, readMcpResource } from './resources.js';
-import { MCP_TOOLS, callMcpTool, type McpRuntimeContext } from './tools.js';
+import { callMcpTool, listMcpToolsForContext, type McpRuntimeContext } from './tools.js';
 import { redactHostPath, type McpToolCallResult } from './tools/shared.js';
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
@@ -188,8 +188,17 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
               name: 'light-studio-psb',
               version: options.deps.version,
             },
-            instructions:
-              'Connected to Light Studio photography site workspace. Always inspect via psb_site_overview and psb_list_assets_and_works before editing. Never invent unrecorded photo metadata or bypass psb_run_check.',
+            instructions: [
+              'Connected to Light Studio photography site workspace.',
+              'Start by reading psb_site_overview, psb://site/taste-profile, and psb://studio/selection before planning edits.',
+              'Prefer modern intent tools: psb_query_library for media screening, psb_discover_blocks + psb_inspect_block for L1/L2 block selection, psb_compose_page_blocks for layout edits (including elicit_layout), psb_upsert_works_and_collections for batch works/collections, psb_style_and_protection for theme/watermark, psb_update_copy_and_i18n for copy, and psb_deploy_check + psb_publish_and_deploy for release planning.',
+              'Wrap multi-step edits with psb_session_control(begin -> end), respect staging/tiered proposal approvals, never invent unrecorded photo metadata, and always verify with psb_run_check or psb_preview_and_audit.',
+              ...(serverMode
+                ? [
+                    'Server mode is bound to a single remote site: omit host root/directory/files/outZipPath arguments; psb_list_sites, psb_switch_site, and export are desktop-only.',
+                  ]
+                : []),
+            ].join(' '),
           });
         }
 
@@ -197,7 +206,7 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
           return formatJsonRpcSuccess(id, {});
 
         case 'tools/list':
-          return formatJsonRpcSuccess(id, { tools: MCP_TOOLS });
+          return formatJsonRpcSuccess(id, { tools: listMcpToolsForContext({ serverMode }) });
 
         case 'tools/call': {
           if (!isRecord(request.params) || typeof request.params['name'] !== 'string') {

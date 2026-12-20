@@ -66,6 +66,25 @@ export interface RevokeMcpTokenPayload {
   readonly tokenId: string;
 }
 
+export type McpAuditFilterView = 'all' | 'blocked';
+
+export interface McpAuditEntryView {
+  readonly ts: string;
+  readonly tokenId: string | null;
+  readonly label: string | null;
+  readonly source: string;
+  readonly method: string;
+  readonly tool?: string;
+  readonly outcome: string;
+  readonly status: number;
+  readonly durationMs: number;
+}
+
+export interface McpAuditListPayload {
+  readonly events: readonly McpAuditEntryView[];
+  readonly total: number;
+}
+
 export interface McpBundleDownloadView {
   readonly fileName: string;
   readonly bytes: number;
@@ -92,6 +111,11 @@ export interface OnboardingClient {
     options?: { readonly scope?: McpTokenScopeView; readonly expiresAt?: string },
   ): Promise<ApiResult<IssueMcpTokenPayload>>;
   revokeMcpToken(tokenId: string): Promise<ApiResult<RevokeMcpTokenPayload>>;
+  listMcpAudit(options?: {
+    readonly limit?: number;
+    readonly filter?: McpAuditFilterView;
+    readonly tokenId?: string;
+  }): Promise<ApiResult<McpAuditListPayload>>;
 }
 
 const TOKEN_STORAGE_KEY = 'psb.studio.token';
@@ -294,5 +318,22 @@ export function createOnboardingClient(options: OnboardingClientOptions = {}): O
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({}),
       }),
+
+    listMcpAudit: (auditOptions) => {
+      const params = new URLSearchParams();
+      if (auditOptions?.limit !== undefined) {
+        params.set('limit', String(auditOptions.limit));
+      }
+      if (auditOptions?.filter !== undefined) {
+        params.set('filter', auditOptions.filter);
+      }
+      if (auditOptions?.tokenId !== undefined && auditOptions.tokenId.trim() !== '') {
+        params.set('tokenId', auditOptions.tokenId.trim());
+      }
+      const query = params.toString();
+      return requestJson<McpAuditListPayload>(
+        query.length === 0 ? '/api/mcp/audit' : `/api/mcp/audit?${query}`,
+      );
+    },
   };
 }

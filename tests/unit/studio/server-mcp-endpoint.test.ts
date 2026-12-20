@@ -1546,4 +1546,107 @@ describe('F-02 远程 MCP 会话持久化、Mcp-Session-Id 与跨令牌隔离', 
     await writerPromise;
     expect(writerEntered).toBe(true);
   });
+
+  it('GET /api/mcp/audit 仅允许 server 模式管理员 Cookie 访问并校验查询参数', async () => {
+    const desktopRoot = await createV2Site('desktop-audit-route');
+    dirs.push(desktopRoot);
+    const desktop = await createStudioServer({
+      root: desktopRoot,
+      appVersion: '0.0.0-test',
+      now: () => FIXED_NOW,
+      runtimeMode: 'desktop',
+      authMode: 'desktop-token',
+    });
+    servers.push(desktop);
+    const desktopAudit = await fetch(`${desktop.url}/api/mcp/audit`, {
+      headers: { 'x-psb-token': desktop.token },
+    });
+    expect(desktopAudit.status).toBe(403);
+    expect(await desktopAudit.json()).toMatchObject({
+      ok: false,
+      reason: 'server-only',
+    });
+
+    const { server, cookie } = await setupServerModeStudio({
+      name: 'server-audit-route',
+      kind: 'v2',
+    });
+    const issuedRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ label: 'audit-ro', scope: 'read-only' }),
+    });
+    const issuedJson = (await issuedRes.json()) as { value: { plaintextToken: string } };
+    const roToken = issuedJson.value.plaintextToken;
+
+    // Bearer-only 必须被 401 拒绝
+    const bearerRes = await fetch(`${server.url}/api/mcp/audit`, {
+      headers: { authorization: `Bearer ${roToken}` },
+    });
+    expect(bearerRes.status).toBe(401);
+
+    // 产生一条正常调用与一条权限拒绝记录
+    await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${roToken}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'psb_site_overview', arguments: {} },
+      }),
+    });
+    await fetch(`${server.url}/api/mcp`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${roToken}` },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'psb_update_site_theme', arguments: { palette: 'paper' } },
+      }),
+    });
+
+    const allRes = await fetch(`${server.url}/api/mcp/audit?limit=10`, {
+      headers: { cookie },
+    });
+    expect(allRes.status).toBe(200);
+    const allJson = (await allRes.json()) as {
+      ok: boolean;
+      value: { events: Array<{ outcome: string; tool?: string }>; total: number };
+    };
+    expect(allJson.ok).toBe(true);
+    expect(allJson.value.total).toBe(2);
+    expect(allJson.value.events[0]?.outcome).toBe('scope-denied');
+    expect(allJson.value.events[1]?.outcome).toBe('ok');
+
+    const blockedRes = await fetch(`${server.url}/api/mcp/audit?filter=blocked`, {
+      headers: { cookie },
+    });
+    expect(blockedRes.status).toBe(200);
+    const blockedJson = (await blockedRes.json()) as {
+      ok: boolean;
+      value: { events: Array<{ outcome: string }>; total: number };
+    };
+    expect(blockedJson.ok).toBe(true);
+    expect(blockedJson.value.total).toBe(1);
+    expect(blockedJson.value.events[0]?.outcome).toBe('scope-denied');
+
+    const badLimit = await fetch(`${server.url}/api/mcp/audit?limit=999`, {
+      headers: { cookie },
+    });
+    expect(await badLimit.json()).toMatchObject({ ok: false, errorKind: 'usage' });
+
+    const badFilter = await fetch(`${server.url}/api/mcp/audit?filter=weird`, {
+      headers: { cookie },
+    });
+    expect(await badFilter.json()).toMatchObject({ ok: false, errorKind: 'usage' });
+
+    const postAudit = await fetch(`${server.url}/api/mcp/audit`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({}),
+    });
+    expect(postAudit.status).toBe(404);
+  });
 });

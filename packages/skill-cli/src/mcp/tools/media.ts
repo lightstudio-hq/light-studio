@@ -1309,7 +1309,7 @@ export const MEDIA_TOOL_ENTRIES: readonly McpToolEntry[] = [
     definition: {
       name: 'psb_list_assets_and_works',
       description:
-        '只读列出站内已导入照片素材（含宽高原尺寸、画幅方向、相机参数与不含任何 GPS 坐标的 EXIF 摘要）以及单图/组照作品目录和归属关系。',
+        '只读列出站内已导入照片素材（含宽高原尺寸、画幅方向、相机参数与不含任何 GPS 坐标的 EXIF 摘要）以及单图/组照作品目录和归属关系。推荐优先使用 psb_query_library 做量化筛片与联系表选图。',
       annotations: {
         title: '列出素材与作品目录',
         readOnlyHint: true,

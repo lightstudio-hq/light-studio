@@ -27,6 +27,9 @@ export interface ProposalItemView {
   readonly risk: ProposalRiskLevelView;
   readonly selectedByDefault?: boolean;
   readonly status?: 'pending' | 'applied' | 'skipped' | 'discarded';
+  readonly before?: Readonly<Record<string, unknown>>;
+  readonly after?: Readonly<Record<string, unknown>>;
+  readonly patch?: Readonly<Record<string, unknown>>;
 }
 
 export interface ProposalRecordView {
@@ -34,6 +37,7 @@ export interface ProposalRecordView {
   readonly id: string;
   readonly title: string;
   readonly summary?: string;
+  readonly createdBy?: string;
   readonly status: ProposalStatusView;
   readonly safetyTier: SafetyTierView;
   readonly baseRevision: string;

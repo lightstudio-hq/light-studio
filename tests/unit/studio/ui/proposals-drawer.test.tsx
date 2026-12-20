@@ -93,4 +93,102 @@ describe('ProposalsDrawer 四语本地化与卷帘标签条（R2-B）', () => {
       }
     }
   });
+
+  it('纯非视觉提案默认进入清单视图并展示结构化详情字段', () => {
+    const nonVisualProposals: readonly ProposalRecordView[] = [
+      {
+        version: 1,
+        id: 'prop-curate',
+        status: 'pending',
+        title: 'Curate gallery selection',
+        summary: 'Adjust rating and focal point for two photos',
+        safetyTier: 'staging',
+        createdAt: '2026-12-20T06:00:00.000Z',
+        updatedAt: '2026-12-20T06:00:00.000Z',
+        baseRevision: 'rev-2',
+        items: [
+          {
+            id: 'item-curate',
+            operation: 'curate-media',
+            targetKind: 'asset',
+            targetId: 'batch',
+            title: 'Rate two photos',
+            risk: 'low',
+            patch: {
+              updates: [
+                {
+                  assetId: '01ASSET001',
+                  rating: 5,
+                  pickFlag: 'picked',
+                  focalPoint: { x: 0.42, y: 0.38 },
+                },
+              ],
+            },
+          },
+          {
+            id: 'item-publish',
+            operation: 'publish-site',
+            targetKind: 'project',
+            targetId: 'dist',
+            targetPath: 'dist',
+            title: 'Publish release build',
+            risk: 'medium',
+            patch: {
+              mode: 'publish',
+              platform: 'cloudflare-pages',
+              locales: ['zh-CN', 'en'],
+              allowPartial: false,
+              noCommit: true,
+            },
+          },
+          {
+            id: 'item-record',
+            operation: 'record-deployment',
+            targetKind: 'project',
+            targetId: 'deployments',
+            targetPath: '.studio/deployments.json',
+            title: 'Record live URL',
+            risk: 'low',
+            patch: {
+              platform: 'cloudflare-pages',
+              url: 'https://photos.example.com',
+              projectOrBucket: 'demo-gallery',
+              verifyStatus: 'passed',
+            },
+          },
+        ],
+      },
+    ];
+
+    setUiLanguage('zh-CN');
+    const zhHtml = renderToStaticMarkup(
+      createElement(ProposalsDrawer, {
+        open: true,
+        variant: 'inline',
+        initialProposals: nonVisualProposals,
+      }),
+    );
+    expect(zhHtml).toContain('data-psb="diff-details-shell"');
+    expect(zhHtml).toContain('data-psb="diff-mode-details"');
+    expect(zhHtml).not.toContain('class="psb-wipe-label-strip"');
+    expect(zhHtml).not.toContain('data-psb="diff-vp-desktop"');
+    expect(zhHtml).toContain('01ASSET001');
+    expect(zhHtml).toContain('0.42, 0.38');
+    expect(zhHtml).toContain('cloudflare-pages');
+    expect(zhHtml).toContain('https://photos.example.com');
+    expect(zhHtml).toContain('demo-gallery');
+    expect(zhHtml).not.toMatch(/[()（）]/u);
+
+    setUiLanguage('en');
+    const enHtml = renderToStaticMarkup(
+      createElement(ProposalsDrawer, {
+        open: true,
+        variant: 'inline',
+        initialProposals: nonVisualProposals,
+      }),
+    );
+    expect(enHtml).toContain('data-psb="diff-details-shell"');
+    expect(enHtml).not.toMatch(/[\u4e00-\u9fff]/u);
+    expect(enHtml).not.toMatch(/[()（）]/u);
+  });
 });

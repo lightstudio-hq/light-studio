@@ -297,6 +297,7 @@ export {
   MCP_RESOURCES,
   MCP_TOOLS,
   createMcpServer,
+  listMcpToolsForContext,
   runMcpStdio,
   searchBlocksCatalog,
 } from './mcp/index.js';

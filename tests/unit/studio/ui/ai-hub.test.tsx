@@ -84,6 +84,26 @@ describe('AiHub 四语词典与组件渲染', () => {
         copy.tokenExpiredBadge,
         copy.tokenExpiresPrefix,
         copy.tokenLimitError,
+        copy.auditTitle,
+        copy.auditFilterAria,
+        copy.auditFilterAll,
+        copy.auditFilterBlocked,
+        copy.auditRefreshBtn,
+        copy.auditLoading,
+        copy.auditEmpty,
+        copy.auditLoadError,
+        copy.auditNoTokenLabel,
+        copy.auditOutcomeOk,
+        copy.auditOutcomeAuthFailed,
+        copy.auditOutcomeAuthLocked,
+        copy.auditOutcomeRateLimited,
+        copy.auditOutcomeScopeDenied,
+        copy.auditOutcomeInvalidSession,
+        copy.auditOutcomePayloadTooLarge,
+        copy.auditOutcomeInvalidRequest,
+        copy.auditOutcomeRpcError,
+        copy.auditOutcomeToolError,
+        copy.auditOutcomeOther,
         copy.buildFallbackPromptRemote('https://example.com/api/mcp', copy.tiers[1]!.title),
         copy.buildFallbackPromptDesktop('psb mcp --follow-active', 'psb', copy.tiers[1]!.title),
         ...copy.tiers.flatMap((t) => [t.title, t.sub]),
@@ -102,6 +122,11 @@ describe('AiHub 四语词典与组件渲染', () => {
         ).not.toMatch(/[\u4e00-\u9fff]/u);
         expect(copy.remoteOriginUnsetWarning).not.toMatch(/[\u4e00-\u9fff]/u);
         expect(copy.remoteConnectorGuide).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(copy.auditTitle).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(copy.auditFilterAll).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(copy.auditFilterBlocked).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(copy.auditRefreshBtn).not.toMatch(/[\u4e00-\u9fff]/u);
+        expect(copy.auditOutcomeScopeDenied).not.toMatch(/[\u4e00-\u9fff]/u);
       }
       if (locale === 'ja') {
         expect(
@@ -145,6 +170,7 @@ describe('AiHub 四语词典与组件渲染', () => {
     expect(html).toContain('data-psb="ai-taste-save-btn"');
     expect(html).toContain('临水映像');
     expect(html).not.toContain('ai-hub-server-notice');
+    expect(html).not.toContain('data-psb="ai-hub-audit"');
     expect(html).not.toMatch(/[()（）]/u);
     expect(html).not.toMatch(/api[\s_-]*key/iu);
   });
@@ -182,6 +208,19 @@ describe('AiHub 四语词典与组件渲染', () => {
     expect(html).toContain('remote AI client');
     expect(html).toContain('AI Assistant');
     expect(html).toContain('Taste Profile');
+    expect(html).toContain('data-psb="ai-hub-audit"');
+    expect(html).toContain('data-psb="ai-audit-filter-all"');
+    expect(html).toContain('data-psb="ai-audit-filter-blocked"');
+    expect(html).toContain('data-psb="ai-audit-refresh-btn"');
+    expect(html).toContain('Remote Call Log');
+    const auditStart = html.indexOf('data-psb="ai-hub-audit-slot"');
+    const tasteStart = html.indexOf('data-psb="ai-hub-taste-slot"');
+    expect(auditStart).toBeGreaterThan(-1);
+    expect(tasteStart).toBeGreaterThan(auditStart);
+    const auditSectionHtml = html.slice(auditStart, tasteStart);
+    expect(auditSectionHtml).not.toMatch(/[()（）]/u);
+    expect(auditSectionHtml).not.toMatch(/[\u4e00-\u9fff]/u);
+    expect(html).not.toMatch(/[()（）]/u);
     expect(html).not.toContain('data-psb="ai-auto-apply-btn"');
     expect(html).not.toContain('data-psb="ai-probe-btn"');
   });

@@ -121,6 +121,8 @@ import {
   appendMcpAuditEvent,
   getMcpSecurityGuard,
   isMcpCallAllowedForScope,
+  readMcpAuditEvents,
+  type McpAuditFilter,
 } from './mcp-security.js';
 import { getRemoteMcpSessionStore } from './mcp-sessions.js';
 import { McpTokenManager } from './mcp-tokens.js';
@@ -400,6 +402,63 @@ export async function handleRequest(
           tokenId: revoked.tokenId,
         },
       });
+    });
+    return;
+  }
+
+  if (pathname === '/api/mcp/audit') {
+    if (runtimeMode === 'desktop') {
+      sendTransportFailure(res, serverOnlyFailure());
+      return;
+    }
+    if (method !== 'GET') {
+      sendTransportFailure(res, notFound(`${method} ${pathname}`));
+      return;
+    }
+    await respondRead(res, method, pathname, async () => {
+      if (deps.service.root === null) {
+        sendEnvelope(res, notOpen());
+        return;
+      }
+      const rawLimit = url.searchParams.get('limit');
+      let limit: number | undefined;
+      if (rawLimit !== null) {
+        if (!/^\d+$/u.test(rawLimit)) {
+          sendEnvelope(res, usageFailure('limit', 'integer between 1 and 200', rawLimit));
+          return;
+        }
+        const parsedLimit = Number.parseInt(rawLimit, 10);
+        if (!Number.isSafeInteger(parsedLimit) || parsedLimit < 1 || parsedLimit > 200) {
+          sendEnvelope(res, usageFailure('limit', 'integer between 1 and 200', rawLimit));
+          return;
+        }
+        limit = parsedLimit;
+      }
+      const rawFilter = url.searchParams.get('filter');
+      let filter: McpAuditFilter | undefined;
+      if (rawFilter !== null) {
+        if (rawFilter !== 'all' && rawFilter !== 'blocked') {
+          sendEnvelope(res, usageFailure('filter', 'all | blocked', rawFilter));
+          return;
+        }
+        filter = rawFilter;
+      }
+      const rawTokenId = url.searchParams.get('tokenId');
+      let tokenId: string | undefined;
+      if (rawTokenId !== null) {
+        const trimmed = rawTokenId.trim();
+        if (trimmed.length === 0 || trimmed.length > 64) {
+          sendEnvelope(res, usageFailure('tokenId', 'non-empty string up to 64 chars', rawTokenId));
+          return;
+        }
+        tokenId = trimmed;
+      }
+      const audit = await readMcpAuditEvents(deps.service.root, {
+        ...(limit === undefined ? {} : { limit }),
+        ...(filter === undefined ? {} : { filter }),
+        ...(tokenId === undefined ? {} : { tokenId }),
+      });
+      sendEnvelope(res, { ok: true, value: audit });
     });
     return;
   }

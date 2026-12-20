@@ -12,6 +12,7 @@ export interface ProposalsCopy {
   readonly modeGroupAria: string;
   readonly modeWipe: string;
   readonly modeSplit: string;
+  readonly modeDetails: string;
   readonly viewportGroupAria: string;
   readonly viewportDesktop: string;
   readonly viewportMobile: string;
@@ -23,6 +24,53 @@ export interface ProposalsCopy {
   readonly sliderAria: string;
   readonly changesHeading: string;
   readonly emptyItems: string;
+  readonly detailsEmpty: string;
+  readonly detailSelected: string;
+  readonly detailUnselected: string;
+  readonly riskLow: string;
+  readonly riskMedium: string;
+  readonly riskHigh: string;
+  readonly opCurateMedia: string;
+  readonly opPublishSite: string;
+  readonly opRecordDeployment: string;
+  readonly opUpdatePageBlocks: string;
+  readonly opUpdateSiteTheme: string;
+  readonly opUpdateCopy: string;
+  readonly opUpsertWork: string;
+  readonly opUpsertCollection: string;
+  readonly opManageCollection: string;
+  readonly opManagePage: string;
+  readonly opUpdateMediaProtection: string;
+  readonly opPromoteBlock: string;
+  readonly opGenericChange: string;
+  readonly fieldAsset: string;
+  readonly fieldRating: string;
+  readonly fieldPickFlag: string;
+  readonly fieldRotation: string;
+  readonly fieldFocalPoint: string;
+  readonly fieldTitle: string;
+  readonly fieldText: string;
+  readonly fieldExif: string;
+  readonly fieldMode: string;
+  readonly fieldLocales: string;
+  readonly fieldPlatform: string;
+  readonly fieldAllowPartial: string;
+  readonly fieldNoCommit: string;
+  readonly fieldUrl: string;
+  readonly fieldDomain: string;
+  readonly fieldBasePath: string;
+  readonly fieldProject: string;
+  readonly fieldVersion: string;
+  readonly fieldVerifyStatus: string;
+  readonly fieldFilesCount: string;
+  readonly fieldNote: string;
+  readonly fieldTarget: string;
+  readonly fieldSummary: string;
+  readonly fieldMoreItems: string;
+  readonly modeBuildLabel: string;
+  readonly modePublishLabel: string;
+  readonly boolYes: string;
+  readonly boolNo: string;
   readonly applyBtn: string;
   readonly discardBtn: string;
   readonly statusPending: string;
@@ -43,6 +91,7 @@ const ZH_CN: ProposalsCopy = {
   modeGroupAria: '对比模式',
   modeWipe: '卷帘',
   modeSplit: '并排',
+  modeDetails: '清单',
   viewportGroupAria: '视口宽度',
   viewportDesktop: '桌面',
   viewportMobile: '手机',
@@ -54,6 +103,53 @@ const ZH_CN: ProposalsCopy = {
   sliderAria: '对比滑杆',
   changesHeading: '改动清单',
   emptyItems: '暂无改动项',
+  detailsEmpty: '暂无结构化变更详情',
+  detailSelected: '已选',
+  detailUnselected: '未选',
+  riskLow: '低风险',
+  riskMedium: '中风险',
+  riskHigh: '高风险',
+  opCurateMedia: '照片整理',
+  opPublishSite: '构建发布',
+  opRecordDeployment: '上线记录',
+  opUpdatePageBlocks: '页面板块',
+  opUpdateSiteTheme: '全站主题',
+  opUpdateCopy: '多语文案',
+  opUpsertWork: '作品更新',
+  opUpsertCollection: '合集更新',
+  opManageCollection: '合集调整',
+  opManagePage: '页面调整',
+  opUpdateMediaProtection: '版权保护',
+  opPromoteBlock: '板块晋升',
+  opGenericChange: '站点改动',
+  fieldAsset: '照片编号',
+  fieldRating: '星级',
+  fieldPickFlag: '旗标',
+  fieldRotation: '旋转',
+  fieldFocalPoint: '焦点',
+  fieldTitle: '标题',
+  fieldText: '说明',
+  fieldExif: '参数',
+  fieldMode: '方式',
+  fieldLocales: '语言',
+  fieldPlatform: '平台',
+  fieldAllowPartial: '允许部分语言',
+  fieldNoCommit: '跳过记录提交',
+  fieldUrl: '网址',
+  fieldDomain: '域名',
+  fieldBasePath: '子路径',
+  fieldProject: '项目或存储桶',
+  fieldVersion: '版本',
+  fieldVerifyStatus: '核验状态',
+  fieldFilesCount: '文件数',
+  fieldNote: '备注',
+  fieldTarget: '目标',
+  fieldSummary: '说明',
+  fieldMoreItems: '另有未展开项',
+  modeBuildLabel: '正式构建',
+  modePublishLabel: '安全发布',
+  boolYes: '是',
+  boolNo: '否',
   applyBtn: '采纳',
   discardBtn: '丢弃',
   statusPending: '待审',
@@ -74,6 +170,7 @@ const ZH_TW: ProposalsCopy = {
   modeGroupAria: '對比模式',
   modeWipe: '捲簾',
   modeSplit: '並排',
+  modeDetails: '清單',
   viewportGroupAria: '視窗寬度',
   viewportDesktop: '桌面',
   viewportMobile: '手機',
@@ -85,6 +182,53 @@ const ZH_TW: ProposalsCopy = {
   sliderAria: '對比滑桿',
   changesHeading: '改動清單',
   emptyItems: '暫無改動項',
+  detailsEmpty: '暫無結構化變更詳情',
+  detailSelected: '已選',
+  detailUnselected: '未選',
+  riskLow: '低風險',
+  riskMedium: '中風險',
+  riskHigh: '高風險',
+  opCurateMedia: '照片整理',
+  opPublishSite: '建置發佈',
+  opRecordDeployment: '上線紀錄',
+  opUpdatePageBlocks: '頁面版塊',
+  opUpdateSiteTheme: '全站主題',
+  opUpdateCopy: '多語文案',
+  opUpsertWork: '作品更新',
+  opUpsertCollection: '合集更新',
+  opManageCollection: '合集調整',
+  opManagePage: '頁面調整',
+  opUpdateMediaProtection: '版權保護',
+  opPromoteBlock: '版塊晉升',
+  opGenericChange: '站點改動',
+  fieldAsset: '照片編號',
+  fieldRating: '星等',
+  fieldPickFlag: '旗標',
+  fieldRotation: '旋轉',
+  fieldFocalPoint: '焦點',
+  fieldTitle: '標題',
+  fieldText: '說明',
+  fieldExif: '參數',
+  fieldMode: '方式',
+  fieldLocales: '語言',
+  fieldPlatform: '平台',
+  fieldAllowPartial: '允許部分語言',
+  fieldNoCommit: '略過紀錄提交',
+  fieldUrl: '網址',
+  fieldDomain: '網域',
+  fieldBasePath: '子路徑',
+  fieldProject: '專案或儲存貯體',
+  fieldVersion: '版本',
+  fieldVerifyStatus: '核驗狀態',
+  fieldFilesCount: '檔案數',
+  fieldNote: '備註',
+  fieldTarget: '目標',
+  fieldSummary: '說明',
+  fieldMoreItems: '另有未展開項',
+  modeBuildLabel: '正式建置',
+  modePublishLabel: '安全發佈',
+  boolYes: '是',
+  boolNo: '否',
   applyBtn: '採納',
   discardBtn: '丟棄',
   statusPending: '待審',
@@ -105,6 +249,7 @@ const EN: ProposalsCopy = {
   modeGroupAria: 'Diff mode',
   modeWipe: 'Wipe',
   modeSplit: 'Split',
+  modeDetails: 'List',
   viewportGroupAria: 'Viewport width',
   viewportDesktop: 'Desktop',
   viewportMobile: 'Mobile',
@@ -116,6 +261,53 @@ const EN: ProposalsCopy = {
   sliderAria: 'Diff slider',
   changesHeading: 'Changes',
   emptyItems: 'No changes listed',
+  detailsEmpty: 'No structured change details',
+  detailSelected: 'Selected',
+  detailUnselected: 'Unchecked',
+  riskLow: 'Low risk',
+  riskMedium: 'Medium risk',
+  riskHigh: 'High risk',
+  opCurateMedia: 'Curate media',
+  opPublishSite: 'Publish site',
+  opRecordDeployment: 'Deploy log',
+  opUpdatePageBlocks: 'Page blocks',
+  opUpdateSiteTheme: 'Site theme',
+  opUpdateCopy: 'Copy text',
+  opUpsertWork: 'Work edit',
+  opUpsertCollection: 'Collection edit',
+  opManageCollection: 'Collection',
+  opManagePage: 'Page edit',
+  opUpdateMediaProtection: 'Protection',
+  opPromoteBlock: 'Promote block',
+  opGenericChange: 'Site edit',
+  fieldAsset: 'Asset',
+  fieldRating: 'Rating',
+  fieldPickFlag: 'Flag',
+  fieldRotation: 'Rotation',
+  fieldFocalPoint: 'Focal',
+  fieldTitle: 'Title',
+  fieldText: 'Caption',
+  fieldExif: 'Camera',
+  fieldMode: 'Mode',
+  fieldLocales: 'Locales',
+  fieldPlatform: 'Platform',
+  fieldAllowPartial: 'Allow partial',
+  fieldNoCommit: 'Skip commit',
+  fieldUrl: 'URL',
+  fieldDomain: 'Domain',
+  fieldBasePath: 'Base path',
+  fieldProject: 'Project',
+  fieldVersion: 'Version',
+  fieldVerifyStatus: 'Verify',
+  fieldFilesCount: 'Files',
+  fieldNote: 'Note',
+  fieldTarget: 'Target',
+  fieldSummary: 'Summary',
+  fieldMoreItems: 'more items',
+  modeBuildLabel: 'Build',
+  modePublishLabel: 'Publish',
+  boolYes: 'Yes',
+  boolNo: 'No',
   applyBtn: 'Apply',
   discardBtn: 'Discard',
   statusPending: 'Pending',
@@ -136,6 +328,7 @@ const JA: ProposalsCopy = {
   modeGroupAria: '比較モード',
   modeWipe: 'ワイプ',
   modeSplit: '並列',
+  modeDetails: '一覧',
   viewportGroupAria: '画面幅',
   viewportDesktop: 'PC',
   viewportMobile: 'スマホ',
@@ -147,6 +340,53 @@ const JA: ProposalsCopy = {
   sliderAria: '比較スライダー',
   changesHeading: '変更項目',
   emptyItems: '変更項目はありません',
+  detailsEmpty: '構造化された変更詳細はありません',
+  detailSelected: '選択中',
+  detailUnselected: '未選択',
+  riskLow: '低リスク',
+  riskMedium: '中リスク',
+  riskHigh: '高リスク',
+  opCurateMedia: '写真整理',
+  opPublishSite: 'ビルド公開',
+  opRecordDeployment: '公開記録',
+  opUpdatePageBlocks: 'ブロック',
+  opUpdateSiteTheme: 'テーマ',
+  opUpdateCopy: '多言語文言',
+  opUpsertWork: '作品更新',
+  opUpsertCollection: '特集更新',
+  opManageCollection: '特集調整',
+  opManagePage: 'ページ調整',
+  opUpdateMediaProtection: '透かし保護',
+  opPromoteBlock: 'ブロック昇格',
+  opGenericChange: 'サイト変更',
+  fieldAsset: '写真ID',
+  fieldRating: '評価',
+  fieldPickFlag: 'フラグ',
+  fieldRotation: '回転',
+  fieldFocalPoint: '焦点',
+  fieldTitle: 'タイトル',
+  fieldText: '説明',
+  fieldExif: '撮影情報',
+  fieldMode: '実行種別',
+  fieldLocales: '言語',
+  fieldPlatform: '配信先',
+  fieldAllowPartial: '一部言語を許可',
+  fieldNoCommit: 'コミットなし',
+  fieldUrl: 'URL',
+  fieldDomain: 'ドメイン',
+  fieldBasePath: 'サブパス',
+  fieldProject: 'プロジェクト',
+  fieldVersion: '版タグ',
+  fieldVerifyStatus: '確認状態',
+  fieldFilesCount: 'ファイル数',
+  fieldNote: 'メモ',
+  fieldTarget: '対象',
+  fieldSummary: '概要',
+  fieldMoreItems: '件の追加項目',
+  modeBuildLabel: '本番ビルド',
+  modePublishLabel: '安全公開',
+  boolYes: 'はい',
+  boolNo: 'いいえ',
   applyBtn: '反映',
   discardBtn: '破棄',
   statusPending: '確認待ち',
