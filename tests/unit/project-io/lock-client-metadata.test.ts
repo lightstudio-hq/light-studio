@@ -128,6 +128,93 @@ describe('LockInfo.clientName 解析与序列化（向后兼容旧版 .lock）',
       expect(read.ok).toBe(false);
     }
   });
+
+  it('transport 支持 local / remote-http，缺省不落盘，非法值拒解析，且 describeLockState 保持 safeToForceUnlock=false', async () => {
+    const rootRemote = await makeTempDir('lock-transport-remote', created);
+    await withProjectLock(
+      rootRemote,
+      {
+        appVersion: '0.1.0',
+        mode: 'session',
+        sessionId: 'S-REMOTE-1',
+        clientName: 'remote-claude',
+        transport: 'remote-http',
+      },
+      async () => {
+        const raw = JSON.parse(await readFile(lockFilePath(rootRemote), 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        expect(raw['transport']).toBe('remote-http');
+        expect(Object.keys(raw)).toEqual([
+          'pid',
+          'host',
+          'startedAt',
+          'appVersion',
+          'mode',
+          'sessionId',
+          'clientName',
+          'transport',
+        ]);
+      },
+    );
+
+    const readRemote = await readLockInfo(rootRemote);
+    expect(readRemote.ok).toBe(true);
+    if (readRemote.ok) {
+      expect(readRemote.value?.transport).toBe('remote-http');
+    }
+    const remoteState = await describeLockState(rootRemote, 'S-OTHER');
+    expect(remoteState.ok).toBe(true);
+    if (remoteState.ok) {
+      expect(remoteState.value.pidAlive).toBe(true);
+      expect(remoteState.value.safeToUnlock).toBe(false);
+      expect(remoteState.value.safeToForceUnlock).toBe(false);
+    }
+
+    const rootLocal = await makeTempDir('lock-transport-local', created);
+    await withProjectLock(
+      rootLocal,
+      {
+        appVersion: '0.1.0',
+        mode: 'session',
+        sessionId: 'S-LOCAL-1',
+        transport: 'local',
+      },
+      async () => {
+        const raw = JSON.parse(await readFile(lockFilePath(rootLocal), 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        expect(raw['transport']).toBe('local');
+      },
+    );
+
+    const rootDefault = await makeTempDir('lock-transport-default', created);
+    await withProjectLock(
+      rootDefault,
+      { appVersion: '0.1.0', mode: 'session', sessionId: 'S-LEGACY-1' },
+      async () => {
+        const raw = JSON.parse(await readFile(lockFilePath(rootDefault), 'utf8')) as Record<
+          string,
+          unknown
+        >;
+        expect('transport' in raw).toBe(false);
+      },
+    );
+
+    for (const badTransport of ['', 'stdio', 42, null, {}]) {
+      const rootBad = await makeTempDir('lock-transport-bad', created);
+      await writeRawLock(
+        rootBad,
+        JSON.stringify({
+          ...baseLock({ mode: 'session', sessionId: 'S-BAD' }),
+          transport: badTransport,
+        }),
+      );
+      expect((await readLockInfo(rootBad)).ok).toBe(false);
+    }
+  });
 });
 
 describe('describeLockState 与红线 7（严禁自动解锁/TTL/心跳）', () => {

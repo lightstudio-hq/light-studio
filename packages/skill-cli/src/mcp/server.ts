@@ -42,6 +42,8 @@ export interface McpServerOptions {
 export interface McpServerInstance {
   handleRequest(request: JsonRpcRequest): Promise<JsonRpcResponse | null>;
   processRawFrame(raw: string): Promise<JsonRpcResponse | null>;
+  getBoundSessionId(): string | undefined;
+  clearBoundSessionId(sessionId?: string): void;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -289,6 +291,12 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
   return {
     handleRequest,
     processRawFrame,
+    getBoundSessionId: () => ctx.sessionId,
+    clearBoundSessionId: (targetSessionId?: string) => {
+      if (targetSessionId === undefined || ctx.sessionId === targetSessionId) {
+        delete ctx.sessionId;
+      }
+    },
   };
 }
 

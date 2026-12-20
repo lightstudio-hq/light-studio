@@ -25,11 +25,68 @@ export interface RemoteMcpSessionEntry {
 export class RemoteMcpSessionStore {
   private readonly sessions = new Map<string, RemoteMcpSessionEntry>();
   private readonly defaultSessionIdByToken = new Map<string, string>();
+  private inFlightWrites = 0;
+  private unlockGate: { readonly promise: Promise<void>; readonly resolve: () => void } | null =
+    null;
 
   constructor(
     private readonly maxSessions = MAX_REMOTE_MCP_SESSIONS,
     private readonly idleTtlMs = REMOTE_MCP_SESSION_IDLE_TTL_MS,
   ) {}
+
+  hasInFlightWrites(): boolean {
+    return this.inFlightWrites > 0 || this.unlockGate !== null;
+  }
+
+  async acquireWriteSlot(): Promise<() => void> {
+    while (this.unlockGate !== null) {
+      await this.unlockGate.promise;
+    }
+    this.inFlightWrites += 1;
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      this.inFlightWrites = Math.max(0, this.inFlightWrites - 1);
+    };
+  }
+
+  tryBeginUnlock(): (() => void) | null {
+    if (this.inFlightWrites > 0 || this.unlockGate !== null) {
+      return null;
+    }
+    let resolveGate!: () => void;
+    const promise = new Promise<void>((resolve) => {
+      resolveGate = resolve;
+    });
+    const gate = { promise, resolve: resolveGate };
+    this.unlockGate = gate;
+    let released = false;
+    return () => {
+      if (released) {
+        return;
+      }
+      released = true;
+      if (this.unlockGate === gate) {
+        this.unlockGate = null;
+      }
+      gate.resolve();
+    };
+  }
+
+  invalidateCollabSession(collabSessionId: string): number {
+    let removed = 0;
+    for (const [id, entry] of [...this.sessions.entries()]) {
+      if (entry.server.getBoundSessionId() === collabSessionId) {
+        entry.server.clearBoundSessionId(collabSessionId);
+        this.deleteSessionEntry(id, entry.tokenId);
+        removed += 1;
+      }
+    }
+    return removed;
+  }
 
   pruneExpired(nowMs: number): void {
     for (const [id, entry] of this.sessions) {
@@ -100,6 +157,12 @@ export class RemoteMcpSessionStore {
   clear(): void {
     this.sessions.clear();
     this.defaultSessionIdByToken.clear();
+    this.inFlightWrites = 0;
+    if (this.unlockGate !== null) {
+      const gate = this.unlockGate;
+      this.unlockGate = null;
+      gate.resolve();
+    }
   }
 
   private evictIfFull(): void {

@@ -3233,90 +3233,95 @@ async function handleRemoteMcpRoute(
       deps: deps.service.kernelDeps,
     });
 
-  let activeSession;
-  if (rpcMethod === 'initialize') {
-    activeSession = sessionStore.createSession(tokenMeta.tokenId, createSessionServer, nowMs);
-  } else {
-    const resolved = sessionStore.resolveSession(
-      tokenMeta.tokenId,
-      headerSessionId,
-      createSessionServer,
-      nowMs,
-    );
-    if (!resolved.ok) {
+  const isReadOnlyCall = isMcpCallAllowedForScope('read-only', rpcMethod, rpcParams).allowed;
+  const releaseWriteSlot = isReadOnlyCall ? null : await sessionStore.acquireWriteSlot();
+  try {
+    let activeSession;
+    if (rpcMethod === 'initialize') {
+      activeSession = sessionStore.createSession(tokenMeta.tokenId, createSessionServer, nowMs);
+    } else {
+      const resolved = sessionStore.resolveSession(
+        tokenMeta.tokenId,
+        headerSessionId,
+        createSessionServer,
+        nowMs,
+      );
+      if (!resolved.ok) {
+        await writeAudit({
+          tokenId: tokenMeta.tokenId,
+          label: tokenMeta.label,
+          method: rpcMethod,
+          ...(toolName === undefined ? {} : { tool: toolName }),
+          outcome: 'invalid-session',
+          status: 404,
+        });
+        sendRawJson(res, 404, {
+          jsonrpc: '2.0',
+          id,
+          error: {
+            code: -32001,
+            message: 'Unknown or expired Mcp-Session-Id; call initialize to start a new session',
+          },
+        });
+        return;
+      }
+      activeSession = resolved.entry;
+    }
+
+    const rpcResponse = await activeSession.server.handleRequest({
+      jsonrpc: '2.0',
+      ...(hasId ? { id } : {}),
+      method: rpcMethod,
+      ...(Object.hasOwn(rawBody, 'params') ? { params: rpcParams } : {}),
+    });
+
+    if (rpcResponse === null) {
       await writeAudit({
         tokenId: tokenMeta.tokenId,
         label: tokenMeta.label,
         method: rpcMethod,
         ...(toolName === undefined ? {} : { tool: toolName }),
-        outcome: 'invalid-session',
-        status: 404,
+        outcome: 'ok',
+        status: 202,
       });
-      sendRawJson(res, 404, {
-        jsonrpc: '2.0',
-        id,
-        error: {
-          code: -32001,
-          message: 'Unknown or expired Mcp-Session-Id; call initialize to start a new session',
-        },
-      });
+      if (!res.writableEnded) {
+        res.writeHead(202, {
+          'cache-control': 'no-store',
+          'content-length': '0',
+          'mcp-session-id': activeSession.mcpSessionId,
+        });
+        res.end();
+      }
       return;
     }
-    activeSession = resolved.entry;
-  }
 
-  const rpcResponse = await activeSession.server.handleRequest({
-    jsonrpc: '2.0',
-    ...(hasId ? { id } : {}),
-    method: rpcMethod,
-    ...(Object.hasOwn(rawBody, 'params') ? { params: rpcParams } : {}),
-  });
+    const isRpcError = 'error' in rpcResponse;
+    const isToolError =
+      !isRpcError &&
+      'result' in rpcResponse &&
+      isRecord(rpcResponse.result) &&
+      rpcResponse.result['isError'] === true;
 
-  if (rpcResponse === null) {
+    if (rpcMethod === 'tools/call' && !isRpcError && !isToolError) {
+      if (!isReadOnlyCall) {
+        deps.service.bumpRevision();
+      }
+      await deps.collabSync?.syncNow();
+    }
+
     await writeAudit({
       tokenId: tokenMeta.tokenId,
       label: tokenMeta.label,
       method: rpcMethod,
       ...(toolName === undefined ? {} : { tool: toolName }),
-      outcome: 'ok',
-      status: 202,
+      outcome: isRpcError ? 'rpc-error' : isToolError ? 'tool-error' : 'ok',
+      status: 200,
     });
-    if (!res.writableEnded) {
-      res.writeHead(202, {
-        'cache-control': 'no-store',
-        'content-length': '0',
-        'mcp-session-id': activeSession.mcpSessionId,
-      });
-      res.end();
-    }
-    return;
+
+    sendRawJson(res, 200, redactRemoteRpcValue(rpcResponse, deps.service.root), {
+      'mcp-session-id': activeSession.mcpSessionId,
+    });
+  } finally {
+    releaseWriteSlot?.();
   }
-
-  const isRpcError = 'error' in rpcResponse;
-  const isToolError =
-    !isRpcError &&
-    'result' in rpcResponse &&
-    isRecord(rpcResponse.result) &&
-    rpcResponse.result['isError'] === true;
-
-  if (rpcMethod === 'tools/call' && !isRpcError && !isToolError) {
-    const isReadOnlyTool = isMcpCallAllowedForScope('read-only', rpcMethod, rpcParams).allowed;
-    if (!isReadOnlyTool) {
-      deps.service.bumpRevision();
-    }
-    await deps.collabSync?.syncNow();
-  }
-
-  await writeAudit({
-    tokenId: tokenMeta.tokenId,
-    label: tokenMeta.label,
-    method: rpcMethod,
-    ...(toolName === undefined ? {} : { tool: toolName }),
-    outcome: isRpcError ? 'rpc-error' : isToolError ? 'tool-error' : 'ok',
-    status: 200,
-  });
-
-  sendRawJson(res, 200, redactRemoteRpcValue(rpcResponse, deps.service.root), {
-    'mcp-session-id': activeSession.mcpSessionId,
-  });
 }

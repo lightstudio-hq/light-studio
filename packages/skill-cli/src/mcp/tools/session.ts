@@ -18,6 +18,7 @@ import {
 import { beginAiSession, finishAiSession } from '../../session-lifecycle.js';
 import {
   errorResult,
+  isServerMode,
   okResult,
   targetRootOf,
   type McpRuntimeContext,
@@ -69,7 +70,8 @@ async function handleSessionControl(
 
   switch (action as SessionControlAction) {
     case 'status': {
-      const sessionId = optionalNonEmptyString(args['sessionId']);
+      const sessionId =
+        optionalNonEmptyString(args['sessionId']) ?? optionalNonEmptyString(ctx.sessionId);
       const descResult = await describeLockState(root, sessionId);
       const description = descResult.ok
         ? descResult.value
@@ -104,6 +106,7 @@ async function handleSessionControl(
         ...(clientName === undefined ? {} : { clientName }),
         ...(task === undefined ? {} : { task }),
         ...(sessionId === undefined ? {} : { sessionId }),
+        ...(isServerMode(ctx) ? { transport: 'remote-http' as const } : {}),
       });
       if (!begun.ok) {
         return errorResult('开启 AI 协作会话失败', begun.failure);
@@ -113,7 +116,8 @@ async function handleSessionControl(
     }
 
     case 'end': {
-      const sessionId = optionalNonEmptyString(args['sessionId']);
+      const sessionId =
+        optionalNonEmptyString(args['sessionId']) ?? optionalNonEmptyString(ctx.sessionId);
       if (sessionId === undefined) {
         return errorResult('结束会话必须提供 sessionId');
       }
@@ -228,7 +232,11 @@ export const SESSION_TOOL_ENTRIES: readonly McpToolEntry[] = [
             description: '要执行的会话或焦点控制动作。',
           },
           root: { type: 'string', description: '可选：覆盖当前站点根目录绝对路径。' },
-          sessionId: { type: 'string', description: '会话 ID（end 必填；status/begin 可选）。' },
+          sessionId: {
+            type: 'string',
+            description:
+              '会话 ID（status/begin 可选；end 在同一 MCP 会话中可省略并自动沿用当前 sessionId，跨会话调用时必填）。',
+          },
           clientName: { type: 'string', description: '外部 AI 客户端标识（begin 时写入 .lock）。' },
           task: { type: 'string', description: '当前接管任务说明（begin 时写入 .lock）。' },
           summary: {

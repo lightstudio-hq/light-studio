@@ -253,8 +253,10 @@ interface CollabCopy {
   readonly pillLocked: string;
   readonly pillCrashed: string;
   readonly bannerLocked: string;
+  readonly bannerLockedRemote: string;
   readonly bannerCrashed: string;
   readonly recoverBtn: string;
+  readonly remoteUnlockBtn: string;
 }
 
 const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
@@ -263,32 +265,40 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     pillLocked: 'AI 锁定中',
     pillCrashed: '异常中断',
     bannerLocked: 'AI 正在修改页面，已锁定手动编辑',
+    bannerLockedRemote: '远程 AI 已锁定编辑，若连接已中断可手动解除',
     bannerCrashed: 'AI 意外中断，检测到未收尾草稿',
     recoverBtn: '恢复干净状态',
+    remoteUnlockBtn: '解除远程锁定',
   },
   'zh-TW': {
     pillIdle: '可編輯',
     pillLocked: 'AI 鎖定中',
     pillCrashed: '異常中斷',
     bannerLocked: 'AI 正在修改頁面，已鎖定手動編輯',
+    bannerLockedRemote: '遠端 AI 已鎖定編輯，若連線已中斷可手動解除',
     bannerCrashed: 'AI 意外中斷，偵測到未收尾草稿',
     recoverBtn: '恢復乾淨狀態',
+    remoteUnlockBtn: '解除遠端鎖定',
   },
   en: {
     pillIdle: 'Editable',
     pillLocked: 'AI locked',
     pillCrashed: 'AI crashed',
     bannerLocked: 'AI is editing pages, manual editing is locked',
+    bannerLockedRemote: 'Remote AI locked editing, unlock manually if disconnected',
     bannerCrashed: 'AI interrupted unexpectedly with unfinished drafts',
     recoverBtn: 'Recover',
+    remoteUnlockBtn: 'Unlock',
   },
   ja: {
     pillIdle: '編集可能',
     pillLocked: 'AI ロック中',
     pillCrashed: '異常終了',
     bannerLocked: 'AI がページを編集中です、手動編集をロックしました',
+    bannerLockedRemote: 'リモート AI が編集中です、切断時は手動で解除できます',
     bannerCrashed: 'AI が予期せず中断しました、未完了の下書きがあります',
     recoverBtn: '状態復元',
+    remoteUnlockBtn: 'ロック解除',
   },
 };
 
@@ -300,6 +310,7 @@ export interface CollabStatusView {
   readonly sessionId: string | null;
   readonly startedAt: string | null;
   readonly safeToForceUnlock: boolean;
+  readonly isRemoteSession: boolean;
   readonly focusBlockId: string | null;
 }
 
@@ -325,6 +336,7 @@ function toCollabStatusView(payload: CollabStatusPayload): CollabStatusView {
     sessionId: lock?.sessionId ?? null,
     startedAt: lock?.startedAt ?? null,
     safeToForceUnlock: desc.safeToForceUnlock,
+    isRemoteSession: (lock?.mode ?? 'process') === 'session' && lock?.transport === 'remote-http',
     focusBlockId,
   };
 }
@@ -393,6 +405,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     sessionId: null,
     startedAt: null,
     safeToForceUnlock: false,
+    isRemoteSession: false,
     focusBlockId: null,
   });
   const [collabRecovering, setCollabRecovering] = useState(false);
@@ -647,15 +660,18 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       readonly sessionId?: string;
       readonly clientName?: string;
       readonly startedAt?: string;
+      readonly transport?: 'local' | 'remote-http';
     }): void => {
       if (event.type === 'session.locked') {
+        const isRemoteSession = event.transport === 'remote-http';
         setCollabStatus((previous) => ({
           ...previous,
           state: 'locked',
           clientName: event.clientName ?? previous.clientName,
           sessionId: event.sessionId ?? previous.sessionId,
           startedAt: event.startedAt ?? previous.startedAt,
-          safeToForceUnlock: false,
+          isRemoteSession,
+          safeToForceUnlock: isRemoteSession,
         }));
         scheduleHotRefresh(true);
         return;
@@ -668,6 +684,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
           sessionId: null,
           startedAt: null,
           safeToForceUnlock: false,
+          isRemoteSession: false,
         }));
         refreshProposalCount();
         scheduleHotRefresh(true);
@@ -710,17 +727,20 @@ export function StudioApp(props: StudioAppProps): ReactElement {
             sessionId: null,
             startedAt: null,
             safeToForceUnlock: false,
+            isRemoteSession: false,
           }));
           fetchSnapshot();
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new Event('psb:state-changed'));
           }
+        } else {
+          refreshCollabStatus();
         }
       })
       .finally(() => {
         setCollabRecovering(false);
       });
-  }, [collabRecovering, collabStatus.safeToForceUnlock, fetchSnapshot]);
+  }, [collabRecovering, collabStatus.safeToForceUnlock, fetchSnapshot, refreshCollabStatus]);
 
   const previewLocale =
     snapshot.status === 'ready' ? snapshot.data.project.site.sourceLocale : DEFAULT_PREVIEW_LOCALE;
@@ -1944,7 +1964,22 @@ function MainArea(props: {
           borderBottom: '1px solid rgba(245, 158, 11, 0.35)',
         }}
       >
-        <span>{collabCopy.bannerLocked}</span>
+        <span>
+          {props.collabStatus.isRemoteSession
+            ? collabCopy.bannerLockedRemote
+            : collabCopy.bannerLocked}
+        </span>
+        {props.collabStatus.isRemoteSession ? (
+          <button
+            className="psb-button psb-button--secondary psb-button--sm"
+            data-psb="collab-recover-btn"
+            disabled={!props.collabStatus.safeToForceUnlock || props.collabRecovering}
+            onClick={props.onRecoverCollab}
+            type="button"
+          >
+            {collabCopy.remoteUnlockBtn}
+          </button>
+        ) : null}
       </div>
     ) : props.collabStatus.state === 'crashed' ? (
       <div

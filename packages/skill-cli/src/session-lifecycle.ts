@@ -29,6 +29,7 @@ import {
   resolveWritePermission,
   writeTextAtomic,
   type LockInfo,
+  type LockTransport,
 } from '@psb/project-io';
 
 import { runCheck } from './commands/check.js';
@@ -56,6 +57,7 @@ export interface BeginAiSessionOptions {
   readonly clientName?: string;
   readonly task?: string;
   readonly sessionId?: string;
+  readonly transport?: LockTransport;
   readonly deps?: KernelDeps;
 }
 
@@ -330,6 +332,7 @@ export async function beginAiSession(
     ...(options.clientName === undefined || options.clientName.trim().length === 0
       ? {}
       : { clientName: options.clientName.trim() }),
+    ...(options.transport === undefined ? {} : { transport: options.transport }),
   };
 
   try {

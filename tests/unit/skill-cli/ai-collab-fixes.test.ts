@@ -10,6 +10,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import {
   listProposals,
+  lockFilePath,
+  readLockInfo,
   readPageDocuments,
   writeAiPolicy,
   writeAssetsIndex,
@@ -418,5 +420,79 @@ describe('外部 AI 协作修复回归（F-01 / F-03 / F-05 / F-06）', () => {
       const content = query.raw['content'] as readonly { type: string }[];
       expect(content.some((item) => item.type === 'resource_link')).toBe(false);
     }
+  });
+
+  it('F-07/F-08: 同会话 status/end 可省略 sessionId；serverMode 写入 remote-http 且外部 MCP force_unlock 仍拒绝活锁', async () => {
+    const root = await createV2Site('f07-f08-session');
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+
+    // 1. 无绑定会话时省略 sessionId 调 end 仍返回原报错
+    const local = createMcpServer({ root, quiet: true, deps });
+    const unboundEnd = await callTool(local, 1, 'psb_session_control', { action: 'end' });
+    expect(unboundEnd.isError).toBe(true);
+    expect(unboundEnd.data['error']).toBe('结束会话必须提供 sessionId');
+
+    // 2. begin -> status（省略 sessionId 识别 session-mine）-> 错误 sessionId 仍拒 -> end（省略 sessionId 成功并清空绑定）
+    const begun = await callTool(local, 2, 'psb_session_control', {
+      action: 'begin',
+      clientName: 'local-agent',
+    });
+    expect(begun.isError, JSON.stringify(begun.data)).toBe(false);
+    const localLock = await readLockInfo(root);
+    expect(localLock.ok).toBe(true);
+    if (localLock.ok) {
+      expect(localLock.value?.transport).toBeUndefined();
+    }
+
+    const statusMine = await callTool(local, 3, 'psb_session_control', { action: 'status' });
+    expect(statusMine.isError).toBe(false);
+    expect((statusMine.data['description'] as { kind: string }).kind).toBe('session-mine');
+
+    const wrongEnd = await callTool(local, 4, 'psb_session_control', {
+      action: 'end',
+      sessionId: 'WRONG-SESSION-ID',
+    });
+    expect(wrongEnd.isError).toBe(true);
+    expect(existsSync(lockFilePath(root))).toBe(true);
+
+    const autoEnd = await callTool(local, 5, 'psb_session_control', { action: 'end' });
+    expect(autoEnd.isError, JSON.stringify(autoEnd.data)).toBe(false);
+    expect(autoEnd.data['removed']).toBe(true);
+    expect(existsSync(lockFilePath(root))).toBe(false);
+    expect(local.getBoundSessionId()).toBeUndefined();
+
+    // 再次省略 sessionId 调 end 时因已清空绑定，仍返回原报错
+    const repeatEnd = await callTool(local, 6, 'psb_session_control', { action: 'end' });
+    expect(repeatEnd.isError).toBe(true);
+    expect(repeatEnd.data['error']).toBe('结束会话必须提供 sessionId');
+
+    // 3. serverMode 写入 transport: 'remote-http'，且其他远程 MCP 客户端调用 force_unlock 仍被拒绝
+    const remoteOwner = createMcpServer({ root, quiet: true, serverMode: true, deps });
+    const remoteOther = createMcpServer({ root, quiet: true, serverMode: true, deps });
+    const remoteBegin = await callTool(remoteOwner, 7, 'psb_session_control', {
+      action: 'begin',
+      clientName: 'remote-owner',
+    });
+    expect(remoteBegin.isError, JSON.stringify(remoteBegin.data)).toBe(false);
+
+    const remoteLock = await readLockInfo(root);
+    expect(remoteLock.ok).toBe(true);
+    if (remoteLock.ok) {
+      expect(remoteLock.value?.transport).toBe('remote-http');
+    }
+
+    const otherForceUnlock = await callTool(remoteOther, 8, 'psb_session_control', {
+      action: 'force_unlock',
+      confirm: true,
+    });
+    expect(otherForceUnlock.isError).toBe(true);
+    expect(existsSync(lockFilePath(root))).toBe(true);
+
+    const remoteEnd = await callTool(remoteOwner, 9, 'psb_session_control', { action: 'end' });
+    expect(remoteEnd.isError, JSON.stringify(remoteEnd.data)).toBe(false);
+    expect(existsSync(lockFilePath(root))).toBe(false);
   });
 });

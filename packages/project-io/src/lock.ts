@@ -109,6 +109,12 @@ function parseLockInfo(value: unknown): LockInfo | null {
     info.clientName = clientName;
   }
 
+  const transport = raw['transport'];
+  if (transport !== undefined) {
+    if (transport !== 'local' && transport !== 'remote-http') return null;
+    info.transport = transport;
+  }
+
   return info;
 }
 
@@ -156,6 +162,7 @@ function serializeLock(info: LockInfo): string {
   if (info.sessionId !== undefined) ordered['sessionId'] = info.sessionId;
   if (info.task !== undefined) ordered['task'] = info.task;
   if (info.clientName !== undefined) ordered['clientName'] = info.clientName;
+  if (info.transport !== undefined) ordered['transport'] = info.transport;
   return `${JSON.stringify(ordered, null, 2)}\n`;
 }
 
@@ -170,6 +177,7 @@ function buildLockRecord(context: LockContext, mode: LockMode): LockInfo {
   if (context.sessionId !== undefined) record.sessionId = context.sessionId;
   if (context.task !== undefined) record.task = context.task;
   if (context.clientName !== undefined) record.clientName = context.clientName;
+  if (context.transport !== undefined) record.transport = context.transport;
   return record;
 }
 

@@ -16,6 +16,7 @@ export type CollabLockKind = 'none' | 'process' | 'session-mine' | 'session-othe
 export interface CollabLockInfoView extends LockSnapshotView {
   readonly task?: string;
   readonly clientName?: string;
+  readonly transport?: 'local' | 'remote-http';
 }
 
 export interface CollabLockDescribeResult {

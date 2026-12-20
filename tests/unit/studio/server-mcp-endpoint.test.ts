@@ -5,7 +5,7 @@
 
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { cp, mkdir, readdir, readFile, rm, stat } from 'node:fs/promises';
+import { appendFile, cp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { join } from 'node:path';
 
@@ -13,9 +13,16 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { createStudioServer, type StudioServer } from '../../../apps/studio/src/server/index.js';
 import { buildMcpPresets, type McpConfigEnv } from '../../../apps/studio/src/server/mcp-config.js';
+import { getRemoteMcpSessionStore } from '../../../apps/studio/src/server/mcp-sessions.js';
 import { McpTokenManager, extractBearerToken } from '../../../apps/studio/src/server/mcp-tokens.js';
+import { handleSessionRoutes } from '../../../apps/studio/src/server/routes-ai/session-routes.js';
 import { ServerAuthManager } from '../../../apps/studio/src/server/server-auth.js';
-import { mcpTokensFilePath } from '../../../packages/project-io/src/index.js';
+import { gitInit, runGit } from '../../../packages/git-service/src/index.js';
+import {
+  lockFilePath,
+  mcpTokensFilePath,
+  readLockInfo,
+} from '../../../packages/project-io/src/index.js';
 import {
   collectDeployReadyBundle,
   createMcpServer,
@@ -1216,5 +1223,327 @@ describe('F-02 远程 MCP 会话持久化、Mcp-Session-Id 与跨令牌隔离', 
       sessionIdA!,
     );
     expect(afterRevoke.status).toBe(401);
+  });
+
+  it('F-07/F-08: 远程会话锁写 transport=remote-http、支持省略 sessionId 收尾、吊销后可人工解锁并作废旧会话且受并发写保护', async () => {
+    const { server, root, cookie } = await setupServerModeStudio({
+      name: 'server-mcp-remote-unlock',
+      kind: 'v2',
+      adminOrigin: 'https://photos.example.com',
+    });
+
+    await writeFile(
+      join(root, '.gitignore'),
+      '.studio/\n.lock\n.preview/\nchecks/\ndist/\nexports/\n',
+      'utf8',
+    );
+    expect((await gitInit(root)).ok).toBe(true);
+    expect((await runGit(root, ['add', '-A'])).exitCode).toBe(0);
+    expect(
+      (
+        await runGit(root, [
+          '-c',
+          'user.name=test',
+          '-c',
+          'user.email=test@example.invalid',
+          'commit',
+          '-q',
+          '-m',
+          'init',
+        ])
+      ).exitCode,
+    ).toBe(0);
+
+    const originHeaders = {
+      cookie,
+      origin: 'https://photos.example.com',
+      'content-type': 'application/json',
+    };
+    const issueToken = async (label: string) => {
+      const res = await fetch(`${server.url}/api/mcp/tokens`, {
+        method: 'POST',
+        headers: originHeaders,
+        body: JSON.stringify({ label }),
+      });
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as {
+        value: { token: { tokenId: string }; plaintextToken: string };
+      };
+      return { tokenId: json.value.token.tokenId, plaintext: json.value.plaintextToken };
+    };
+    const tokenA = await issueToken('Remote Unlock A');
+    const tokenB = await issueToken('Remote Unlock B');
+
+    const postMcp = (token: string, body: unknown, mcpSessionId?: string) =>
+      fetch(`${server.url}/api/mcp`, {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${token}`,
+          'content-type': 'application/json',
+          ...(mcpSessionId === undefined ? {} : { 'mcp-session-id': mcpSessionId }),
+        },
+        body: JSON.stringify(body),
+      });
+
+    // 1. 远程 begin 写入 transport: 'remote-http'，省略 sessionId 调 end 正常释放
+    const initA = await postMcp(tokenA.plaintext, {
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', clientInfo: { name: 'agent-a', version: '1.0' } },
+    });
+    const mcpSidA = initA.headers.get('mcp-session-id')!;
+    const beginA = await postMcp(
+      tokenA.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          name: 'psb_session_control',
+          arguments: { action: 'begin', clientName: 'remote-a' },
+        },
+      },
+      mcpSidA,
+    );
+    expect(parseMcpToolPayload((await beginA.json()) as JsonRpcResponse).isError).toBe(false);
+    const lockAfterBegin = await readLockInfo(root);
+    expect(lockAfterBegin.ok).toBe(true);
+    if (lockAfterBegin.ok) {
+      expect(lockAfterBegin.value?.transport).toBe('remote-http');
+    }
+
+    const endA = await postMcp(
+      tokenA.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'psb_session_control', arguments: { action: 'end' } },
+      },
+      mcpSidA,
+    );
+    expect(parseMcpToolPayload((await endA.json()) as JsonRpcResponse).isError).toBe(false);
+    expect(existsSync(lockFilePath(root))).toBe(false);
+
+    // 2. 令牌未吊销时管理员点击解锁：生成确定性检查点、删锁，且旧 Mcp-Session-Id 失效返回 404
+    const beginA2 = await postMcp(
+      tokenA.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: {
+          name: 'psb_session_control',
+          arguments: { action: 'begin', clientName: 'remote-a2' },
+        },
+      },
+      mcpSidA,
+    );
+    expect(parseMcpToolPayload((await beginA2.json()) as JsonRpcResponse).isError).toBe(false);
+
+    // 模拟未收尾脏改动
+    const projectJsonPath = join(root, 'project.json');
+    const origProjectJson = await readFile(projectJsonPath, 'utf8');
+    await appendFile(projectJsonPath, '\n', 'utf8');
+
+    const statusBeforeUnlock = await fetch(`${server.url}/api/collab/status`, {
+      headers: { cookie, origin: 'https://photos.example.com' },
+    });
+    expect(await statusBeforeUnlock.json()).toMatchObject({
+      ok: true,
+      value: {
+        description: {
+          pidAlive: true,
+          safeToForceUnlock: true,
+          lock: { transport: 'remote-http' },
+        },
+      },
+    });
+
+    const unlockRes = await fetch(`${server.url}/api/collab/unlock`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(unlockRes.status).toBe(200);
+    expect(await unlockRes.json()).toMatchObject({ ok: true, value: { unlocked: true } });
+    expect(existsSync(lockFilePath(root))).toBe(false);
+    const headMsg = (await runGit(root, ['log', '-1', '--pretty=%s'])).stdout.trim();
+    expect(headMsg).toBe('psb session: human: remote session takeover checkpoint');
+    await writeFile(projectJsonPath, origProjectJson, 'utf8');
+
+    const staleSessionRes = await postMcp(
+      tokenA.plaintext,
+      { jsonrpc: '2.0', id: 5, method: 'tools/list' },
+      mcpSidA,
+    );
+    expect(staleSessionRes.status).toBe(404);
+    expect(((await staleSessionRes.json()) as { error: { code: number } }).error.code).toBe(-32001);
+
+    // 3. 人工解锁后工作台写接口恢复可用
+    const saveAfterUnlock = await fetch(`${server.url}/api/save`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({
+        kind: 'project',
+        id: 'project.json',
+        patch: { site: { name: 'Unlocked Site' } },
+      }),
+    });
+    expect(saveAfterUnlock.status).toBe(200);
+    expect((await saveAfterUnlock.json()) as { ok: boolean }).toMatchObject({ ok: true });
+
+    // 4. 吊销令牌仍不自动删锁（红线 7），管理员仍可手动解锁
+    const initB = await postMcp(tokenB.plaintext, {
+      jsonrpc: '2.0',
+      id: 6,
+      method: 'initialize',
+      params: { protocolVersion: '2025-06-18', clientInfo: { name: 'agent-b', version: '1.0' } },
+    });
+    const mcpSidB = initB.headers.get('mcp-session-id')!;
+    const beginB = await postMcp(
+      tokenB.plaintext,
+      {
+        jsonrpc: '2.0',
+        id: 7,
+        method: 'tools/call',
+        params: { name: 'psb_session_control', arguments: { action: 'begin' } },
+      },
+      mcpSidB,
+    );
+    expect(parseMcpToolPayload((await beginB.json()) as JsonRpcResponse).isError).toBe(false);
+
+    const revokeB = await fetch(
+      `${server.url}/api/mcp/tokens/${encodeURIComponent(tokenB.tokenId)}/revoke`,
+      { method: 'POST', headers: originHeaders, body: '{}' },
+    );
+    expect(revokeB.status).toBe(200);
+    expect(existsSync(lockFilePath(root))).toBe(true);
+
+    const unlockB = await fetch(`${server.url}/api/collab/unlock`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(unlockB.status).toBe(200);
+    expect(existsSync(lockFilePath(root))).toBe(false);
+
+    // 5. 并发写保护：无 transport: 'remote-http' 的活 PID 会话锁依然返回 423 pid-alive
+    await writeFile(
+      lockFilePath(root),
+      JSON.stringify({
+        pid: process.pid,
+        host: 'LOCAL-PID',
+        startedAt: FIXED_NOW.toISOString(),
+        appVersion: '0.0.0-test',
+        mode: 'session',
+        sessionId: '01JD8Q2W3X4Y5Z6A7B8C9DLOC1',
+      }),
+      'utf8',
+    );
+    const localBlocked = await fetch(`${server.url}/api/collab/unlock`, {
+      method: 'POST',
+      headers: originHeaders,
+      body: JSON.stringify({ confirm: true }),
+    });
+    expect(localBlocked.status).toBe(423);
+    expect(await localBlocked.json()).toMatchObject({
+      ok: false,
+      errorKind: 'locked',
+      precondition: { reason: 'pid-alive' },
+    });
+    await rm(lockFilePath(root), { force: true });
+  });
+
+  it('F-07 并发互斥：在途远程写入拒绝解锁(423 remote-request-in-flight)，unlockGate 期间新写入等待至解锁结束', async () => {
+    const root = await createV2Site('server-mcp-unlock-mutex');
+    dirs.push(root);
+    const fakeService = {
+      root,
+      importDeps: { now: () => FIXED_NOW },
+    };
+    const store = getRemoteMcpSessionStore(fakeService);
+
+    await writeFile(
+      lockFilePath(root),
+      JSON.stringify({
+        pid: process.pid,
+        host: 'REMOTE-MUTEX',
+        startedAt: FIXED_NOW.toISOString(),
+        appVersion: '0.0.0-test',
+        mode: 'session',
+        sessionId: '01JD8Q2W3X4Y5Z6A7B8C9DMTX1',
+        transport: 'remote-http',
+      }),
+      'utf8',
+    );
+
+    const releaseWrite = await store.acquireWriteSlot();
+    expect(store.hasInFlightWrites()).toBe(true);
+
+    let capturedStatus = 200;
+    let capturedBody: unknown = null;
+    const handled = await handleSessionRoutes({
+      req: makeFakeReq({}),
+      res: {} as never,
+      url: new URL('http://127.0.0.1/api/collab/unlock'),
+      rawPathname: '/api/collab/unlock',
+      pathname: '/api/collab/unlock',
+      method: 'POST',
+      runtimeMode: 'server',
+      authMode: 'server-session',
+      deps: {
+        service: fakeService,
+        hub: { broadcast: () => {} },
+      } as never,
+      blockPreviewAssets: {} as never,
+      hasEncodedTraversal: () => false,
+      respondRead: async (fn) => {
+        await fn();
+      },
+      respondWrite: async (fn) => {
+        await fn({ confirm: true });
+      },
+      sendHtml: () => {},
+      sendJson: (data, status = 200) => {
+        capturedStatus = status;
+        capturedBody = data;
+      },
+      notOpen: () => ({
+        ok: false,
+        errorKind: 'precondition',
+        precondition: { reason: 'not-open' },
+      }),
+      describeType: (v) => typeof v,
+    });
+    expect(handled).toBe(true);
+    expect(capturedStatus).toBe(423);
+    expect(capturedBody).toMatchObject({
+      ok: false,
+      errorKind: 'locked',
+      precondition: { reason: 'remote-request-in-flight' },
+      description: { safeToForceUnlock: false },
+    });
+    expect(existsSync(lockFilePath(root))).toBe(true);
+
+    releaseWrite();
+    expect(store.hasInFlightWrites()).toBe(false);
+
+    // 验证 tryBeginUnlock 期间新来的 acquireWriteSlot 会等待解锁释放
+    const releaseUnlock = store.tryBeginUnlock();
+    expect(releaseUnlock).not.toBeNull();
+    let writerEntered = false;
+    const writerPromise = store.acquireWriteSlot().then((rel) => {
+      writerEntered = true;
+      rel();
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(writerEntered).toBe(false);
+
+    releaseUnlock!();
+    await writerPromise;
+    expect(writerEntered).toBe(true);
   });
 });

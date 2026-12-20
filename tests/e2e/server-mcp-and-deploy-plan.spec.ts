@@ -25,6 +25,7 @@ const STUDIO_DIR = join(REPO_ROOT, 'apps', 'studio');
 const TYPICAL_FIXTURE = join(REPO_ROOT, 'tests', 'fixtures', 'typical');
 const STYLE_FAMILIES_DIR = join(REPO_ROOT, 'apps', 'site-runtime', 'style-families');
 const HOME_PAGE_ID = '01JD8Q2W3X4Y5Z6A7B8C9DP001';
+const ROOT_COLLECTION_ID = '01JD8Q2W3X4Y5Z6A7B8C9DC001';
 const SETUP_CODE = 'W2C-REMOTE-2026';
 const ADMIN_PASS = 'RemoteMcpAdmin!2c';
 
@@ -137,7 +138,14 @@ async function prepareV2Project(projectDir: string): Promise<void> {
                 variantId: 'default',
                 family,
                 params: {},
-                bindings: {},
+                bindings: {
+                  works: {
+                    type: 'collection',
+                    collectionId: ROOT_COLLECTION_ID,
+                    includeDescendants: true,
+                    selection: 'all',
+                  },
+                },
               },
             ]
           : [];
@@ -483,7 +491,100 @@ test.describe('Track 2C 真实自托管服务器远程 MCP 与部署规划 E2E',
       reason: 'mcp-token',
     });
 
-    // 6. 在 UI 吊销令牌 → 验证后续 POST /api/mcp 立即返回 401
+    // 6. 验证远程会话锁：begin -> 工作台实时展示「解除远程锁定」-> 省略 sessionId 调 end 自动消失
+    //    -> 再次 begin 并吊销令牌 -> 管理员点击「解除远程锁定」清锁恢复可编辑
+    const initRemote = await fetch(`${serverUrl}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${plaintextToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 10,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          clientInfo: { name: 'e2e-remote', version: '1.0' },
+        },
+      }),
+    });
+    expect(initRemote.status).toBe(200);
+    const mcpSessionId = initRemote.headers.get('mcp-session-id') ?? '';
+    expect(mcpSessionId.length).toBeGreaterThan(0);
+
+    const beginRemote = await fetch(`${serverUrl}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${plaintextToken}`,
+        'content-type': 'application/json',
+        'mcp-session-id': mcpSessionId,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 11,
+        method: 'tools/call',
+        params: {
+          name: 'psb_session_control',
+          arguments: { action: 'begin', clientName: 'e2e-remote' },
+        },
+      }),
+    });
+    expect(beginRemote.status).toBe(200);
+    const beginRemoteRpc = (await beginRemote.json()) as { result: { isError?: boolean } };
+    expect(beginRemoteRpc.result.isError).toBe(false);
+
+    const pill = page.locator('[data-psb="collab-pill"]');
+    const recoverBtn = page.locator('[data-psb="collab-recover-btn"]');
+    await expect(pill).toHaveText('AI 锁定中', { timeout: 5_000 });
+    await expect(recoverBtn).toBeVisible({ timeout: 5_000 });
+    await expect(recoverBtn).toHaveText('解除远程锁定');
+    await expect(recoverBtn).toBeEnabled();
+
+    // 省略 sessionId 调 end 自动收尾释放
+    const endRemote = await fetch(`${serverUrl}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${plaintextToken}`,
+        'content-type': 'application/json',
+        'mcp-session-id': mcpSessionId,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 12,
+        method: 'tools/call',
+        params: { name: 'psb_session_control', arguments: { action: 'end' } },
+      }),
+    });
+    expect(endRemote.status).toBe(200);
+    const endRemoteRpc = (await endRemote.json()) as {
+      result: { isError?: boolean; content?: Array<{ text?: string }> };
+    };
+    expect(endRemoteRpc.result.isError, JSON.stringify(endRemoteRpc.result)).toBe(false);
+    await expect(pill).toHaveCount(0, { timeout: 5_000 });
+
+    // 再次远程 begin 后吊销令牌，管理员在 UI 点击「解除远程锁定」
+    const beginRemote2 = await fetch(`${serverUrl}/api/mcp`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${plaintextToken}`,
+        'content-type': 'application/json',
+        'mcp-session-id': mcpSessionId,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 13,
+        method: 'tools/call',
+        params: {
+          name: 'psb_session_control',
+          arguments: { action: 'begin', clientName: 'e2e-remote' },
+        },
+      }),
+    });
+    expect(beginRemote2.status).toBe(200);
+    await expect(recoverBtn).toBeVisible({ timeout: 5_000 });
+
+    // 7. 在 UI 吊销令牌 → 验证后续 POST /api/mcp 立即返回 401，但 .lock 仍留存并可由人工点击解除
     const revokeBtn = page.locator('[data-psb^="ai-revoke-token-"]').first();
     await expect(revokeBtn).toHaveText('吊销');
     await revokeBtn.click();
@@ -500,5 +601,11 @@ test.describe('Track 2C 真实自托管服务器远程 MCP 与部署规划 E2E',
     });
     expect(afterRevokeRes.status).toBe(401);
     expect(afterRevokeRes.headers.get('www-authenticate')).toBe('Bearer');
+
+    await expect(recoverBtn).toBeVisible();
+    await expect(recoverBtn).toBeEnabled();
+    await recoverBtn.click();
+    await expect(pill).toHaveCount(0, { timeout: 5_000 });
+    await expect(page.locator('[data-psb="collab-banner"]')).toHaveCount(0);
   });
 });

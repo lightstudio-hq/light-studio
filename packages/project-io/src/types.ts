@@ -10,7 +10,7 @@
  * - `WritePermission` / `LockDescription` / `LockContext`：packages.md §5.2、skill-commands.md §3.5
  */
 
-import type { Diagnostic, LockInfo, LockMode } from '@psb/core-schema';
+import type { Diagnostic, LockInfo, LockMode, LockTransport } from '@psb/core-schema';
 
 export type {
   Diagnostic,
@@ -19,6 +19,7 @@ export type {
   DiagnosticTargetKind,
   LockInfo,
   LockMode,
+  LockTransport,
   Severity,
 } from '@psb/core-schema';
 
@@ -52,6 +53,7 @@ export interface LockContext {
   sessionId?: string;
   task?: string;
   clientName?: string;
+  transport?: LockTransport;
 }
 
 /** 锁描述增强结果（Track 1A 供 `describeLock` / Studio 协同展示消费）。 */

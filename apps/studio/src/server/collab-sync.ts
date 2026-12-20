@@ -25,6 +25,7 @@ interface ActiveSessionLockBaseline {
   readonly clientName?: string;
   readonly startedAt: string;
   readonly task?: string;
+  readonly transport?: 'local' | 'remote-http';
 }
 
 interface ProposalBaseline {
@@ -168,6 +169,7 @@ export class CollabSyncTracker {
         ...(lock.clientName === undefined ? {} : { clientName: lock.clientName }),
         startedAt: lock.startedAt,
         ...(lock.task === undefined ? {} : { task: lock.task }),
+        ...(lock.transport === undefined ? {} : { transport: lock.transport }),
       };
     }
 
@@ -213,6 +215,9 @@ export class CollabSyncTracker {
           : { clientName: next.activeSessionLock.clientName }),
         startedAt: next.activeSessionLock.startedAt,
         ...(next.activeSessionLock.task === undefined ? {} : { task: next.activeSessionLock.task }),
+        ...(next.activeSessionLock.transport === undefined
+          ? {}
+          : { transport: next.activeSessionLock.transport }),
       });
     } else if (prev.activeSessionLock !== null && next.activeSessionLock === null) {
       this.hub.broadcast({
@@ -233,6 +238,9 @@ export class CollabSyncTracker {
           : { clientName: next.activeSessionLock.clientName }),
         startedAt: next.activeSessionLock.startedAt,
         ...(next.activeSessionLock.task === undefined ? {} : { task: next.activeSessionLock.task }),
+        ...(next.activeSessionLock.transport === undefined
+          ? {}
+          : { transport: next.activeSessionLock.transport }),
       });
     }
 

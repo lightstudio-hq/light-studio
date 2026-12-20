@@ -97,7 +97,7 @@ export type {
   DiagnosticCodeSpec,
 } from './diagnostics.js';
 // 类型：`.lock` 形状（D-052、docs/architecture/packages.md §5.2、ADR-0003）
-export type { LockInfo, LockMode } from './lock.js';
+export type { LockInfo, LockMode, LockTransport } from './lock.js';
 // 类型：构建产物与渲染链共享形状（docs/specs/build-output.md §3–§5、§9；ADR-0016 / D-070）
 export type {
   ArtifactFreshness,

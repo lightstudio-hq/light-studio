@@ -65,6 +65,7 @@ export interface SessionLockedEvent {
   readonly clientName?: string;
   readonly startedAt: string;
   readonly task?: string;
+  readonly transport?: 'local' | 'remote-http';
 }
 
 export interface SessionReleasedEvent {
