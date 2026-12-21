@@ -25,6 +25,7 @@ version: 4
 3. **Safe deletion (moves to `.trash/`, preserves originals)**:
    - Before deleting, run `psb content show` to inspect references; update references first.
    - Require explicit user confirmation and delete one entity at a time via `psb content work delete` or `psb content collection delete` (moves to `.trash/`, never purges automatically).
+   - Trashed works, collections, pages, and raw assets can all be reviewed, restored, or permanently purged one-by-one with double confirmation in Studio's Settings → Directories & Backups → Trash panel; the CLI never provides any permanent trash-purge command.
 4. **Safety tier note**: Under default `tiered` policy, deletions or large structural updates stage into `.studio/ai-proposals/` for visual review before applying.
 
 ## What I Do Not Do

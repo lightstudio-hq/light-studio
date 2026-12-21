@@ -25,6 +25,7 @@ version: 4
 3. **安全删除（只进 `.trash/`，不销毁原图）**：
    - 删除前先用 `psb content show` 检查页面引用；有引用先改引用，再删。
    - 删除必须经过用户明确确认，一次只删一个；CLI 用 `psb content work delete` 或 `psb content collection delete`（移入 `.trash/`，不自动清空）。
+   - 已移入 `.trash/` 的作品、合集、页面与原片，用户均可在 Studio「设置 → 目录与备份 → 回收站」查看、一键恢复或单条二次确认彻底删除；CLI 永不提供永久清空回收站命令。
 4. **安全把关提醒**：默认 `tiered` 策略下，删除作品/合集/页面或批量调整会自动生成提案（`.studio/ai-proposals/`），待用户在 Studio 确认后再应用。
 
 ## 我不干什么

@@ -193,11 +193,37 @@ export type {
 } from './trash.js';
 export {
   ensureTrashGitignoreLine,
+  isActiveTrashEntry,
   moveCollectionToTrash,
   movePageToTrash,
   moveWorkToTrash,
   readTrashManifest,
 } from './trash.js';
+
+// —— 作品 / 合集 / 页面统一回收站恢复与永久清理（ADR-0121 / D-323）——
+export type {
+  ContentTrashKind,
+  ListTrashedItemsOptions,
+  ListTrashedItemsResult,
+  PurgeContentFailureReason,
+  PurgeContentOutcome,
+  RestoreCollectionFailureReason,
+  RestoreCollectionOutcome,
+  RestoreContentOptions,
+  RestorePageFailureReason,
+  RestorePageOutcome,
+  RestoreWorkFailureReason,
+  RestoreWorkOutcome,
+  TrashCategoryCounts,
+  TrashedItemEntry,
+} from './content-trash.js';
+export {
+  listTrashedItems,
+  purgeTrashedContent,
+  restoreCollectionFromTrash,
+  restorePageFromTrash,
+  restoreWorkFromTrash,
+} from './content-trash.js';
 
 // —— 原片回收站双保险（ADR-0118 / D-319）——
 export type {

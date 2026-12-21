@@ -199,19 +199,22 @@
 | `GET` | `/api/deploy/status/:taskId` | — | `{ taskId, status: 'running' \| 'done', kind: 'sync' \| 'rollback', result? }`（返回无密钥同步/恢复执行摘要；未命中给 `precondition / not-found`） |
 | `POST` | `/api/deploy/snapshots/clear` | `{}` | `{ clearedCount, freedBytes }`（清理项目内 `.studio/deploy-snapshots/` 全部本地恢复快照） |
 
-## 8. R2-A 原片回收站、Git 安全正向还原与 R2-B 多语言编辑契约（ADR-0117 / ADR-0118）
+## 8. R2-A 统一回收站、Git 安全正向还原与 R2-B 多语言编辑契约（ADR-0117 / ADR-0118 / ADR-0121）
 
-> `R2-A` 已在 `apps/studio/` 接线 §8.1、§8.2、桌面端 `.tar.gz` 备份导出及 `POST /api/auth/change-password`；§8.3 多语言保存扩展由 `R2-B` 接线。
+> `R2-A` 已在 `apps/studio/` 接线 §8.1 原片回收站、§8.2、桌面端 `.tar.gz` 备份导出及 `POST /api/auth/change-password`；`ADR-0121`（第 6 批 `R-M06`）将 §8.1 扩展为四类统一回收站（原片 / 作品 / 合集 / 页面）并保持全部 `/api/trash/assets*` 旧路径向后兼容；§8.3 多语言保存扩展由 `R2-B` 接线。
 
-### 8.1 原片回收站路由（R2-A，调用 `.lock` + `423` AI 锁守卫 + `v2WriteGateFailure`）
+### 8.1 统一回收站路由（R2-A + ADR-0121，调用 `.lock` + `423` AI 锁守卫 + `v2WriteGateFailure`）
 
 | 方法 | 路径 | 请求 | 成功载荷 / 语义 |
 | --- | --- | --- | --- |
 | `GET` | `/api/content/asset/:id/references` | — | `{ id, references: { kind: 'single-work' \| 'series-member' \| 'series-cover' \| 'page-catalog' \| 'page-block-binding' \| 'watermark-logo', id: string }[] }`（只读调用 `findAssetReferences`，不取锁） |
 | `POST` | `/api/content/asset/:id/delete` | `{ confirm: true }` | `{ id, trashPath, fileMissing? }`（锁内调用 `moveAssetToTrash`；存在引用返回 `precondition / referenced` 并附 `references`；原片移入 `.trash/assets/<id>/`；变更后广播 `state.changed` 与 `file.changed`） |
-| `GET` | `/api/trash/assets` | — | `{ items: TrashedAssetEntry[] }`（只读调用 `listTrashedAssets`，清单缺失/损坏回 `[]`） |
-| `POST` | `/api/trash/assets/:id/restore` | `{ confirm: true }` | `{ asset, changedPaths }`（锁内调用 `restoreAssetFromTrash`；ID 冲突回 `already-exists`、目标已占用回 `target-exists`、文件缺失回 `file-missing`；变更后广播 `state.changed` 与 `file.changed`） |
+| `GET` | `/api/trash` | query 可选 `kind=asset\|work\|collection\|page` | `{ items: TrashedItemEntry[], counts: { all, asset, work, collection, page } }`（只读调用 `listTrashedItems`，按 `deletedAt` 倒序并标注实时 `fileMissing`，清单缺失/损坏回空列表） |
+| `GET` | `/api/trash/assets` | — | `{ items: TrashedAssetEntry[] }`（只读调用 `listTrashedAssets`，兼容旧接口；清单缺失/损坏回 `[]`） |
+| `POST` | `/api/trash/assets/:id/restore` | `{ confirm: true }` | `{ asset, changedPaths, commit }`（锁内调用 `restoreAssetFromTrash`；ID 冲突回 `already-exists`、目标已占用回 `target-exists`、文件缺失回 `file-missing`；存在 `.git` 时执行隔离提交并广播 `state.changed` 与 `file.changed`） |
 | `POST` | `/api/trash/assets/:id/purge` | `{ confirm: true, permanent: true }` | `{ id, removedFile }`（锁内调用 `purgeTrashedAsset`；严格二次确认并限定 `<root>/.trash/assets/<ULID>` 围栏内单条清理；变更后广播 `state.changed` 与 `file.changed`） |
+| `POST` | `/api/trash/:kind/:id/restore` | `{ confirm: true }`（`:kind ∈ works \| collections \| pages`） | `{ kind, id, title, changedPaths, commit, reattachedCollectionIds?, skippedCollectionIds?, reattachedWorkIds?, skippedWorkIds?, parentPromotedToRoot?, hadNavigationSlots?, adjustedAddresses?, checkRecommended? }`（锁内调用 `restoreWorkFromTrash` / `restoreCollectionFromTrash` / `restorePageFromTrash`；作品缺原片回 `precondition / missing-asset` 并附 `missingAssetIds`，重复首页/`detail-preset` 回 `home-protected`/`detail-preset-exists`，父级缺失自动升顶，页面默认不自动挂回顶部导航；存在 `.git` 时执行隔离提交并广播 `state.changed` 与 `file.changed`） |
+| `POST` | `/api/trash/:kind/:id/purge` | `{ confirm: true, permanent: true }`（`:kind ∈ works \| collections \| pages`） | `{ kind, id, removedFile }`（锁内调用 `purgeTrashedContent`；严格二次确认并限定 `.trash/content/<dir>/<ULID>.<ext>` 围栏内单文件 `unlink`，不产生 Git 提交；变更后广播 `state.changed` 与 `file.changed`） |
 
 ### 8.2 Git 历史差异预览与安全正向还原路由（R2-A）
 

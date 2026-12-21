@@ -41,6 +41,7 @@ import {
   CONTENT_DIR_NAME,
   PROJECT_FILE_NAME,
   canonicalJson,
+  isActiveTrashEntry,
   readFrontMatter,
   readTrashManifest,
   trashContentEntityPath,
@@ -185,16 +186,17 @@ export async function planLocale(
   // 读 `.trash/manifest.json` 的 page 条目传给 compose（compose 保持纯函数不读盘）。
   // 清单缺失或损坏（null）按退化口径传空——不生成落点页、不报错。
   const trashManifest = await readTrashManifest(layers.root);
-  const deletedPages = (trashManifest ?? [])
+  const activeTrash = (trashManifest ?? []).filter(isActiveTrashEntry);
+  const deletedPages = activeTrash
     .filter((entry) => entry.kind === 'page')
     .map((entry) => ({ id: entry.id, title: entry.title }));
 
-  // 删除作品的落点输入（ADR-0038 §2.4「回原归属」、ROADMAP §4 执行条目 2）：
-  // manifest 的 work 条目 + 回收区作品文件的 frontmatter（kind/assetId 供组照归属
+  // 删除作品的落点输入（ADR-0038 §2.4「回原归属」、ROADMAP §4 执行条目 2、ADR-0121 过滤已恢复条目）：
+  // manifest 的活动 work 条目 + 回收区作品文件的 frontmatter（kind/assetId 供组照归属
   // 解析）。frontmatter 读不出（文件被人工动过 / 损坏）一律 null，组照分支自然跳过，
   // 解析在 compose 内退化——不因回收区文件状态让构建失败。
   const deletedWorks: DeletedWorkLanding[] = [];
-  for (const entry of trashManifest ?? []) {
+  for (const entry of activeTrash) {
     if (entry.kind !== 'work') {
       continue;
     }
@@ -283,7 +285,7 @@ export async function planLocale(
         const currentTrash = await readTrashManifest(layers.root);
         const currentDeleted = await Promise.all(
           (currentTrash ?? [])
-            .filter((entry) => entry.kind === 'work')
+            .filter((entry) => isActiveTrashEntry(entry) && entry.kind === 'work')
             .map(async (entry) => ({
               id: entry.id,
               title: entry.title,

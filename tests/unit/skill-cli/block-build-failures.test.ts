@@ -161,4 +161,49 @@ describe('S5 v2 real write failure protection', () => {
       before['site-manifest.json'] = sha256Hex(new TextEncoder().encode(manifest + ' '));
     expect(await tree(join(root, 'dist/zh-CN'))).toEqual(before);
   });
+
+  it('loadBlockHistory 过滤 restored=true 的作品与页面记录，仅保留仍在回收区的条目（ADR-0121）', async () => {
+    const root = await syntheticFixture('s5-trash-restored');
+    created.push(root);
+    await mkdir(join(root, '.trash'), { recursive: true });
+    await writeFile(
+      join(root, '.trash', 'manifest.json'),
+      JSON.stringify([
+        {
+          kind: 'page',
+          id: '01JD8Q2W3X4Y5Z6A7B8C9D0F31',
+          title: '已恢复页',
+          restored: true,
+          restoredAt: '2026-12-21T08:00:00.000Z',
+          references: { collectionIds: [] },
+        },
+        {
+          kind: 'page',
+          id: '01JD8Q2W3X4Y5Z6A7B8C9D0F32',
+          title: '仍在回收页',
+          references: { collectionIds: [] },
+        },
+        {
+          kind: 'work',
+          id: '01JD8Q2W3X4Y5Z6A7B8C9D0F33',
+          title: '已恢复作品',
+          restored: true,
+          restoredAt: '2026-12-21T08:01:00.000Z',
+          references: { collectionIds: ['01JD8Q2W3X4Y5Z6A7B8C9D0F40'] },
+        },
+        {
+          kind: 'work',
+          id: '01JD8Q2W3X4Y5Z6A7B8C9D0F34',
+          title: '仍在回收作品',
+          references: { collectionIds: ['01JD8Q2W3X4Y5Z6A7B8C9D0F41'] },
+        },
+      ]),
+      'utf8',
+    );
+    const history = await loadBlockHistory(root);
+    expect(history.deletedPages).toEqual([
+      { id: '01JD8Q2W3X4Y5Z6A7B8C9D0F32', title: '仍在回收页' },
+    ]);
+    expect(history.deletedWorks.map((item) => item.id)).toEqual(['01JD8Q2W3X4Y5Z6A7B8C9D0F34']);
+  });
 });

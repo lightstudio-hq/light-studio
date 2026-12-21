@@ -493,4 +493,101 @@ test.describe.serial('R2 安全护栏与多语言全链路 E2E', () => {
     expect(navMatch![0]).toContain('About Studio EN');
     expect(navMatch![0]).not.toContain('关于与联系');
   });
+
+  test('统一回收站（作品 / 合集 / 页面）：分标签筛选、恢复与二步彻底删除', async ({
+    page,
+    request,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 1. 创建一个临时合集与一个临时页面，并将它们与现有作品一起软删除进回收站（若前一用例构建仍在收尾则短暂重试）
+    let colId = '';
+    await expect
+      .poll(
+        async () => {
+          const res = await apiPost<{
+            ok: boolean;
+            value?: { id: string };
+            errorKind?: string;
+          }>(request, '/api/content/collection', { name: '待测回收合集' });
+          if (res.ok && res.value !== undefined) {
+            colId = res.value.id;
+            return 'ok';
+          }
+          return res.errorKind === 'locked' ? 'locked' : JSON.stringify(res);
+        },
+        { timeout: 15_000, intervals: [300, 600] },
+      )
+      .toBe('ok');
+
+    const createdPage = await apiPost<{ ok: boolean; value?: { id: string } }>(
+      request,
+      '/api/content/page',
+      { kind: 'custom', title: '待测回收页面', address: 'trash-demo-page' },
+    );
+    expect(createdPage.ok).toBe(true);
+    const pageId = createdPage.value!.id;
+
+    expect(
+      (
+        await apiPost<{ ok: boolean }>(request, `/api/content/work/${WORK_ID}/delete`, {
+          confirm: true,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await apiPost<{ ok: boolean }>(request, `/api/content/collection/${colId}/delete`, {
+          confirm: true,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await apiPost<{ ok: boolean }>(request, `/api/content/page/${pageId}/delete`, {
+          confirm: true,
+        })
+      ).ok,
+    ).toBe(true);
+
+    // 2. 打开设置页统一回收站：核验本地提示与四类筛选标签
+    await openWorkbench(page, '/#/settings');
+    await expect(page.locator('[data-psb="trash-local-notice"]')).toBeVisible();
+    await expect(page.locator('[data-psb="trash-tab-all"]')).toContainText('3');
+
+    // 切到「作品」标签并恢复作品
+    await page.locator('[data-psb="trash-tab-work"]').click();
+    await expect(page.locator(`[data-psb="trash-row-${WORK_ID}"]`)).toBeVisible();
+    await page.locator(`[data-psb="trash-restore-${WORK_ID}"]`).click();
+    await expect(page.locator(`[data-psb="trash-row-${WORK_ID}"]`)).toBeHidden();
+    expect(existsSync(join(v2Root, 'content', 'works', `${WORK_ID}.md`))).toBe(true);
+
+    // 切到「合集」标签并恢复合集
+    await page.locator('[data-psb="trash-tab-collection"]').click();
+    await expect(page.locator(`[data-psb="trash-row-${colId}"]`)).toBeVisible();
+    await page.locator(`[data-psb="trash-restore-${colId}"]`).click();
+    await expect(page.locator(`[data-psb="trash-row-${colId}"]`)).toBeHidden();
+
+    // 切到「页面」标签并恢复页面
+    await page.locator('[data-psb="trash-tab-page"]').click();
+    await expect(page.locator(`[data-psb="trash-row-${pageId}"]`)).toBeVisible();
+    await page.locator(`[data-psb="trash-restore-${pageId}"]`).click();
+    await expect(page.locator(`[data-psb="trash-row-${pageId}"]`)).toBeHidden();
+    expect(existsSync(join(v2Root, 'content', 'pages', `${pageId}.md`))).toBe(true);
+
+    // 3. 再次软删除该临时页面，刷新回收站后执行 2 步彻底删除
+    expect(
+      (
+        await apiPost<{ ok: boolean }>(request, `/api/content/page/${pageId}/delete`, {
+          confirm: true,
+        })
+      ).ok,
+    ).toBe(true);
+    await page.locator('[data-psb="trash-refresh-btn"]').click();
+    await expect(page.locator(`[data-psb="trash-row-${pageId}"]`)).toBeVisible();
+    await page.locator(`[data-psb="trash-purge-${pageId}"]`).click();
+    await page.locator(`[data-psb="trash-purge-confirm-${pageId}"]`).click();
+    await expect(page.locator(`[data-psb="trash-row-${pageId}"]`)).toBeHidden();
+    expect(existsSync(join(v2Root, '.trash', 'content', 'pages', `${pageId}.md`))).toBe(false);
+  });
 });

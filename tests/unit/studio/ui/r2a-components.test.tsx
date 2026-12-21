@@ -35,10 +35,16 @@ const SAMPLE_SITE = {
 };
 
 describe('R2-A 组件渲染与纯逻辑', () => {
-  it('AssetTrashSection：渲染回收站标题、刷新按钮', () => {
+  it('AssetTrashSection：渲染统一回收站标题、本地提示、四类筛选标签与刷新按钮', () => {
     const html = renderToStaticMarkup(createElement(AssetTrashSection, {}));
     expect(html).toContain('data-psb="settings-asset-trash"');
-    expect(html).toContain('原片回收站');
+    expect(html).toContain('回收站');
+    expect(html).toContain('data-psb="trash-local-notice"');
+    expect(html).toContain('data-psb="trash-tab-all"');
+    expect(html).toContain('data-psb="trash-tab-asset"');
+    expect(html).toContain('data-psb="trash-tab-work"');
+    expect(html).toContain('data-psb="trash-tab-collection"');
+    expect(html).toContain('data-psb="trash-tab-page"');
     expect(html).toContain('刷新列表');
     expect(html).toContain('data-psb="trash-refresh-btn"');
   });
@@ -74,10 +80,10 @@ describe('R2-A 组件渲染与纯逻辑', () => {
     expect(olderReadOnlyHtml).toMatch(/data-psb="timeline-restore-confirm"[^>]*disabled=""/);
   });
 
-  it('ChangePasswordSection：渲染三项口令输入与更新按钮；readOnly 下全部禁用', () => {
+  it('ChangePasswordSection：渲染三项密码输入与更新按钮；readOnly 下全部禁用', () => {
     const editable = renderToStaticMarkup(createElement(ChangePasswordSection, {}));
     expect(editable).toContain('data-psb="settings-change-password"');
-    expect(editable).toContain('修改登录口令');
+    expect(editable).toContain('修改登录密码');
     expect(editable).toContain('data-psb="pwd-submit-btn"');
 
     const locked = renderToStaticMarkup(createElement(ChangePasswordSection, { readOnly: true }));

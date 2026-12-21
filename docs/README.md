@@ -31,7 +31,7 @@ status: living
 - [用户项目目录契约](specs/project-layout.md) —— 用户摄影项目目录的形状、字段落位、迁移与路径安全（G-02）
 - [Specifications Index (English Reference)](specs/README.en.md) —— Index of preparations G-01 to G-12, dependency order, field ownership, and closed open questions
 - [规格索引](specs/README.md) —— 准备物 G-01～G-12 的索引、依赖顺序、字段归属与已关闭的待确认项
-- [Skill CLI Commands Specification (English Reference)](specs/skill-commands.en.md) —— psb CLI surface (18 commands + session group), global flags, 7 exit codes (0-6), 9 errorKinds, stdout JSON envelope, and M09-R03 lock semantics (G-06)
+- [Skill CLI Commands Specification (English Reference)](specs/skill-commands.en.md) —— psb CLI surface (12 top-level commands: 18 content/build commands + session + deploy-check/mcp/proto), global flags, 7 exit codes (0-6), 9 errorKinds, stdout JSON envelope, and M09-R03 lock semantics (G-06)
 - [Skill 命令规范](specs/skill-commands.md) —— psb 命令面、参数校验、退出码、stdout 机器接口与 M09-R03 只读锁语义（G-06）
 - [Template & Block Resource Contract (English Reference)](specs/template-contract.en.md) —— Closed slots, design tokens, CSS/image/link prohibitions (TC-01..TC-08), non-destructive swap checks, renderer.mjs sandbox, and Render Contract v3/v4 (G-05)
 - [模板契约](specs/template-contract.md) —— 模板的身份、目录、插槽、令牌、图片与链接规则，以及换版式不丢内容的兼容性校验（G-05）
@@ -161,6 +161,9 @@ status: living
 - [ADR-0116 生产 Docker 精简内核、健康检查、多架构 CI 与 macOS Git 探测修复](adr/0116-production-docker-kernel-and-macos-git-probe.md) —— 引入单文件服务端打包脚本 build-server-bundle.mjs 与两阶段非 root Docker 镜像，补充多架构 CI 推前冒烟测试、反代加固、Paas 模板、定时备份脚本、扩展无敏感信息 /api/health、PSB_MEDIA_CONCURRENCY 并发环境变量、macOS /usr/bin/git 占位陷阱修复与默认只读更新清单地址。
 - [ADR-0117 向后兼容多语言实体标题与组照场景说明](adr/0117-multilocale-entity-titles-and-scene-notes.md) —— 在保留既有必填单字符串主值字段的前提下，为 Asset、Work、Collection、Page、PageV2 增加可选 titleLocalized / nameLocalized 与 SeriesWork.sceneNotesLocalized，提供 BCP-47 同源回退与主值兜底解析函数 resolveEntityTitle，并接入 compose 全链路读路径与同步修订冻结规格 data-model.md / data-model.en.md。
 - [ADR-0118 原片回收站双保险与 Git 安全正向还原契约](adr/0118-asset-trash-and-safe-forward-git-restore.md) —— 扩展 TrashKind 支持 asset 与 .trash/assets/<id>/ 路径围栏原语（引用阻断、移入、列出、恢复、单目标彻底清理），并在 git-service 新增提交差异预览 gitShowCommitDiff 与自动快照 + commit-tree 正向还原提交 gitRestoreCommitForward，严禁 git reset --hard 与历史改写。
+- [ADR-0119 CLI 命令面收口、AI 会话收尾权限、分级发布边界与冻结规格一致性对账](adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md) —— 将 deploy-check、mcp、proto 正式纳入 skill-commands 规格并取消脚本排除，确立 proto --title 沙盒画稿名豁免边界，允许 AI 过检后调用 session end 收尾释锁，明确 tiered/staging 下 build/export/publish 实际行为，并授权对多份冻结规格及英文镜像执行数量、状态与退役标注对账。
+- [ADR-0120 在 @psb/ui-kit 引入纯图标库 lucide-react 并统一语义图标导出边界](adr/0120-ui-kit-lucide-react-icon-dependency.md) —— 授权在 packages/ui-kit 引入零业务依赖的纯 SVG 图标库 lucide-react（ISC 许可）并对外封装语义化图标组件，统一工作台 24x24 网格与描边粗细，替换 201 处手写 SVG 与 Unicode 替代符号，明确不违背 D-007（不引入全能 UI 组件库）。
+- [ADR-0121 作品、合集与页面统一回收站恢复与永久清理契约](adr/0121-unified-content-trash-restore-and-purge.md) —— 延续 ADR-0038 与 ADR-0118，为已在 .trash/content/{works,collections,pages}/ 落盘的软删除作品、合集与页面补齐统一列表查询、受锁精准恢复、冲突修复/拦截、单条二次确认永久清理及构建期 restored 条目过滤，将 Studio 设置页升级为四类统一回收站，同时保持 CLI 禁清回收站红线不变。
 
 ## 开发与发布（dev/）
 
@@ -509,4 +512,5 @@ status: living
 - [2026-12-19 R2-B 工作树手记（全量多语言编辑、实体多语言标题、提案箱四语与未保存守卫）](records/2026-12-19-r2b-工作树手记.md) —— 记录 R2-B 在 feat/r2b-multilocale-polish 分支完成的服务端多语言写入解锁、CHK-04 多语言长度检查、全编辑器语言切换与进度提示、ProposalsDrawer 四语与卷帘标签条修复、AiHub 兜底提示词四语化及 BEFORE_ROUTE_CHANGE 未保存守卫。
 - [v0.1.0 公开首发冲刺 R1–R3 合流与发版前终验手记（feat/r3-v010-closeout）](records/2026-12-19-r3-v010-closeout-工作树手记.md) —— 记录 v0.1.0 公开首发冲刺 R1（安全加固/容器瘦身/macOS Git 探测）、R2（契约冻结/桌面安全与顺手度/多语言与四语打磨）及 R3（全量合流/0 元样板站/双处测试修复/打包冒烟/桌面测试）的交付提交与实测结果。
 - [v0.1.0 发布记录](records/2026-12-19-发布-v0.1.0.md) —— Light Studio（光影工坊）首个公开版本 v0.1.0 的版本锚点、用户向变更摘要、已知问题与验证结果
+- [治理变更记录（一致性对账第 2 批：双平台、远程 MCP 与治理口径对齐）](records/2026-12-21-治理变更.md) —— 记录一致性返修第 2 批中对 GOVERNANCE.md、CONTRIBUTING 双语指南、SECURITY.md 及 PR 模板的口径对齐变更
 - [记录层约定](records/README.md) —— docs/records/ 放什么、怎么命名、为什么只增不改；发布与治理变更记录的固定四项

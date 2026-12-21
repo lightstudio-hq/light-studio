@@ -16,7 +16,7 @@ import {
   effectiveAssetDimensions,
 } from '@psb/core-schema';
 import { sha256Hex } from '@psb/media';
-import { canonicalJson, readTrashManifest } from '@psb/project-io';
+import { canonicalJson, isActiveTrashEntry, readTrashManifest } from '@psb/project-io';
 import {
   renderBlockPage,
   type BlockOutputFile,
@@ -499,7 +499,7 @@ export async function runBlockBuild(
 }
 
 export async function loadBlockHistory(root: string): Promise<BlockHistoryInputs> {
-  const entries = (await readTrashManifest(root)) ?? [];
+  const entries = ((await readTrashManifest(root)) ?? []).filter(isActiveTrashEntry);
   const deletedWorks = [];
   for (const entry of entries)
     if (entry.kind === 'work')

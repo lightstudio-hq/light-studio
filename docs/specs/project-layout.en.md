@@ -1,10 +1,13 @@
 ---
 title: User Project Layout Contract (English Reference)
 summary: On-disk layout of a user photography site project, Git tracking boundaries, .lock, .drafts/, .trash/, exports/, blocks/, and self-hosted runtime files (G-02)
-status: living
-updated: 2026-12-11
+status: frozen
+updated: 2026-12-21
 sources:
   - docs/specs/project-layout.md
+  - docs/adr/0118-asset-trash-and-safe-forward-git-restore.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
+  - docs/adr/0121-unified-content-trash-restore-and-purge.md
 ---
 
 # User Project Layout Contract (`G-02` · English Reference)
@@ -32,12 +35,12 @@ my-portfolio/                      ← User-chosen folder name (Unicode allowed)
 │  └─ collections.json             ← Collection[] tree
 ├─ assets/
 │  ├─ originals/<sha256>.<ext>     ← Content-addressed originals (not in Git)
-│  └─ public/<sha256>/<w>.webp     ← Rebuildable derived variants (not in Git)
+│  └─ public/<sha256>/<w>.{webp,avif} ← Rebuildable derived variants (WebP + AVIF, not in Git)
 ├─ compositions/<ULID>.json        ← User-saved reusable page compositions (v2, in Git)
 ├─ blocks/<blockId>/<version>/     ← Optional site-private custom blocks (v2, in Git, ADR-0093)
 ├─ templates/<templateId>/         ← Optional legacy template overrides (v1 compat)
 ├─ .drafts/                        ← Unsaved crash-recovery drafts (not in Git)
-├─ .trash/                         ← Soft-deleted works/pages/collections + manifest.json (not in Git)
+├─ .trash/                         ← Unified trash: assets/<ULID>/, content/{works,pages,collections}/ + manifest.json (not in Git)
 ├─ exports/                        ← Exported site ZIPs (not in Git, ADR-0050)
 ├─ .studio/                        ← Studio session token / self-hosted auth/uploads (not in Git)
 ├─ .lock                           ← Exclusive project-level advisory lock (not in Git)
@@ -57,7 +60,7 @@ my-portfolio/                      ← User-chosen folder name (Unicode allowed)
 | `assets/originals/` | Original photos named by `<sha256>.<ext>` | No (default) | Tool on import |
 | `assets/public/` | Derived WebP/AVIF variants & thumbnails | No | Tool (fully rebuildable) |
 | `.drafts/` | Throttled unsaved editor drafts | No | Tool |
-| `.trash/` | Soft-deleted items + `manifest.json`; never auto-purged | No | Tool (`ADR-0038`) |
+| `.trash/` | Unified trash (`assets/<ULID>/`, `content/{works,pages,collections}/`) + `manifest.json` (`restored`/`restoredAt`); never auto-purged; restore & 2-step single-item purge in Studio UI only | No | Tool (`ADR-0038` / `ADR-0118` / `ADR-0121`) |
 | `exports/` | Exported `site-<timestamp>.zip` archives; does not acquire `.lock` | No | Tool (`ADR-0050`) |
 | `.studio/` | Runtime session/auth/upload state | No | Studio server |
 | `.lock` | Exclusive project lock | No | Tool / Studio |
@@ -67,7 +70,7 @@ my-portfolio/                      ← User-chosen folder name (Unicode allowed)
 
 - **`project.json` placement (§3)**: Always at project root alongside `.git/`, never inside `content/`. Does not store work/page bodies. Always written atomically (`write tmp + rename`).
 - **`content/` granularity (§4, `G2-01`–`G2-04`)**: Filenames use 26-char uppercase ULIDs (`<ULID>.md`), never titles or slugs, so renaming/re-slugging never breaks links or triggers `git mv`. Case-insensitive uniqueness is enforced for Windows safety; orphan `.md` files or extra subdirectories inside `content/` are disallowed.
-- **`assets/` separation (§5)**: `assets/originals/` is irreplaceable and excluded from Git by default (`L-Q02`); `assets/public/` is always regenerable. Full migration/backup `.tar.gz` archives include `project.json`, `content/`, `.git/`, `assets/originals/`, and `blocks/` without relying on Git for binary originals.
+- **`assets/` separation (§5)**: `assets/originals/` is irreplaceable and excluded from Git by default (`L-Q02`); `assets/public/` holds regenerable dual-format `WebP + AVIF` variants. Full migration/backup `.tar.gz` archives include `project.json`, `.gitignore`, `.gitattributes`, `AGENTS.md`, `content/`, `assets/originals/`, `blocks/`, `compositions/`, `migrations/`, `.agents/`, and optional `.git/` without relying on Git for binary originals.
 - **`.drafts/` (§6, `G2-05`–`G2-09`)**: Crash recovery only (`.drafts/<kind>/<id>.json`), deleted after a successful save, retained on failure. Restoring a draft backs up the current file to `.drafts/recovery/<timestamp>/` first. Retention is configurable (`14` / `30` days / never, default `14`, `D-035`).
 - **`.lock` (§7, `G2-10`–`G2-14`, `ADR-0003`)**: One project-wide lock with required `{ pid, host, startedAt, appVersion }` and optional `{ mode?: 'process' | 'session', sessionId?, task? }`. Failure to acquire opens read-only (never steals or auto-deletes stale locks; corrupt `.lock` is treated as locked).
 - **`schemaVersion` (§8, `G2-15`–`G2-19`)**: Single top-level `schemaVersion` in `project.json`. Versions newer than the tool supports open strictly read-only and refuse writes (`exitCode: 6`). Note: `v1 → v2` migration channels were retired in `ADR-0101` (`D-302`); `v1` projects remain read-only compatible.

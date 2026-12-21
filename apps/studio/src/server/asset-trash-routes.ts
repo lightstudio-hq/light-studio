@@ -29,6 +29,7 @@ import {
 } from '@psb/project-io';
 import { withWriteLock } from '@psb/skill-cli';
 
+import { handleContentTrashRoutes } from './content-trash-routes.js';
 import { isRecord, notFound, sendEnvelope, sendTransportFailure, usageFailure } from './http.js';
 import type { AiRouteContext } from './routes-ai/types.js';
 import { failureOf, ioFailure, preconditionFailure } from './state.js';
@@ -548,5 +549,5 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
     return true;
   }
 
-  return false;
+  return handleContentTrashRoutes(ctx);
 }

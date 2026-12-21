@@ -39,6 +39,69 @@ export type DeleteAssetResult =
   | { readonly ok: true; readonly value: DeleteAssetPayload }
   | (ApiFailure & { readonly references?: readonly AssetReferenceView[] });
 
+export type TrashItemKindView = 'asset' | 'work' | 'collection' | 'page';
+export type ContentTrashKindView = 'work' | 'collection' | 'page';
+
+export interface TrashedItemReferencesView {
+  readonly collectionIds: readonly string[];
+  readonly pageIds: readonly string[];
+  readonly workIds: readonly string[];
+  readonly childCollectionIds: readonly string[];
+  readonly childPageIds: readonly string[];
+  readonly navigationSlots: readonly number[];
+}
+
+export interface TrashedItemView {
+  readonly kind: TrashItemKindView;
+  readonly id: string;
+  readonly title: string;
+  readonly originalPath: string;
+  readonly trashPath: string;
+  readonly deletedAt: string;
+  readonly detached: readonly string[];
+  readonly references: TrashedItemReferencesView;
+  readonly fileMissing: boolean;
+}
+
+export interface TrashCategoryCountsView {
+  readonly all: number;
+  readonly asset: number;
+  readonly work: number;
+  readonly collection: number;
+  readonly page: number;
+}
+
+export interface TrashListPayload {
+  readonly items: readonly TrashedItemView[];
+  readonly counts: TrashCategoryCountsView;
+}
+
+export interface RestoreTrashedContentPayload {
+  readonly kind: ContentTrashKindView;
+  readonly id: string;
+  readonly title: string;
+  readonly changedPaths: readonly string[];
+  readonly commit: string | null;
+  readonly reattachedCollectionIds?: readonly string[];
+  readonly skippedCollectionIds?: readonly string[];
+  readonly reattachedWorkIds?: readonly string[];
+  readonly skippedWorkIds?: readonly string[];
+  readonly parentPromotedToRoot?: boolean;
+  readonly hadNavigationSlots?: boolean;
+  readonly adjustedAddresses?: Readonly<Record<string, string>>;
+  readonly checkRecommended?: boolean;
+}
+
+export type RestoreTrashedContentResult =
+  | { readonly ok: true; readonly value: RestoreTrashedContentPayload }
+  | (ApiFailure & { readonly missingAssetIds?: readonly string[] });
+
+export interface PurgeTrashedContentPayload {
+  readonly kind: ContentTrashKindView;
+  readonly id: string;
+  readonly removedFile: boolean;
+}
+
 export interface TrashedAssetEntryView {
   readonly id: string;
   readonly title: string;
@@ -135,9 +198,18 @@ export interface SafetyClient {
   }): Promise<ApiResult<ImportScanPayload>>;
   getAssetReferences(assetId: string): Promise<ApiResult<AssetReferencesPayload>>;
   deleteAssetToTrash(assetId: string): Promise<DeleteAssetResult>;
+  listTrash(kind?: TrashItemKindView): Promise<ApiResult<TrashListPayload>>;
   listTrashedAssets(): Promise<ApiResult<TrashAssetsListPayload>>;
   restoreTrashedAsset(assetId: string): Promise<ApiResult<RestoreTrashedAssetPayload>>;
   purgeTrashedAsset(assetId: string): Promise<ApiResult<PurgeTrashedAssetPayload>>;
+  restoreTrashedContent(
+    kind: ContentTrashKindView,
+    id: string,
+  ): Promise<RestoreTrashedContentResult>;
+  purgeTrashedContent(
+    kind: ContentTrashKindView,
+    id: string,
+  ): Promise<ApiResult<PurgeTrashedContentPayload>>;
   getTimelineCommitDiff(commit: string): Promise<ApiResult<TimelineCommitDiffPayload>>;
   restoreTimelineCommit(commit: string): Promise<ApiResult<TimelineRestorePayload>>;
   changeServerPassword(input: {
@@ -203,6 +275,10 @@ export function createSafetyClient(options: SafetyClientOptions = {}): SafetyCli
         method: 'POST',
         body: { confirm: true },
       }),
+    listTrash: (kind) =>
+      requestJson<TrashListPayload>(
+        kind === undefined ? '/api/trash' : `/api/trash?kind=${encodeURIComponent(kind)}`,
+      ),
     listTrashedAssets: () => requestJson<TrashAssetsListPayload>('/api/trash/assets'),
     restoreTrashedAsset: (assetId) =>
       requestJson<RestoreTrashedAssetPayload>(
@@ -214,6 +290,20 @@ export function createSafetyClient(options: SafetyClientOptions = {}): SafetyCli
         `/api/trash/assets/${encodeURIComponent(assetId)}/purge`,
         { method: 'POST', body: { confirm: true, permanent: true } },
       ),
+    restoreTrashedContent: async (kind, id) => {
+      const plural = kind === 'work' ? 'works' : kind === 'collection' ? 'collections' : 'pages';
+      return requestJson<RestoreTrashedContentPayload>(
+        `/api/trash/${plural}/${encodeURIComponent(id)}/restore`,
+        { method: 'POST', body: { confirm: true } },
+      );
+    },
+    purgeTrashedContent: (kind, id) => {
+      const plural = kind === 'work' ? 'works' : kind === 'collection' ? 'collections' : 'pages';
+      return requestJson<PurgeTrashedContentPayload>(
+        `/api/trash/${plural}/${encodeURIComponent(id)}/purge`,
+        { method: 'POST', body: { confirm: true, permanent: true } },
+      );
+    },
     getTimelineCommitDiff: (commit) =>
       requestJson<TimelineCommitDiffPayload>(`/api/timeline/${encodeURIComponent(commit)}/diff`),
     restoreTimelineCommit: (commit) =>

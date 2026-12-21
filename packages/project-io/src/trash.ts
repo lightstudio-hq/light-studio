@@ -149,12 +149,17 @@ export interface TrashManifestEntry {
   readonly references: TrashReferences;
   /** 仅 `kind === 'asset'`：移入回收区时的完整 `Asset` 快照，用于一键恢复（ADR-0118 / D-319）。 */
   readonly assetSnapshot?: Asset;
-  /** 仅 `kind === 'asset'`：移入回收区时原片文件已缺失，仅移除索引条目。 */
+  /** 移入或探测回收区时源文件已缺失（ADR-0118 / ADR-0121）。 */
   readonly fileMissing?: boolean;
-  /** 仅 `kind === 'asset'`：是否已从回收区恢复回项目。 */
+  /** 是否已从回收区恢复回项目（全四类实体共用，ADR-0118 / ADR-0121）。 */
   readonly restored?: boolean;
-  /** 仅 `kind === 'asset'`：恢复时间（ISO 字符串，由调用方按需注入）。 */
+  /** 恢复时间（ISO 字符串，由调用方按需注入；ADR-0118 / ADR-0121）。 */
   readonly restoredAt?: string;
+}
+
+/** 判定一条回收区清单记录当前是否仍处于活动回收区中（未被恢复；ADR-0121 / D-323）。 */
+export function isActiveTrashEntry(entry: TrashManifestEntry): boolean {
+  return entry.restored !== true;
 }
 
 /** 删除命令名（提交 subject 与 manifest 的 `command`；页面删除不在命令面内，见手记）。 */

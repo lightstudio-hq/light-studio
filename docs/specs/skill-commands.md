@@ -2,7 +2,7 @@
 title: Skill 命令规范
 summary: psb 命令面、参数校验、退出码、stdout 机器接口与 M09-R03 只读锁语义（G-06）
 status: frozen
-updated: 2026-10-31
+updated: 2026-12-21
 sources:
   - docs/ROADMAP.md
   - docs/ARCHITECTURE.md
@@ -16,6 +16,8 @@ sources:
   - docs/adr/0002-release-blocking-scope-assets-and-template-sandbox.md
   - docs/adr/0003-lock-record-optional-fields.md
   - docs/adr/0005-command-surface-and-asset-import.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
+  - docs/adr/0121-unified-content-trash-restore-and-purge.md
   - E:\project\code\lnsylight-planning\docs\product\photography-site-builder\MODULES.md
 ---
 
@@ -43,9 +45,9 @@ sources:
 
 可执行名 `psb`（`packages/skill-cli` 的 bin，`ARCHITECTURE.md` §11 与 `build-output.md` §11 已使用该名）。
 
-### 2.1 业务命令（18 条）+ 一组会话锁
+### 2.1 业务命令（12 个顶级命令：18 条创作与导出命令 + `session` 组 + 3 组工程与协作命令）
 
-命令面总数：**18 条业务命令**——既有 5 条（`init` / `check` / `build` / `publish` / `verify`，其中 `verify` 是 `check --level publish` 的别名、不新增实现，语义不变）+ **13 条内容与结构命令**（ADR-0037：2 读 + 8 结构写 + 2 撤下/取回 + 1 打包）+ **`session` 组**（`begin` / `status` / `end` / `force-unlock` 四个子命令）。13 条新命令的逐条参数、信封字段与退出码以 **ADR-0037 §2.3 为唯一权威**（实现轮并入 §5 逐命令后以 §5 为准）；`import` / `asset add` / `module` / `content edit|add|rm` / `repair` / `deploy` / `serve`、任何接受自由文本的形态与永久清空回收区的形态一律不在命令面上（§2.3）。
+命令面总数：**12 个顶级命令**——既有 5 条基础命令（`init` / `check` / `build` / `publish` / `verify`，其中 `verify` 是 `check --level publish` 的别名、不新增实现，语义不变）+ **13 条内容与结构命令**（ADR-0037：2 读 + 8 结构写 + 2 撤下/取回 + 1 打包）+ **`session` 组**（`begin` / `status` / `end` / `force-unlock` 四个子命令）+ **3 组工程与协作命令**（`deploy-check`、`mcp`、`proto init|check|promote|clone-block`，经 ADR-0103 / ADR-0113 / ADR-0119 正式纳入）。13 条内容与结构命令的逐条参数、信封字段与退出码以 **ADR-0037 §2.3 为唯一权威**；`import` / `asset add` / `module` / `content edit|add|rm` / `repair` / `deploy` / `serve`、13 条内容/结构命令任何接受自由文本的形态与永久清空回收区的形态一律不在命令面上（§2.3）。
 
 | 命令 | 一句话 | 写盘 | 取锁 | 落地阶段 |
 | --- | --- | --- | --- | --- |
@@ -68,6 +70,9 @@ sources:
 | `psb content hide` | 撤下：站点不出现，文件与地址保留（页面走 `withdrawn`） | 是 | 是 | 阶段 2 |
 | `psb content restore` | 取回撤下的内容 | 是 | 是 | 阶段 2 |
 | `psb export` | 打包既有 `dist/` 为 zip；不联网、不产生「已上线」 | 是（zip） | 否 | 阶段 2 |
+| `psb deploy-check` | 上线前静态包体体检与上线后公网可达性只读探针（ADR-0115 含 SSRF 防护） | 否 | 否 | 阶段 4 |
+| `psb mcp` | 启动本地 stdio JSON-RPC 2.0 MCP 服务桥接（`--follow-active` 跟随活跃站点，ADR-0103） | 否 | 按工具 | 阶段 4 |
+| `psb proto init\|check\|promote\|clone-block` | 同源交互原型沙盒（`.studio/ai-prototypes/`）创建、体检、克隆与转正工厂（ADR-0113） | 是（沙盒/转正） | `promote` 取锁 | 阶段 4 |
 
 四条落地约定：
 
@@ -87,7 +92,7 @@ sources:
 
 **为什么把「模块定制 / 内容维护」做成裸文件编辑，而不是两条命令**：这两类任务的输入是**用户的意图**，不是**结构化的参数**。给它们造命令（`psb module add --type=gallery --mode=follow`）等于把 Studio 的表单层搬进 CLI，直接违反 `ARCHITECTURE.md` §11.1（内核不做界面）与 M09-R04（不新增任务表单）。**文件就是这两类任务的接口**，命令只负责校验与产出。
 
-**回收区例外（ADR-0038）**：上表「没有专用命令」只适用于**文字内容**的修改。删除 / 撤下是结构动作、有结构化输入，走命令（§2.1 的 `content work|collection delete` / `content hide` / `content restore`）；被删实体移入项目根 `.trash/`（ADR-0038：不进 Git、永不自动清理、永久清空只在界面由人点）。**回收区内的文件不再参与检查、构建与引用闭包**——它们已离开活动内容集；`check` / `build` / `publish` 的读取范围不含 `.trash/`，这是「`content/` 下所有内容文件都受检」的唯一例外。
+**回收区例外（ADR-0038 / ADR-0121）**：上表「没有专用命令」只适用于**文字内容**的修改。删除 / 撤下是结构动作、有结构化输入，走命令（§2.1 的 `content work|collection delete` / `content hide` / `content restore`）；被删实体移入项目根 `.trash/`（ADR-0038：不进 Git、永不自动清理；作品/合集/页面/原片的恢复与单条二次确认永久清理统一在 Studio 界面由人操作，见 ADR-0118 / ADR-0121）。**回收区内的未恢复文件不再参与检查、构建与引用闭包**——它们已离开活动内容集；`check` / `build` / `publish` 的读取范围不含 `.trash/`（构建期仅消费未标记 `restored: true` 的清单条目计算旧地址落点），这是「`content/` 下所有内容文件都受检」的唯一例外。
 
 ### 2.3 明确拒绝的命令
 
@@ -99,9 +104,9 @@ sources:
 | `psb import` / `psb asset add` | 任何子命令 | 首版不做（S-Q02 已定）：资产只走 `init --assets <dir>` 这一次性入口，独立导入命令会引入「已建项目再导」的第二套语义，不在 v1 范围 |
 | `psb deploy` / `psb publish --deploy` | 任何形态 | 产品不代部署；产物必须能被用户自己拖到任何静态托管（`build-output.md` 前置声明） |
 | `psb serve` / `psb studio` | 任何形态 | Studio 是独立入口（`apps/studio`），不在本 bin 内 |
-| 任何带自由文本参数的新命令形态（`--title` / `--text` / `--description` / `--name` 或等价物） | 参数期即 `usage` | ADR-0037 §2.2 零文本铁律：会印在站上的字只能改文件，命令收到文本就会绕过 diff 审批 |
+| 正式内容/结构命令任何带自由文本参数的形态（`--title` / `--text` / `--description` / `--name` 或等价物） | 参数期即 `usage` | ADR-0037 §2.2 零文本铁律：会印在站上的字只能改文件，命令收到文本就会绕过 diff 审批；仅 `psb proto init` / `clone-block` 经 ADR-0119 豁免 `--title` 用于 `.studio/ai-prototypes/` 沙盒画稿元数据 |
 | 一次调用删多项或跨项目的任何形态（多值 `--id`、项目外路径） | 参数期即 `usage` | 一条命令一个意图（规划清单 §4-7）；批量删除把「可恢复」变成「不可审计」 |
-| 清空 / 绕过回收区的任何形态（`trash empty`、`content purge`、删除 `.trash/` 条目的命令） | 任何形态 | 永久清空只在界面由人点（ADR-0038 §2.2）；CLI 永不销毁可恢复证据 |
+| 清空 / 绕过回收区的任何形态（`trash empty`、`content purge`、删除 `.trash/` 条目的命令） | 任何形态 | 永久清理只在 Studio 界面由人二次确认执行（ADR-0038 §2.2 / ADR-0121）；CLI 永不销毁可恢复证据 |
 | `psb export` 的任何联网 / 凭据 / 部署形态（`--deploy`、`--target`、账号参数） | 参数期即 `usage` | 打包不联网、不产生「已上线」（ADR-0037 §2.3 ⑬）；出口只能是用户手里的 zip |
 
 ## 3. 通用约定
@@ -250,7 +255,7 @@ sources:
 四条不许让步的约定：
 
 1. **谁申请**：agent 在开始改版**之前**申请，且必须建立在「Studio 已收尾、保存与检查已完成」之上（M09-R01）。异常修复同流程（M09-R02）。
-2. **谁释放**：由**人**在复查通过后运行 `session end`。Skill 正文必须明令 agent 不得自行调用 `session end`（本文只定命令面，强制约束落在 Skill）。CLI **不做交互式确认**，v1 **不加** `--confirm`（S-Q06 已定）：加了交互确认，自动化脚本就无法收尾，强制力应当落在 Skill 规则而不是一个可被脚本绕过的开关上。
+2. **谁释放（ADR-0119 / D-320 修订）**：人或完成改动并通过对应级别 `psb check` 的 AI 均可运行 `psb session end --session <id>`（或 MCP `psb_session_control(action: "end")`）收尾提交并释放 `.lock`；高影响改动仍受 `.studio/ai-policy.json` 安全档位与可视化提案审批约束。CLI **不做交互式确认**，v1 **不加** `--confirm`（S-Q06）；绝不自动解锁，崩溃遗留锁的 `force-unlock` 仍严格归人工确认。
 3. **`session begin` 不幂等**：已有会话锁时第二次 `begin` 必须失败（退出码 3）。若允许覆盖，第二个 `sessionId` 会把第一个悄悄踢出持有者身份，第一个 agent 的后续写入全部变成 `locked`，而人以为一切正常。
 4. **`force-unlock` 必须带 `--ack-i-checked`**，参数名刻意长得不像常规开关；缺它就退出码 2。它**不留存**被删掉的原锁内容副本（`.drafts/` 只用于草稿，G2-05），所以原内容必须回显，让 agent 的日志成为证据。
 
@@ -301,7 +306,7 @@ sources:
 | `--author <string>` | 文本 | 否 | `""` | 可为空 |
 | `--source-locale <tag>` | 语言标签 | 否 | `zh` | 满足 `data-model.md` §3 的 `zLocale` |
 | `--locales <tag>[,<tag>…]` | 语言列表 | 否 | `[sourceLocale]` | 每项是 `zLocale`；必须包含 `sourceLocale` |
-| `--site-template <id>` | 文本 | 否 | `blank` | `blank` 创建空白站，与已准入资源的数量无关（D-276）。`photography-portfolio` 创建摄影作品集，搭配不可用时在写盘前退出 4（D-274）。 |
+| `--site-template <id>` | 文本 | 否 | `blank` | `blank` 创建空白站，与已准入资源的数量无关（D-276）。现行支持 5 套官方起步配方（默认 `swiss-editorial-portfolio`）；早期 `photography-portfolio` 已按 ADR-0101 / D-302 退役，配方不可用时在写盘前退出 4（D-274）。 |
 | `--preset <name>` | 文本 | 否 | `default` | `[a-z0-9-]+`；目录不存在只让 CHK-10 报，不在参数期拦 |
 | `--assets <dir>` | 路径 | 否 | 无 | 存在且可读；按扩展名过滤图片，**只入 `Asset` + 原件，不建 `Work`**（S-Q02 已定，ADR-0005 §2.2） |
 
@@ -367,7 +372,31 @@ sources:
 
 `task` 的可见性：只有当 `--session` 与锁记录的 `sessionId` 相等（本人就是持有者）时，`status` 才回传 `lock.task`；其他情形**省略**该字段。`task` 是持有者自报的自由文本，按 ADR-0003 §3 当不可信输入处理，不做全局广播。
 
-`end` 由**人**发起（S-Q06 已定）：CLI 不做交互式确认，v1 不加 `--confirm`；多传 `--confirm` 是 `usage` 错误（退出码 2），不是被忽略。
+`end` 由人或过检收尾的 AI 显式发起（ADR-0119 / D-320 修订 S-Q06）：CLI 不做交互式确认，v1 不加 `--confirm`；多传 `--confirm` 是 `usage` 错误（退出码 2），不是被忽略。
+
+### 5.6 `psb deploy-check`
+
+| 参数 | 类型 | 必填 | 默认 | 校验规则 |
+| --- | --- | --- | --- | --- |
+| `--platform <id>` | 枚举 | 否 | `generic` | 属于 `generic` / `cloudflare-pages` / `github-pages` / `alibaba-oss` / `tencent-cos` |
+| `--url <url>` | URL | 否 | 无 | 线上公网探针目标 URL（经 ADR-0115 SSRF 防护拦截私有/保留地址与本地回环） |
+| `--base-path <path>` | 路径 | 否 | 项目 `basePath` | 用于核对子路径部署下的静态资源引用 |
+| `--timeout <ms>` | 正整数 | 否 | `10000` | 单次线上探针超时时间（毫秒） |
+
+### 5.7 `psb mcp`
+
+| 参数 | 类型 | 必填 | 默认 | 校验规则 |
+| --- | --- | --- | --- | --- |
+| `--follow-active` | 布尔 | 否 | 关闭 | 启用全局活跃站点指针跟随模式（读用户目录 `active-site.json`，ADR-0108） |
+
+### 5.8 `psb proto`
+
+| 子命令 | 专属参数 | 写 | 退出码 |
+| --- | --- | --- | --- |
+| `init` | `--id <slug>`、`--title <string>`（ADR-0119 沙盒元数据豁免）、`--page-kind <kind>`、`--html <path>`、`--css <path>`、`--script <path>` | `.studio/ai-prototypes/<id>/` | `0` / `2` / `4` |
+| `check` | `--id <slug>`、`--auto-fix`、`--visual` | 无（`--auto-fix` 仅改沙盒） | `0` / `1` / `2` / `4` |
+| `promote` | `--id <slug>`、`--block-id <slug>`、`--version <semver>`、`--add-to-page <ulid>`、`--dry-run` | `blocks/<blockId>/<version>/`（受写锁与安全档位约束） | `0` / `1` / `2` / `3` / `4` |
+| `clone-block` | `--from <blockId>`、`--id <slug>`、`--family <familyId>`、`--version <semver>`、`--title <string>`（ADR-0119 沙盒元数据豁免） | `.studio/ai-prototypes/<id>/` | `0` / `2` / `4` |
 
 ## 6. 幂等与可重入
 
@@ -408,6 +437,9 @@ C-03 规定「保存 = 一次 commit」，M07-R02 规定 Git 是唯一正式历�
 | `content hide` | 是（`--no-commit` 关闭） | 撤下是结构状态变更，记一版历史（ADR-0038 §2.6） |
 | `content restore` | 是（`--no-commit` 关闭） | 取回同款 |
 | `export` | **永不** | zip 是产物不是项目文件，不入 Git（ADR-0037 §2.3 ⑬）；读项目 + 写 `--out`，不取锁 |
+| `deploy-check` | **永不** | 上线前/后只读体检与公网探针，不改项目文件 |
+| `mcp` | 按具体 MCP 工具 | stdio 桥接本身不写盘；内部工具遵循各自命令与安全档位规则 |
+| `proto` | 仅 `promote` 正式落盘时 | `init`/`check`/`clone-block` 仅在 `.studio/ai-prototypes/`（不入 Git）；`promote` 转正写入 `blocks/` 并按安全档位提交或暂存提案 |
 
 - 提交信息格式固定：subject `psb <command>: <summary>`，正文每行 `- <key>: <value>`；**不得含时间戳或随机串**，否则 §9 断言 6 无法比对。
 - 提交必须走 `ARCHITECTURE.md` §11.4 的 Git 串行队列；`index.lock` 冲突不是重试信号，而是 `errorKind: 'env'` + `reason: 'git-index-locked'`。
@@ -419,7 +451,7 @@ C-03 规定「保存 = 一次 commit」，M07-R02 规定 Git 是唯一正式历�
 | --- | --- | --- | --- |
 | 1 | 检查失败时打印「地址 "my-trip!" 含非法字符」 | 违反 C-12；换语言要重写规则；agent 无法按 code 分支 | 只发 `{ code, severity, params, target }`，句子在 `packages/i18n` |
 | 2 | 退出码一律 0，把失败写进 stdout 的 `ok: false` | shell 脚本、CI、agent 的重试逻辑全部失效；`&&` 链路一路走通 | §3.3 七值；`exitCode` 必须等于 `$?` |
-| 3 | 用退出码表达是哪个 code 失败（如 `100` = 地址重复） | 46 个 code 撑爆 0–255 且与 `severity` 双写；新增 code 就要改退出码表 | 退出码只表达「完成 / 未完成 / 哪一层拒绝」，定位靠 `diagnostics[]` |
+| 3 | 用退出码表达是哪个 code 失败（如 `100` = 地址重复） | 62 个 code 撑爆 0–255 且与 `severity` 双写；新增 code 就要改退出码表 | 退出码只表达「完成 / 未完成 / 哪一层拒绝」，定位靠 `diagnostics[]` |
 | 4 | 中断后自动删锁、刷新页面自动解锁、超过 10 分钟算陈旧 | G2-13 / L-Q06 / M09-R03 三处明令禁止；误删即双写 | §4.4 的事件表 + §4.5 的人工解除 |
 | 5 | 参数用中文名（`psb check --范围 保存`）或加大小写混用别名 | agent 生成的命令跨 shell / 跨平台必抖；`--Help` 与 `--help` 变成两个东西 | `--kebab-case` 全小写 ASCII |
 | 6 | 把 `check` 做成「顺便构建一次就什么都查了」 | 违反 M07-R03；检查从毫秒变分钟，用户会关掉它 | `check` 只读、只判定；要产物就跑 `build` |
@@ -447,7 +479,7 @@ node scripts/check-skill-commands.mjs
 | 3 | 参数有 schema | 每个命令模块必须导出 `argsSchema`（zod），且本文 §3.1 / §5 的每个参数名都能在 schema 里找到 | 有人用 `process.argv` 手搓；或 schema 与文档各写一份 |
 | 4 | stdout 契约 | 对每个命令跑最小成功用例与最小失败用例，断言 stdout 能被 `JSON.parse`、恰好一个对象、`.exitCode === $?` | 混了人话；或 `exitCode` 字段与真实退出码不同步 |
 | 5 | 别名等价 | `psb verify` 与 `psb check --level publish` 的 stdout 除 `command` / `durationMs` 外逐字节相同 | 给别名写了第二套实现 |
-| 6 | 对得上诊断 | 对故意破坏的产物跑 `check --level publish`，断言退出码 1 且 `diagnostics[].code` 全部 ∈ `diagnostics.md` §6 的 46 条（复用 `scripts/check-diagnostics.mjs` 的解析器，见 `diagnostics.md` §8.3） | 命令层自己造了一套错误字符串 |
+| 6 | 对得上诊断 | 对故意破坏的产物跑 `check --level publish`，断言退出码 1 且 `diagnostics[].code` 全部 ∈ `diagnostics.md` §6 的 62 条（复用 `scripts/check-diagnostics.mjs` 的解析器，见 `diagnostics.md` §8.3） | 命令层自己造了一套错误字符串 |
 | 7 | 内容 / 结构命令契约（ADR-0037） | 13 条新命令并入断言 1 的目录比对；静态扫描每个 `argsSchema`：不存在 `title` / `text` / `description` / `name` 及任何自由文本型参数（零文本铁律）；写入命令最小成功用例各产生**恰好一笔** subject 匹配 `psb <command>: …` 的提交、读命令与 `export` 零提交；删除被引用拦截时退出码 1 且 `diagnostics[].code` ∈ 既有表、成功时 `.trash/` 出现条目且 `manifest.json` 追加一行（ADR-0038）；`session end` 的交卷清单可由同一笔提交前的 `git diff` 复算一致（ADR-0039 §3） | 命令面偷偷收文本参数；一条命令多笔（或零笔）提交；清单由 AI 自报而不是程序实算 |
 
 **还要一条反向证据**（对应 M07-R04「不能用口头结果当证据」、PRD 首版验收「至少一个源码定制任务有任务前后对照、命令输出和退出码记录」）：至少一次真实的「模块定制」任务，把 `psb check` 的 stdout、`psb build` 的 stdout、两条 Git 记录按顺序留在同一个证据文件里，且 `git log` 能对上提交信息格式（§7）。
@@ -463,7 +495,7 @@ node scripts/check-skill-commands.mjs
 | S-Q03 | `ARCHITECTURE.md` §7.3「`skill-cli` 只做三个命令」是**阶段 1 的落地范围**，还是**命令面的上限** | 若读作上限，`publish` / `verify` / `session` 都不能有，M09-R03 与 `build-output.md` §10 / §11 无处落地 | **已定：读作阶段 1 的落地范围**，不是命令面上限（§2.1 约定 2，ADR-0005 §2.1）。`ARCHITECTURE.md` §7.3 的括注由主会话补，本文以本条为口径 |
 | S-Q04 | `init` / `build` / `publish` 成功收尾时是否**默认**产生 Git 记录（`--no-commit` 可关） | 默认关则纯 CLI 路径上没人写记录，M07-R02「Git 是唯一正式历史」在 agent 场景失守；默认开则 `build` 会改 Git 历史，与「build 只写 dist」的直觉不同 | **已定：默认开，`--no-commit` 才关**（§7）。依据：C-03 把「可用版本」与「一次记录」绑定，而 CLI 没有别的记录时间点；`dist/` 不入 Git，输入没变时 `build` 不产生新 commit（§6） |
 | S-Q05 | `check` 是否取锁；结论自洽靠什么保证 | 若要求 `check` 取锁，只读会话（`checks.md` §6）里就无法做检查，与冻结条文冲突 | **已定：不取锁**（§4.2 末段）。12 条规则全部可在只读下跑完，「检查期间世界变了」由 `checks.md` §7 第 6 步的防覆盖自检兜住 |
-| S-Q06 | `session end` 由人发起（Skill 规则约束），CLI 是否做交互式确认 | 无交互确认时 agent 可自行收尾并解锁，M09-R03「复查通过才交还」失去强制力 | **已定：接受「CLI 不强制 + Skill 明令」，v1 不加 `--confirm`**（§4.3 约定 2、§5.5）。加了交互确认，自动化脚本就收不了尾，强制力应当落在 Skill 规则上 |
+| S-Q06 | `session end` 由谁发起、CLI 是否做交互式确认 | 早期限制 agent 不得自调 `session end`；随着协作锁与提案箱落地，卡在半锁态会阻塞工作台 | **已定（2026-10-18；2026-12-21 由 ADR-0119 / D-320 修订）**：CLI 不加 `--confirm`；现允许 AI 在过检后显式调用 `session end` 收尾提交并释锁，高影响改动由 `.studio/ai-policy.json` 提案把关，`force-unlock` 仍严格归人工 |
 | S-Q07 | `diagnostics.md` §6.5 的标题写「`page`（4）」，表内实为 5 条（含 ADR-0002 的 `page.nav_missing_translation`）；段合计 46 条是对的 | §9 断言 6 与 `scripts/check-diagnostics.mjs` 不读标题，不影响判定；但人肉核对条数时会以为总数是 45 | **已执行（2026-10-18）**：标题已改为「`page`（5）」。只改标题、未动任何 code，46 条总数不变，无需额外手续 |
 
 ## 11. 冻结条件

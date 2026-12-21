@@ -3,7 +3,7 @@ title: 用户项目目录契约
 summary: 用户摄影项目目录的形状、字段落位、迁移与路径安全（G-02）
 status: frozen
 frozen: 2026-10-18
-updated: 2026-12-08
+updated: 2026-12-21
 sources:
   - E:\project\code\lnsylight-planning\docs\plans\2026-10-07-摄影建站工具PRD初稿.md
   - docs/specs/data-model.md
@@ -11,6 +11,9 @@ sources:
   - docs/ARCHITECTURE.md
   - docs/adr/0003-lock-record-optional-fields.md
   - docs/adr/0097-self-hosted-single-admin-mode.md
+  - docs/adr/0118-asset-trash-and-safe-forward-git-restore.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
+  - docs/adr/0121-unified-content-trash-restore-and-purge.md
 ---
 # 用户项目目录契约（G-02 · v1.0 已冻结）
 
@@ -46,11 +49,11 @@ sources:
 │  └─ collections.json            ← 合集树（一份）
 ├─ assets/
 │  ├─ originals/<sha256>.<ext>    ← 原件副本，一个指纹一份
-│  └─ public/<sha256>/<w>.webp    ← 响应式变体，可重建
+│  └─ public/<sha256>/<w>.{webp,avif} ← 响应式变体（默认双格式 WebP + AVIF，可重建）
 ├─ templates/<templateId>/        ← 用户模板（可选；与内置同 id 时整目录覆盖）
 │  └─ template.json
 ├─ .drafts/                       ← 未保存草稿（防丢，不是版本）
-├─ .trash/                        ← 回收区：删除的内容按原相对路径移入（ADR-0038；见 §2.1）
+├─ .trash/                        ← 回收区：原片（assets/）与软删除作品/页面/合集（content/）+ manifest.json（ADR-0038 / ADR-0118 / ADR-0121）
 ├─ exports/                       ← 导出产物：站点 zip 落这里（ADR-0050）
 ├─ .studio/                       ← 界面会话（端口与一次性令牌，运行态）
 ├─ .lock                          ← 项目级独占锁（C-14）
@@ -69,7 +72,7 @@ sources:
 | `assets/public/` | 变体图与缩略图，按指纹分目录 | ❌ | 工具（按需生成，可全删重建） |
 | `templates/<templateId>/` | 用户模板（可选）；目录名 = `templateId`，与内置同 id 时整目录覆盖内置 | ✅ | 用户/工具（`init` 不创建；第一次复制内置模板时创建） |
 | `.drafts/` | 未保存草稿 | ❌ | 工具（每次编辑节流写） |
-| `.trash/` | 回收区：删除的作品/页面按原相对路径移入，合集以单实体快照移入；`manifest.json` 逐次追加删除记录 | ❌ | 工具（删除时移入并幂等补 `.gitignore` 的 `.trash/` 行）；永不自动清理，永久清空只在界面由人点（ADR-0038 §2.1/§2.2） |
+| `.trash/` | 统一回收区：`.trash/assets/<ULID>/<文件名>` 存原片，`.trash/content/{works,pages}/<ULID>.md` 与 `.trash/content/collections/<ULID>.json` 存软删除内容；`manifest.json` 统一登记四类记录及 `restored`/`restoredAt` 状态 | ❌ | 工具（删除时移入并幂等补 `.gitignore` 的 `.trash/` 行）；永不自动清理，恢复与单条二次确认永久清理均在 Studio 界面由人执行（ADR-0038 / ADR-0118 / ADR-0121） |
 | `exports/` | 导出产物：界面「导出 zip」与 `psb export --out` 默认落点（`site-<时间戳>.zip`，重名加序号不覆盖） | ❌ | 工具（导出时创建并幂等补 `.gitignore` 的 `exports/` 行，与 `.trash/` 同型口径；ADR-0050）；整目录可删，不影响项目；**不取 `.lock`**（zip 是产物不是项目内容文件） |
 | `.studio/` | 界面会话：服务端口与一次性令牌 | ❌ | Studio 服务（启动时写，退出可留） |
 | `.lock` | 独占锁 | ❌ | 工具（进程启动取、退出放） |
@@ -109,7 +112,7 @@ sources:
 | 维度 | `assets/originals/` | `assets/public/` |
 | --- | --- | --- |
 | 是什么 | 导入时的原件副本 | 由原件派生的响应式变体与缩略图 |
-| 命名 | `<sha256>.<ext>` | `<sha256>/<width>.webp` |
+| 命名 | `<sha256>.<ext>` | `<sha256>/<width>.webp` 与 `<sha256>/<width>.avif`（默认双格式） |
 | 可否重建 | 否（不可再生） | 是（删掉重跑生成） |
 | 进 Git | 默认否（见 L-Q02） | 否 |
 | 缺失时 | 该照片不可用，`originalPath` 悬空 → 缺件（M07-R07） | 自动重建，不当缺件 |
@@ -240,7 +243,7 @@ sources:
 | L-Q04 | 同图转码（同名指纹不同扩展名）算一份还是两份 | `Asset.sha256` 唯一性 | **已定（技术默认）**：按字节算两份，UI 提示「疑似同图转码」 |
 | L-Q05 | `.drafts/` 的保留上限 | 磁盘占用、恢复窗口 | **已定（D-035）**：做成设置项 14 / 30 / 不自动清理，默认 14 天；不做无限保留的默认值 |
 | L-Q06 | 陈旧锁的人工确认阈值 | G2-13 的提示文案 | **已定（技术默认）**：不设自动阈值，只显示时间与 pid |
-| L-Q07 | HEIC/HEIF 是否允许进产物 | `media` 转码策略、`assets/public/` 扩展名 | **已定（技术默认）**：产物一律转 `webp`，原件保原格式 |
+| L-Q07 | HEIC/HEIF 是否允许进产物 | `media` 转码策略、`assets/public/` 扩展名 | **已定（技术默认；现行按 `build-output.md` §7 与 ADR-0119 对账）**：产物默认双格式输出 `webp + avif`（不再把 HEIC 原样放进公开产物），原件保原格式 |
 | L-Q08 | 项目根位于网络盘（SMB）时是否允许 | Git 与锁的可靠性 | **已定（技术默认）**：允许但强烈警告（SMB 上 `index.lock` 不可靠） |
 
 ---
