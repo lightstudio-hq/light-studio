@@ -169,19 +169,13 @@ export function throwForFailure(args: readonly string[], result: GitRunResult): 
   });
 }
 
-interface ExecGitResult {
-  readonly stdout: string;
-  readonly stderr: string;
-  readonly exitCode: number;
-}
-
 async function runGitExeca(
-  command: string,
+  git: ResolvedGit,
   args: readonly string[],
   childEnv: NodeJS.ProcessEnv,
-): Promise<ExecGitResult> {
+): Promise<GitRunResult> {
   try {
-    const result = await execa(command, args, {
+    const result = await execa(git.command, args, {
       shell: false,
       reject: false,
       extendEnv: false,
@@ -194,7 +188,7 @@ async function runGitExeca(
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       throw new GitServiceError(
         'git-not-found',
-        `PATH 上找不到 git 可执行文件`,
+        git.bundled ? `随包 Git 不可用：${git.command}` : 'PATH 上找不到 git 可执行文件',
         { command: [...args], cause: error },
       );
     }
@@ -218,14 +212,14 @@ export async function probeGit(env?: NodeJS.ProcessEnv): Promise<Result<GitInfo>
   const git = resolveGitExecutable({ ...process.env, ...env });
   const childEnv = { ...sanitizeGitEnv(process.env), ...env };
 
-  const version = await runGitExeca(git.command, ['--version'], childEnv);
+  const version = await runGitExeca(git, ['--version'], childEnv);
 
   const matched = /^git version (\S+)/.exec(version.stdout.trim());
   if (version.exitCode !== 0 || matched === null) {
     throw throwForFailure(['--version'], version);
   }
 
-  const execPath = await runGitExeca(git.command, ['--exec-path'], childEnv);
+  const execPath = await runGitExeca(git, ['--exec-path'], childEnv);
   const execPathValue = execPath.exitCode === 0 ? execPath.stdout.trim() : '';
 
   return {

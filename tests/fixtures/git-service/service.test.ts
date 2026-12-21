@@ -3,6 +3,7 @@
  */
 
 import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -15,7 +16,7 @@ import {
   runGit,
 } from '../../../packages/git-service/src/index.js';
 import { TestScene } from '../../support/scene.js';
-import { initTestRepo, removeTempDir, trimStdout, writeRepoFile } from './helpers.js';
+import { initTestRepo, makeTempDir, removeTempDir, trimStdout, writeRepoFile } from './helpers.js';
 
 const created: string[] = [];
 let scene = new TestScene();
@@ -141,5 +142,18 @@ describe('probeGit', () => {
     if (!probed.ok) throw new Error('probeGit 失败');
     expect(probed.value.version).toMatch(/^\d+\.\d+/);
     expect(typeof probed.value.path).toBe('string');
+  });
+
+  it('PSB_GIT_EXECUTABLE 指向不存在文件时抛 git-not-found 且消息写随包 Git 不可用', async () => {
+    const dir = await makeTempDir('probe-missing-git', created);
+    const missing = join(dir, 'no-such-git.exe');
+
+    const failure = await probeGit({ PSB_GIT_EXECUTABLE: missing }).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(GitServiceError);
+    const gitError = failure as GitServiceError;
+    expect(gitError.reason).toBe('git-not-found');
+    expect(gitError.message).toContain('随包 Git 不可用');
   });
 });
