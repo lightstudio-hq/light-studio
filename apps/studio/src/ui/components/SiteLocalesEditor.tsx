@@ -3,6 +3,7 @@
  */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
+import { BadgeCheckIcon, PlusIcon, TrashIcon } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import { localeDisplayName, SUPPORTED_SITE_LOCALES } from './site-locales-model.js';
@@ -166,17 +167,7 @@ export function SiteLocalesEditor(props: SiteLocalesEditorProps): ReactElement {
                     onClick={() => handleSetSource(locale)}
                     type="button"
                   >
-                    <svg
-                      aria-hidden="true"
-                      fill="none"
-                      height="12"
-                      stroke="currentColor"
-                      strokeWidth="1.6"
-                      viewBox="0 0 16 16"
-                      width="12"
-                    >
-                      <path d="m8 2 1.8 3.6 4 .6-2.9 2.8.7 4L8 11.1 4.4 13l.7-4-2.9-2.8 4-.6L8 2Z" />
-                    </svg>
+                    <BadgeCheckIcon size={14} />
                     <span>{copy.setSourceBtn}</span>
                   </button>
                 )}
@@ -189,17 +180,7 @@ export function SiteLocalesEditor(props: SiteLocalesEditorProps): ReactElement {
                   title={isSource ? copy.errRemoveSource : copy.removeBtn}
                   type="button"
                 >
-                  <svg
-                    aria-hidden="true"
-                    fill="none"
-                    height="12"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                    viewBox="0 0 16 16"
-                    width="12"
-                  >
-                    <line x1="3" x2="13" y1="8" y2="8" />
-                  </svg>
+                  <TrashIcon size={14} />
                   <span>{copy.removeBtn}</span>
                 </button>
               </div>
@@ -231,18 +212,7 @@ export function SiteLocalesEditor(props: SiteLocalesEditorProps): ReactElement {
             onClick={handleAdd}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="12"
-              stroke="currentColor"
-              strokeWidth="1.8"
-              viewBox="0 0 16 16"
-              width="12"
-            >
-              <line x1="8" x2="8" y1="3" y2="13" />
-              <line x1="3" x2="13" y1="8" y2="8" />
-            </svg>
+            <PlusIcon size={14} />
             <span>{copy.addBtn}</span>
           </button>
         </div>

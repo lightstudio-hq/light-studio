@@ -101,11 +101,11 @@ export function AppShell(props: AppShellProps): ReactElement {
       </div>
       {aside === undefined ? null : (
         <Drawer
-          closeLabel={props.drawerCloseLabel ?? 'Close'}
+          closeLabel={props.drawerCloseLabel ?? '关闭'}
           id={props.drawerId}
           onClose={props.onDrawerClose ?? NOOP}
           open={drawerOpen}
-          title={props.drawerTitle ?? 'Diagnostics'}
+          title={props.drawerTitle ?? '检查'}
         >
           {aside}
         </Drawer>

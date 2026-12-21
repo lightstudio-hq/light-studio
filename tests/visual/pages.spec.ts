@@ -119,7 +119,7 @@ test('导入基线：扫描后与完成摘要（1366×900）', async ({ page }) 
 
   await page.setViewportSize({ width: 1366, height: 900 });
   await openStudioRoute(page, 'import');
-  await expect(page.getByRole('heading', { name: '导入素材' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '导入照片' })).toBeVisible();
 
   await page.getByRole('textbox', { name: '照片目录' }).fill(IMPORT_SOURCE_DIR);
   await page.getByRole('button', { name: '扫描目录' }).click();

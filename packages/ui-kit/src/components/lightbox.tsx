@@ -9,6 +9,8 @@
 import { Dialog } from '@base-ui/react/dialog';
 import type { ReactElement } from 'react';
 
+import { ArrowLeftIcon, ArrowRightIcon } from './icons.js';
+
 export interface LightboxItem {
   readonly id: string;
   readonly title: string;
@@ -99,7 +101,7 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
               }}
               type="button"
             >
-              ←
+              <ArrowLeftIcon size={18} />
             </button>
             {current.imageUrl === null ? (
               <p className="psb-lightbox-fallback">{props.failedLabel ?? current.title}</p>
@@ -120,7 +122,7 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
               }}
               type="button"
             >
-              →
+              <ArrowRightIcon size={18} />
             </button>
           </div>
           {current.caption === undefined ? null : (

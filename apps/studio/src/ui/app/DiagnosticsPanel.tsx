@@ -6,7 +6,7 @@
  * 不再在初始未检查态误报「检查 · 通过」。
  */
 import type { ReactElement } from 'react';
-import { DiagnosisList } from '@psb/ui-kit';
+import { ClipboardCheckIcon, DiagnosisList } from '@psb/ui-kit';
 import type { DiagnosisView } from '@psb/ui-kit';
 
 import { DIAGNOSTICS_DRAWER_ID } from './navigation.js';
@@ -140,18 +140,7 @@ export function DiagnosticsTrigger(props: DiagnosticsTriggerProps): ReactElement
         title={summary.label}
         type="button"
       >
-        <svg
-          aria-hidden="true"
-          fill="none"
-          height="15"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          viewBox="0 0 16 16"
-          width="15"
-        >
-          <path d="M8 1.5 3 3.5v4.2c0 3.2 2.1 5.6 5 6.8 2.9-1.2 5-3.6 5-6.8V3.5L8 1.5Z" />
-          <path d="m6 8.2 1.4 1.4 2.8-3" />
-        </svg>
+        <ClipboardCheckIcon size={15} />
         <span aria-hidden="true" className="status-dot psb-topbar-check-dot" data-tone={dotTone} />
         <span className="psb-sr-only">{summary.label}</span>
       </button>

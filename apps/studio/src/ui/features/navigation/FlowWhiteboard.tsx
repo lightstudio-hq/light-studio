@@ -13,7 +13,21 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactElement } from 'react';
-import { ConfirmDialog, InlineAlert } from '@psb/ui-kit';
+import {
+  ArrowLeftIcon,
+  CloseIcon,
+  ConfirmDialog,
+  FitViewIcon,
+  GitBranchIcon,
+  GridIcon,
+  HomeIcon,
+  InlineAlert,
+  PanelBottomIcon,
+  PanelLeftIcon,
+  PlusIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from '@psb/ui-kit';
 
 import {
   errorKindLabels,
@@ -147,7 +161,7 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     setHomeDone: '已将「{title}」设为网站首页。',
     deletedPage: '已删除页面「{title}」。',
     boardTidied: '已整齐排布动线白板。',
-    exitEditorTitle: '退出编辑并返回项目概览',
+    exitEditorTitle: '退出编辑并返回概览',
     exitEditor: '退出编辑',
     pageCount: '{count} 页',
     boardFallbackTitle: '全站动线',
@@ -182,7 +196,7 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     setHomeDone: '已將「{title}」設為網站首頁。',
     deletedPage: '已刪除頁面「{title}」。',
     boardTidied: '已整齊排布動線白板。',
-    exitEditorTitle: '結束編輯並返回專案概覽',
+    exitEditorTitle: '結束編輯並返回概覽',
     exitEditor: '結束編輯',
     pageCount: '{count} 頁',
     boardFallbackTitle: '全站動線',
@@ -219,7 +233,7 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     setHomeDone: 'Set "{title}" as home page.',
     deletedPage: 'Deleted "{title}".',
     boardTidied: 'Board cards tidied.',
-    exitEditorTitle: 'Exit editor and return to overview',
+    exitEditorTitle: 'Exit editor and return to Overview',
     exitEditor: 'Exit editor',
     pageCount: '{count} pages',
     boardFallbackTitle: 'Flow Board',
@@ -256,7 +270,7 @@ const FLOW_BOARD_TEXT: Readonly<Record<Locale, FlowBoardLocaleCopy>> = {
     setHomeDone: '「{title}」をホームページに設定しました。',
     deletedPage: 'ページ「{title}」を削除しました。',
     boardTidied: 'ボードの配置を整えました。',
-    exitEditorTitle: '編集を終了してプロジェクト概要へ戻る',
+    exitEditorTitle: '編集を終了して概要へ戻る',
     exitEditor: '編集を終了',
     pageCount: '{count} ページ',
     boardFallbackTitle: 'フローボード',
@@ -1075,15 +1089,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         href={routeToHash('project')}
         title={ft.exitEditorTitle}
       >
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          viewBox="0 0 16 16"
-        >
-          <path d="M10 3 5 8l5 5" />
-        </svg>
+        <ArrowLeftIcon size={14} />
         <span>{ft.exitEditor}</span>
       </a>
       <span className="psb-board-top-identity" data-psb="board-topbar-identity">
@@ -1118,16 +1124,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         role="tab"
         type="button"
       >
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <rect height="11" rx="1.4" width="12" x="2" y="2.5" />
-          <path d="M6 2.5v11M6 7h8" />
-        </svg>
+        <PanelLeftIcon size={14} />
         <span>{ft.editViewTab}</span>
       </button>
       <button
@@ -1138,18 +1135,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         role="tab"
         type="button"
       >
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <rect height="4" rx="1" width="4.4" x="1.8" y="3" />
-          <rect height="4" rx="1" width="4.4" x="9.8" y="2.2" />
-          <rect height="4" rx="1" width="4.4" x="9.8" y="9.8" />
-          <path d="M6.2 5h1.5c.8 0 1.2-.8 2.1-.8M6.2 5h1.5c.8 0 1.2 6.8 2.1 6.8" />
-        </svg>
+        <GitBranchIcon size={14} />
         <span>{bt.topbarFlowBoard}</span>
       </button>
     </div>
@@ -1264,15 +1250,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
               title={ft.zoomOut}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                viewBox="0 0 16 16"
-              >
-                <path d="M3.5 8h9" />
-              </svg>
+              <ZoomOutIcon size={14} />
             </button>
             <button
               className="board-zoom-readout"
@@ -1292,15 +1270,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
               title={ft.zoomIn}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                viewBox="0 0 16 16"
-              >
-                <path d="M8 3.5v9M3.5 8h9" />
-              </svg>
+              <ZoomInIcon size={14} />
             </button>
           </div>
           <button
@@ -1310,15 +1280,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             title={ft.fitViewTitle}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              viewBox="0 0 16 16"
-            >
-              <path d="M2.5 5.5v-3h3M10.5 2.5h3v3M13.5 10.5v3h-3M5.5 13.5h-3v-3" />
-            </svg>
+            <FitViewIcon size={14} />
             <span>{ft.fitView}</span>
           </button>
 
@@ -1331,16 +1293,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             onClick={() => setFooterOpen(true)}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              viewBox="0 0 16 16"
-            >
-              <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-              <path d="M2 10h12" />
-            </svg>
+            <PanelBottomIcon size={14} />
             <span>{bt.topbarSiteFooter}</span>
           </button>
           <button
@@ -1349,18 +1302,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             onClick={handleTidyBoard}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.4"
-              viewBox="0 0 16 16"
-            >
-              <rect height="4.5" rx="0.8" width="5" x="2" y="2.5" />
-              <rect height="4.5" rx="0.8" width="5" x="9" y="2.5" />
-              <rect height="4.5" rx="0.8" width="5" x="2" y="9" />
-              <rect height="4.5" rx="0.8" width="5" x="9" y="9" />
-            </svg>
+            <GridIcon size={14} />
             <span>{bt.topbarTidyBoard}</span>
           </button>
           <button
@@ -1370,15 +1312,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             onClick={() => setCreateOpen(true)}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.6"
-              viewBox="0 0 16 16"
-            >
-              <path d="M8 3v10M3 8h10" />
-            </svg>
+            <PlusIcon size={14} />
             <span>{bt.topbarCreatePage}</span>
           </button>
         </div>
@@ -1404,7 +1338,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             onClick={() => setStatusNotice(null)}
             type="button"
           >
-            ×
+            <CloseIcon size={12} />
           </button>
         </div>
       ) : null}
@@ -1569,7 +1503,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
                       <a className="board-nav-chip" href={pageEditorHash(page.id)} key={page.id}>
                         {page.kind === 'home' ? (
                           <span aria-hidden="true" className="board-home-glyph">
-                            ⌂
+                            <HomeIcon size={12} />
                           </span>
                         ) : null}
                         <span>{page.title}</span>
@@ -1678,7 +1612,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
                       title={bt.boardUnlinkLabel}
                       type="button"
                     >
-                      ×
+                      <CloseIcon size={12} />
                     </button>
                   ))}
                 </div>

@@ -493,7 +493,7 @@ test.describe('v2 统一工作台核心主链路', () => {
     await nav.getByRole('link', { name: '发布', exact: true }).click();
 
     await page.locator('[data-psb="preview-build-btn"]').click();
-    await expect(page.locator('.psb-preview-status').first()).toContainText('构建完成', {
+    await expect(page.locator('.psb-preview-status').first()).toContainText('预览已更新', {
       timeout: 120_000,
     });
 

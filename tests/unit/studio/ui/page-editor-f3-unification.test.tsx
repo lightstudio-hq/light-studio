@@ -246,6 +246,14 @@ describe('Stage F3 page editor unification', () => {
     const baseKeys = Object.keys(EDITOR_COPY['zh-CN']).sort();
     for (const locale of LOCALES) {
       expect(Object.keys(EDITOR_COPY[locale]).sort()).toEqual(baseKeys);
+      expect(
+        EDITOR_COPY[locale].collectionBoundNote,
+        `EDITOR_COPY.${locale}.collectionBoundNote 缺少 {name} 或 {slot}`,
+      ).toContain('{name}');
+      expect(
+        EDITOR_COPY[locale].collectionBoundNote,
+        `EDITOR_COPY.${locale}.collectionBoundNote 缺少 {slot}`,
+      ).toContain('{slot}');
     }
     for (const [key, val] of Object.entries(EDITOR_COPY.en)) {
       expect(val, `EDITOR_COPY.en.${key} leaked CJK`).not.toMatch(CJK_OR_KANA);

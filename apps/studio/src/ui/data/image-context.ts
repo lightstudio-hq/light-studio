@@ -17,7 +17,7 @@ export const ImageStoreContext = createContext<ImageStore | null>(null);
 export function useImageStore(): ImageStore {
   const store = useContext(ImageStoreContext);
   if (store === null) {
-    throw new Error('ImageStore 未接入：StudioApp 之外不能用图片 hooks');
+    throw new Error('ImageStoreContext is missing: useImageStore must be called inside StudioApp');
   }
   return store;
 }

@@ -8,6 +8,14 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  CheckIcon,
+  CircleIcon,
+  CloseIcon,
+  FocusTargetIcon,
+  StarIcon,
+  TrashIcon,
+} from '@psb/ui-kit';
 
 import '../styles/culling-protection.css';
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../app/messages.js';
@@ -189,13 +197,13 @@ interface MediaHostText {
 const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
   'zh-CN': {
     createdSingleNotice: '已作为单图作品展出。',
-    demotedSingleNotice: '已退回为未展出原图，原图文件已保留。',
+    demotedSingleNotice: '已退回为未展出原片，原片文件已保留。',
     dissolvedSeriesNotice: '组照已解散。',
     filterByKindAria: '按内容分类筛选',
     tabAll: '全部',
     tabSingle: '单图',
     tabSeries: '组照',
-    tabRaw: '未展出原图',
+    tabRaw: '未展出原片',
     rescanExifTitle: '扫描未读取过相机参数的老照片',
     newSeries: '新建组照',
     toggleInspectorAria: '折叠右侧属性栏',
@@ -222,8 +230,8 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     checkAction: '勾选',
     uncheckAction: '取消勾选',
     seriesBadgeCount: '{count} 张',
-    badgeRaw: '仅原图',
-    badgeHidden: '未公开',
+    badgeRaw: '仅原片',
+    badgeHidden: '暂不公开',
     colThumb: '缩略图',
     colName: '名称',
     colKind: '类型',
@@ -232,7 +240,7 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     colDateDim: '日期 / 尺寸',
     listKindSeries: '组照 {count}张',
     listKindSingle: '单图',
-    listKindRaw: '仅原图',
+    listKindRaw: '仅原片',
     listStatusUnexhibited: '未展出',
     listStatusHidden: '暂不公开',
     listStatusPublished: '已公开',
@@ -241,7 +249,7 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     listActionViewLarge: '查看大图',
     batchAria: '批量操作',
     batchSelectedCount: '已选 {count} 项',
-    batchCreateSeries: '建组照',
+    batchCreateSeries: '新建组照',
     batchExhibitSingles: '设为单图',
     batchAssignColAria: '批量加入合集',
     batchAssignColPlaceholder: '加入合集…',
@@ -272,7 +280,7 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
   },
   'zh-TW': {
     createdSingleNotice: '已作為單圖作品展出。',
-    demotedSingleNotice: '已退回為未展出原圖，原圖檔案已保留。',
+    demotedSingleNotice: '已退回為未展出原片，原片檔案已保留。',
     dissolvedSeriesNotice: '組照已解散。',
     filterByKindAria: '依內容分類篩選',
     tabAll: '全部',
@@ -1705,18 +1713,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             }}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="14"
-              stroke="currentColor"
-              strokeWidth="2"
-              viewBox="0 0 24 24"
-              width="14"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <circle cx="12" cy="12" r="3" />
-            </svg>
+            <FocusTargetIcon size={14} />
             <span>{text.setFocus}</span>
           </button>
 
@@ -1773,7 +1770,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             onClick={() => setNotice(null)}
             type="button"
           >
-            ✕
+            <CloseIcon size={14} />
           </button>
         </div>
       ) : null}
@@ -2002,7 +1999,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                           }}
                           type="button"
                         >
-                          {isChecked ? '✓' : ''}
+                          {isChecked ? <CheckIcon size={12} /> : null}
                         </button>
                         <CullingCornerBadges pickFlag={item.pickFlag} rating={item.rating} />
                         {item.itemType === 'series' || item.itemType === 'raw' || item.withdrawn ? (
@@ -2200,21 +2197,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             onClick={() => void handleOpenRawTrash(activeItem.asset!.id, activeItem.title)}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="13"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              viewBox="0 0 16 16"
-              width="13"
-            >
-              <path
-                d="M3 4.5h10M6.2 4.5V3h3.6v1.5M5 4.5l.6 8.5h4.8L11 4.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            </svg>
+            <TrashIcon size={13} />
             <span>{text.trashRawBtn}</span>
           </button>
         </div>
@@ -2247,7 +2230,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                   onClick={() => void handleBatchAssetsPatch({ rating: star })}
                   type="button"
                 >
-                  ★{star}
+                  <StarIcon filled size={12} /> {star}
                 </button>
               ))}
               <button
@@ -2257,7 +2240,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 onClick={() => void handleBatchAssetsPatch({ rating: 0 })}
                 type="button"
               >
-                0★
+                <StarIcon size={12} /> 0
               </button>
               <button
                 className="psb-cull-btn"
@@ -2266,7 +2249,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 onClick={() => void handleBatchAssetsPatch({ pickFlag: 'picked' })}
                 type="button"
               >
-                ✓ {messages.culling.batchPickAction}
+                <CheckIcon size={12} /> {messages.culling.batchPickAction}
               </button>
               <button
                 className="psb-cull-btn"
@@ -2275,7 +2258,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 onClick={() => void handleBatchAssetsPatch({ pickFlag: 'rejected' })}
                 type="button"
               >
-                ✕ {messages.culling.batchRejectAction}
+                <CloseIcon size={12} /> {messages.culling.batchRejectAction}
               </button>
               <button
                 className="psb-cull-btn"
@@ -2284,7 +2267,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 onClick={() => void handleBatchAssetsPatch({ pickFlag: 'unflagged' })}
                 type="button"
               >
-                ○ {messages.culling.batchUnflagAction}
+                <CircleIcon size={12} /> {messages.culling.batchUnflagAction}
               </button>
               <button
                 className="btn btn-sm"

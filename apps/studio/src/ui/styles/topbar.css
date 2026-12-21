@@ -55,13 +55,8 @@
   flex-shrink: 0;
   width: 22px;
   height: 22px;
-  color: var(--psb-accent-ink);
-  background-color: var(--psb-accent-solid);
   border-radius: var(--psb-radius-md);
-  font-family: var(--psb-font-sans);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
+  overflow: hidden;
 }
 
 .psb-topbar-icon-btn {

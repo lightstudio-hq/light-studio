@@ -10,9 +10,19 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
   AppShell,
+  ArrowLeftIcon,
+  BrandMark,
+  ChevronDownIcon,
+  EyeIcon,
+  InboxIcon,
+  LogOutIcon,
   Menu,
+  MoonIcon,
   NavIcon,
+  PanelLeftIcon,
   ReadOnlyBanner,
+  SearchIcon,
+  SunIcon,
   ThemeProvider,
   TooltipProvider,
   readStoredTheme,
@@ -1344,21 +1354,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
             title={proposalsLabel}
             type="button"
           >
-            <svg
-              aria-hidden="true"
-              className="psb-nav-icon"
-              fill="none"
-              height="16"
-              stroke="currentColor"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth="1.75"
-              viewBox="0 0 24 24"
-              width="16"
-            >
-              <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
-              <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
-            </svg>
+            <InboxIcon className="psb-nav-icon" size={16} />
             <span className="psb-nav-label">{proposalsLabel}</span>
             {proposalCount > 0 ? (
               <span className="psb-proposals-nav-badge" data-psb="nav-proposals-badge">
@@ -1429,28 +1425,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                     <>
                       <div className="psb-topbar-left">
                         <span aria-hidden="true" className="psb-topbar-logo" data-psb="topbar-logo">
-                          <svg fill="none" height="18" viewBox="0 0 32 32" width="18">
-                            <rect fill="#fff6e3" height="8" rx="1.2" width="9" x="11.5" y="12" />
-                            <circle cx="16" cy="16" fill="#141722" r="1.9" />
-                            <rect
-                              height="12.5"
-                              rx="2.6"
-                              stroke="#e6decb"
-                              strokeWidth="2"
-                              width="15.5"
-                              x="5"
-                              y="6.5"
-                            />
-                            <rect
-                              height="12.5"
-                              rx="2.6"
-                              stroke="#f4a847"
-                              strokeWidth="2"
-                              width="15.5"
-                              x="11.5"
-                              y="12"
-                            />
-                          </svg>
+                          <BrandMark size={22} />
                         </span>
                         {isEditorRoute ? null : (
                           <>
@@ -1471,18 +1446,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                               }
                               type="button"
                             >
-                              <svg
-                                aria-hidden="true"
-                                fill="none"
-                                height="15"
-                                stroke="currentColor"
-                                strokeWidth="1.5"
-                                viewBox="0 0 16 16"
-                                width="15"
-                              >
-                                <rect x="2" y="2.5" width="12" height="11" rx="1.6" />
-                                <path d="M6 2.5v11" />
-                              </svg>
+                              <PanelLeftIcon size={16} />
                             </button>
                             {isServerMode ? (
                               <span className="psb-topbar-site-label" data-psb="topbar-site-label">
@@ -1502,17 +1466,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                                   data-psb="topbar-site-trigger"
                                 >
                                   <span className="psb-topbar-site-name">{siteTitle}</span>
-                                  <svg
-                                    aria-hidden="true"
-                                    fill="none"
-                                    height="12"
-                                    stroke="currentColor"
-                                    strokeWidth="1.6"
-                                    viewBox="0 0 16 16"
-                                    width="12"
-                                  >
-                                    <path d="m4 6 4 4 4-4" />
-                                  </svg>
+                                  <ChevronDownIcon size={14} />
                                 </Menu.Trigger>
                                 <Menu.Portal className="psb-dialog-portal">
                                   <Menu.Positioner
@@ -1598,17 +1552,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                               }}
                               type="button"
                             >
-                              <svg
-                                aria-hidden="true"
-                                fill="none"
-                                height="12"
-                                stroke="currentColor"
-                                strokeWidth="1.6"
-                                viewBox="0 0 16 16"
-                                width="12"
-                              >
-                                <path d="M10 3 5 8l5 5" />
-                              </svg>
+                              <ArrowLeftIcon size={16} />
                               <span>{secondaryContext.backLabel}</span>
                             </button>
                             <span aria-hidden="true" className="psb-topbar-context-sep">
@@ -1637,18 +1581,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                           title={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} ${cmdkShortcut}`}
                           type="button"
                         >
-                          <svg
-                            aria-hidden="true"
-                            fill="none"
-                            height="13"
-                            stroke="currentColor"
-                            strokeWidth="1.6"
-                            viewBox="0 0 16 16"
-                            width="13"
-                          >
-                            <circle cx="7" cy="7" r="4.5" />
-                            <path d="m10.5 10.5 3 3" strokeLinecap="round" />
-                          </svg>
+                          <SearchIcon size={15} />
                           <span className="num">{cmdkShortcut}</span>
                         </button>
                         <LanguageSwitcher variant="menu" />
@@ -1669,32 +1602,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                           }
                           type="button"
                         >
-                          {theme === 'dark' ? (
-                            <svg
-                              aria-hidden="true"
-                              fill="none"
-                              height="15"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              viewBox="0 0 16 16"
-                              width="15"
-                            >
-                              <circle cx="8" cy="8" r="3" />
-                              <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" />
-                            </svg>
-                          ) : (
-                            <svg
-                              aria-hidden="true"
-                              fill="none"
-                              height="15"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              viewBox="0 0 16 16"
-                              width="15"
-                            >
-                              <path d="M13 9.7A5.2 5.2 0 0 1 6.3 3a5.2 5.2 0 1 0 6.7 6.7Z" />
-                            </svg>
-                          )}
+                          {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
                         </button>
                         <DiagnosticsTrigger
                           checkError={checkError !== null}
@@ -1715,18 +1623,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                           title={messages.topbar.previewShortcut}
                           type="button"
                         >
-                          <svg
-                            aria-hidden="true"
-                            fill="none"
-                            height="15"
-                            stroke="currentColor"
-                            strokeWidth="1.5"
-                            viewBox="0 0 24 24"
-                            width="15"
-                          >
-                            <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
-                            <circle cx="12" cy="12" r="2.5" />
-                          </svg>
+                          <EyeIcon size={16} />
                           <span className="psb-sr-only">{messages.topbar.previewShortcut}</span>
                         </button>
                         {isServerMode && authBoot.authenticated ? (
@@ -1740,18 +1637,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                             title={messages.topbar.logout}
                             type="button"
                           >
-                            <svg
-                              aria-hidden="true"
-                              fill="none"
-                              height="15"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              viewBox="0 0 16 16"
-                              width="15"
-                            >
-                              <path d="M6.5 2.5h-3a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h3" />
-                              <path d="M10.5 11 13.5 8l-3-3M6 8h7.5" />
-                            </svg>
+                            <LogOutIcon size={16} />
                             <span className="psb-sr-only">{messages.topbar.logout}</span>
                           </button>
                         ) : null}

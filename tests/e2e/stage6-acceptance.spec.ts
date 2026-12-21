@@ -523,7 +523,7 @@ test.describe('Stage 6 桌面工作台双视口验收（1440×900 & 1100×800）
     await expect(treeSections).toHaveCount(2);
 
     const navSection = treeSections.nth(0);
-    await expect(navSection).toContainText('顶部菜单');
+    await expect(navSection).toContainText('顶部导航');
     const navTitles = await navSection
       .locator('.ed-tree-row .ed-tree-name')
       .evaluateAll((els) => els.map((el) => el.textContent?.trim() ?? ''));
@@ -1034,7 +1034,7 @@ test.describe('Stage 6 自托管服务端全链路验收（/admin/ + server-sess
       await expect(unusedCards).toHaveCount(1, { timeout: 30_000 });
       await page.locator('[data-psb="media-search"]').fill('stage6-upload-verify');
       await expect(unusedCards.first()).toContainText('stage6-upload-verify');
-      await expect(unusedCards.first()).toContainText('仅原图');
+      await expect(unusedCards.first()).toContainText('仅原片');
 
       // 3) 两次发布 + 回切前即见近 K=3 历史版本列表 + 线上版本一键回切（/api/publish/rollback）
       await page.goto(`${server2.url}/admin/#/preview`);

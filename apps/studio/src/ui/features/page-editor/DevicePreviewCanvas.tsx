@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import type { PageLayout } from '@psb/core-schema';
+import { ArrowLeftIcon, ChevronRightIcon } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { pageEditorHash, routeToHash } from '../../app/router.js';
@@ -574,12 +575,12 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
           {routeItems.length > 4 ? (
             <>
               <span className="preview-route-ellipsis">…</span>
-              <span aria-hidden="true">→</span>
+              <ChevronRightIcon size={12} />
             </>
           ) : null}
           {shownRouteItems.map((item, idx) => (
             <span className="psb-preview-route-step" key={`${item.pageId}-${idx}`}>
-              {idx > 0 ? <span aria-hidden="true">→</span> : null}
+              {idx > 0 ? <ChevronRightIcon size={12} /> : null}
               <span className="preview-route-pill">{item.title}</span>
             </span>
           ))}
@@ -643,7 +644,8 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
               }}
               type="button"
             >
-              ← {ct.back}
+              <ArrowLeftIcon size={14} />
+              <span>{ct.back}</span>
             </button>
           ) : null}
           {props.onOpenPreviewWindow !== undefined && ready && !unpublished ? (

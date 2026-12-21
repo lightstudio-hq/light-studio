@@ -1,6 +1,14 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { pickLocalizedText } from '@psb/i18n';
-import { ConfirmDialog } from '@psb/ui-kit';
+import {
+  ArrowUpIcon,
+  CloseIcon,
+  ConfirmDialog,
+  EyeIcon,
+  HeartIcon,
+  MoonIcon,
+  SunIcon,
+} from '@psb/ui-kit';
 
 import type { BlocksPayload, CompositionsPayload, StudioClient } from '../../data/client.js';
 import type {
@@ -135,79 +143,6 @@ type SwapModalState =
       readonly initialFamilyId?: string;
       readonly initialStarterId?: string;
     };
-
-function HeartSvg(props: { readonly filled: boolean }): ReactElement {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill={props.filled ? 'currentColor' : 'none'}
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 20.4s-7.5-4.7-9.2-9.2C1.6 8 3.6 4.5 7 4.5c2 0 3.7 1.1 5 2.8 1.3-1.7 3-2.8 5-2.8 3.4 0 5.4 3.5 4.2 6.7-1.7 4.5-9.2 9.2-9.2 9.2Z" />
-    </svg>
-  );
-}
-
-function EyeSvg(): ReactElement {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z" />
-      <circle cx="12" cy="12" r="3" />
-    </svg>
-  );
-}
-
-function ToneIcon(props: { readonly tone: BlockPreviewTone }): ReactElement {
-  if (props.tone === 'dark') {
-    return (
-      <svg
-        width="16"
-        height="16"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-      >
-        <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
-      </svg>
-    );
-  }
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
-    </svg>
-  );
-}
 
 function useContainerMasonryGeometry(
   ref: { readonly current: HTMLDivElement | null },
@@ -849,7 +784,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             data-psb={`tpl-block-fav-${block.blockId}`}
             onClick={() => handleToggleFavorite(itemKey)}
           >
-            <HeartSvg filled={isFav} />
+            <HeartIcon filled={isFav} size={16} />
           </button>
         </div>
 
@@ -872,7 +807,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
               data-psb={`tpl-block-preview-${block.blockId}`}
               onClick={() => openBlockPreview(block)}
             >
-              <EyeSvg />
+              <EyeIcon size={16} />
               <span>{copy.blocksTab.previewButton}</span>
             </button>
             <button
@@ -960,7 +895,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             data-psb={`tpl-comp-fav-${comp.compositionId}`}
             onClick={() => handleToggleFavorite(itemKey)}
           >
-            <HeartSvg filled={isFav} />
+            <HeartIcon filled={isFav} size={16} />
           </button>
         </div>
 
@@ -983,7 +918,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
               data-psb={`tpl-comp-preview-${comp.compositionId}`}
               onClick={() => openCompositionPreview(comp)}
             >
-              <EyeSvg />
+              <EyeIcon size={16} />
               <span>{copy.pagesTab.previewButton}</span>
             </button>
             <button
@@ -1087,7 +1022,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             className="tl-btn tl-btn-ghost"
             onClick={() => setStatusNotice(null)}
           >
-            ×
+            <CloseIcon size={14} />
           </button>
         </div>
       ) : null}
@@ -1184,7 +1119,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
           aria-pressed={tone === 'dark'}
           onClick={() => setToneOverride(tone === 'dark' ? 'light' : 'dark')}
         >
-          <ToneIcon tone={tone} />
+          {tone === 'dark' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
         </button>
       </div>
 
@@ -1330,7 +1265,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                                 data-psb={`tpl-starter-preview-${starter.id}`}
                                 onClick={() => openStarterPreview(starter)}
                               >
-                                <EyeSvg />
+                                <EyeIcon size={16} />
                                 <span>{copy.sitesTab.previewButton}</span>
                               </button>
                               <button
@@ -1754,7 +1689,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
           aria-label={copy.backToTop}
           onClick={scrollToTop}
         >
-          ↑ {copy.backToTop}
+          <ArrowUpIcon size={14} /> {copy.backToTop}
         </button>
       ) : null}
 

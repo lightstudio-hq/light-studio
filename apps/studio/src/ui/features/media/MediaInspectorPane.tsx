@@ -1,5 +1,6 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { DragEvent, FormEvent, KeyboardEvent, ReactElement } from 'react';
+import { BookmarkIcon, CloseIcon, LayersIcon } from '@psb/ui-kit';
 
 import {
   formatLocaleList,
@@ -224,8 +225,8 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     membersLabel: '成员数',
     membersCount: '{count} 张',
     coverLabel: '当前封面',
-    dissolveSeries: '解散组照…',
-    demoteToRaw: '退回为未展出原图',
+    dissolveSeries: '解散整组…',
+    demoteToRaw: '退回为未展出原片',
     noSelectionEmpty: '当前筛选下暂无选中内容',
     coverBadgeShort: '封面',
     setCoverBtn: '设为封面',
@@ -242,7 +243,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
   },
   'zh-TW': {
     exifDetailsSummary: '檔案資訊',
-    sourceFile: '對應原圖',
+    sourceFile: '對應原片',
     resolution: '解析度',
     format: '格式',
     aspect: '畫幅',
@@ -251,7 +252,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     aspectPort: '直圖',
     aspectSquare: '方圖',
     viewLargePhoto: '檢視大圖',
-    unexhibitedRawPill: '未展出原圖',
+    unexhibitedRawPill: '未展出原片',
     exhibitAsSingle: '作為單圖展出',
     rawFooterNote: '原始照片檔案保留在專案目錄內，這裡支援一鍵轉為單圖或打包進組照展出。',
     saveFailed: '儲存失敗',
@@ -592,44 +593,6 @@ function orderedCollections(
     }
   }
   return out;
-}
-
-function IconCoverStar(props: { readonly filled?: boolean }): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill={props.filled === true ? 'currentColor' : 'none'}
-      height={12}
-      stroke="currentColor"
-      strokeLinejoin="round"
-      strokeWidth={1.5}
-      viewBox="0 0 16 16"
-      width={12}
-    >
-      <path d="m8 2 1.8 3.6 4 .6-2.9 2.8.7 4L8 11.1 4.4 13l.7-4-2.9-2.8 4-.6L8 2Z" />
-    </svg>
-  );
-}
-
-function IconAutoFirst(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height={12}
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.5}
-      viewBox="0 0 16 16"
-      width={12}
-    >
-      <path d="M3 8a5 5 0 0 1 8.5-3.5L13 6" />
-      <path d="M13 3v3h-3" />
-      <path d="M13 8a5 5 0 0 1-8.5 3.5L3 10" />
-      <path d="M3 13v-3h3" />
-    </svg>
-  );
 }
 
 function RawAssetInspector(props: {
@@ -1754,10 +1717,11 @@ function WorkQuickInspector(props: {
                   }}
                   type="button"
                 >
-                  <IconCoverStar
+                  <BookmarkIcon
                     filled={
                       activeSeriesAssetId !== null && effectiveSeriesCoverId === activeSeriesAssetId
                     }
+                    size={14}
                   />
                   <span>
                     {activeSeriesAssetId !== null && explicitCoverId === activeSeriesAssetId
@@ -1775,7 +1739,7 @@ function WorkQuickInspector(props: {
                   onClick={() => handleSetSeriesCover(null)}
                   type="button"
                 >
-                  <IconAutoFirst />
+                  <LayersIcon size={14} />
                   <span>{text.coverAutoBtn}</span>
                 </button>
               </div>
@@ -2067,7 +2031,7 @@ function WorkQuickInspector(props: {
                       title={text.removeFieldBtn}
                       type="button"
                     >
-                      ✕
+                      <CloseIcon size={16} />
                     </button>
                   </div>
                 ))}

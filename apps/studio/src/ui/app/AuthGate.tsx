@@ -8,7 +8,7 @@ import '../styles/onboarding.css';
 
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
-import { FieldGroup, InlineAlert, SurfaceCard } from '@psb/ui-kit';
+import { BrandMark, FieldGroup, InlineAlert, ShieldCheckIcon, SurfaceCard } from '@psb/ui-kit';
 
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import type { StudioClient } from '../data/client.js';
@@ -261,20 +261,12 @@ export function AuthGate(props: AuthGateProps): ReactElement {
       <InlineAlert tone="danger">{effectiveAlert.text}</InlineAlert>
     );
 
-  const securityIcon = (
-    <svg aria-hidden="true" fill="none" height="14" viewBox="0 0 20 20" width="14">
-      <path
-        d="M10 2.2 16 4.8v4.8c0 3.8-2.5 6.8-6 8.2-3.5-1.4-6-4.4-6-8.2V4.8l6-2.6Z"
-        stroke="currentColor"
-        strokeLinejoin="round"
-        strokeWidth="1.6"
-      />
-    </svg>
-  );
+  const securityIcon = <ShieldCheckIcon size={15} />;
 
   const gateHeader = (
     <div className="psb-onboarding-top">
       <div className="psb-onb-top-left">
+        <BrandMark size={24} />
         <span className="psb-onb-pill">{extraCopy.serverPill}</span>
       </div>
       <div className="psb-onb-top-right">

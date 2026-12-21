@@ -9,6 +9,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useId, useRef } from 'react';
 
+import { CloseIcon } from './icons.js';
+
 export interface DrawerProps {
   readonly open: boolean;
   readonly title: string;
@@ -91,7 +93,7 @@ export function Drawer(props: DrawerProps): ReactElement {
             ref={closeRef}
             type="button"
           >
-            ×
+            <CloseIcon size={15} />
           </button>
         </header>
         <div className="psb-drawer-body">{props.children}</div>

@@ -1,4 +1,13 @@
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  CloseIcon,
+  DesktopIcon,
+  HeartIcon,
+  MobileIcon,
+  MoonIcon,
+  SunIcon,
+  TabletIcon,
+} from '@psb/ui-kit';
 
 import type { BlockPreviewTone, SiteTemplateSummaryView } from '../../data/types.js';
 import { buildBlockPreviewUrl } from '../page-editor/block-catalog-filter.js';
@@ -58,136 +67,6 @@ export interface DevicePreviewModalProps {
   readonly copy: TemplateLibraryCopy;
   readonly onClose: () => void;
   readonly primaryActions?: readonly DevicePreviewAction[];
-}
-
-function DesktopIcon(): ReactElement {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="2.5" y="4" width="19" height="13" rx="1.8" />
-      <path d="M8 20h8M12 17v3" />
-    </svg>
-  );
-}
-
-function TabletIcon(): ReactElement {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="4.5" y="2.5" width="15" height="19" rx="2" />
-      <path d="M11 18.5h2" />
-    </svg>
-  );
-}
-
-function MobileIcon(): ReactElement {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x="6.5" y="2.5" width="11" height="19" rx="2" />
-      <path d="M11 18.5h2" />
-    </svg>
-  );
-}
-
-function MoonIcon(): ReactElement {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />
-    </svg>
-  );
-}
-
-function SunIcon(): ReactElement {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2.5v2.2M12 19.3v2.2M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.2M19.3 12h2.2M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" />
-    </svg>
-  );
-}
-
-function HeartIcon(props: { filled: boolean }): ReactElement {
-  return (
-    <svg
-      width="16"
-      height="16"
-      viewBox="0 0 24 24"
-      fill={props.filled ? 'currentColor' : 'none'}
-      stroke="currentColor"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M12 20.4s-7.5-4.7-9.2-9.2C1.6 8 3.6 4.5 7 4.5c2 0 3.7 1.1 5 2.8 1.3-1.7 3-2.8 5-2.8 3.4 0 5.4 3.5 4.2 6.7-1.7 4.5-9.2 9.2-9.2 9.2Z" />
-    </svg>
-  );
-}
-
-function CloseIcon(): ReactElement {
-  return (
-    <svg
-      width="18"
-      height="18"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M6 6l12 12M18 6L6 18" />
-    </svg>
-  );
 }
 
 function DevicePreviewBody(
@@ -293,7 +172,7 @@ function DevicePreviewBody(
               data-psb="preview-device-desktop"
               onClick={() => setDevice('desktop')}
             >
-              <DesktopIcon />
+              <DesktopIcon size={18} />
             </button>
             <button
               type="button"
@@ -304,7 +183,7 @@ function DevicePreviewBody(
               data-psb="preview-device-tablet"
               onClick={() => setDevice('tablet')}
             >
-              <TabletIcon />
+              <TabletIcon size={18} />
             </button>
             <button
               type="button"
@@ -315,7 +194,7 @@ function DevicePreviewBody(
               data-psb="preview-device-mobile"
               onClick={() => setDevice('mobile')}
             >
-              <MobileIcon />
+              <MobileIcon size={18} />
             </button>
           </div>
 
@@ -329,7 +208,7 @@ function DevicePreviewBody(
               data-psb="preview-tone-dark"
               onClick={() => setTone('dark')}
             >
-              <MoonIcon />
+              <MoonIcon size={16} />
             </button>
             <button
               type="button"
@@ -340,7 +219,7 @@ function DevicePreviewBody(
               data-psb="preview-tone-light"
               onClick={() => setTone('light')}
             >
-              <SunIcon />
+              <SunIcon size={16} />
             </button>
           </div>
 
@@ -394,7 +273,7 @@ function DevicePreviewBody(
               data-psb="preview-favorite-btn"
               onClick={() => props.onToggleFavorite?.(favKey)}
             >
-              <HeartIcon filled={isFav} />
+              <HeartIcon filled={isFav} size={16} />
             </button>
           ) : null}
 
@@ -406,7 +285,7 @@ function DevicePreviewBody(
             data-psb="preview-modal-close"
             onClick={onClose}
           >
-            <CloseIcon />
+            <CloseIcon size={18} />
           </button>
         </div>
       </header>

@@ -165,7 +165,7 @@ describe('ProjectOverviewPage', () => {
       }),
     );
     expect(cappedHtml.match(/data-psb="overview-sheet-tile"/gu)).toHaveLength(12);
-    expect(cappedHtml).toContain('▶');
+    expect(cappedHtml).toContain('lucide-play');
     expect(cappedHtml).toContain('样张 12');
     expect(cappedHtml).not.toContain('样张 13');
     expect(cappedHtml).toContain('正在读取最近改动…');
@@ -364,7 +364,7 @@ describe('PagesPage', () => {
       expect(html).not.toContain(messages.pages.delete);
       expect(html).not.toContain(messages.pages.deleteConfirm);
       // 硬要求原句在两表里都在（ADR-0038 §2.5 / ADR-0043 §2.2 第 2 项）
-      expect(zhCNMessages.pages.deleteConfirm).toContain('回收区仅在本机项目文件夹完整时有效');
+      expect(zhCNMessages.pages.deleteConfirm).toContain('回收站仅在本机项目文件夹完整时有效');
       expect(enMessages.pages.deleteConfirm).toContain(
         'The trash only works while the project folder on this machine stays complete.',
       );

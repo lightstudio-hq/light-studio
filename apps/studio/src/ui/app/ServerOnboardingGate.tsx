@@ -6,7 +6,7 @@ import '../styles/onboarding.css';
 
 import { useId, useState } from 'react';
 import type { ChangeEvent, DragEvent, FormEvent, ReactElement } from 'react';
-import { FieldGroup, InlineAlert, SurfaceCard } from '@psb/ui-kit';
+import { BrandMark, FieldGroup, InlineAlert, SurfaceCard } from '@psb/ui-kit';
 
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import { errorKindLabels, messages, useUiLanguage } from './messages.js';
@@ -196,6 +196,7 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
       <div className="psb-auth-card psb-auth-card--wide">
         <div className="psb-onboarding-top">
           <div className="psb-onb-top-left">
+            <BrandMark size={24} />
             <span className="psb-onb-pill">{messages.topbar.serverBadge}</span>
           </div>
           <div className="psb-onb-top-right">

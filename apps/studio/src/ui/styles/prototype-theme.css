@@ -3224,9 +3224,9 @@ dialog.diag-drawer[popover]:popover-open {
 
 .tpl-card-head {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   padding: 8px 10px;
 }
 
@@ -3259,6 +3259,7 @@ dialog.diag-drawer[popover]:popover-open {
 .tpl-card-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 4px;
   flex-shrink: 0;
 }
@@ -10141,8 +10142,8 @@ select[data-csel-enhanced='true'] {
 
 /* 模板库顶部三大风格切换条与板块参数控件 */
 .tpl-family-bar {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  display: flex;
+  align-items: stretch;
   gap: 2px;
   padding: 2px;
   border-radius: var(--r-md);
@@ -10150,17 +10151,19 @@ select[data-csel-enhanced='true'] {
 }
 .tpl-family-btn {
   display: inline-flex;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: center;
   gap: 3px;
+  min-width: 0;
   min-height: 26px;
-  padding: 0 6px;
+  padding: 0 5px;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-muted);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -10504,9 +10507,11 @@ select[data-csel-enhanced='true'] {
 }
 
 .tpl-subcat-row .tpl-subcat-select {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-width: 0;
-  width: auto;
+  width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .psb-ed-fav-filter-btn {

@@ -8,6 +8,7 @@
 import '../../styles/media-adjustments.css';
 import { useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactElement } from 'react';
+import { FocusTargetIcon, HistoryRestoreIcon, RotateCcwIcon, RotateCwIcon } from '@psb/ui-kit';
 
 import { interpolate, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { resolveAssetFocalPoint, resolveAssetRotation } from '../../data/mapping.js';
@@ -109,87 +110,6 @@ const ADJUSTMENT_COPY: Readonly<Record<Locale, AdjustmentCopy>> = {
   },
 };
 
-function IconRotateCcw(props: { readonly size?: number }): ReactElement {
-  const size = props.size ?? 14;
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height={size}
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.65}
-      viewBox="0 0 16 16"
-      width={size}
-    >
-      <path d="M3.2 6.2V2.8h3.4" />
-      <path d="M3.5 6a5.4 5.4 0 1 1-.2 3.8" />
-    </svg>
-  );
-}
-
-function IconRotateCw(props: { readonly size?: number }): ReactElement {
-  const size = props.size ?? 14;
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height={size}
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.65}
-      viewBox="0 0 16 16"
-      width={size}
-    >
-      <path d="M12.8 6.2V2.8H9.4" />
-      <path d="M12.5 6a5.4 5.4 0 1 0 .2 3.8" />
-    </svg>
-  );
-}
-
-function IconResetAngle(props: { readonly size?: number }): ReactElement {
-  const size = props.size ?? 13;
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height={size}
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.55}
-      viewBox="0 0 16 16"
-      width={size}
-    >
-      <rect height="9.5" rx="1.4" width="11" x="2.5" y="3.25" />
-      <path d="M8 5.6v4.8M5.6 8h4.8" />
-    </svg>
-  );
-}
-
-function IconCrosshairTarget(props: { readonly size?: number }): ReactElement {
-  const size = props.size ?? 13;
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height={size}
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.55}
-      viewBox="0 0 16 16"
-      width={size}
-    >
-      <circle cx="8" cy="8" r="4.6" />
-      <path d="M8 1.6v2.2M8 12.2v2.2M1.6 8h2.2M12.2 8h2.2" />
-      <circle cx="8" cy="8" fill="currentColor" r="1" stroke="none" />
-    </svg>
-  );
-}
-
 export interface PhotoRotationBarProps {
   readonly rotation?: AssetRotationView | undefined;
   readonly focalPoint?: AssetFocalPointView | null | undefined;
@@ -243,7 +163,7 @@ export function PhotoRotationBar(props: PhotoRotationBarProps): ReactElement {
           title={copy.rotateCcwAria}
           type="button"
         >
-          <IconRotateCcw size={compact ? 13 : 14} />
+          <RotateCcwIcon size={compact ? 13 : 14} />
           <span>{copy.rotateCcwLabel}</span>
         </button>
         <button
@@ -255,7 +175,7 @@ export function PhotoRotationBar(props: PhotoRotationBarProps): ReactElement {
           title={copy.rotateCwAria}
           type="button"
         >
-          <IconRotateCw size={compact ? 13 : 14} />
+          <RotateCwIcon size={compact ? 13 : 14} />
           <span>{copy.rotateCwLabel}</span>
         </button>
       </div>
@@ -274,7 +194,7 @@ export function PhotoRotationBar(props: PhotoRotationBarProps): ReactElement {
             title={copy.resetRotationAria}
             type="button"
           >
-            <IconResetAngle size={compact ? 12 : 13} />
+            <HistoryRestoreIcon size={compact ? 12 : 13} />
             <span>{copy.resetRotationLabel}</span>
           </button>
         </div>
@@ -450,7 +370,7 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
           title={copy.resetFocalAria}
           type="button"
         >
-          <IconCrosshairTarget size={12} />
+          <FocusTargetIcon size={12} />
           <span>{copy.resetFocalLabel}</span>
         </button>
       </div>

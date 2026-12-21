@@ -12,7 +12,7 @@ This document lists key third-party open-source components bundled or used acros
 | **MinGit (Git for Windows)** | `2.55.0.5` (`v2.55.0.windows.5`) | `GPL-2.0-only` | Bundled **unmodified** as an application-private executable under `resources/git/` in the Windows desktop installer (`apps/desktop`). Used solely via child-process invocation for local site versioning; see `apps/desktop/vendor/THIRD-PARTY-NOTICES.txt` and `resources/git/LICENSE.txt`. | https://github.com/git-for-windows/git (upstream Git: https://github.com/git/git) |
 | **libheif-js** | `1.23.7` | `LGPL-3.0` | Pure ESM + embedded WASM local HEIC/HEIF photo decoder in `@psb/media` (`packages/media`). | https://github.com/catdad-experiments/libheif-js |
 | **Three.js** | `r170` (`0.170.0`) | `MIT` | Offline 3D gallery runtime stored under `apps/site-runtime/runtime-vendors/three/` (`three.min.js` + `LICENSE.txt`); emitted into static exports only on pages using an active 3D block. | https://github.com/mrdoob/three.js |
-| **sharp** | `0.35.5` | `Apache-2.0` | High-speed local image derivation and metadata stripping in `@psb/media` and desktop kernel (`apps/desktop`). | https://github.com/lovell/sharp |
+| **sharp** | `0.35.6` | `Apache-2.0` | High-speed local image derivation and metadata stripping in `@psb/media` and desktop kernel (`apps/desktop`). | https://github.com/lovell/sharp |
 | **libvips** (via `@img/sharp-*`) | `8.x` | `LGPL-2.1-or-later` | Prebuilt image processing library underlying `sharp`. | https://github.com/libvips/libvips |
 
 ---
@@ -22,8 +22,9 @@ This document lists key third-party open-source components bundled or used acros
 | Component | License | Role in Light Studio | Repository |
 | --- | --- | --- | --- |
 | **React** (`react`, `react-dom`) | `MIT` | Web Studio user interface (`apps/studio`) | https://github.com/facebook/react |
-| **Electron** | `MIT` | Windows desktop application shell (`apps/desktop`) | https://github.com/electron/electron |
+| **Electron** | `MIT` | Windows & macOS desktop application shell (`apps/desktop`) | https://github.com/electron/electron |
 | **@base-ui/react** | `MIT` | Accessible headless UI primitives (`packages/ui-kit`) | https://github.com/mui/base-ui |
+| **lucide-react** | `ISC` | Unified vector icons (`1.94.0`, encapsulated exclusively inside `packages/ui-kit`, `ADR-0120`) | https://github.com/lucide-icons/lucide |
 | **@tanstack/react-table** | `MIT` | Structured table views in Web Studio (`packages/ui-kit`) | https://github.com/TanStack/table |
 | **exifr** | `MIT` | Local EXIF camera parameter extraction with `gps: false` enforced (`packages/media`) | https://github.com/MikeKovarik/exifr |
 | **zod** | `MIT` | Runtime schema validation (`packages/core-schema`) | https://github.com/colinhacks/zod |

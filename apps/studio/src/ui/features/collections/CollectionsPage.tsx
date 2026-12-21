@@ -5,6 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
+import { CheckIcon } from '@psb/ui-kit';
 
 import { interpolate, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { useStudioClient } from '../../data/context.js';
@@ -986,7 +987,7 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
                 <div className="picker-work-stage">
                   <TopicCardThumb assetId={card.assetId} title={card.title} />
                   <span aria-hidden="true" className="picker-work-check">
-                    {checked ? '✓' : ''}
+                    {checked ? <CheckIcon size={12} /> : null}
                   </span>
                   <span className="picker-work-kind">{card.kindLabel}</span>
                 </div>

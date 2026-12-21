@@ -3,6 +3,7 @@
  * 承载待导入计数 / 上传与导入进度 / 完成摘要 / 导入后建单作或建组照选项 / 主 CTA 按钮。
  */
 import type { ReactElement, ReactNode } from 'react';
+import { ImportIcon } from '@psb/ui-kit';
 
 import { workEditorHash } from '../../app/router.js';
 import { u3Copy } from '../library/u3-copy.js';
@@ -87,7 +88,7 @@ export function ImportBottomBar(props: ImportBottomBarProps): ReactElement {
         </div>
         <div className="imp-bottom-actions">
           <button className="btn btn-primary btn-with-icon imp-cta-btn" disabled type="button">
-            <ImportActionIcon />
+            <ImportIcon size={16} />
             <span>{copy.runningLabel}</span>
           </button>
         </div>
@@ -236,7 +237,7 @@ export function ImportBottomBar(props: ImportBottomBarProps): ReactElement {
           onClick={props.onStart}
           type="button"
         >
-          <ImportActionIcon />
+          <ImportIcon size={16} />
           <span>{copy.startLabel}</span>
         </button>
       </div>
@@ -276,23 +277,5 @@ function PostSummaryInline(props: {
         </a>
       ) : null}
     </div>
-  );
-}
-
-function ImportActionIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.5}
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 11.5v1.5A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5v-1.5" />
-    </svg>
   );
 }

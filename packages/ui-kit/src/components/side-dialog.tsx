@@ -13,6 +13,8 @@
 import { Dialog } from '@base-ui/react/dialog';
 import type { ReactElement, ReactNode } from 'react';
 
+import { CloseIcon } from './icons.js';
+
 export interface SideDialogProps {
   readonly open: boolean;
   /** Esc / 点背景 / 点关闭都会归到这里（宿主负责翻转 `open`）。 */
@@ -60,7 +62,7 @@ export function SideDialog(props: SideDialogProps): ReactElement | null {
               onClick={onClose}
               type="button"
             >
-              ×
+              <CloseIcon size={15} />
             </button>
           </header>
           <div className="psb-side-dialog-body">{children}</div>

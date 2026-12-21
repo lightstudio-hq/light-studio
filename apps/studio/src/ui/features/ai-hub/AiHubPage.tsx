@@ -10,6 +10,24 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
+import {
+  ArrowUpRightIcon,
+  CheckIcon,
+  ClipboardCheckIcon,
+  CopyIcon,
+  DesktopIcon,
+  DownloadIcon,
+  GaugeIcon,
+  KeyIcon,
+  PackageIcon,
+  PlugIcon,
+  RefreshIcon,
+  SaveIcon,
+  SearchCheckIcon,
+  SparklesIcon,
+  TerminalIcon,
+  WandIcon,
+} from '@psb/ui-kit';
 
 import { interpolate, useUiLanguage } from '../../app/messages.js';
 import { routeToHash } from '../../app/router.js';
@@ -151,146 +169,28 @@ function buildFallbackPrompt(
 
 function TierIcon(props: { readonly tier: SafetyTierView }): ReactElement {
   if (props.tier === 'auto') {
-    return (
-      <svg
-        aria-hidden="true"
-        fill="none"
-        height="16"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        viewBox="0 0 24 24"
-        width="16"
-      >
-        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-      </svg>
-    );
+    return <WandIcon size={15} />;
   }
   if (props.tier === 'tiered') {
-    return (
-      <svg
-        aria-hidden="true"
-        fill="none"
-        height="16"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        viewBox="0 0 24 24"
-        width="16"
-      >
-        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-      </svg>
-    );
+    return <GaugeIcon size={15} />;
   }
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="16"
-      stroke="currentColor"
-      strokeWidth="1.8"
-      viewBox="0 0 24 24"
-      width="16"
-    >
-      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-      <polyline points="14 2 14 8 20 8" />
-    </svg>
-  );
+  return <ClipboardCheckIcon size={15} />;
 }
 
 function WizardTabIcon(props: { readonly tab: AiHubWizardTabId }): ReactElement {
   switch (props.tab) {
     case 'prompt':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          height="13"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          viewBox="0 0 24 24"
-          width="13"
-        >
-          <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z" />
-        </svg>
-      );
+      return <SparklesIcon size={16} />;
     case 'desktop':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          height="13"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          viewBox="0 0 24 24"
-          width="13"
-        >
-          <rect height="14" rx="2" width="20" x="2" y="3" />
-          <line x1="8" x2="16" y1="21" y2="21" />
-          <line x1="12" x2="12" y1="17" y2="21" />
-        </svg>
-      );
+      return <DesktopIcon size={16} />;
     case 'cli':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          height="13"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          viewBox="0 0 24 24"
-          width="13"
-        >
-          <polyline points="4 17 10 11 4 5" />
-          <line x1="12" x2="20" y1="19" y2="19" />
-        </svg>
-      );
+      return <TerminalIcon size={16} />;
     case 'bundle':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          height="13"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          viewBox="0 0 24 24"
-          width="13"
-        >
-          <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-        </svg>
-      );
+      return <PackageIcon size={16} />;
     case 'remote':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          height="13"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          viewBox="0 0 24 24"
-          width="13"
-        >
-          <circle cx="12" cy="12" r="9" />
-          <line x1="3.6" x2="20.4" y1="9" y2="9" />
-          <line x1="3.6" x2="20.4" y1="15" y2="15" />
-          <path d="M12 3a14 14 0 0 1 0 18" />
-          <path d="M12 3a14 14 0 0 0 0 18" />
-        </svg>
-      );
+      return <PlugIcon size={16} />;
     case 'tokens':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          height="13"
-          stroke="currentColor"
-          strokeWidth="1.8"
-          viewBox="0 0 24 24"
-          width="13"
-        >
-          <circle cx="7.5" cy="15.5" r="4.5" />
-          <path d="m21 2-9.6 9.6" />
-          <path d="m15.5 7.5 3 3L22 7l-3-3" />
-        </svg>
-      );
+      return <KeyIcon size={16} />;
   }
 }
 
@@ -893,17 +793,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           data-psb="ai-jump-pages"
           href={routeToHash('pages')}
         >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="14"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            viewBox="0 0 24 24"
-            width="14"
-          >
-            <polyline points="9 18 15 12 9 6" />
-          </svg>
+          <ArrowUpRightIcon size={14} />
           <span>{copy.goPagesBtn}</span>
         </a>
       </header>
@@ -1142,7 +1032,8 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                     }}
                     type="button"
                   >
-                    {copiedId === 'token-once' ? copy.copiedBtn : copy.copyTokenBtn}
+                    {copiedId === 'token-once' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                    <span>{copiedId === 'token-once' ? copy.copiedBtn : copy.copyTokenBtn}</span>
                   </button>
                 </div>
                 <code className="psb-ai-path-code" data-psb="ai-token-plaintext">
@@ -1220,18 +1111,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           <div className="psb-ai-error-box" role="alert">
             <span>{copy.loadPresetsFailed}</span>
             <button className="btn btn-sm" onClick={reloadPresets} type="button">
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="13"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                viewBox="0 0 24 24"
-                width="13"
-              >
-                <polyline points="23 4 23 10 17 10" />
-                <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10" />
-              </svg>
+              <RefreshIcon size={13} />
               <span>{copy.retryBtn}</span>
             </button>
           </div>
@@ -1256,18 +1136,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               }}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="14"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                viewBox="0 0 24 24"
-                width="14"
-              >
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                <rect height="4" rx="1" ry="1" width="8" x="8" y="2" />
-              </svg>
+              {copiedId === 'prompt' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
               <span>{copiedId === 'prompt' ? copy.copiedBtn : copy.copyPromptBtn}</span>
             </button>
 
@@ -1281,19 +1150,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <svg
-                  aria-hidden="true"
-                  fill="none"
-                  height="14"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  viewBox="0 0 24 24"
-                  width="14"
-                >
-                  <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-                  <polyline points="17 21 17 13 7 13 7 21" />
-                  <polyline points="7 3 7 8 15 8" />
-                </svg>
+                <SaveIcon size={14} />
                 <span>
                   {applyState.kind === 'applying' && applyState.clientId === activeClientId
                     ? copy.writingConfigBtn
@@ -1311,18 +1168,11 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <svg
-                  aria-hidden="true"
-                  fill="none"
-                  height="14"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  viewBox="0 0 24 24"
-                  width="14"
-                >
-                  <rect height="13" rx="2" width="13" x="9" y="9" />
-                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                </svg>
+                {copiedId === `config:${effectiveTab}:${activeClientId}` ? (
+                  <CheckIcon size={14} />
+                ) : (
+                  <CopyIcon size={14} />
+                )}
                 <span>
                   {copiedId === `config:${effectiveTab}:${activeClientId}`
                     ? copy.copiedBtn
@@ -1341,19 +1191,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <svg
-                  aria-hidden="true"
-                  fill="none"
-                  height="14"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  viewBox="0 0 24 24"
-                  width="14"
-                >
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" x2="12" y1="15" y2="3" />
-                </svg>
+                <DownloadIcon size={14} />
                 <span>{bundleBusy ? copy.downloadingBundleBtn : copy.downloadBundleBtn}</span>
               </button>
             ) : null}
@@ -1368,17 +1206,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <svg
-                  aria-hidden="true"
-                  fill="none"
-                  height="14"
-                  stroke="currentColor"
-                  strokeWidth="1.8"
-                  viewBox="0 0 24 24"
-                  width="14"
-                >
-                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                </svg>
+                <SearchCheckIcon size={14} />
                 <span>{probeState.kind === 'probing' ? copy.probingBtn : copy.probeBtn}</span>
               </button>
             ) : null}

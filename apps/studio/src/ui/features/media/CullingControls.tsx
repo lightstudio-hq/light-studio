@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import { CheckIcon, CircleIcon, CloseIcon, StarIcon } from '@psb/ui-kit';
 import { messages, useUiLanguage } from '../../app/messages.js';
 import type { AssetPickFlagView, AssetRatingView } from '../../data/types.js';
 import type { CullingPatch } from './culling-model.js';
@@ -19,16 +20,16 @@ export function CullingCornerBadges(props: {
     <div className="psb-cull-badges" data-psb="cull-corner-badges">
       {rating > 0 ? (
         <span className="psb-cull-pill" data-psb="cull-badge-rating">
-          ★ {rating}
+          <StarIcon filled size={12} /> {rating}
         </span>
       ) : null}
       {flag === 'picked' ? (
         <span className="psb-cull-pill" data-flag="picked" data-psb="cull-badge-flag">
-          ✓ {messages.culling.flagPicked}
+          <CheckIcon size={12} /> {messages.culling.flagPicked}
         </span>
       ) : flag === 'rejected' ? (
         <span className="psb-cull-pill" data-flag="rejected" data-psb="cull-badge-flag">
-          ✕ {messages.culling.flagRejected}
+          <CloseIcon size={12} /> {messages.culling.flagRejected}
         </span>
       ) : null}
     </div>
@@ -72,7 +73,7 @@ export function CullingToolbar(props: {
               title={`${messages.culling.ratingStars.replace('{n}', String(star))} (${star})`}
               type="button"
             >
-              {active ? '★' : '☆'} {star}
+              <StarIcon filled={active} size={13} /> {star}
             </button>
           );
         })}
@@ -102,7 +103,7 @@ export function CullingToolbar(props: {
           title={`${messages.culling.flagPicked} (P)`}
           type="button"
         >
-          ✓ {messages.culling.flagPicked}
+          <CheckIcon size={12} /> {messages.culling.flagPicked}
         </button>
         <button
           aria-pressed={props.pickFlag === 'rejected'}
@@ -115,7 +116,7 @@ export function CullingToolbar(props: {
           title={`${messages.culling.flagRejected} (X)`}
           type="button"
         >
-          ✕ {messages.culling.flagRejected}
+          <CloseIcon size={12} /> {messages.culling.flagRejected}
         </button>
         <button
           aria-pressed={props.pickFlag === 'unflagged'}
@@ -127,7 +128,7 @@ export function CullingToolbar(props: {
           title={`${messages.culling.flagUnflagged} (U)`}
           type="button"
         >
-          ○ {messages.culling.flagUnflagged}
+          <CircleIcon size={12} /> {messages.culling.flagUnflagged}
         </button>
       </div>
 

@@ -628,7 +628,7 @@ async function launchInitProcess(
     );
   }
   console.warn(
-    `[psb-desktop] 初始化隔离环境不可用，本次失败时将无法确认进程收尾：${launched.detail}`,
+    `[psb-desktop] Init isolation unavailable; process cleanup cannot be confirmed on failure: ${launched.detail}`,
   );
   return launchDirect(invocation, context, undefined);
 }
@@ -809,11 +809,15 @@ export async function runCreateSite(input: RunCreateSiteInput): Promise<CreateSi
     const verified = await verifyCreatedProject(input.root, git, locale);
     if (verified.ok) {
       if (envelope === null) {
-        console.warn('[psb-desktop] 初始化退出 0 但信封丢失，已按 v2 + 单提交复核通过');
+        console.warn(
+          '[psb-desktop] Init exited 0 without envelope; verified via v2 project and initial commit',
+        );
       }
       // 成功路径不删任何东西。这里只收掉守护进程的报告；它没能确认的收尾记一条告警。
       if (!(await process.finish(false, TERMINATE_WAIT_MS))) {
-        console.warn('[psb-desktop] 站点已建成，但未能确认本轮写进程已全部停止');
+        console.warn(
+          '[psb-desktop] Site created, but could not confirm all write processes exited',
+        );
       }
       return { ok: true, projectRoot: input.root };
     }

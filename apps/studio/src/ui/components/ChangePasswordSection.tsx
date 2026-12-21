@@ -3,6 +3,7 @@
  */
 import { useMemo, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
+import { LockIcon } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import { createSafetyClient, type SafetyClient } from '../data/safety-client.js';
@@ -25,19 +26,19 @@ interface PasswordCopy {
 
 const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
   'zh-CN': {
-    heading: '修改登录口令',
-    currentLabel: '当前口令',
-    newLabel: '新口令',
-    confirmLabel: '确认新口令',
-    submitBtn: '更新口令',
+    heading: '修改登录密码',
+    currentLabel: '当前密码',
+    newLabel: '新密码',
+    confirmLabel: '确认新密码',
+    submitBtn: '更新密码',
     submittingBtn: '更新中…',
-    errRequired: '请完整填写所有口令项',
-    errMismatch: '两次输入的新口令不一致',
-    errInvalidCurrent: '当前口令不正确',
+    errRequired: '请完整填写所有密码项',
+    errMismatch: '两次输入的新密码不一致',
+    errInvalidCurrent: '当前密码不正确',
     errLocked: '尝试失败次数过多，请稍后再试',
-    errHttpsRequired: '修改口令需通过 HTTPS 安全连接或本机访问',
-    errGeneric: '更新口令失败',
-    successNote: '口令已更新，其余会话已自动退出',
+    errHttpsRequired: '修改密码需通过 HTTPS 安全连接或本机访问',
+    errGeneric: '更新密码失败',
+    successNote: '密码已更新，其余会话已自动退出',
   },
   'zh-TW': {
     heading: '修改登入密碼',
@@ -211,18 +212,7 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
             disabled={submitting || props.readOnly === true}
             type="submit"
           >
-            <svg
-              aria-hidden="true"
-              fill="none"
-              height="13"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              viewBox="0 0 16 16"
-              width="13"
-            >
-              <rect height="7" rx="1.2" width="10" x="3" y="7" />
-              <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" strokeLinecap="round" />
-            </svg>
+            <LockIcon size={13} />
             <span>{submitting ? copy.submittingBtn : copy.submitBtn}</span>
           </button>
         </div>

@@ -6,6 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
+import { HistoryRestoreIcon } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import { useDialogFocus } from '../hooks/use-dialog-focus.js';
@@ -328,21 +329,7 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
               onClick={() => void handleRestore()}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="13"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                viewBox="0 0 16 16"
-                width="13"
-              >
-                <path
-                  d="M3.5 6.5H10a3 3 0 1 1 0 6H7M3.5 6.5 6 4M3.5 6.5 6 9"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
+              <HistoryRestoreIcon size={15} />
               <span>{restoring ? copy.restoringBtn : copy.restoreBtn}</span>
             </button>
           ) : null}

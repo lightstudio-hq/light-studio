@@ -12,14 +12,27 @@ import './publish.css';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { ConfirmDialog, InlineAlert, Toast } from '@psb/ui-kit';
+import {
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  ClipboardCheckIcon,
+  ConfirmDialog,
+  CopyIcon,
+  ExternalLinkIcon,
+  FolderIcon,
+  HistoryRestoreIcon,
+  InlineAlert,
+  PackageIcon,
+  PlayIcon,
+  Toast,
+} from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import type { BuildEvent, BuildViewState } from '../../data/build-events.js';
 import type { StudioClient } from '../../data/client.js';
 import { useRuntimeContext } from '../../data/runtime-context.js';
 import type { PublishRecordPayload, PublishReleasesPayload } from '../../data/types.js';
-import { IconFolder } from '../library/u3-icons.js';
 import { DeploySyncSection } from './DeploySyncSection.js';
 import {
   CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES,
@@ -152,7 +165,7 @@ const PUBLISH_STEP_TEXT: Readonly<Record<Locale, PublishStepCopy>> = {
     outputDirLabel: '輸出目錄',
     copyPathShort: '複製路徑',
     republishNow: '立即正式發布',
-    openLocalPreview: '開啟本地預覽',
+    openLocalPreview: '開啟本機預覽',
     rebuildPreview: '重新生成',
     previewReadySummary: '本地預覽已就緒',
     previewNotReadySummary: '尚未生成預覽頁面',
@@ -219,124 +232,6 @@ const PUBLISH_STEP_TEXT: Readonly<Record<Locale, PublishStepCopy>> = {
 
 function publishStepText(lang?: Locale): PublishStepCopy {
   return pickText(PUBLISH_STEP_TEXT, lang);
-}
-
-function IconShield(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M8 1.8 13.5 4v4c0 3.2-2.3 5.4-5.5 6.2C4.8 13.4 2.5 11.2 2.5 8V4L8 1.8Z" />
-      <path d="m5.8 8.1 1.6 1.6 3-3.2" />
-    </svg>
-  );
-}
-
-function IconPlay(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M4.5 3.2 12.8 8l-8.3 4.8V3.2Z" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconPackage(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M8 1.8 13.5 4.8v6.4L8 14.2l-5.5-3V4.8L8 1.8Z" strokeLinejoin="round" />
-      <path d="M2.5 4.8 8 7.8l5.5-3M8 7.8v6.4" />
-    </svg>
-  );
-}
-
-function IconUndo(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M3.5 6.5h6.2a3.5 3.5 0 1 1 0 7H6.5" strokeLinecap="round" />
-      <path d="M6 4 3.5 6.5 6 9" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconExternalLink(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
-      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconCheckSite(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <circle cx="8" cy="8" r="5.5" />
-      <path d="m5.5 8.2 1.7 1.7 3.3-3.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconCopySmall(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="12"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="12"
-    >
-      <rect height="8" rx="1.2" width="7.5" x="5.5" y="5" />
-      <path d="M3 10.5v-7A1.2 1.2 0 0 1 4.2 2.3H10" strokeLinecap="round" />
-    </svg>
-  );
 }
 
 export function PublishPanel(props: PublishPanelProps): ReactElement {
@@ -879,7 +774,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                 onClick={props.onRecheck}
                 type="button"
               >
-                <IconShield />
+                <ClipboardCheckIcon size={15} />
                 <span>{text.recheck}</span>
               </button>
             )}
@@ -904,7 +799,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                 onClick={props.onOpenConfirm}
                 type="button"
               >
-                <IconPlay />
+                <PlayIcon size={15} />
                 <span>
                   {props.action.status === 'running'
                     ? interpolate(text.publishing, {
@@ -961,7 +856,11 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                     }}
                     type="button"
                   >
-                    <IconCopySmall />
+                    {props.copiedPath === outputPathDisplay ? (
+                      <CheckIcon size={13} />
+                    ) : (
+                      <CopyIcon size={13} />
+                    )}
                     <span>{stepText.copyPathShort}</span>
                   </button>
                   {props.canReveal ? (
@@ -973,7 +872,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                       }}
                       type="button"
                     >
-                      <IconFolder size={13} />
+                      <FolderIcon size={13} />
                       <span>{text.revealFolder}</span>
                     </button>
                   ) : null}
@@ -992,7 +891,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                 onClick={props.onCheckExport}
                 type="button"
               >
-                <IconCheckSite />
+                <CheckCircleIcon size={15} />
                 <span>
                   {props.checkExport.status === 'running' ? text.checkingExport : text.checkExport}
                 </span>
@@ -1005,7 +904,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                 onClick={props.onExport}
                 type="button"
               >
-                <IconPackage />
+                <PackageIcon size={15} />
                 {props.exportState.status === 'running'
                   ? exportText.exporting
                   : exportText.exportZip}
@@ -1171,7 +1070,7 @@ function RollbackPanel(props: {
           }}
           type="button"
         >
-          <IconUndo />
+          <HistoryRestoreIcon size={15} />
           <span>{rollbackRunning ? text.rollbackRunning : props.actionLabel}</span>
         </button>
       </div>
@@ -1301,9 +1200,9 @@ function formatExportBytes(bytes: number | undefined): string {
     return `${String(bytes ?? 0)} B`;
   }
   if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KiB`;
+    return `${(bytes / 1024).toFixed(1)} KB`;
   }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function ExportResult(props: {
@@ -1330,7 +1229,7 @@ function ExportResult(props: {
             onClick={props.onPublish}
             type="button"
           >
-            <IconPlay />
+            <PlayIcon size={15} />
             <span>{props.republishLabel}</span>
           </button>
         </div>
@@ -1354,7 +1253,7 @@ function ExportResult(props: {
               onClick={props.onPublish}
               type="button"
             >
-              <IconPlay />
+              <PlayIcon size={15} />
               <span>{props.republishLabel}</span>
             </button>
           ) : null}
@@ -1382,7 +1281,7 @@ function ExportResult(props: {
                 }}
                 type="button"
               >
-                <IconFolder size={13} />
+                <FolderIcon size={13} />
                 <span>{messages.publish.revealFolder}</span>
               </button>
             </div>
@@ -1402,7 +1301,7 @@ function ExportResult(props: {
                       data-psb="export-open-ai-hub"
                       href="#/ai"
                     >
-                      <IconExternalLink />
+                      <ExternalLinkIcon size={14} />
                       <span>{guide.askAi}</span>
                     </a>
                   </div>
@@ -1417,7 +1316,7 @@ function ExportResult(props: {
                       rel="noreferrer"
                       target="_blank"
                     >
-                      <IconExternalLink />
+                      <ExternalLinkIcon size={14} />
                       <span>{guide.cloudflareDrop}</span>
                     </a>
                     <a
@@ -1427,7 +1326,7 @@ function ExportResult(props: {
                       rel="noreferrer"
                       target="_blank"
                     >
-                      <IconExternalLink />
+                      <ExternalLinkIcon size={14} />
                       <span>{guide.netlifyDrop}</span>
                     </a>
                     <a
@@ -1435,7 +1334,7 @@ function ExportResult(props: {
                       data-psb="export-open-ai-hub"
                       href="#/ai"
                     >
-                      <IconExternalLink />
+                      <ExternalLinkIcon size={14} />
                       <span>{guide.askAi}</span>
                     </a>
                   </div>
@@ -1473,7 +1372,7 @@ function CheckExportResult(props: {
             onClick={props.onPublish}
             type="button"
           >
-            <IconPlay />
+            <PlayIcon size={15} />
             <span>{props.republishLabel}</span>
           </button>
         </div>
@@ -1507,7 +1406,7 @@ function CheckExportResult(props: {
                 onClick={props.onPublish}
                 type="button"
               >
-                <IconPlay />
+                <PlayIcon size={15} />
                 <span>{props.republishLabel}</span>
               </button>
             </div>
@@ -1581,7 +1480,7 @@ function PrecheckBlock(props: { state: PrecheckState; idleText: string }): React
           data-tone={blocked ? 'danger' : 'ok'}
           role={blocked ? 'alert' : 'status'}
         >
-          <span>{blocked ? '!' : '✓'}</span>
+          <span>{blocked ? <AlertTriangleIcon size={14} /> : <CheckIcon size={14} />}</span>
           <span>
             {blocked
               ? interpolate(text.precheckBlocked, {
@@ -1723,7 +1622,7 @@ function SuccessCard(props: PublishPanelViewProps): ReactElement {
             }}
             type="button"
           >
-            <IconFolder size={13} />
+            <FolderIcon size={13} />
             <span>{text.revealFolder}</span>
           </button>
         </div>

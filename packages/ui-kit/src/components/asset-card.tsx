@@ -8,6 +8,8 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 
+import { CheckIcon, PlayIcon } from './icons.js';
+
 export type AssetCardKind = 'image' | 'video';
 
 export interface AssetCardProps {
@@ -69,7 +71,7 @@ export function AssetCard(props: AssetCardProps): ReactElement {
         <span className="psb-asset-card-media">
           {kind === 'video' ? (
             <span aria-hidden="true" className="psb-asset-card-video" data-psb="asset-card-video">
-              ▶
+              <PlayIcon filled size={18} />
             </span>
           ) : imageState === 'ready' ? (
             <img
@@ -87,7 +89,7 @@ export function AssetCard(props: AssetCardProps): ReactElement {
           )}
           {props.selected === true ? (
             <span aria-hidden="true" className="psb-asset-card-corner" data-psb="asset-card-corner">
-              ✓
+              <CheckIcon size={12} strokeWidth={2} />
             </span>
           ) : null}
         </span>

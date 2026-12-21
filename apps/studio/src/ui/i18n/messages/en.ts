@@ -387,7 +387,7 @@ export const enMessages = {
     errorKinds: enErrorKindLabels,
   },
   import: {
-    heading: 'Import photos',
+    heading: 'Import Photos',
     directoryLabel: 'Photo folder',
     directoryPlaceholder: 'Folder holding the photos, e.g. E:\\photos\\2026-spring',
     pickDirectory: 'Choose folder…',
@@ -446,7 +446,7 @@ export const enMessages = {
     duplicateMark: 'Same as an existing asset',
     emptyTitle: 'No importable photos',
     emptyDescription:
-      'The folder has no jpg / jpeg / png / webp / heic / raw photos, or they were all imported.',
+      'The folder has no JPG / PNG / WebP / TIFF / HEIC or camera RAW (DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2) photos, or they were all imported.',
     done: 'Import finished: {added} added, {skipped} skipped.',
     skippedHeading: 'Skipped files',
     skipReasons: {
@@ -468,7 +468,8 @@ export const enMessages = {
       },
     },
     uploadHeading: 'Upload photos',
-    uploadDescription: 'Drop or select original photos for chunked upload (up to 100 MB per file).',
+    uploadDescription:
+      'Drop or select original photos for chunked upload (up to 100 MB per file, 1024-based).',
     uploadDropHint: 'Drop photos here or click below to choose files',
     uploadSelectFiles: 'Choose photos',
     uploadStart: 'Start upload',
@@ -631,7 +632,7 @@ export const enMessages = {
     },
     emptyTitle: 'No pages yet',
     emptyDescription:
-      'Home, About and Gallery pages are created when the project is initialised; you can add more.',
+      'Home, About and Gallery pages are created when the project is initialized; you can add more.',
     createOpen: 'New page',
     menuSummary: 'More actions',
     menuAria: 'More actions: {title}',
@@ -1001,14 +1002,14 @@ export const enMessages = {
   preview: {
     heading: 'Site preview',
     description:
-      'A temporary in-app build; building does not touch the formal artefacts, so review the site here before publishing.',
+      'A temporary in-app build; building does not touch the formal artifacts, so review the site here before publishing.',
     device: 'Preview device',
     deviceDesktop: 'Desktop',
     deviceMobile: 'Mobile',
     build: 'Build preview',
     refresh: 'Refresh',
     statusReady: 'Preview is ready.',
-    statusMissing: 'No preview artefacts yet; click "Build preview" first.',
+    statusMissing: 'No preview artifacts yet; click "Build preview" first.',
     statusUnreachable: 'Preview service unreachable (server not running or port not proxied).',
     statusUnknown: 'Probing preview status…',
     buildSubmitting: 'Submitting the build…',
@@ -1020,11 +1021,11 @@ export const enMessages = {
     phaseLabels: {
       queued: 'Queued',
       precheck: 'Pre-check',
-      write: 'Writing artefacts',
+      write: 'Writing artifacts',
     },
     pendingTitle: 'Preview is not ready yet',
     pendingDescription:
-      'The preview is a temporary build stored apart from the published artefacts; the site is embedded here once built.',
+      'The preview is a temporary build stored apart from the published artifacts; the site is embedded here once built.',
     exportZip: 'Export zip',
     exporting: 'Exporting…',
     exportDone: 'Exported to {file}',
@@ -1039,7 +1040,7 @@ export const enMessages = {
     phaseLabels: {
       queued: 'Queued',
       precheck: 'Pre-check',
-      write: 'Writing artefacts',
+      write: 'Writing artifacts',
     },
     latestBuild: 'Latest build',
     noBuild: 'Not built yet',
@@ -1054,7 +1055,7 @@ export const enMessages = {
     checkExportIssues: '{count} issue(s) found in the exported site.',
     checkExportStale:
       'Release output is older than the project ("Build preview" does not update it). Click "Publish" in Step 2.',
-    checkExportArtifact: 'Checked artefact: {dir} (build {build})',
+    checkExportArtifact: 'Checked artifact: {dir} (build {build})',
     checkExportPages:
       'Checked {count} page(s) and {refs} internal references; {external} external and {anchor} anchors skipped by type.',
     checkExportFinding: '{kind} · page {from} · target {target}',
@@ -1065,7 +1066,7 @@ export const enMessages = {
     revealPath: 'Reveal in folder',
     confirmTitle: 'Publish now?',
     confirmIntro:
-      'Publishing rebuilds once into the formal output directory; the preview artefacts are never promoted.',
+      'Publishing rebuilds once into the formal output directory; the preview artifacts are never promoted.',
     confirmSite: 'Site',
     confirmOutput: 'Output directory',
     confirmOverwrite: 'Publish being replaced',
@@ -1076,7 +1077,7 @@ export const enMessages = {
     confirmPublish: 'Publish now',
     runningHint: 'Publishing; keep this window open and do not click publish again.',
     successTitle: 'Published',
-    successHint: 'The formal artefacts are in the output directory and ready to go live.',
+    successHint: 'The formal artifacts are in the output directory and ready to go live.',
     revealFolder: 'Reveal in folder',
     nextHeading: 'Manual upload & domain guide',
     nextItems: [
@@ -1096,8 +1097,8 @@ export const enMessages = {
     recordNone: 'Nothing published yet.',
     recordLoading: 'Loading the publish record…',
     recordFailed: 'Could not read the publish record ({kind}).',
-    publishIdLabel: 'publishId',
-    buildIdLabel: 'buildId',
+    publishIdLabel: 'Release ID',
+    buildIdLabel: 'Build ID',
     previousLabel: 'Previous publish',
     previousNone: '(first publish)',
     publishedAtLabel: 'Published at',
@@ -1257,7 +1258,7 @@ export const enMessages = {
     recipeFailed:
       'The page was created, but the empty modules could not be saved. Add modules in the builder by hand.',
     recipeFailedProceed: 'Continue to the builder',
-    homeDisabled: 'Created when the project is initialised; the single site entry.',
+    homeDisabled: 'Created when the project is initialized; the single site entry.',
     detailPresetExists: 'A detail-preset page already exists; at most one per site.',
     cards: {
       about: {
@@ -1267,7 +1268,7 @@ export const enMessages = {
       },
       gallery: {
         title: 'Gallery',
-        description: 'A photo-first page organised by collection or body of work.',
+        description: 'A photo-first page organized by collection or body of work.',
         modules: 'Suggested blocks: catalog + gallery',
       },
       'detail-preset': {

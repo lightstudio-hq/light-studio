@@ -12,7 +12,32 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { PageLayout } from '@psb/core-schema';
 import { pickLocalizedText } from '@psb/i18n';
-import { AddressInput, ConfirmDialog, InlineAlert, ReadOnlyBanner, Switch } from '@psb/ui-kit';
+import {
+  AddressInput,
+  ArrowDownIcon,
+  ArrowLeftIcon,
+  ArrowUpIcon,
+  ArrowUpRightIcon,
+  BlocksIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  ConfirmDialog,
+  DesktopIcon,
+  EyeIcon,
+  HeartIcon,
+  HomeIcon,
+  InlineAlert,
+  LinkIcon,
+  MobileIcon,
+  PaletteIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
+  ReadOnlyBanner,
+  RedoIcon,
+  Switch,
+  TabletIcon,
+  UndoIcon,
+} from '@psb/ui-kit';
 import type {
   AppDiagnostic,
   CollectionSummaryView,
@@ -292,178 +317,6 @@ function orderCollectionsAsTree(
     }
   }
   return rows;
-}
-
-function IconArrowLeft(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M10 3 5 8l5 5" />
-    </svg>
-  );
-}
-
-function IconChevronDown(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="12"
-      stroke="currentColor"
-      strokeWidth="1.6"
-      viewBox="0 0 16 16"
-      width="12"
-    >
-      <path d="m4 6 4 4 4-4" />
-    </svg>
-  );
-}
-
-function IconPanelLeft(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-      <path d="M6 2.5v11" />
-    </svg>
-  );
-}
-
-function IconPanelRight(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-      <path d="M10 2.5v11" />
-    </svg>
-  );
-}
-
-function IconEye(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z" />
-      <circle cx="8" cy="8" r="2" />
-    </svg>
-  );
-}
-
-function IconUndo(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5M4.5 6.5 7 4M4.5 6.5 7 9" />
-    </svg>
-  );
-}
-
-function IconRedo(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M11.5 6.5H6a3.5 3.5 0 1 0 0 7h2.5M11.5 6.5 9 4M11.5 6.5 9 9" />
-    </svg>
-  );
-}
-
-function IconPalette(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M8 2a6 6 0 1 0 0 12c.8 0 1.3-.5 1.3-1.2 0-.4-.2-.8-.4-1-.3-.3-.4-.7-.2-1.1.2-.4.6-.7 1.1-.7H11a3 3 0 0 0 3-3c0-2.8-2.7-5-6-5Z" />
-      <circle cx="5.2" cy="7.2" fill="currentColor" r="0.7" stroke="none" />
-      <circle cx="7.4" cy="5.1" fill="currentColor" r="0.7" stroke="none" />
-      <circle cx="10.2" cy="5.8" fill="currentColor" r="0.7" stroke="none" />
-    </svg>
-  );
-}
-
-function IconHeart(props: { readonly filled: boolean }): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill={props.filled ? 'currentColor' : 'none'}
-      height="13"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.6"
-      viewBox="0 0 24 24"
-      width="13"
-    >
-      <path d="M12 20.4s-7.5-4.7-9.2-9.2C1.6 8 3.6 4.5 7 4.5c2 0 3.7 1.1 5 2.8 1.3-1.7 3-2.8 5-2.8 3.4 0 5.4 3.5 4.2 6.7-1.7 4.5-9.2 9.2-9.2 9.2Z" />
-    </svg>
-  );
-}
-
-function IconArrowUpRight(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth="1.6"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <path d="M5 11 11 5M6 5h5v5" />
-    </svg>
-  );
 }
 
 export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
@@ -1317,7 +1170,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         title={ui.exitEditLabel}
         type="button"
       >
-        <IconArrowLeft />
+        <ArrowLeftIcon size={14} />
         <span>{ui.exitEdit}</span>
       </button>
 
@@ -1332,7 +1185,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           type="button"
         >
           <span className="psb-editor-switcher-title">{draft.title || pageMsg.untitled}</span>
-          <IconChevronDown />
+          <ChevronDownIcon size={12} />
         </button>
 
         {switcherOpen ? (
@@ -1352,10 +1205,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   type="button"
                 >
                   <span className="popover-item-main">
-                    <span>
-                      {p.kind === 'home' ? '⌂ ' : ''}
-                      {p.title || pageMsg.untitled}
-                    </span>
+                    {p.kind === 'home' ? <HomeIcon size={13} /> : null}
+                    <span>{p.title || pageMsg.untitled}</span>
                   </span>
                   {current ? (
                     <span className="ed-tree-badge is-home">{bt.editCurrentTag}</span>
@@ -1415,7 +1266,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         title={ui.foldLeft}
         type="button"
       >
-        <IconPanelLeft />
+        <PanelLeftIcon size={14} />
       </button>
 
       <button
@@ -1434,7 +1285,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         title={ui.foldRight}
         type="button"
       >
-        <IconPanelRight />
+        <PanelRightIcon size={14} />
       </button>
     </div>
   );
@@ -1450,7 +1301,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           role="tab"
           type="button"
         >
-          <IconPanelLeft />
+          <PanelLeftIcon size={14} />
           <span>{ui.modeEdit}</span>
         </button>
         <button
@@ -1478,16 +1329,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.deviceDesktop}
           type="button"
         >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            viewBox="0 0 16 16"
-          >
-            <rect height="9" rx="1" width="13" x="1.5" y="2.5" />
-            <path d="M5.5 13.5h5M8 11.5v2" />
-          </svg>
+          <DesktopIcon size={15} />
         </button>
         <button
           aria-label={ui.deviceTablet}
@@ -1499,16 +1341,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.deviceTablet}
           type="button"
         >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            viewBox="0 0 16 16"
-          >
-            <rect height="12" rx="1.2" width="10" x="3" y="2" />
-            <circle cx="8" cy="11.8" fill="currentColor" r="0.6" />
-          </svg>
+          <TabletIcon size={15} />
         </button>
         <button
           aria-label={ui.deviceMobile}
@@ -1520,16 +1353,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.deviceMobile}
           type="button"
         >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.4"
-            viewBox="0 0 16 16"
-          >
-            <rect height="12" rx="1.2" width="7" x="4.5" y="2" />
-            <path d="M7 12h2" />
-          </svg>
+          <MobileIcon size={15} />
         </button>
       </div>
 
@@ -1553,7 +1377,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         title={ui.previewToggle}
         type="button"
       >
-        <IconEye />
+        <EyeIcon size={14} />
       </button>
 
       <div aria-label={ui.undoRedoGroup} className="icon-group" role="group">
@@ -1566,7 +1390,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.undoLabel}
           type="button"
         >
-          <IconUndo />
+          <UndoIcon size={14} />
         </button>
         <button
           aria-label={ui.redoLabel}
@@ -1577,7 +1401,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.redoLabel}
           type="button"
         >
-          <IconRedo />
+          <RedoIcon size={14} />
         </button>
       </div>
 
@@ -1594,7 +1418,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         title={bt.topbarThemeShortcut}
         type="button"
       >
-        <IconPalette />
+        <PaletteIcon size={14} />
         <span>{bt.topbarThemeShortcut}</span>
       </button>
     </div>
@@ -1690,7 +1514,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.setHomeAction}
                         type="button"
                       >
-                        ⌂
+                        <HomeIcon size={13} />
                       </button>
                     ) : null}
                     {!isHome && props.onToggleNav !== undefined ? (
@@ -1704,7 +1528,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.removeFromNav}
                         type="button"
                       >
-                        ↗
+                        <ArrowUpRightIcon size={13} />
                       </button>
                     ) : null}
                     {canOfferDeletePage(p) && props.onDeletePage !== undefined ? (
@@ -1716,7 +1540,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.deletePageAction}
                         type="button"
                       >
-                        ×
+                        <CloseIcon size={13} />
                       </button>
                     ) : null}
                   </div>
@@ -1773,7 +1597,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.setHomeAction}
                         type="button"
                       >
-                        ⌂
+                        <HomeIcon size={13} />
                       </button>
                     ) : null}
                     {props.onToggleNav !== undefined ? (
@@ -1787,7 +1611,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.addToNav}
                         type="button"
                       >
-                        ↑
+                        <ArrowUpIcon size={13} />
                       </button>
                     ) : null}
                     {canOfferDeletePage(p) && props.onDeletePage !== undefined ? (
@@ -1799,7 +1623,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.deletePageAction}
                         type="button"
                       >
-                        ×
+                        <CloseIcon size={13} />
                       </button>
                     ) : null}
                   </div>
@@ -1996,7 +1820,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={text.up}
                     type="button"
                   >
-                    ↑
+                    <ArrowUpIcon size={13} />
                   </button>
                   <button
                     aria-label={`${text.down} ${label}`}
@@ -2011,7 +1835,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={text.down}
                     type="button"
                   >
-                    ↓
+                    <ArrowDownIcon size={13} />
                   </button>
                   <button
                     aria-label={isHidden ? ui.outlineShow : ui.outlineHide}
@@ -2029,7 +1853,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={isHidden ? ui.outlineShow : ui.outlineHide}
                     type="button"
                   >
-                    <IconEye />
+                    <EyeIcon size={14} />
                   </button>
                   <button
                     aria-label={`${text.remove} ${label}`}
@@ -2042,7 +1866,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={text.remove}
                     type="button"
                   >
-                    ×
+                    <CloseIcon size={13} />
                   </button>
                 </div>
               </div>
@@ -2106,7 +1930,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           type="button"
         >
           <span>{ui.openTemplateLibrary}</span>
-          <IconArrowUpRight />
+          <ArrowUpRightIcon size={13} />
         </button>
       </div>
 
@@ -2253,7 +2077,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 }}
                 type="button"
               >
-                <IconHeart filled={onlyFavorites} />
+                <HeartIcon filled={onlyFavorites} size={13} />
                 <span>{ui.favoritesOnly}</span>
               </button>
             </div>
@@ -2284,7 +2108,10 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   key={blockCatalogKey(block)}
                 >
                   {isCustom ? (
-                    <span className="tpl-custom-badge">★ {text.originProject}</span>
+                    <span className="tpl-custom-badge">
+                      <BlocksIcon size={12} style={{ marginRight: 4 }} />
+                      <span>{text.originProject}</span>
+                    </span>
                   ) : null}
                   <button
                     aria-label={`${ui.previewBlock} ${name}`}
@@ -2326,7 +2153,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={isFav ? ui.favoriteRemove : ui.favoriteAdd}
                         type="button"
                       >
-                        <IconHeart filled={isFav} />
+                        <HeartIcon filled={isFav} size={13} />
                       </button>
                       <button
                         aria-label={`${ui.previewBlock} ${name}`}
@@ -2335,7 +2162,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={ui.previewBlock}
                         type="button"
                       >
-                        <IconEye />
+                        <EyeIcon size={14} />
                       </button>
                       {selected !== undefined && selected.source !== 'system' ? (
                         <button
@@ -3072,7 +2899,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={pageMsg.builder.narrowClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={14} />
         </button>
       </div>
 
@@ -3113,7 +2940,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             title={ui.foldLeft}
             type="button"
           >
-            <IconPanelLeft />
+            <PanelLeftIcon size={14} />
           </button>
         )}
       </div>
@@ -3148,7 +2975,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={pageMsg.builder.narrowClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={14} />
         </button>
       </div>
 
@@ -3188,7 +3015,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             title={ui.foldRight}
             type="button"
           >
-            <IconPanelRight />
+            <PanelRightIcon size={14} />
           </button>
         )}
       </div>
@@ -3230,20 +3057,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 onClick={() => setSyncPreviewOnEditLocale((prev) => !prev)}
                 type="button"
               >
-                <svg
-                  aria-hidden="true"
-                  fill="none"
-                  height="12"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                  viewBox="0 0 16 16"
-                  width="12"
-                >
-                  <path
-                    d="M6.5 9.5 9.5 6.5M5.2 10.8l-1.4 1.4a2.4 2.4 0 0 1-3.4-3.4l2.1-2.1a2.4 2.4 0 0 1 3.4 0M10.8 5.2l1.4-1.4a2.4 2.4 0 0 1 3.4 3.4l-2.1 2.1a2.4 2.4 0 0 1-3.4 0"
-                    strokeLinecap="round"
-                  />
-                </svg>
+                <LinkIcon size={12} />
                 <span>
                   {lang === 'en'
                     ? 'Sync preview'
@@ -3470,7 +3284,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               onClick={() => setCreatePageOpen(false)}
               type="button"
             >
-              ✕
+              <CloseIcon size={14} />
             </button>
           </div>
           <div className="psb-ed-modal-body">

@@ -68,7 +68,7 @@ const zhCNExtraCopy: OnboardingExtraCopy = {
       look: '干净素底骨架 · 自由增减页面与栏目结构',
     },
   },
-  dropzonePrompt: '把 .tar.gz 或 .tgz 备份包拖到这里，或点击选择文件',
+  dropzonePrompt: '把站点备份包（.tar.gz 或 .tgz）拖到这里，或点击选择文件',
   dropzoneSub: '仅恢复站点内容，不影响当前登录密码。',
   clearFile: '清除重选',
 };
@@ -114,7 +114,7 @@ const zhTWExtraCopy: OnboardingExtraCopy = {
       look: '乾淨素底骨架 · 自由增減頁面與欄目結構',
     },
   },
-  dropzonePrompt: '把 .tar.gz 或 .tgz 備份包拖到這裡，或點擊選擇檔案',
+  dropzonePrompt: '把網站備份包（.tar.gz 或 .tgz）拖到這裡，或點擊選擇檔案',
   dropzoneSub: '僅還原網站內容，不影響目前登入密碼。',
   clearFile: '清除重選',
 };

@@ -172,14 +172,13 @@ select {
 }
 
 .np-brand-mark {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: var(--r-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  background: var(--accent-dim);
-  color: var(--accent);
+  overflow: hidden;
   flex-shrink: 0;
 }
 

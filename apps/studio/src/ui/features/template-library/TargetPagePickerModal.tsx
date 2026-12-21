@@ -1,4 +1,5 @@
 import { type ReactElement, useState } from 'react';
+import { ArrowRightIcon, CloseIcon } from '@psb/ui-kit';
 
 import type { StudioClient } from '../../data/client.js';
 import type { PageSummaryView } from '../../data/types.js';
@@ -159,18 +160,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
           data-psb="picker-close-btn"
           onClick={handleClose}
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
+          <CloseIcon size={18} />
         </button>
       </div>
 
@@ -235,7 +225,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
                       <span className="tl-badge">{badge}</span>
                     </span>
                     <span className="tl-page-pick-action">
-                      {isBusy ? copy.pagePicker.applying : '→'}
+                      {isBusy ? copy.pagePicker.applying : <ArrowRightIcon size={15} />}
                     </span>
                   </button>
                 </li>

@@ -358,7 +358,7 @@ test.describe('Track 2C 真实自托管服务器远程 MCP 与部署规划 E2E',
     const tabTokens = page.locator('[data-psb="ai-wizard-tab-tokens"]');
     await expect(tabPrompt).toHaveText('AI 指令');
     await expect(tabRemote).toHaveText('远程接口');
-    await expect(tabTokens).toHaveText('连接令牌');
+    await expect(tabTokens).toHaveText('访问令牌');
 
     const forbiddenFragments = [tmpRoot, projectDir, uiDir, 'psb-w2c-e2e-'];
     await expect(page.locator('[data-psb="ai-config-snippet"]')).toContainText(
@@ -615,10 +615,10 @@ test.describe('Track 2C 真实自托管服务器远程 MCP 与部署规划 E2E',
     const auditRows = page.locator('[data-psb="ai-audit-row"]');
     await expect(auditRows.first()).toBeVisible({ timeout: 5_000 });
     await expect(auditPanel).toContainText('psb_site_overview');
-    await expect(auditPanel).toContainText('口令无效');
+    await expect(auditPanel).toContainText('访问令牌无效');
 
     await page.locator('[data-psb="ai-audit-filter-blocked"]').click();
-    await expect(auditPanel).toContainText('口令无效', { timeout: 5_000 });
+    await expect(auditPanel).toContainText('访问令牌无效', { timeout: 5_000 });
     await expect(auditPanel).not.toContainText('psb_site_overview');
 
     await assertCleanRemoteAiUi(aiHub, forbiddenFragments);

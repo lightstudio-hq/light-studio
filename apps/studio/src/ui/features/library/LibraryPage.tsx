@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PlayIcon } from '@psb/ui-kit';
 
 import {
   errorKindLabels,
@@ -155,7 +156,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSingle: '单图',
     tagUsedSeries: '组照 · {count}',
     tagUnused: '未入作',
-    videoBadge: '▶ 视频',
+    videoBadge: '视频',
     previewUnavailable: '无法预览',
     coverBadge: '封面',
     setAsCover: '设为组照封面',
@@ -202,7 +203,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSingle: '單圖',
     tagUsedSeries: '組照 · {count}',
     tagUnused: '未入作',
-    videoBadge: '▶ 影片',
+    videoBadge: '影片',
     previewUnavailable: '無法預覽',
     coverBadge: '封面',
     setAsCover: '設為組照封面',
@@ -249,7 +250,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSingle: 'Single',
     tagUsedSeries: 'Series · {count}',
     tagUnused: 'Unused',
-    videoBadge: '▶ Video',
+    videoBadge: 'Video',
     previewUnavailable: 'Preview unavailable',
     coverBadge: 'Cover',
     setAsCover: 'Set as cover',
@@ -297,7 +298,7 @@ const EXTRA_TEXT: Readonly<Record<StudioLang, LibraryExtraText>> = {
     tagUsedSingle: '単写真',
     tagUsedSeries: '組写真 · {count}',
     tagUnused: '未展示',
-    videoBadge: '▶ 動画',
+    videoBadge: '動画',
     previewUnavailable: 'プレビュー不可',
     coverBadge: 'カバー',
     setAsCover: '組写真のカバーに設定',
@@ -1235,7 +1236,13 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                       {props.coverAssetId === asset.id ? (
                         <span className="media-card-corner">{extra.coverBadge}</span>
                       ) : asset.mime.startsWith('video/') ? (
-                        <span className="media-card-corner">{extra.videoBadge}</span>
+                        <span
+                          className="media-card-corner"
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+                        >
+                          <PlayIcon filled size={10} />
+                          <span>{extra.videoBadge}</span>
+                        </span>
                       ) : null}
                     </div>
 
@@ -1376,7 +1383,10 @@ function ContactThumb(props: {
   if (isVideo) {
     return (
       <span className="media-card-placeholder" data-image="video">
-        <span>{extra.videoBadge}</span>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <PlayIcon filled size={10} />
+          <span>{extra.videoBadge}</span>
+        </span>
       </span>
     );
   }
@@ -1825,7 +1835,7 @@ function LibraryNativeLightbox(props: {
           title={copy.common.close}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
 
@@ -1839,11 +1849,16 @@ function LibraryNativeLightbox(props: {
             title={extra.lightboxPrev}
             type="button"
           >
-            ←
+            <ChevronLeftIcon size={20} />
           </button>
         ) : null}
         {isVideo ? (
-          <p className="lb-fallback">{extra.videoBadge}</p>
+          <p className="lb-fallback">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <PlayIcon filled size={10} />
+              <span>{extra.videoBadge}</span>
+            </span>
+          </p>
         ) : imageUrl === null ? (
           <p className="lb-fallback">{extra.previewUnavailable}</p>
         ) : (
@@ -1858,7 +1873,7 @@ function LibraryNativeLightbox(props: {
             title={extra.lightboxNext}
             type="button"
           >
-            →
+            <ChevronRightIcon size={20} />
           </button>
         ) : null}
       </div>
@@ -1989,7 +2004,7 @@ function CollectionPickerDialog(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">

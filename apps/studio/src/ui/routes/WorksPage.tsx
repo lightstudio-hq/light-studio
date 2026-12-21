@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { CloseIcon } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage } from '../app/messages.js';
 import type { StudioLang } from '../app/messages.js';
@@ -116,7 +117,7 @@ const WORKS_EXTRA_TEXT: Readonly<Record<StudioLang, WorksExtraText>> = {
     deleteProtectedHint: '該作品正被頁面引用，請先到對應頁面移除引用後再移出作品。',
     deleteBlockedMsg: '無法移出：作品仍被以下頁面引用：',
     addedToCollection: '已加入合集「{name}」',
-    workTrashed: '作品已移入專案垃圾桶，照片原圖安全保留。',
+    workTrashed: '作品已移入專案回收站，照片原片安全保留。',
   },
   en: {
     worksTab: 'Works',
@@ -971,7 +972,7 @@ function WorksCreateSeriesModal(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">
@@ -1076,7 +1077,7 @@ function WorksCollectionPickerModal(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">
@@ -1156,7 +1157,7 @@ function WorksDeleteModal(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">

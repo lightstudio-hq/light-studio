@@ -2,6 +2,19 @@
  * @psb/ui-kit 基础交互控件样式：四级明确可点击按钮、输入、徽章、提示与 Base UI 控件外观。
  */
 
+/* -------------------------------------------------------------- 图标与品牌标志 */
+
+.psb-icon {
+  display: inline-block;
+  flex-shrink: 0;
+  vertical-align: -0.125em;
+}
+
+.psb-brand-mark {
+  display: inline-block;
+  flex-shrink: 0;
+}
+
 /* -------------------------------------------------------------- 状态与提示 */
 
 .psb-badge {

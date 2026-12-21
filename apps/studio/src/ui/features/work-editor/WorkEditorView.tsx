@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { CloseIcon } from '@psb/ui-kit';
 
 import {
   enMessages,
@@ -1318,7 +1319,7 @@ function WorkNativeLightbox(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="lb-stage" onClick={handleStageClick}>
@@ -1368,7 +1369,7 @@ function ReplaceAssetModal(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">
@@ -1440,7 +1441,7 @@ function LeaveGuardDialog(props: {
           onClick={props.onStay}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">

@@ -5,7 +5,7 @@ import { pickText, type Locale } from '../../app/messages.js';
 
 const zh = {
   // 顶栏模式与动作
-  topbarBackToPages: '页面与动线',
+  topbarBackToPages: '页面',
   topbarSwitcherLabel: '切换编辑页面',
   topbarThemeShortcut: '全站外观',
   topbarPagesList: '页面列表',
@@ -24,7 +24,7 @@ const zh = {
   leftTabNavLabel: '编辑器左侧功能页签',
 
   // 左栏「页面」1+2 树
-  sectionNavPages: '顶部菜单',
+  sectionNavPages: '顶部导航',
   sectionInnerPages: '独立内页',
   sectionDetailPreset: '作品详情样式',
   setHomeAction: '设为首页',
@@ -36,11 +36,11 @@ const zh = {
   deletePageConfirmBody: '即将删除「{title}」（文件将移出当前项目），确认继续吗？',
   deletePageConfirmOk: '确认删除',
   deletePageFailed: '未能删除页面，请确认未被其他页面固定引用后重试。',
-  addToNav: '放入顶栏',
-  removeFromNav: '移出顶栏',
+  addToNav: '放入顶部导航',
+  removeFromNav: '移出顶部导航',
   editCurrentTag: '编辑中',
   homeTag: '首页',
-  emptyNavTree: '暂无顶部菜单页',
+  emptyNavTree: '暂无顶部导航页',
   emptyInnerTree: '暂无独立内页',
   detailPresetSummary: '全站作品点开后的统一详情版式。',
   footerSummaryLabel: '页脚版权与补充说明',
@@ -70,13 +70,13 @@ const zh = {
   deleteBlockConfirmOk: '确认移除',
   assetsPanelTitle: '本站素材与作品速选',
   assetsPanelHint:
-    '点选下方作品或图片，可直接绑定到当前选中板块的对应图片槽位，或在图片库补充照片。',
+    '点选下方作品或图片，可直接绑定到当前选中板块的对应图片槽位，或在「照片与作品」中补充照片。',
   assetsPanelTargetSlot: '当前写入槽位：{slot}',
   assetsPanelNoSlot: '先在页面点选带图片或作品槽位的板块，点击素材即可快捷填入。',
   assetsWorksHeading: '已发布与草稿作品（{count}）',
-  assetsImagesHeading: '照片原图素材（{count}）',
+  assetsImagesHeading: '照片原片素材（{count}）',
   assetsPickSuccess: '已填入当前板块槽位',
-  assetsGoLibrary: '前往素材库管理',
+  assetsGoLibrary: '前往照片与作品',
 
   // 右栏检查器 & 预览
   readOnlyBannerTitle: '只读模式',
@@ -98,7 +98,7 @@ const zh = {
   boardOrphanSectionNote: '无入口提醒',
   boardOrphanBadge: '暂无入口',
   boardOrphanHelper: '当前没有顶部菜单或页内按钮指向该页面',
-  boardPutInNav: '放入顶栏',
+  boardPutInNav: '放入顶部导航',
   boardOutgoingTitle: '页面出口',
   boardNoOutgoing: '暂无跳出链接',
   boardConnectingFrom: '从「{title}」连线：点选目标卡片',
@@ -122,7 +122,7 @@ const zh = {
 };
 
 const zhTW: typeof zh = {
-  topbarBackToPages: '頁面與動線',
+  topbarBackToPages: '頁面',
   topbarSwitcherLabel: '切換編輯頁面',
   topbarThemeShortcut: '全站外觀',
   topbarPagesList: '頁面列表',
@@ -134,7 +134,7 @@ const zhTW: typeof zh = {
   topbarToggleRight: '收合/展開檢查器',
 
   leftTabPages: '頁面',
-  leftTabTemplates: '模板',
+  leftTabTemplates: '範本',
   leftTabOrder: '順序',
   leftTabAssets: '素材',
   leftTabNavLabel: '編輯器左側功能頁籤',

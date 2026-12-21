@@ -11,7 +11,9 @@ export const StudioClientContext = createContext<StudioClient | null>(null);
 export function useStudioClient(): StudioClient {
   const client = useContext(StudioClientContext);
   if (client === null) {
-    throw new Error('StudioClient 未接入：StudioApp 之外不能用 useStudioClient');
+    throw new Error(
+      'StudioClientContext is missing: useStudioClient must be called inside StudioApp',
+    );
   }
   return client;
 }

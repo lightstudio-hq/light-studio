@@ -4,6 +4,8 @@
 import { Checkbox as BaseCheckbox } from '@base-ui/react/checkbox';
 import type { ReactElement, ReactNode } from 'react';
 
+import { CheckIcon, MinusIcon } from './icons.js';
+
 export interface CheckboxProps {
   readonly checked?: boolean;
   readonly defaultChecked?: boolean;
@@ -50,29 +52,9 @@ export function Checkbox(props: CheckboxProps): ReactElement {
     >
       <BaseCheckbox.Indicator className="psb-checkbox-indicator" keepMounted={false}>
         {indeterminate ? (
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="12"
-            stroke="currentColor"
-            strokeWidth="2"
-            viewBox="0 0 16 16"
-            width="12"
-          >
-            <path d="M3.5 8h9" />
-          </svg>
+          <MinusIcon size={12} strokeWidth={2} />
         ) : (
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="12"
-            stroke="currentColor"
-            strokeWidth="2"
-            viewBox="0 0 16 16"
-            width="12"
-          >
-            <path d="m3.5 8.2 3 3 6-6.2" />
-          </svg>
+          <CheckIcon size={12} strokeWidth={2} />
         )}
       </BaseCheckbox.Indicator>
     </BaseCheckbox.Root>

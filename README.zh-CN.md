@@ -29,7 +29,7 @@ Light Studio（光影工坊）把「照片管理—内容编排—分级校验�
 
 > **照片原件归属与 `.tar.gz` 备份 / 恢复提示**
 >
-> 你的照片原片保存在本地站点的 `assets/originals/` 目录（默认不进入 Git 历史，也**永远不会**被打包进公开导出的 `dist/` 目录）。站点正式内容与版本历史存放在 `project.json`、`content/`、`blocks/`、`compositions/` 与 `.git/` 中。需要在 Windows 桌面端与个人服务器之间迁移或完整归档时，请使用 **整站 `.tar.gz` 归档与 3 步分片恢复**（`POST /api/backup/archive` 与 `/api/backup/restore/*`），一次性打包或无损恢复 `project.json`、`content/`、`assets/originals/`、`.git/` 与 `blocks/`。
+> 你的照片原片保存在本地站点的 `assets/originals/` 目录（默认不进入 Git 历史，也**永远不会**被打包进公开导出的 `dist/` 目录）。站点正式内容与版本历史存放在 `project.json`、`content/`、`blocks/`、`compositions/`、`migrations/`、`.agents/` 与 `.git/` 中。需要在桌面端（Windows / macOS）与个人服务器之间迁移或完整归档时，请使用 **整站 `.tar.gz` 归档与 3 步分片恢复**（`POST /api/backup/archive` 与 `/api/backup/restore/*`），一次性打包或无损恢复 `project.json`、`.gitignore`、`.gitattributes`、`AGENTS.md`、`content/`、`assets/originals/`、`blocks/`、`compositions/`、`migrations/`、`.agents/` 与可选 `.git/`。
 
 ---
 
@@ -54,7 +54,7 @@ Light Studio（光影工坊）把「照片管理—内容编排—分级校验�
 | 中文工作台三栏编排与变体/参数检查器 | 暗室主题板块实时可交互预览弹窗 |
 | --- | --- |
 | ![中文工作台实拍](.github/assets/studio-workbench-zh.png) | ![暗室实时预览弹窗实拍](.github/assets/studio-preview-modal.png) |
-| *左栏支持跨风格、五大类与细分品类检索与缩略图预览；中栏实时画布；右栏检查器支持变体切换、预览图、版式参数与内容绑定。* | *零写盘单块实时可交互预览弹窗，支持深浅底色与 `1200` / `390` 双视口即时切换（图中展示斜线光幕切镜前后对比板块）。* |
+| *左栏支持跨风格、大类与细分品类检索（全库 597 块官方板块，首页编辑态自动筛选当前页面可用的 515 块）；中栏实时画布；右栏检查器支持变体切换、预览图、版式参数与内容绑定。* | *零写盘单块实时可交互预览弹窗，支持深浅底色与 `1200` / `390` 双视口即时切换（图中展示斜线光幕切镜前后对比板块）。* |
 
 ### 2. 正式静态站导出实拍（`swiss-editorial` 与 `soft-minimal`）
 
@@ -67,16 +67,18 @@ Light Studio（光影工坊）把「照片管理—内容编排—分级校验�
 
 ## 三条快速开始路径
 
-### 路径 1：Windows 桌面应用（`apps/desktop`）
+### 路径 1：桌面应用 — Windows 与 macOS（`apps/desktop`）
 
-- **普通摄影师直接下载安装包（零命令行、免装 Node.js）**：前往 **GitHub Releases** 直接下载 `LightStudio-<版本>-x64.exe`（安装版）或 `LightStudio-<版本>-x64-portable.exe`（免安装便携版）。安装包已内置随包 MinGit 与离线运行时，无需安装 Node.js 或任何命令行工具，双击即可可视化管理照片并生成静态网站。
+- **普通摄影师直接下载安装包（零命令行、免装 Node.js）**：前往 **GitHub Releases** 直接下载：
+  - **Windows（`x64`）**：`LightStudio-<版本>-x64.exe`（安装版）或 `LightStudio-<版本>-x64-portable.exe`（免安装便携版），内置随包 MinGit 与离线运行时，双击即可管理照片并生成静态网站。
+  - **macOS（`arm64` Apple Silicon / `x64` Intel）**：`LightStudio-<版本>-arm64.dmg` / `.zip` 或 `LightStudio-<版本>-x64.dmg` / `.zip`（未公证构建，使用系统 Git / Xcode Command Line Tools，内置离线 Three.js 运行时）。
 - **开发者从源码启动与打包**：
 
 ```bash
 corepack enable
 pnpm install
 pnpm desktop
-# 或打包本地安装版 / 绿色解压版至 apps/desktop/release/：
+# 或打包本地 Windows / macOS 安装产物至 apps/desktop/release/：
 pnpm package
 ```
 
@@ -85,8 +87,9 @@ pnpm package
 将同一套无头内核与 Studio 界面（`/admin/` + `/api/*`）部署在 Nginx（`deploy/docker-compose.yml`）或 Caddy 自动 HTTPS（`deploy/docker-compose.caddy.yml` + `deploy/Caddyfile.example`）反向代理之后（详见 [`ADR-0097`](docs/adr/0097-self-hosted-single-admin-mode.md)）：
 
 - **冷启动空目录设密向导**：以 `PSB_RUNTIME_MODE=server` 配合引导口令 `PSB_SETUP_CODE` 启动空目录后，直接在浏览器完成管理员设密与选配方建站。
-- **3 步分片 `.tar.gz` 备份与恢复**：随时下载完整站点 `.tar.gz` 归档，或在界面按 4 MiB 分片流式上传恢复整站（含原图与 Git 历史），后台自动补齐派生图。
+- **3 步分片 `.tar.gz` 备份与恢复**：随时下载完整站点 `.tar.gz` 归档，或在界面按 4 MB 分片（按 1024 进制计算）流式上传恢复整站（含原片与 Git 历史），后台自动补齐派生图。
 - **`PSB_WEB_ROOT` 原子发布与版本回退**：正式构建校验通过后通过原子符号链接切换上线，默认保留最近 **`K = 3`** 版，支持秒级回退。
+- **受保护远程 HTTP MCP（`/api/mcp`）**：除本地 stdio `psb mcp` 外，自托管服务器模式支持通过远程 HTTP JSON-RPC `/api/mcp` 接入外部 AI 助手，配备分级 Bearer 访问令牌（只读/读写权限、有效期）、限流防暴破与脱敏审计日志（见 [`ADR-0115`](docs/adr/0115-remote-mcp-security-hardening-and-token-governance.md)）。
 
 ### 路径 3：源码命令行、30 秒体验沙盒与 AI 协作（`psb` + `.agents/skills/`）
 
@@ -117,7 +120,7 @@ pnpm studio --project /空目录的绝对路径/my-site
 
 ```text
 apps/
-  desktop/          # Windows Electron 桌面壳（本机内核 + Studio + MinGit）
+  desktop/          # Windows & macOS（arm64/x64）Electron 桌面壳（本机内核 + Studio + Windows MinGit）
   studio/           # Web Studio 服务端与 React 界面（桌面端与 PSB_RUNTIME_MODE=server 共用）
   site-runtime/     # 静态站运行时、离线 Three.js r170 与 style-families/（597 块官方板块）
 packages/           # 13 个纯 ESM 内核与复用包：
@@ -132,7 +135,7 @@ packages/           # 13 个纯 ESM 内核与复用包：
   validation        # L5：输入快照编排与分级检查执行器
   compose           # L6：引用闭包计算、绑定解析、5 scope 指纹与站点清单装配
   site-runtime      # L7：板块 SSR 渲染、严格 CSP 与外置静态 CSS/JS 装配
-  skill-cli         # L8：无头 `psb` 命令行（18 条业务命令 + `session` 组）
+  skill-cli         # L8：无头 `psb` 命令行（12 个顶级命令：18 条创作与导出 + `session` + `deploy-check`/`mcp`/`proto`）
   ui-kit            # L9：Base UI + TanStack 工作台基础组件（只依赖 ui-tokens）
 ```
 

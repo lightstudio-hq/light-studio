@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "摄影建站工具的桌面壳（ADR-0028 / D-144）：Electron 主进程 + preload，零业务依赖。",
+  "description": "Light Studio（光影工坊）的桌面壳（ADR-0028 / D-144）：Electron 主进程 + preload，零业务依赖。",
   "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",

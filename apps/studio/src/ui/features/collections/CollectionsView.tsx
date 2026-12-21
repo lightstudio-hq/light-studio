@@ -8,7 +8,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Menu } from '@psb/ui-kit';
+import {
+  ArrowDownIcon,
+  ArrowUpIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  EditIcon,
+  FolderIcon,
+  LayersIcon,
+  Menu,
+  PanelLeftIcon,
+  PhotoIcon,
+} from '@psb/ui-kit';
 
 import {
   errorKindLabels,
@@ -404,7 +417,7 @@ const COLLECTIONS_EXTRA_TEXT: Readonly<Record<Locale, CollectionsExtraText>> = {
     directWorksCount: '直下の作品 ({count})',
     fromSubCollectionsCount: '子コレクションの作品 ({count})',
     parentSummaryEmpty:
-      '子コレクションにまだ作品がありません。上の子カテゴリーまたは右上の「作品を追加」から追加できます。',
+      '子コレクションにまだ作品がありません。上の子コレクションまたは右上の「作品を追加」から追加できます。',
     newBtn: '新規',
     unassignedNav: '未分類の作品',
     unassignedHeading: '未分類の作品',
@@ -993,7 +1006,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                         title={copy.collections.moveWorkLeft}
                         type="button"
                       >
-                        <IconMiniChevronLeft />
+                        <ChevronLeftIcon size={14} />
                       </button>
                       <button
                         aria-label={`${copy.collections.moveWorkRight} ${title}`}
@@ -1003,7 +1016,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                         title={copy.collections.moveWorkRight}
                         type="button"
                       >
-                        <IconMiniChevronRight />
+                        <ChevronRightIcon size={14} />
                       </button>
                     </>
                   ) : null}
@@ -1013,7 +1026,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                     href={workEditorHash(workId)}
                     title={extra.editWorkTitle}
                   >
-                    <IconMiniEdit />
+                    <EditIcon size={14} />
                   </a>
                   {canMutateTarget ? (
                     <button
@@ -1028,7 +1041,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                       title={extra.removeWorkTitle}
                       type="button"
                     >
-                      <IconMiniX />
+                      <CloseIcon size={14} />
                     </button>
                   ) : null}
                 </div>
@@ -1073,7 +1086,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
         {directIds.length > 0 ? (
           <section className="col-section">
             <div className="col-sec-head">
-              <IconMiniLayers />
+              <LayersIcon size={14} />
               <span>{interpolate(extra.directWorksCount, { count: directIds.length })}</span>
             </div>
             {renderEditableGrid(selected.id, selected.name, directIds)}
@@ -1083,7 +1096,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
         <section className="col-section">
           {directIds.length > 0 ? (
             <div className="col-sec-head">
-              <IconMiniFolder />
+              <FolderIcon size={14} />
               <span>
                 {interpolate(extra.fromSubCollectionsCount, { count: summaryItems.length })}
               </span>
@@ -1131,7 +1144,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           href={workEditorHash(workId)}
                           title={extra.editWorkTitle}
                         >
-                          <IconMiniEdit />
+                          <EditIcon size={14} />
                         </a>
                       </div>
                     </div>
@@ -1253,7 +1266,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
               type="button"
             >
               <span className="col-tree-label">
-                <IconMiniImage />
+                <PhotoIcon size={14} />
                 <span>{extra.unassignedNav}</span>
               </span>
               <span className="col-count-pill col-count-badge num">{unassignedWorks.length}</span>
@@ -1301,7 +1314,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                 title={copy.common.close}
                 type="button"
               >
-                ✕
+                <CloseIcon size={14} />
               </button>
             )}
           </div>
@@ -1358,7 +1371,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                               href={workEditorHash(work.id)}
                               title={extra.editWorkTitle}
                             >
-                              <IconMiniEdit />
+                              <EditIcon size={14} />
                             </a>
                           </div>
                         </div>
@@ -1522,7 +1535,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           onClick={openRenameModal}
                         >
                           <span className="popover-item-main">
-                            <IconMiniEdit />
+                            <EditIcon size={14} />
                             <span>{extra.renameMenu}</span>
                           </span>
                         </Menu.Item>
@@ -1533,7 +1546,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           onClick={openReparentModal}
                         >
                           <span className="popover-item-main">
-                            <IconMiniFolder />
+                            <FolderIcon size={14} />
                             <span>{extra.reparentMenu}</span>
                           </span>
                         </Menu.Item>
@@ -1556,7 +1569,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           onClick={() => props.onMove(selected.id, 'up')}
                         >
                           <span className="popover-item-main">
-                            <IconMiniArrowUp />
+                            <ArrowUpIcon size={14} />
                             <span>{extra.moveUpMenu}</span>
                           </span>
                         </Menu.Item>
@@ -1567,7 +1580,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           onClick={() => props.onMove(selected.id, 'down')}
                         >
                           <span className="popover-item-main">
-                            <IconMiniArrowDown />
+                            <ArrowDownIcon size={14} />
                             <span>{extra.moveDownMenu}</span>
                           </span>
                         </Menu.Item>
@@ -1673,7 +1686,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             title={copy.common.close}
             type="button"
           >
-            ✕
+            <CloseIcon size={14} />
           </button>
         </div>
         <div className="col-modal-body">
@@ -1790,7 +1803,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             title={copy.common.close}
             type="button"
           >
-            ✕
+            <CloseIcon size={14} />
           </button>
         </div>
         <div className="col-modal-body">
@@ -1930,7 +1943,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             title={copy.common.close}
             type="button"
           >
-            ✕
+            <CloseIcon size={14} />
           </button>
         </div>
         <div className="col-modal-body">
@@ -2313,7 +2326,7 @@ function WorkMultiPickerDialog(props: {
           title={copy.common.close}
           type="button"
         >
-          ✕
+          <CloseIcon size={14} />
         </button>
       </div>
 
@@ -2389,7 +2402,7 @@ function WorkMultiPickerDialog(props: {
                 <div className="picker-work-stage">
                   <WorkThumb assetId={work.coverAssetId} title={title} />
                   <span aria-hidden="true" className="picker-work-check">
-                    {checked ? '✓' : ''}
+                    {checked ? <CheckIcon size={12} /> : null}
                   </span>
                   <span className="picker-work-kind">
                     {work.kind === 'series' ? copy.media.kindSeries : copy.media.kindSingle}
@@ -2535,7 +2548,7 @@ function DeleteCollectionDialog(props: {
           title={copy.common.close}
           type="button"
         >
-          ✕
+          <CloseIcon size={14} />
         </button>
       </div>
 
@@ -2753,16 +2766,7 @@ function SidebarFoldButton(props: {
       title={label}
       type="button"
     >
-      <svg
-        aria-hidden="true"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        viewBox="0 0 16 16"
-      >
-        <rect height="11" rx="1.6" width="12" x="2" y="2.5" />
-        <path d="M6 2.5v11" />
-      </svg>
+      <PanelLeftIcon size={15} />
     </button>
   );
 }
@@ -2780,79 +2784,4 @@ function WorkThumb(props: {
     );
   }
   return <img alt={props.title} loading="lazy" src={thumbUrl} />;
-}
-
-function IconMiniChevronLeft(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 16 16">
-      <path d="M10 3.5 5.5 8 10 12.5" />
-    </svg>
-  );
-}
-
-function IconMiniChevronRight(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 16 16">
-      <path d="M6 3.5 10.5 8 6 12.5" />
-    </svg>
-  );
-}
-
-function IconMiniEdit(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 16 16">
-      <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.5 12.7l-3 .8.8-3 8-7.8Z" />
-    </svg>
-  );
-}
-
-function IconMiniX(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 16 16">
-      <path d="m4 4 8 8m0-8-8 8" />
-    </svg>
-  );
-}
-
-function IconMiniImage(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" viewBox="0 0 16 16">
-      <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-      <circle cx="5.7" cy="6" r="1.1" />
-      <path d="m2.5 11.5 3.3-3 2.5 2.2 2.2-1.8 3 2.6" />
-    </svg>
-  );
-}
-
-function IconMiniFolder(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" viewBox="0 0 16 16">
-      <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.4h4.8A1.5 1.5 0 0 1 14 5.9v5.6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
-    </svg>
-  );
-}
-
-function IconMiniLayers(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" viewBox="0 0 16 16">
-      <path d="m8 2.2 5.5 3.1L8 8.4 2.5 5.3 8 2.2Z" />
-      <path d="m2.5 8 5.5 3.1L13.5 8M2.5 10.7 8 13.8l5.5-3.1" />
-    </svg>
-  );
-}
-
-function IconMiniArrowUp(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 16 16">
-      <path d="M8 12.5V4m0 0-3 3m3-3 3 3" />
-    </svg>
-  );
-}
-
-function IconMiniArrowDown(): ReactElement {
-  return (
-    <svg aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" viewBox="0 0 16 16">
-      <path d="M8 3.5V12m0 0-3-3m3 3 3-3" />
-    </svg>
-  );
 }

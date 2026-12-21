@@ -29,7 +29,7 @@ Light Studio keeps your content, history, and output on one verifiable pipeline:
 
 > **Your Originals & `.tar.gz` Full-Project Backup**
 >
-> Original photos stay on your disk under `assets/originals/` (excluded from Git by default and **never** copied into public `dist/` exports). Your formal site history lives in `project.json`, `content/`, `blocks/`, `compositions/`, and `.git/`. To migrate a site between Desktop and a self-hosted server or archive everything safely, use full-project `.tar.gz` backup & 3-step chunked restore (`POST /api/backup/archive` and `/api/backup/restore/*`), which bundle `project.json`, `content/`, `assets/originals/`, `.git/`, and `blocks/` together.
+> Original photos stay on your disk under `assets/originals/` (excluded from Git by default and **never** copied into public `dist/` exports). Your formal site history lives in `project.json`, `content/`, `blocks/`, `compositions/`, `migrations/`, `.agents/`, and `.git/`. To migrate a site between Desktop (Windows/macOS) and a self-hosted server or archive everything safely, use full-project `.tar.gz` backup & 3-step chunked restore (`POST /api/backup/archive` and `/api/backup/restore/*`), which bundle `project.json`, `.gitignore`, `.gitattributes`, `AGENTS.md`, `content/`, `assets/originals/`, `blocks/`, `compositions/`, `migrations/`, `.agents/`, and optional `.git/` together.
 
 ---
 
@@ -54,7 +54,7 @@ Light Studio keeps your content, history, and output on one verifiable pipeline:
 | Three-Pane Page Editor & Variant Inspector | Interactive Darkroom Block Live Preview |
 | --- | --- |
 | ![English Studio Workbench](.github/assets/studio-workbench-en.png) | ![Studio Live Block Preview Modal](.github/assets/studio-preview-modal-en.png) |
-| *Left: searchable 597-block library across styles & categories; center: live site canvas; right: variant selector, preview thumbnail, parameters, and bindings.* | *Zero-write interactive block preview modal with dark/light tone and `1200` / `390` viewport toggles (showing `compare-diagonal-wipe` split comparison).* |
+| *Left: searchable official block library (597 total across styles & categories; 515 Home-compatible shown in the Home editor); center: live site canvas; right: variant selector, preview thumbnail, parameters, and bindings.* | *Zero-write interactive block preview modal with dark/light tone and `1200` / `390` viewport toggles (showing `compare-diagonal-wipe` split comparison).* |
 
 ### 2. Production Static Exports (`swiss-editorial` & `soft-minimal`)
 
@@ -67,16 +67,18 @@ Light Studio keeps your content, history, and output on one verifiable pipeline:
 
 ## Three Ways to Get Started
 
-### Path 1: Windows Desktop App (`apps/desktop`)
+### Path 1: Desktop App — Windows & macOS (`apps/desktop`)
 
-- **For Photographers (Direct Download — No Node.js or CLI Required)**: Download `LightStudio-<version>-x64.exe` (NSIS installer) or `LightStudio-<version>-x64-portable.exe` (portable edition) from **GitHub Releases**. Both ship with the bundled MinGit runtime and offline Three.js assets—launch directly, pick a folder, and build your site visually.
+- **For Photographers (Direct Download — No Node.js or CLI Required)**: Download from **GitHub Releases**:
+  - **Windows (`x64`)**: `LightStudio-<version>-x64.exe` (NSIS installer) or `LightStudio-<version>-x64-portable.exe` (portable edition), shipping with bundled MinGit and offline Three.js assets.
+  - **macOS (`arm64` Apple Silicon & `x64` Intel)**: `LightStudio-<version>-arm64.dmg` / `.zip` or `LightStudio-<version>-x64.dmg` / `.zip` (unsigned builds; uses system Git/Xcode Command Line Tools and ships with offline Three.js assets).
 - **For Developers (Run or Package from Source)**:
 
 ```bash
 corepack enable
 pnpm install
 pnpm desktop
-# Or build a local Windows installer / win-unpacked bundle under apps/desktop/release/:
+# Or build a local Windows/macOS package under apps/desktop/release/:
 pnpm package
 ```
 
@@ -85,8 +87,9 @@ pnpm package
 Deploy the exact same headless kernel + Studio UI (`/admin/` + `/api/*`) behind Nginx (`deploy/docker-compose.yml`) or Caddy automatic HTTPS (`deploy/docker-compose.caddy.yml` + `deploy/Caddyfile.example`, [`ADR-0097`](docs/adr/0097-self-hosted-single-admin-mode.md)):
 
 - **Empty-directory cold-start wizard**: Boot pointing at an empty workspace with `PSB_RUNTIME_MODE=server` and `PSB_SETUP_CODE`, set your admin password via the browser wizard, and choose a starter recipe or restore an archive.
-- **3-step chunked `.tar.gz` backup & restore**: Export complete `.tar.gz` site archives or restore in 4 MiB chunks with streaming verification and automatic derived-image rebuilding.
+- **3-step chunked `.tar.gz` backup & restore**: Export complete `.tar.gz` site archives or restore in 4 MB chunks (1024-based) with streaming verification and automatic derived-image rebuilding.
 - **Atomic publishing via `PSB_WEB_ROOT`**: Publishes verified static builds to `PSB_WEB_ROOT/releases/<publishId>/` and atomically swaps `PSB_WEB_ROOT/current`, retaining the latest `K = 3` releases for instant rollback.
+- **Protected Remote HTTP MCP (`/api/mcp`)**: In addition to local stdio `psb mcp`, self-hosted server mode supports remote AI clients over HTTP JSON-RPC `/api/mcp` protected by scoped Bearer tokens (`read-only` / `read-write`, expiry, rate limiting, and audit logs per [`ADR-0115`](docs/adr/0115-remote-mcp-security-hardening-and-token-governance.md)).
 
 ### Path 3: Source CLI, 30-Second Demo Sandbox & AI Collaboration (`psb` + `.agents/skills/`)
 
@@ -117,7 +120,7 @@ pnpm studio --project /absolute/path/to/my-site
 
 ```text
 apps/
-  desktop/          # Windows Electron shell (local kernel + Studio UI + MinGit)
+  desktop/          # Windows & macOS (arm64/x64) Electron shell (local kernel + Studio UI + Windows MinGit)
   studio/           # Web Studio server & React UI (Desktop + PSB_RUNTIME_MODE=server)
   site-runtime/     # Static runtime, offline Three.js r170, and style-families/ (597 official blocks)
 packages/           # 13 pure-ESM workspace packages:
@@ -132,7 +135,7 @@ packages/           # 13 pure-ESM workspace packages:
   validation        # L5: Snapshot orchestration & tiered check runner
   compose           # L6: Closure computation, binding resolution, 5-scope digests, site manifest
   site-runtime      # L7: SSR block HTML renderer, strict CSP & externalized CSS/JS assembly
-  skill-cli         # L8: Headless `psb` CLI (18 business commands + `session` group)
+  skill-cli         # L8: Headless `psb` CLI (12 top-level commands: 18 core/content + `session` + `deploy-check`/`mcp`/`proto`)
   ui-kit            # L9: Base UI + TanStack studio components (consumes ui-tokens only)
 ```
 

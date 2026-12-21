@@ -3,7 +3,7 @@
  *
  * 覆盖：
  * 1. 含 `.git/` 备份包恢复至不存在目录（`gitRestored: true`）；
- * 2. 无 `.git/` 备份包恢复至空目录时自动建史（`PSB 摄影建站工具 <psb@localhost>`）；
+ * 2. 无 `.git/` 备份包恢复至空目录时自动建史（`Light Studio <psb@localhost>`）；
  * 3. 安全红线：路径穿越 `..`、反斜杠、盘符、绝对路径、软链/硬链、`.studio/`、`.lock`、越限体积均拒绝且零残留；
  * 4. 目标目录保护：非空目录与已有站点不可覆盖；`project.json` 非 v2 或缺失 `content/` 彻底回滚。
  */
@@ -18,9 +18,17 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { resolveDesktopGit } from '../../../apps/desktop/src/create-project.js';
 import {
+  DESKTOP_RESTORE_ALLOWED_DIR_PREFIXES,
+  DESKTOP_RESTORE_ALLOWED_EXACT_FILES,
+  DESKTOP_RESTORE_ALLOWED_TOP_DIRS,
   isAllowedBackupFileName,
   restoreProjectArchive,
 } from '../../../apps/desktop/src/restore-project.js';
+import {
+  BACKUP_ALLOWED_DIR_PREFIXES,
+  BACKUP_ALLOWED_EXACT_FILES,
+  BACKUP_ALLOWED_TOP_DIRS,
+} from '../../../apps/studio/src/server/backup-manifest.js';
 
 const tempDirs: string[] = [];
 
@@ -162,6 +170,18 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
     expect(isAllowedBackupFileName('site.tar')).toBe(false);
   });
 
+  it('桌面端恢复白名单与服务端 backup-manifest 严格一致', () => {
+    expect([...DESKTOP_RESTORE_ALLOWED_DIR_PREFIXES].sort()).toEqual(
+      [...BACKUP_ALLOWED_DIR_PREFIXES].sort(),
+    );
+    expect([...DESKTOP_RESTORE_ALLOWED_TOP_DIRS].sort()).toEqual(
+      [...BACKUP_ALLOWED_TOP_DIRS].sort(),
+    );
+    expect([...DESKTOP_RESTORE_ALLOWED_EXACT_FILES].sort()).toEqual(
+      [...BACKUP_ALLOWED_EXACT_FILES].sort(),
+    );
+  });
+
   it('无 .git/ 的有效备份恢复到空目录并自动完成初始提交', async () => {
     const work = await makeTempDir();
     const archivePath = join(work, 'site-no-git.tar.gz');
@@ -172,10 +192,13 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
       archivePath,
       createTarGzBuffer([
         { path: './project.json', content: VALID_PROJECT_JSON },
+        { path: './AGENTS.md', content: '# Site Agents\n' },
         { path: './content/', typeFlag: '5' },
         { path: './content/pages/', typeFlag: '5' },
         { path: './content/pages/home.md', content: '# 首页\n' },
         { path: 'blocks/custom/card.json', content: '{}' },
+        { path: 'compositions/01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json', content: '{"id":"comp"}\n' },
+        { path: 'migrations/mig-01/manifest.json', content: '{"id":"mig-01"}\n' },
       ]),
     );
 
@@ -193,7 +216,12 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
       gitRestored: false,
     });
     expect(existsSync(join(targetRoot, 'project.json'))).toBe(true);
+    expect(existsSync(join(targetRoot, 'AGENTS.md'))).toBe(true);
     expect(existsSync(join(targetRoot, 'content', 'pages', 'home.md'))).toBe(true);
+    expect(existsSync(join(targetRoot, 'compositions', '01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json'))).toBe(
+      true,
+    );
+    expect(existsSync(join(targetRoot, 'migrations', 'mig-01', 'manifest.json'))).toBe(true);
     expect(existsSync(join(targetRoot, '.gitignore'))).toBe(true);
     expect(existsSync(join(targetRoot, '.gitattributes'))).toBe(true);
     expect(existsSync(join(targetRoot, '.git', 'HEAD'))).toBe(true);
@@ -204,7 +232,15 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
       encoding: 'utf8',
     });
     expect(logRes.status).toBe(0);
-    expect(logRes.stdout.trim()).toBe('PSB 摄影建站工具 <psb@localhost>');
+    expect(logRes.stdout.trim()).toBe('Light Studio <psb@localhost>');
+    const trackedRes = spawnSync(
+      git.command,
+      ['ls-files', 'compositions', 'migrations', 'AGENTS.md'],
+      { cwd: targetRoot, encoding: 'utf8' },
+    );
+    expect(trackedRes.stdout).toContain('compositions/01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json');
+    expect(trackedRes.stdout).toContain('migrations/mig-01/manifest.json');
+    expect(trackedRes.stdout).toContain('AGENTS.md');
   });
 
   it('含 .git/ 历史的备份恢复到不存在的目录并保留既有历史', async () => {

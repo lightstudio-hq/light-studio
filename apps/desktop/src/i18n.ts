@@ -351,6 +351,23 @@ export interface DesktopMessages {
     readonly supervisorStartTimeout: (seconds: number) => string;
     readonly uiNotStarted: string;
   };
+  readonly capture: {
+    readonly bodyMustBeObject: string;
+    readonly missingTarget: string;
+    readonly htmlRequired: string;
+    readonly baseUrlLoopbackOnly: string;
+    readonly urlLoopbackOnly: string;
+    readonly invalidTargetKind: string;
+    readonly viewportsRequired: string;
+    readonly viewportsTooMany: (max: number) => string;
+    readonly viewportMustBeObject: string;
+    readonly viewportSizeOutOfRange: (name: string) => string;
+    readonly bodyTooLarge: string;
+    readonly invalidJsonBody: string;
+    readonly readRequestFailed: string;
+    readonly readRequestAborted: string;
+    readonly trayIconEmpty: (iconPath: string) => string;
+  };
 }
 
 const ZH_CN_MESSAGES: DesktopMessages = {
@@ -374,7 +391,7 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     pickProjectDirTitle: '选择项目文件夹',
     pickPhotosTitle: '选择照片文件夹',
     pickNewSiteDirTitle: '新建站点：选择一个空文件夹',
-    pickSeedFilesTitle: '添加首批照片文件（支持 JPG/PNG/WebP/TIFF/HEIC/RAW）',
+    pickSeedFilesTitle: '添加首批照片文件（支持 JPG / PNG / WebP / TIFF / HEIC / RAW）',
     photoFilesFilterName: '摄影作品文件',
     pickSeedDirTitle: '选择包含首批照片的文件夹',
     pickBackupArchiveTitle: '选择要恢复的站点备份包（.tar.gz / .tgz）',
@@ -567,7 +584,7 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     invalidArchiveExtension: '只支持恢复 .tar.gz 或 .tgz 格式的站点备份包。',
     archiveNotFound: '找不到所选的备份包文件，请重新选择。',
     archiveEmpty: '所选备份包是空文件，无法恢复。',
-    archiveTooLarge: '所选备份包体积超出允许上限（512 MiB），无法恢复。',
+    archiveTooLarge: '所选备份包体积超出允许上限（512 MB，按 1024 进制计算），无法恢复。',
     gitUnavailable: (command) => `无法找到 Git 工具（${command}），暂不能恢复站点版本历史。`,
     fallbackSiteName: '已恢复站点',
     invalidGitHistory: '备份包内的版本历史目录（.git）已损坏或没有有效提交，已撤销恢复并清理现场。',
@@ -593,6 +610,23 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     supervisorStartTimeout: (seconds) => `守护进程在 ${String(seconds)} 秒内没有报告内核启动`,
     uiNotStarted: '界面未启动',
   },
+  capture: {
+    bodyMustBeObject: '请求体必须是 JSON 对象',
+    missingTarget: '缺少 target 对象',
+    htmlRequired: 'target.html 必须为非空字符串',
+    baseUrlLoopbackOnly: 'target.baseUrl 仅允许 127.0.0.1 环回地址',
+    urlLoopbackOnly: 'target.url 仅允许 127.0.0.1 环回 http(s) 地址',
+    invalidTargetKind: 'target.kind 必须是 html 或 url',
+    viewportsRequired: 'viewports 必须是非空数组',
+    viewportsTooMany: (max) => `viewports 最多支持 ${String(max)} 个视口`,
+    viewportMustBeObject: 'viewport 项必须是对象',
+    viewportSizeOutOfRange: (name) => `viewport ${name} 尺寸超出允许范围（100..3840 × 100..4096）`,
+    bodyTooLarge: '请求体过大',
+    invalidJsonBody: '无效的 JSON 请求体',
+    readRequestFailed: '读取请求失败',
+    readRequestAborted: '读取请求中断',
+    trayIconEmpty: (iconPath) => `系统托盘图标文件为空：${iconPath}`,
+  },
 };
 
 const ZH_TW_MESSAGES: DesktopMessages = {
@@ -616,7 +650,7 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     pickProjectDirTitle: '選擇專案資料夾',
     pickPhotosTitle: '選擇照片資料夾',
     pickNewSiteDirTitle: '新建網站：選擇一個空資料夾',
-    pickSeedFilesTitle: '新增首批照片檔案（支援 JPG/PNG/WebP/TIFF/HEIC/RAW）',
+    pickSeedFilesTitle: '新增首批照片檔案（支援 JPG / PNG / WebP / TIFF / HEIC / RAW）',
     photoFilesFilterName: '攝影作品檔案',
     pickSeedDirTitle: '選擇包含首批照片的資料夾',
     pickBackupArchiveTitle: '選擇要還原的網站備份封存檔（.tar.gz / .tgz）',
@@ -809,7 +843,7 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     invalidArchiveExtension: '只支援還原 .tar.gz 或 .tgz 格式的網站備份封存檔。',
     archiveNotFound: '找不到所選的備份檔案，請重新選擇。',
     archiveEmpty: '所選備份封存檔是空檔案，無法還原。',
-    archiveTooLarge: '所選備份封存檔體積超出允許上限（512 MiB），無法還原。',
+    archiveTooLarge: '所選備份封存檔體積超出允許上限（512 MB，按 1024 進制計算），無法還原。',
     gitUnavailable: (command) => `無法找到 Git 工具（${command}），暫時無法還原網站版本歷史。`,
     fallbackSiteName: '已還原網站',
     invalidGitHistory:
@@ -835,6 +869,23 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     supervisorLastReport: (state) => `守護處理程序最後報告：${state}`,
     supervisorStartTimeout: (seconds) => `守護處理程序在 ${String(seconds)} 秒內沒有回報核心啟動`,
     uiNotStarted: '介面未啟動',
+  },
+  capture: {
+    bodyMustBeObject: '請求主體必須是 JSON 物件',
+    missingTarget: '缺少 target 物件',
+    htmlRequired: 'target.html 必須為非空字串',
+    baseUrlLoopbackOnly: 'target.baseUrl 僅允許 127.0.0.1 本機環回位址',
+    urlLoopbackOnly: 'target.url 僅允許 127.0.0.1 本機環回 http(s) 位址',
+    invalidTargetKind: 'target.kind 必須是 html 或 url',
+    viewportsRequired: 'viewports 必須是非空陣列',
+    viewportsTooMany: (max) => `viewports 最多支援 ${String(max)} 個視埠`,
+    viewportMustBeObject: 'viewport 項目必須是物件',
+    viewportSizeOutOfRange: (name) => `viewport ${name} 尺寸超出允許範圍（100..3840 × 100..4096）`,
+    bodyTooLarge: '請求主體過大',
+    invalidJsonBody: '無效的 JSON 請求主體',
+    readRequestFailed: '讀取請求失敗',
+    readRequestAborted: '讀取請求中斷',
+    trayIconEmpty: (iconPath) => `系統匣圖示檔案為空：${iconPath}`,
   },
 };
 
@@ -1074,7 +1125,7 @@ const EN_MESSAGES: DesktopMessages = {
     invalidArchiveExtension: 'Only .tar.gz or .tgz site backup archives are supported.',
     archiveNotFound: 'Selected backup archive was not found. Please pick it again.',
     archiveEmpty: 'The selected backup archive is empty and cannot be restored.',
-    archiveTooLarge: 'The selected backup archive exceeds the 512 MiB limit.',
+    archiveTooLarge: 'The selected backup archive exceeds the 512 MB limit (1024-based).',
     gitUnavailable: (command) =>
       `Git executable not found (${command}); unable to restore site version history.`,
     fallbackSiteName: 'Restored Site',
@@ -1103,6 +1154,24 @@ const EN_MESSAGES: DesktopMessages = {
       `Supervisor did not report kernel start within ${String(seconds)}s`,
     uiNotStarted: 'Studio UI failed to start',
   },
+  capture: {
+    bodyMustBeObject: 'Request body must be a JSON object',
+    missingTarget: 'Missing target object',
+    htmlRequired: 'target.html must be a non-empty string',
+    baseUrlLoopbackOnly: 'target.baseUrl must be a 127.0.0.1 loopback URL',
+    urlLoopbackOnly: 'target.url must be a 127.0.0.1 loopback http(s) URL',
+    invalidTargetKind: 'target.kind must be "html" or "url"',
+    viewportsRequired: 'viewports must be a non-empty array',
+    viewportsTooMany: (max) => `viewports supports at most ${String(max)} viewport(s)`,
+    viewportMustBeObject: 'Each viewport item must be an object',
+    viewportSizeOutOfRange: (name) =>
+      `viewport ${name} size is outside the allowed range (100..3840 × 100..4096)`,
+    bodyTooLarge: 'Request body is too large',
+    invalidJsonBody: 'Invalid JSON request body',
+    readRequestFailed: 'Failed to read request body',
+    readRequestAborted: 'Request body stream aborted',
+    trayIconEmpty: (iconPath) => `Tray icon image is empty: ${iconPath}`,
+  },
 };
 
 const JA_MESSAGES: DesktopMessages = {
@@ -1126,7 +1195,7 @@ const JA_MESSAGES: DesktopMessages = {
     pickProjectDirTitle: 'サイトフォルダーを選択',
     pickPhotosTitle: '写真フォルダーを選択',
     pickNewSiteDirTitle: '新規サイト：空のフォルダーを選択',
-    pickSeedFilesTitle: '最初の写真ファイルを追加（JPG/PNG/WebP/TIFF/HEIC/RAW 対応）',
+    pickSeedFilesTitle: '最初の写真ファイルを追加（JPG / PNG / WebP / TIFF / HEIC / RAW 対応）',
     photoFilesFilterName: '写真ファイル',
     pickSeedDirTitle: '最初の写真が含まれるフォルダーを選択',
     pickBackupArchiveTitle: '復元するサイトバックアップ（.tar.gz / .tgz）を選択',
@@ -1345,7 +1414,7 @@ const JA_MESSAGES: DesktopMessages = {
     invalidArchiveExtension: '.tar.gz または .tgz 形式のサイトバックアップのみ復元できます。',
     archiveNotFound: '選択したバックアップファイルが見つかりません。選び直してください。',
     archiveEmpty: '選択したバックアップファイルは空のため復元できません。',
-    archiveTooLarge: '選択したバックアップのサイズが上限（512 MiB）を超えています。',
+    archiveTooLarge: '選択したバックアップのサイズが上限（512 MB・1024 進法）を超えています。',
     gitUnavailable: (command) =>
       `Git ツールが見つかりません（${command}）。サイトのバージョン履歴を復元できません。`,
     fallbackSiteName: '復元されたサイト',
@@ -1375,6 +1444,24 @@ const JA_MESSAGES: DesktopMessages = {
     supervisorStartTimeout: (seconds) =>
       `監視プロセスが ${String(seconds)} 秒以内にカーネル起動を報告しませんでした`,
     uiNotStarted: 'UI が起動しませんでした',
+  },
+  capture: {
+    bodyMustBeObject: 'リクエスト本文は JSON オブジェクトである必要があります',
+    missingTarget: 'target オブジェクトがありません',
+    htmlRequired: 'target.html は空でない文字列である必要があります',
+    baseUrlLoopbackOnly: 'target.baseUrl には 127.0.0.1 ループバック URL のみ指定できます',
+    urlLoopbackOnly: 'target.url には 127.0.0.1 ループバック http(s) URL のみ指定できます',
+    invalidTargetKind: 'target.kind は html または url である必要があります',
+    viewportsRequired: 'viewports は空でない配列である必要があります',
+    viewportsTooMany: (max) => `viewports は最大 ${String(max)} 件まで指定できます`,
+    viewportMustBeObject: '各 viewport 項目はオブジェクトである必要があります',
+    viewportSizeOutOfRange: (name) =>
+      `viewport ${name} のサイズが許容範囲外です（100..3840 × 100..4096）`,
+    bodyTooLarge: 'リクエスト本文が大きすぎます',
+    invalidJsonBody: '無効な JSON リクエスト本文です',
+    readRequestFailed: 'リクエストの読み込みに失敗しました',
+    readRequestAborted: 'リクエストの読み込みが中断されました',
+    trayIconEmpty: (iconPath) => `トレイアイコン画像が空です：${iconPath}`,
   },
 };
 

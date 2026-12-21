@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
+import {
+  CheckIcon,
+  CloseIcon,
+  ColumnsIcon,
+  DesktopIcon,
+  FileTextIcon,
+  MobileIcon,
+  SplitDiffIcon,
+} from '@psb/ui-kit';
 
 import '../../styles/proposals.css';
 
@@ -605,17 +614,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                       }}
                       data-psb={`proposal-item-${proposal.id}`}
                     >
-                      <svg
-                        width="15"
-                        height="15"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        aria-hidden="true"
-                      >
-                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                      </svg>
+                      <FileTextIcon size={15} />
                       <span className="psb-proposals-item-name">{proposal.title}</span>
                       <span className={statusPillClass(proposal.status)}>
                         {statusTextOf(proposal.status, copy)}
@@ -636,18 +635,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 onClick={() => setDiffMode('wipe')}
                 data-psb="diff-mode-wipe"
               >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <rect x="3" y="3" width="18" height="18" rx="2" />
-                  <line x1="12" y1="3" x2="12" y2="21" />
-                </svg>
+                <SplitDiffIcon size={13} />
                 <span>{copy.modeWipe}</span>
               </button>
               <button
@@ -657,18 +645,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 onClick={() => setDiffMode('split')}
                 data-psb="diff-mode-split"
               >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <rect x="3" y="3" width="8" height="18" rx="1" />
-                  <rect x="13" y="3" width="8" height="18" rx="1" />
-                </svg>
+                <ColumnsIcon size={13} />
                 <span>{copy.modeSplit}</span>
               </button>
               <button
@@ -678,22 +655,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 onClick={() => setDiffMode('details')}
                 data-psb="diff-mode-details"
               >
-                <svg
-                  width="13"
-                  height="13"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  aria-hidden="true"
-                >
-                  <line x1="8" y1="6" x2="21" y2="6" />
-                  <line x1="8" y1="12" x2="21" y2="12" />
-                  <line x1="8" y1="18" x2="21" y2="18" />
-                  <line x1="3" y1="6" x2="3.01" y2="6" />
-                  <line x1="3" y1="12" x2="3.01" y2="12" />
-                  <line x1="3" y1="18" x2="3.01" y2="18" />
-                </svg>
+                <FileTextIcon size={13} />
                 <span>{copy.modeDetails}</span>
               </button>
             </div>
@@ -712,17 +674,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     onClick={() => setViewport('desktop')}
                     data-psb="diff-vp-desktop"
                   >
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
-                    >
-                      <rect x="2" y="3" width="20" height="14" rx="2" />
-                    </svg>
+                    <DesktopIcon size={13} />
                     <span>{copy.viewportDesktop}</span>
                   </button>
                   <button
@@ -732,17 +684,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     onClick={() => setViewport('mobile')}
                     data-psb="diff-vp-mobile"
                   >
-                    <svg
-                      width="13"
-                      height="13"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      aria-hidden="true"
-                    >
-                      <rect x="5" y="2" width="14" height="20" rx="2" />
-                    </svg>
+                    <MobileIcon size={13} />
                     <span>{copy.viewportMobile}</span>
                   </button>
                 </div>
@@ -975,17 +917,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               onClick={() => void handleApply()}
               data-psb="proposal-apply-btn"
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <polyline points="20 6 9 17 4 12" />
-              </svg>
+              <CheckIcon size={14} />
               <span>{copy.applyBtn}</span>
               <span className="psb-proposals-btn-count">{checkedCount}</span>
             </button>
@@ -996,18 +928,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               onClick={() => void handleDiscard()}
               data-psb="proposal-discard-btn"
             >
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                aria-hidden="true"
-              >
-                <line x1="18" y1="6" x2="6" y2="18" />
-                <line x1="6" y1="6" x2="18" y2="18" />
-              </svg>
+              <CloseIcon size={14} />
               <span>{copy.discardBtn}</span>
             </button>
           </div>

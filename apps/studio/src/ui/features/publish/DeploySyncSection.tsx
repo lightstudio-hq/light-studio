@@ -1,6 +1,18 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { ConfirmDialog, InlineAlert } from '@psb/ui-kit';
+import {
+  CloudSyncIcon,
+  ConfirmDialog,
+  DatabaseIcon,
+  GitBranchIcon,
+  HistoryRestoreIcon,
+  InlineAlert,
+  KeyIcon,
+  LockIcon,
+  SaveIcon,
+  SearchCheckIcon,
+  TrashIcon,
+} from '@psb/ui-kit';
 
 import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
 import type { StudioClient } from '../../data/client.js';
@@ -34,169 +46,14 @@ import {
   type DeploySyncViewProps,
 } from './deploy-sync-state.js';
 
-function IconCloudSync(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M4.5 12h7.2a2.5 2.5 0 0 0 .3-4.98 3.8 3.8 0 0 0-7.3-1.02A2.8 2.8 0 0 0 4.5 12Z" />
-      <path d="M8 10.5V6.8M6.4 8.3 8 6.7l1.6 1.6" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconLockVault(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <rect height="6.5" rx="1.2" width="10" x="3" y="7" />
-      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
-    </svg>
-  );
-}
-
-function IconSearchCheck(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="m10.5 10.5 3 3" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function IconRollbackArrow(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <path d="M3.5 6.5h6.2a3.5 3.5 0 1 1 0 7H6.5" strokeLinecap="round" />
-      <path d="M6 4 3.5 6.5 6 9" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function IconTrashBin(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <path d="M3 4.5h10M6 4.5V3h4v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function IconGitHubBranch(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <circle cx="5" cy="3.8" r="1.6" />
-      <circle cx="11" cy="6.2" r="1.6" />
-      <circle cx="5" cy="12.2" r="1.6" />
-      <path d="M5 5.4v5.2M11 7.8v1.2a2.2 2.2 0 0 1-2.2 2.2H6.6" strokeLinecap="round" />
-    </svg>
-  );
-}
-
-function IconOssBucket(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <ellipse cx="8" cy="4.2" rx="4.8" ry="1.8" />
-      <path d="M3.2 4.2v7.6c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8V4.2" />
-      <path d="M3.2 8c0 1 2.15 1.8 4.8 1.8s4.8-.8 4.8-1.8" />
-    </svg>
-  );
-}
-
-function IconSaveFloppy(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <path d="M3 2.8h8.2l2 2v8.4H3V2.8Z" strokeLinejoin="round" />
-      <path d="M5.2 2.8v3.4h4.6V2.8M5.2 13.2V9.5h5.6v3.7" />
-    </svg>
-  );
-}
-
-function IconEditKey(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <circle cx="5.5" cy="8" r="2.7" />
-      <path d="M8.2 8h5.3M11.6 8v2.2M13.5 8v1.7" strokeLinecap="round" />
-    </svg>
-  );
-}
-
 function renderPlatformIcon(platform: DeploySyncPlatformView): ReactElement {
   switch (platform) {
     case 'cloudflare-pages':
-      return <IconCloudSync />;
+      return <CloudSyncIcon size={14} />;
     case 'github-pages':
-      return <IconGitHubBranch />;
+      return <GitBranchIcon size={14} />;
     case 'alibaba-oss':
-      return <IconOssBucket />;
+      return <DatabaseIcon size={14} />;
   }
 }
 
@@ -471,7 +328,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
             onClick={props.onSaveTarget}
             type="button"
           >
-            <IconSaveFloppy />
+            <SaveIcon size={13} />
             <span>{copy.vault.saveTargetBtn}</span>
           </button>
         </div>
@@ -486,7 +343,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
           <div className="pub-sync-vault-box" data-testid="deploy-vault-box">
             <div className="pub-sync-vault-head">
               <span className="pub-sync-vault-title">
-                <IconLockVault />
+                <LockIcon size={13} />
                 <span>{copy.vault.title}</span>
               </span>
               <span className="pub-muted-note" data-testid="deploy-vault-status">
@@ -565,7 +422,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                     onClick={props.onSaveSecret}
                     type="button"
                   >
-                    <IconLockVault />
+                    <LockIcon size={13} />
                     <span>{copy.vault.saveSecretBtn}</span>
                   </button>
                   {hasStoredSecret ? (
@@ -587,7 +444,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   onClick={() => props.onToggleEditSecret(true)}
                   type="button"
                 >
-                  <IconEditKey />
+                  <KeyIcon size={13} />
                   <span>{copy.vault.replaceSecretBtn}</span>
                 </button>
                 <button
@@ -597,7 +454,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   onClick={props.onDeleteSecret}
                   type="button"
                 >
-                  <IconTrashBin />
+                  <TrashIcon size={13} />
                   <span>{copy.vault.removeSecretBtn}</span>
                 </button>
               </div>
@@ -619,7 +476,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
             onClick={props.onCheckPlan}
             type="button"
           >
-            <IconSearchCheck />
+            <SearchCheckIcon size={13} />
             <span>{props.planning ? copy.actions.checkingPlan : copy.actions.checkPlanBtn}</span>
           </button>
 
@@ -631,7 +488,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
               onClick={props.onOpenDiffConfirm}
               type="button"
             >
-              <IconCloudSync />
+              <CloudSyncIcon size={14} />
               <span>{props.syncing ? copy.actions.syncingBtn : copy.actions.syncNowBtn}</span>
             </button>
           ) : null}
@@ -717,7 +574,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                 onClick={props.onOpenClearSnapshotsConfirm ?? props.onClearSnapshots}
                 type="button"
               >
-                <IconTrashBin />
+                <TrashIcon size={13} />
                 <span>{copy.actions.clearSnapshotsBtn}</span>
               </button>
             ) : null}
@@ -778,7 +635,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                       onClick={() => props.onOpenRollback(entry)}
                       type="button"
                     >
-                      <IconRollbackArrow />
+                      <HistoryRestoreIcon size={13} />
                       <span>{copy.actions.rollbackBtn}</span>
                     </button>
                   </li>

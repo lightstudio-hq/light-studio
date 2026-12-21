@@ -295,7 +295,7 @@ export async function startApi(
 }
 
 /**
- * 安装包路径（Wave 7 S4）：`process.execPath` 就是 `摄影建站工具.exe`，带
+ * 安装包路径（Wave 7 S4）：`process.execPath` 就是 `LightStudio.exe`（macOS 为 `LightStudio.app`），带
  * `ELECTRON_RUN_AS_NODE=1` 仍按 Node 跑 `resources/kernel/server.mjs`；`--ui-dir`
  * 让内核同源提供构建后的界面（S1），并显式注入随包模板与生产风格族目录。
  * 不再 spawn pnpm / Vite。

@@ -4,7 +4,7 @@
  * - `variant="cards"`：用于设置页的 4 语卡片选择组，展示母语名称与 BCP-47 标识。
  */
 import type { ReactElement } from 'react';
-import { Menu } from '@psb/ui-kit';
+import { CheckIcon, ChevronDownIcon, LanguagesIcon, Menu } from '@psb/ui-kit';
 
 import {
   LOCALE_NATIVE_NAMES,
@@ -79,32 +79,9 @@ export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
         data-psb="language-switcher-trigger"
         title={label}
       >
-        <svg
-          aria-hidden="true"
-          className="psb-lang-trigger__icon"
-          fill="none"
-          height="14"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          viewBox="0 0 16 16"
-          width="14"
-        >
-          <circle cx="8" cy="8" r="6" />
-          <path d="M2 8h12M8 2a9 9 0 0 1 0 12M8 2a9 9 0 0 0 0 12" />
-        </svg>
+        <LanguagesIcon className="psb-lang-trigger__icon" size={15} />
         <span className="psb-lang-trigger__label">{LOCALE_NATIVE_NAMES[activeLocale]}</span>
-        <svg
-          aria-hidden="true"
-          className="psb-lang-trigger__chevron"
-          fill="none"
-          height="12"
-          stroke="currentColor"
-          strokeWidth="1.6"
-          viewBox="0 0 16 16"
-          width="12"
-        >
-          <path d="m4 6 4 4 4-4" />
-        </svg>
+        <ChevronDownIcon className="psb-lang-trigger__chevron" size={13} />
       </Menu.Trigger>
       <Menu.Portal className="psb-dialog-portal">
         <Menu.Positioner
@@ -135,7 +112,7 @@ export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
                 >
                   <span className="psb-lang-menu-item__name">{LOCALE_NATIVE_NAMES[locale]}</span>
                   <span className="psb-lang-menu-item__check" aria-hidden="true">
-                    {selected ? '✓' : locale}
+                    {selected ? <CheckIcon size={13} /> : locale}
                   </span>
                 </Menu.Item>
               );

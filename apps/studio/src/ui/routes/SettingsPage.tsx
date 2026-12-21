@@ -10,7 +10,27 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 import {
   Checkbox,
+  CodeIcon,
+  EyeOffIcon,
+  FileTextIcon,
+  FolderOpenIcon,
+  GlobeIcon,
+  HardDriveIcon,
+  HistoryIcon,
+  HistoryRestoreIcon,
+  InfoIcon,
   InlineAlert,
+  LanguagesIcon,
+  PaletteIcon,
+  PanelBottomIcon,
+  PanelLeftIcon,
+  PanelTopIcon,
+  PlugIcon,
+  SaveIcon,
+  ShieldCheckIcon,
+  SlidersIcon,
+  SparklesIcon,
+  WatermarkIcon,
   readStoredTheme,
   syncPortalThemes,
   writeStoredTheme,
@@ -294,9 +314,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     scopeApp: '工作台',
     scopeSite: '当前站点',
     tabs: {
-      app: '外观与偏好',
+      app: '工作台偏好',
       site: '公开网站',
-      theme: '风格与外观',
+      theme: '网站风格',
       storage: '目录与备份',
       agent: '外部助手与更新',
       account: '账户与安全',
@@ -338,7 +358,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     runtimeDesktopTitle: '本地离线运行 · 照片与网页保留在本机',
     runtimeDesktopSub: '不经过任何第三方云端账号或云盘。',
     runtimeServerTitle: '个人自托管服务器模式 · 站长专属后台',
-    runtimeServerSub: '原图、草稿与成品网页保存在你的服务器磁盘目录。',
+    runtimeServerSub: '原片、草稿与成品网页保存在你的服务器磁盘目录。',
     localesSub: '公开站点声明的语言列表及默认回退顺序。',
     footerLabel: '页脚与版权文案',
     footerEmpty: '可在下方或动线白板中按语言统一编辑',
@@ -358,7 +378,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     navAndBoardLabel: '导航与动线编排',
     navAndBoardSub: '在页面板块编辑器与连线动线白板中调整顶栏和跳转关系。',
     openBoard: '动线白板',
-    openPages: '页面与板块',
+    openPages: '页面',
     themeSave: '保存外观',
     themeSaving: '保存中…',
     themeSaved: '全站外观已保存。',
@@ -375,7 +395,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     openDir: '打开文件夹',
     countsHeading: '内容统计',
     accountSessionLabel: '站长会话状态',
-    accountSessionSub: '单站长签名 Cookie 会话；备份恢复不会覆盖当前登录口令。',
+    accountSessionSub: '单站长安全会话；备份恢复不会覆盖当前登录密码。',
     accountSessionActive: '已登录',
     accountSessionInactive: '未登录',
     accountPasswordLabel: '密码重置方式',
@@ -401,9 +421,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     scopeApp: '工作台',
     scopeSite: '目前網站',
     tabs: {
-      app: '外觀與偏好',
+      app: '工作台偏好',
       site: '公開網站',
-      theme: '風格與外觀',
+      theme: '網站風格',
       storage: '目錄與備份',
       agent: '外部助手與更新',
       account: '帳戶與安全',
@@ -445,7 +465,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     runtimeDesktopTitle: '本機離線執行 · 照片與網頁保留在本機',
     runtimeDesktopSub: '不經過任何第三方雲端帳號或雲端硬碟。',
     runtimeServerTitle: '個人自託管伺服器模式 · 站長專屬後台',
-    runtimeServerSub: '原圖、草稿與成品網頁儲存在你的伺服器磁碟目錄。',
+    runtimeServerSub: '原片、草稿與成品網頁儲存在你的伺服器磁碟目錄。',
     localesSub: '公開網站宣告的語言清單及預設回退順序。',
     footerLabel: '頁尾與版權文案',
     footerEmpty: '可在下方或動線白板中依語言統一編輯',
@@ -465,7 +485,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     navAndBoardLabel: '導覽與動線編排',
     navAndBoardSub: '在頁面板塊編輯器與連線動線白板中調整頂欄和跳轉關係。',
     openBoard: '動線白板',
-    openPages: '頁面與板塊',
+    openPages: '頁面',
     themeSave: '儲存外觀',
     themeSaving: '儲存中…',
     themeSaved: '全站外觀已儲存。',
@@ -508,9 +528,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     scopeApp: 'Workspace',
     scopeSite: 'Current Site',
     tabs: {
-      app: 'Appearance & Preferences',
+      app: 'Studio Preferences',
       site: 'Public Site',
-      theme: 'Style & Appearance',
+      theme: 'Site Style',
       storage: 'Directory & Backup',
       agent: 'External Assistant & Updates',
       account: 'Account & Security',
@@ -573,7 +593,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     navAndBoardLabel: 'Navigation & flow board',
     navAndBoardSub: 'Visual link mapping, top navigation entries, and footer links.',
     openBoard: 'Flow whiteboard',
-    openPages: 'Pages & layout',
+    openPages: 'Pages',
     themeSave: 'Save appearance',
     themeSaving: 'Saving…',
     themeSaved: 'Appearance saved.',
@@ -617,9 +637,9 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     scopeApp: 'ワークスペース',
     scopeSite: '現在のサイト',
     tabs: {
-      app: '外観と設定',
+      app: 'スタジオ設定',
       site: '公開サイト',
-      theme: 'スタイルと外観',
+      theme: 'サイトスタイル',
       storage: 'ディレクトリとバックアップ',
       agent: '外部アシスタントと更新',
       account: 'アカウントとセキュリティ',
@@ -685,7 +705,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     navAndBoardLabel: 'ナビゲーションと動線構成',
     navAndBoardSub: 'ページエディターや動線ボードでヘッダー項目やページ間のリンクを調整できます。',
     openBoard: '動線ボード',
-    openPages: 'ページとブロック',
+    openPages: 'ページ',
     themeSave: '外観を保存',
     themeSaving: '保存中…',
     themeSaved: 'サイト外観を保存しました。',
@@ -765,119 +785,23 @@ function chapterNumber(visibleTabs: readonly SettingsTabKey[], key: SettingsTabK
 function NavTabIcon(props: { readonly tab: SettingsTabKey }): ReactElement {
   switch (props.tab) {
     case 'app':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-          <path d="M5.5 5.5v5M5.5 8h5M10.5 5.5v5" />
-        </svg>
-      );
+      return <SlidersIcon size={16} />;
     case 'site':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M2.8 8h10.4M8 2.5c1.8 2 1.8 9 0 11M8 2.5c-1.8 2-1.8 9 0 11" />
-        </svg>
-      );
+      return <GlobeIcon size={16} />;
     case 'theme':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <path d="M8 2.2 9.4 6l3.8 1.4-3.8 1.4L8 12.6 6.6 8.8 2.8 7.4 6.6 6 8 2.2Z" />
-        </svg>
-      );
+      return <PaletteIcon size={16} />;
     case 'protection':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <path d="M8 2.2 13 4.3v3.5c0 3.1-2.1 5.2-5 6.2-2.9-1-5-3.1-5-6.2V4.3L8 2.2Z" />
-          <circle cx="8" cy="8" r="1.8" />
-        </svg>
-      );
+      return <WatermarkIcon size={16} />;
     case 'storage':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5H12.5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5Z" />
-        </svg>
-      );
+      return <HardDriveIcon size={16} />;
     case 'agent':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <rect height="10" rx="1.5" width="12" x="2" y="3" />
-          <path d="m4.5 6.5 2 1.8-2 1.8M8 10h3.5" />
-        </svg>
-      );
+      return <PlugIcon size={16} />;
     case 'account':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <path d="M8 2.2 13 4.3v3.5c0 3.1-2.1 5.2-5 6.2-2.9-1-5-3.1-5-6.2V4.3L8 2.2Z" />
-        </svg>
-      );
+      return <ShieldCheckIcon size={16} />;
     case 'history':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M8 4.8v3.4l2.4 1.4" />
-        </svg>
-      );
+      return <HistoryIcon size={16} />;
     case 'about':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <circle cx="8" cy="8" r="5.5" />
-          <path d="M8 7.2v3.6M8 5.2h.01" strokeLinecap="round" />
-        </svg>
-      );
+      return <InfoIcon size={16} />;
   }
 }
 
@@ -891,57 +815,13 @@ const LOCALE_SWITCHER_MODES: readonly LocaleSwitcherModeView[] = [
 function LocaleSwitcherModeIcon(props: { readonly mode: LocaleSwitcherModeView }): ReactElement {
   switch (props.mode) {
     case 'header-dropdown':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-          <path d="M2 5.5h12M9.5 7.5 11 9l1.5-1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
+      return <PanelTopIcon size={16} />;
     case 'header-inline':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-          <path d="M2 5.5h12M8.5 4h1.5M11.2 4h1.3" strokeLinecap="round" />
-        </svg>
-      );
+      return <LanguagesIcon size={16} />;
     case 'footer':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-          <path d="M2 10.5h12M8.5 12h4" strokeLinecap="round" />
-        </svg>
-      );
+      return <PanelBottomIcon size={16} />;
     case 'hidden':
-      return (
-        <svg
-          aria-hidden="true"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.4"
-          viewBox="0 0 16 16"
-        >
-          <path d="M2 8s2.2-3.5 6-3.5S14 8 14 8s-2.2 3.5-6 3.5S2 8 2 8Z" />
-          <path d="M3 13 13 3" strokeLinecap="round" />
-        </svg>
-      );
+      return <EyeOffIcon size={16} />;
   }
 }
 
@@ -1585,16 +1465,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               title={navCollapsed ? copy.foldNavOpen : copy.foldNavClose}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                viewBox="0 0 16 16"
-              >
-                <rect height="11" rx="1.6" width="12" x="2" y="2.5" />
-                <path d="M6 2.5v11" />
-              </svg>
+              <PanelLeftIcon size={15} />
             </button>
             <span className="settings-pane-root">{chapterScope(activeTab, copy)}</span>
             <span aria-hidden="true" className="settings-pane-sep">
@@ -1621,15 +1492,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               onClick={handleDiscard}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                viewBox="0 0 16 16"
-              >
-                <path d="M4.5 6.5H10a3.5 3.5 0 1 1 0 7H7.5M4.5 6.5 7 4M4.5 6.5 7 9" />
-              </svg>
+              <HistoryRestoreIcon size={14} />
               <span>{copy.discardChanges}</span>
             </button>
             <button
@@ -1640,16 +1503,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               onClick={handleSave}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                viewBox="0 0 16 16"
-              >
-                <path d="M3 2.5h8.2L13.5 4.8V13a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1Z" />
-                <path d="M5 2.5v3.5h5V2.5M5 14v-4h6v4" />
-              </svg>
+              <SaveIcon size={14} />
               <span>{status === 'saving' ? messages.settings.saving : messages.settings.save}</span>
             </button>
           </div>
@@ -2240,15 +2094,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                             }}
                             type="button"
                           >
-                            <svg
-                              aria-hidden="true"
-                              fill="none"
-                              stroke="currentColor"
-                              strokeWidth="1.4"
-                              viewBox="0 0 16 16"
-                            >
-                              <path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5H12.5A1.5 1.5 0 0 1 14 6v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 12V4.5Z" />
-                            </svg>
+                            <FolderOpenIcon size={14} />
                             <span>{copy.openDir}</span>
                           </button>
                         ) : null}
@@ -2435,21 +2281,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                             }
                             type="button"
                           >
-                            <svg
-                              aria-hidden="true"
-                              fill="none"
-                              height="13"
-                              stroke="currentColor"
-                              strokeWidth="1.5"
-                              viewBox="0 0 16 16"
-                              width="13"
-                            >
-                              <path
-                                d="M3.5 6.5H10a3 3 0 1 1 0 6H7M3.5 6.5 6 4M3.5 6.5 6 9"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
+                            <HistoryRestoreIcon size={13} />
                             <span>
                               {index === 0
                                 ? lang === 'en'
@@ -2527,15 +2359,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   rel="noopener noreferrer"
                   target="_blank"
                 >
-                  <svg
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    viewBox="0 0 16 16"
-                  >
-                    <path d="M6 4.5 2.5 8 6 11.5M10 4.5 13.5 8 10 11.5" strokeLinecap="round" />
-                  </svg>
+                  <CodeIcon size={14} />
                   <span>{messages.settings.aboutSourceLink}</span>
                 </a>
                 <a
@@ -2545,16 +2369,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   rel="noopener noreferrer"
                   target="_blank"
                 >
-                  <svg
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    viewBox="0 0 16 16"
-                  >
-                    <path d="M4 2.5h5.5L12.5 5.5v8h-8.5z" strokeLinejoin="round" />
-                    <path d="M9.5 2.5v3h3" strokeLinejoin="round" />
-                  </svg>
+                  <FileTextIcon size={14} />
                   <span>{messages.settings.aboutLicenseLink}</span>
                 </a>
                 <a
@@ -2564,16 +2379,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   rel="noopener noreferrer"
                   target="_blank"
                 >
-                  <svg
-                    aria-hidden="true"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                    viewBox="0 0 16 16"
-                  >
-                    <circle cx="8" cy="8" r="5.5" />
-                    <path d="M8 7.2v3.6M8 5.2h.01" strokeLinecap="round" />
-                  </svg>
+                  <InfoIcon size={14} />
                   <span>{messages.settings.aboutNoticesLink}</span>
                 </a>
               </div>
@@ -2979,12 +2785,12 @@ function AiAssistantRedirectSection(props: { readonly lang?: Locale }): ReactEle
       en: {
         title: 'AI Assistant',
         desc: 'Setup wizard, safety gate, and connection check live in AI Assistant',
-        cta: 'Open AI Hub',
+        cta: 'Open AI Assistant',
       },
       ja: {
         title: 'AI アシスタント',
         desc: '接続ウィザード・安全ゲート・疎通確認は AI アシスタントに統合されました',
-        cta: 'AI 画面へ',
+        cta: 'AI アシスタントへ',
       },
     },
     props.lang,
@@ -3002,17 +2808,7 @@ function AiAssistantRedirectSection(props: { readonly lang?: Locale }): ReactEle
           data-psb="settings-ai-redirect"
           href={routeToHash('ai')}
         >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="14"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            viewBox="0 0 24 24"
-            width="14"
-          >
-            <path d="M12 2L14.5 9.5L22 12L14.5 14.5L12 22L9.5 14.5L2 12L9.5 9.5L12 2Z" />
-          </svg>
+          <SparklesIcon size={14} />
           <span>{copy.cta}</span>
         </a>
       </div>

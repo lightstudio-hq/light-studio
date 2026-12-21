@@ -126,8 +126,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
   'zh-CN': {
     heading: '一键同步上线',
     rootDirLabel: '网站根目录（包含 index.html）',
-    rootDirHint:
-      '自动封装单语言根入口或多语言大门页、.nojekyll 与 _headers，直接对应正式导出的外层文件夹。',
+    rootDirHint: '自动封装单语言根入口或多语言大门页及托管配置文件，直接对应正式导出的外层文件夹。',
     desktopOnlyHint:
       '平台密钥安全保险箱与一键加密同步仅在桌面端软件中可用；网页模式下请改用导出 ZIP 手动上传。',
     vaultUnavailableWarning: '当前系统未启用加密凭证保险箱，为保障账号安全已禁止保存密钥。',
@@ -162,8 +161,8 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ossBucket: '存储桶名称',
       ossPrefix: '子目录前缀（可选）',
       ossCustomDomain: '自定义域名（建议填写）',
-      ossAkId: 'AccessKey ID',
-      ossAkSecret: 'AccessKey Secret',
+      ossAkId: '访问密钥编号（AccessKey ID）',
+      ossAkSecret: '访问密钥（AccessKey Secret）',
       customDomainOptional: '自定义域名（可选）',
     },
     vault: {
@@ -192,8 +191,8 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       syncNowBtn: '确认同步上线',
       syncingBtn: '正在同步…',
       clearSnapshotsBtn: '清空本地快照',
-      rollbackBtn: '退回此版',
-      snapshotMissingTip: '对应本地快照已被清理，无法退回',
+      rollbackBtn: '切回此版',
+      snapshotMissingTip: '对应本地快照已被清理，无法切回',
     },
     diffDialog: {
       title: '确认同步清单与上线',
@@ -202,14 +201,14 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       summaryCounts:
         '本次将新增 {added} 项、更新 {updated} 项、清理 {deleted} 项失效旧文件，跳过 {unchanged} 项未改动文件。',
       safeDeleteNote:
-        '安全保护：仅清理光影工坊专属清单登记的失效文件，仓库或存储桶里原有的其他文件绝不会被触碰。',
+        '安全保护：仅清理 Light Studio（光影工坊）专属清单登记的失效文件，仓库或存储桶里原有的其他文件绝不会被触碰。',
       targetUrlLabel: '预计上线网址',
       firstManifestNote: '首次同步会记录受管文件清单，不影响同目录原有其他文件。',
     },
     rollbackDialog: {
-      title: '确认退回历史版本',
+      title: '确认切回历史版本',
       message: '将按选中的历史记录把线上站点恢复到对应版本，并自动核验公网访问结果。',
-      confirmBtn: '确认退回',
+      confirmBtn: '确认切回',
       cancelBtn: '取消',
     },
     clearSnapshotsDialog: {
@@ -243,7 +242,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       pollLost: '查询同步任务进度时连接中断，请刷新上线记录核对结果。',
     },
     history: {
-      title: '最近上线档案与版本退回',
+      title: '最近上线档案与版本切回',
       empty: '尚未记录过平台上线。',
       snapshotsNote: '阿里云本地恢复快照：共 {count} 份（{size}）',
       verifyLabels: {
@@ -267,7 +266,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     desktopOnlyHint:
       '平台金鑰保險箱與一鍵加密同步僅在桌面端軟體中可用；網頁模式請改為匯出 ZIP 手動上傳。',
     vaultUnavailableWarning: '目前系統未啟用加密憑證保險箱，為保障帳號安全已禁止儲存金鑰。',
-    readOnlyNotice: '目前站點處於唯讀保護中，儲存配置與同步操作已停用。',
+    readOnlyNotice: '目前網站處於唯讀保護中，儲存配置與同步操作已停用。',
     platformLabels: {
       'cloudflare-pages': 'Cloudflare Pages',
       'github-pages': 'GitHub Pages',
@@ -298,8 +297,8 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ossBucket: '儲存桶名稱',
       ossPrefix: '子目錄前綴（可選）',
       ossCustomDomain: '自訂網域（建議填寫）',
-      ossAkId: 'AccessKey ID',
-      ossAkSecret: 'AccessKey Secret',
+      ossAkId: '访问密钥编号（AccessKey ID）',
+      ossAkSecret: '访问密钥（AccessKey Secret）',
       customDomainOptional: '自訂網域（可選）',
     },
     vault: {
@@ -327,9 +326,9 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       checkingPlan: '正在核對平台與變動…',
       syncNowBtn: '確認同步上線',
       syncingBtn: '正在同步…',
-      clearSnapshotsBtn: '清空本地快照',
-      rollbackBtn: '退回此版',
-      snapshotMissingTip: '對應本地快照已被清理，無法退回',
+      clearSnapshotsBtn: '清空本機快照',
+      rollbackBtn: '切回此版',
+      snapshotMissingTip: '對應本機快照已被清理，無法切回',
     },
     diffDialog: {
       title: '確認同步清單與上線',
@@ -338,20 +337,20 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       summaryCounts:
         '本次將新增 {added} 項、更新 {updated} 項、清理 {deleted} 項失效舊檔，略過 {unchanged} 項未變動檔案。',
       safeDeleteNote:
-        '安全保護：僅清理光影工坊專屬清單登記的失效檔案，倉庫或儲存桶原有其他檔案絕不被觸碰。',
+        '安全保護：僅清理 Light Studio（光影工坊）專屬清單登記的失效檔案，倉庫或儲存桶原有其他檔案絕不被觸碰。',
       targetUrlLabel: '預計上線網址',
-      firstManifestNote: '首次同步會記錄受管檔案清單，不影響同目錄原有其他檔案。',
+      firstManifestNote: '首次同步會紀錄受管檔案清單，不影響同目錄原有其他檔案。',
     },
     rollbackDialog: {
-      title: '確認退回歷史版本',
-      message: '將依所選歷史紀錄將線上站點恢復至對應版本，並自動核驗公網存取狀態。',
-      confirmBtn: '確認退回',
+      title: '確認切回歷史版本',
+      message: '將依所選歷史紀錄將線上網站還原至對應版本，並自動核驗公網存取狀態。',
+      confirmBtn: '確認切回',
       cancelBtn: '取消',
     },
     clearSnapshotsDialog: {
-      title: '清空阿里雲本地恢復快照？',
+      title: '清空阿里雲本機還原快照？',
       message:
-        '清空後將無法從本地退回此前保留的阿里雲 OSS 歷史版本（不影響目前已在線上執行的網站）。',
+        '清空後將無法從本機切回此前保留的阿里雲 OSS 歷史版本（不影響目前已在線上執行的網站）。',
       confirmBtn: '確認清空',
       cancelBtn: '取消',
     },
@@ -362,26 +361,26 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       upload: '增量上傳變動檔案…',
       finalize: '提交並啟用線上版本…',
       commit: '建立版本提交…',
-      snapshot: '儲存本地恢復快照…',
+      snapshot: '儲存本機還原快照…',
       verify: '巡檢線上存取結果…',
       record: '寫入上線檔案單…',
-      rollback: '恢復選定歷史版本…',
+      rollback: '還原選定歷史版本…',
     },
     errors: {
       preflightFailed: '平台連線與權限核對失敗，請確認帳號參數與網路後重試。',
       planFailed: '計算待同步變動清單失敗，請確認平台配置與權限後重試。',
       syncStartFailed: '發起同步任務失敗，請確認沒有正在執行的建置或發布後再試。',
-      rollbackStartFailed: '發起退回歷史版本失敗，請確認對應平台配置與憑證仍存在。',
-      clearSnapshotsFailed: '清空本地恢復快照失敗，請稍後重試。',
+      rollbackStartFailed: '發起切回歷史版本失敗，請確認對應平台配置與憑證仍存在。',
+      clearSnapshotsFailed: '清空本機還原快照失敗，請稍後重試。',
       taskLocked: '目前已有建置、發布或同步任務正在執行，請等待完成後重試。',
-      syncInProgress: '已有同步或退版任務正在進行，請等待目前任務完成。',
+      syncInProgress: '已有同步或切版任務正在進行，請等待目前任務完成。',
       vaultMissing: '尚未在本機保險箱找到該平台的加密憑證，請先儲存憑證。',
       pollLost: '查詢同步任務進度時連線中斷，請重新整理上線紀錄核對結果。',
     },
     history: {
-      title: '最近上線檔案與版本退回',
-      empty: '尚未記錄平台同步上線。',
-      snapshotsNote: '阿里雲本地恢復快照：共 {count} 份（{size}）',
+      title: '最近上線檔案與版本切回',
+      empty: '尚未紀錄平台同步上線。',
+      snapshotsNote: '阿里雲本機還原快照：共 {count} 份（{size}）',
       verifyLabels: {
         passed: '公網巡檢通過',
         warnings: '巡檢有提醒',
@@ -435,8 +434,8 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ossBucket: 'Bucket name',
       ossPrefix: 'Key prefix (optional)',
       ossCustomDomain: 'Custom domain (recommended)',
-      ossAkId: 'AccessKey ID',
-      ossAkSecret: 'AccessKey Secret',
+      ossAkId: '访问密钥编号（AccessKey ID）',
+      ossAkSecret: '访问密钥（AccessKey Secret）',
       customDomainOptional: 'Custom domain (optional)',
     },
     vault: {
@@ -539,7 +538,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     rootDirHint:
       '単言語ルートまたは多言語入口ページ・.nojekyll・_headers を自動構成して同期します。',
     desktopOnlyHint:
-      '認証金庫とワンクリック同期はデスクトップアプリ専用です。ブラウザモードでは ZIP 出力をご利用ください。',
+      '認証金庫とワンクリック同期はデスクトップアプリ専用です。ブラウザーモードでは ZIP 出力をご利用ください。',
     vaultUnavailableWarning:
       'OS の暗号化キーストアが利用できないため、平文保存を防ぐため認証情報の保存は無効です。',
     readOnlyNotice: '読み取り専用ロック中のため、設定保存と同期は無効です。',
@@ -573,8 +572,8 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ossBucket: 'バケット名',
       ossPrefix: 'パスプレフィックス（任意）',
       ossCustomDomain: 'カスタムドメイン（推奨）',
-      ossAkId: 'AccessKey ID',
-      ossAkSecret: 'AccessKey Secret',
+      ossAkId: '访问密钥编号（AccessKey ID）',
+      ossAkSecret: '访问密钥（AccessKey Secret）',
       customDomainOptional: 'カスタムドメイン（任意）',
     },
     vault: {

@@ -6,7 +6,7 @@
  * - 底部：孤岛「放入顶栏」或出入计数 + 一键「编辑此页」。
  */
 import type { PointerEvent as ReactPointerEvent, ReactElement } from 'react';
-import { Menu } from '@psb/ui-kit';
+import { EditIcon, HomeIcon, Menu, MoreHorizontalIcon } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { pageEditorHash } from '../../app/router.js';
@@ -188,17 +188,7 @@ export function BoardCard({
         <div className="board-card-head-left">
           {isHome ? (
             <span aria-label={bt.homeTag} className="board-home-icon" title={bt.homeTag}>
-              <svg
-                aria-hidden="true"
-                fill="none"
-                height="13"
-                stroke="currentColor"
-                strokeWidth="1.6"
-                viewBox="0 0 16 16"
-                width="13"
-              >
-                <path d="M2.5 7.5 8 3l5.5 4.5V13a1 1 0 0 1-1 1h-3v-3.5h-3V14h-3a1 1 0 0 1-1-1z" />
-              </svg>
+              <HomeIcon size={13} />
             </span>
           ) : null}
           <strong className="board-card-title" title={page.title}>
@@ -215,11 +205,7 @@ export function BoardCard({
             onPointerDown={(event) => event.stopPropagation()}
             title={text.menuSummary}
           >
-            <svg aria-hidden="true" fill="currentColor" height="14" viewBox="0 0 16 16" width="14">
-              <circle cx="3.5" cy="8" r="1.2" />
-              <circle cx="8" cy="8" r="1.2" />
-              <circle cx="12.5" cy="8" r="1.2" />
-            </svg>
+            <MoreHorizontalIcon size={14} />
           </Menu.Trigger>
           <Menu.Portal className="psb-dialog-portal">
             <Menu.Positioner
@@ -392,15 +378,7 @@ export function BoardCard({
           href={pageEditorHash(page.id)}
           onClick={(event) => event.stopPropagation()}
         >
-          <svg
-            aria-hidden="true"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            viewBox="0 0 16 16"
-          >
-            <path d="M11.3 2.7a1.5 1.5 0 0 1 2.1 2.1L5.5 12.7l-3 .8.8-3 8-7.8Z" />
-          </svg>
+          <EditIcon size={13} />
           <span>{bt.boardEditPageBtn}</span>
         </a>
       </footer>

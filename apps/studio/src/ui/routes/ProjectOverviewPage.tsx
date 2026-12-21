@@ -8,6 +8,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import {
+  CameraIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  ImportIcon,
+  PanelRightIcon,
+  PlayIcon,
+} from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import type {
@@ -18,7 +27,6 @@ import type {
   TimelineCommitView,
   WorkSummaryView,
 } from '../data/types.js';
-import { IconCamera, IconChevronRight } from '../features/library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../features/library/use-safe-image.js';
 import { useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
 import { formatCommitSummary } from './project-overview-model.js';
@@ -81,7 +89,7 @@ const OVERVIEW_COPY_BY_LANG: Readonly<Record<Locale, OverviewCopy>> = {
     readonlyBanner:
       '当前处于只读保护模式（可能有其它窗口或检查工具正在读取本项目），保存与改动已暂停。',
     importPhotos: '导入照片',
-    editPages: '编辑',
+    editPages: '编辑页面',
     toggleRightCollapse: '折叠最近改动',
     toggleRightExpand: '展开最近改动',
     statPages: '页面',
@@ -114,7 +122,7 @@ const OVERVIEW_COPY_BY_LANG: Readonly<Record<Locale, OverviewCopy>> = {
     readonlyBanner:
       '目前處於唯讀保護模式（可能有其他視窗或檢查工具正在讀取本專案），儲存與改動已暫停。',
     importPhotos: '匯入照片',
-    editPages: '編輯',
+    editPages: '編輯頁面',
     toggleRightCollapse: '摺疊最近改動',
     toggleRightExpand: '展開最近改動',
     statPages: '頁面',
@@ -147,7 +155,7 @@ const OVERVIEW_COPY_BY_LANG: Readonly<Record<Locale, OverviewCopy>> = {
     readonlyBanner:
       'Read-only protection active (another window or checker may be reading this project). Editing is paused.',
     importPhotos: 'Import photos',
-    editPages: 'Edit',
+    editPages: 'Edit pages',
     toggleRightCollapse: 'Collapse recent changes',
     toggleRightExpand: 'Expand recent changes',
     statPages: 'Pages',
@@ -180,7 +188,7 @@ const OVERVIEW_COPY_BY_LANG: Readonly<Record<Locale, OverviewCopy>> = {
     readonlyBanner:
       '別のウィンドウまたはツールがこのプロジェクトを参照中のため読み取り専用になっています。保存と編集は一時停止中です。',
     importPhotos: '写真をインポート',
-    editPages: '編集',
+    editPages: 'ページを編集',
     toggleRightCollapse: '最近の変更を折りたたむ',
     toggleRightExpand: '最近の変更を展開',
     statPages: 'ページ',
@@ -290,15 +298,7 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
               href="#/import"
               title={copy.importPhotos}
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                viewBox="0 0 16 16"
-              >
-                <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 11.5v1.5A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5v-1.5" />
-              </svg>
+              <ImportIcon size={15} />
             </a>
             <a className="btn btn-primary" data-psb="overview-edit" href="#/pages">
               {copy.editPages}
@@ -313,16 +313,7 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
               title={changelogCollapsed ? copy.toggleRightExpand : copy.toggleRightCollapse}
               type="button"
             >
-              <svg
-                aria-hidden="true"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.4"
-                viewBox="0 0 16 16"
-              >
-                <rect height="11" rx="1.6" width="12" x="2" y="2.5" />
-                <path d="M10 2.5v11" />
-              </svg>
+              <PanelRightIcon size={15} />
             </button>
           </div>
         </div>
@@ -355,7 +346,7 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
             href="#/media?tab=library"
           >
             <span>{copy.recentViewAll}</span>
-            <IconChevronRight size={13} />
+            <ChevronRightIcon size={13} />
           </a>
         </div>
 
@@ -420,11 +411,11 @@ function ContactSheetTile(props: {
     >
       {isVideo ? (
         <span aria-hidden="true" className="sheet-tile-placeholder">
-          ▶
+          <PlayIcon filled size={12} />
         </span>
       ) : url === null ? (
         <span aria-hidden="true" className="sheet-tile-placeholder">
-          <IconCamera size={20} />
+          <CameraIcon size={20} />
         </span>
       ) : (
         <img alt={title} loading="lazy" src={url} />
@@ -533,7 +524,7 @@ function OverviewLightbox(props: {
           title={copy.lightboxCloseTitle}
           type="button"
         >
-          ✕
+          <CloseIcon size={18} />
         </button>
       </div>
       <div className="lb-stage" onClick={handleStageClick}>
@@ -546,7 +537,7 @@ function OverviewLightbox(props: {
             title={copy.lightboxPrev}
             type="button"
           >
-            ←
+            <ChevronLeftIcon size={20} />
           </button>
         ) : null}
         {isVideo ? (
@@ -565,7 +556,7 @@ function OverviewLightbox(props: {
             title={copy.lightboxNext}
             type="button"
           >
-            →
+            <ChevronRightIcon size={20} />
           </button>
         ) : null}
       </div>

@@ -12,6 +12,14 @@ import type {
   KeyboardEvent,
   ReactElement,
 } from 'react';
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  EyeIcon,
+  HistoryRestoreIcon,
+  ImportIcon,
+  PhotoIcon,
+} from '@psb/ui-kit';
 
 import {
   errorKindLabels,
@@ -1177,7 +1185,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                   }}
                   type="button"
                 >
-                  <IconReset />
+                  <HistoryRestoreIcon size={13} />
                   <span>{ui.reselectBtn}</span>
                 </button>
               )}
@@ -1259,7 +1267,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
               <span aria-hidden="true" className="imp-corner imp-corner-bl" />
               <span aria-hidden="true" className="imp-corner imp-corner-br" />
               <div aria-hidden="true" className="imp-drop-emblem">
-                <IconDropEmblem />
+                <ImportIcon size={20} />
               </div>
               <h2 className="imp-drop-heading">{ui.serverHeroTitle}</h2>
               <div className="imp-hero-actions">
@@ -1272,7 +1280,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                   }}
                   type="button"
                 >
-                  <IconPhoto />
+                  <PhotoIcon size={14} />
                   <span>{ui.pickPhotosBtn}</span>
                 </button>
                 <button
@@ -1403,7 +1411,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                         <div className="imp-photo-stage">
                           {isInvalid ? (
                             <div className="imp-card-corrupt">
-                              <IconWarn />
+                              <AlertTriangleIcon size={24} />
                               <span>{item.error ?? ui.tagFailed}</span>
                             </div>
                           ) : item.previewUrl !== null &&
@@ -1437,7 +1445,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                                 type="checkbox"
                               />
                               <span aria-hidden="true" className="imp-card-check">
-                                {isChecked ? '✓' : ''}
+                                {isChecked ? <CheckIcon size={12} /> : null}
                               </span>
                             </>
                           ) : null}
@@ -1473,7 +1481,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                               title={ui.zoomTitle}
                               type="button"
                             >
-                              <IconEye />
+                              <EyeIcon size={14} />
                             </button>
                           ) : null}
                         </div>
@@ -2319,7 +2327,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
               }}
               type="button"
             >
-              <IconReset />
+              <HistoryRestoreIcon size={13} />
               <span>{ui.reselectBtn}</span>
             </button>
           ) : null}
@@ -2378,7 +2386,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
               <span aria-hidden="true" className="imp-corner imp-corner-bl" />
               <span aria-hidden="true" className="imp-corner imp-corner-br" />
               <div aria-hidden="true" className="imp-drop-emblem">
-                <IconDropEmblem />
+                <ImportIcon size={20} />
               </div>
               <h2 className="imp-drop-heading">{ui.desktopHeroTitle}</h2>
               {props.scanning ? <p className="imp-drop-sub">{ui.scanningFolder}</p> : null}
@@ -2394,7 +2402,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
                     }}
                     type="button"
                   >
-                    <IconPhoto />
+                    <PhotoIcon size={14} />
                     <span>{ui.pickPhotosBtn}</span>
                   </button>
                   <button
@@ -2762,7 +2770,7 @@ function DesktopCandidateCard(props: {
       <div className="imp-photo-stage">
         {skippedReason !== undefined ? (
           <div className="imp-card-corrupt">
-            <IconWarn />
+            <AlertTriangleIcon size={24} />
             <span>{messages.import.skipReasons[skippedReason]}</span>
           </div>
         ) : thumbnailUrl !== null && !imgFailed ? (
@@ -2795,7 +2803,7 @@ function DesktopCandidateCard(props: {
         />
         {selectable ? (
           <span aria-hidden="true" className="imp-card-check">
-            {checked ? '✓' : ''}
+            {checked ? <CheckIcon size={12} /> : null}
           </span>
         ) : null}
 
@@ -2824,7 +2832,7 @@ function DesktopCandidateCard(props: {
             title={ui.zoomTitle}
             type="button"
           >
-            <IconEye />
+            <EyeIcon size={14} />
           </button>
         ) : null}
       </div>
@@ -2841,99 +2849,5 @@ function DesktopCandidateCard(props: {
         <span className="imp-exif-chip">{formatBytes(candidate.bytes)}</span>
       </div>
     </div>
-  );
-}
-
-function IconDropEmblem(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="20"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.6}
-      viewBox="0 0 16 16"
-      width="20"
-    >
-      <path d="M8 2.5v7.5m0 0-3-3m3 3 3-3M2.5 11.5v1.5A1.5 1.5 0 0 0 4 14.5h8a1.5 1.5 0 0 0 1.5-1.5v-1.5" />
-    </svg>
-  );
-}
-
-function IconPhoto(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.5}
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <rect height="11" rx="1.5" width="12" x="2" y="2.5" />
-      <circle cx="5.5" cy="6.2" r="1" />
-      <path d="m2.5 11.5 3.3-3.2 2.4 2.2 2.1-1.9 3.2 2.9" />
-    </svg>
-  );
-}
-
-function IconEye(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.5}
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M1.5 8s2.5-4.5 6.5-4.5S14.5 8 14.5 8s-2.5 4.5-6.5 4.5S1.5 8 1.5 8Z" />
-      <circle cx="8" cy="8" r="2" />
-    </svg>
-  );
-}
-
-function IconWarn(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="24"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.5}
-      viewBox="0 0 16 16"
-      width="24"
-    >
-      <path d="M8 2.2 14 13H2L8 2.2Z" />
-      <path d="M8 6.4v3.4M8 11.6h.01" />
-    </svg>
-  );
-}
-
-function IconReset(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      strokeWidth={1.5}
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <path d="M4 5.5H12.5M9.5 3l3 2.5-3 2.5M12 10.5H3.5M6.5 8l-3 2.5 3 2.5" />
-    </svg>
   );
 }

@@ -9,6 +9,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
   AddressInput,
+  ArrowDownIcon,
+  ArrowUpIcon,
   Badge,
   ConfirmDialog,
   EmptyState,
@@ -149,14 +151,14 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     homeHighlight: '首页置顶',
     healthOk: '全站入口通畅',
     healthOrphan: '{count} 页暂无入口',
-    navSectionTitle: '顶部菜单（决定网站顶栏）',
+    navSectionTitle: '顶部导航',
     innerSectionTitle: '独立内页（靠卡片或按钮进入）',
     detailPresetTitle: '作品详情页样式',
-    detailPresetSub: '全站画廊共用 · 不占顶部菜单',
+    detailPresetSub: '全站画廊共用 · 不占顶部导航',
     detailPresetAction: '编辑版式',
     pageCountUnit: '{count} 页',
-    putInNav: '放入顶部菜单',
-    removeFromNav: '移出顶部菜单',
+    putInNav: '放入顶部导航',
+    removeFromNav: '移出顶部导航',
     moveUpNav: '上移',
     moveDownNav: '下移',
     orphanBadge: '暂无入口',
@@ -164,18 +166,18 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     outgoingHeading: '本页出口跳转',
     outgoingEmpty: '本页暂无向外跳转的按钮或卡片链接。',
     incomingHeading: '本页入口来源',
-    incomingEmpty: '暂无其他页面或顶部菜单指向此页，访客可能无法直接进入。',
+    incomingEmpty: '暂无其他页面或顶部导航指向此页，访客可能无法直接进入。',
     quickStructureHeading: '层级与网址快编',
     tidyBoard: '一键整齐排布',
-    boardHubTitle: '网站顶部导航栏（总入口）',
-    boardOrphanHint: '暂无入口 · 可放入顶栏或由其他页连入',
+    boardHubTitle: '网站顶部导航（总入口）',
+    boardOrphanHint: '暂无入口 · 可放入顶部导航或由其他页连入',
     targetTypeLabels: {
       page: '页面',
       work: '作品',
       'block-anchor': '锚点',
       external: '外链',
     },
-    navigationFailed: '调整顶部菜单失败',
+    navigationFailed: '调整顶部导航失败',
     structureFailed: '调整页面位置失败',
     addressFailed: '保存页面地址失败',
     structureSaved: '页面位置已更新',
@@ -1070,7 +1072,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                                   onClick={() => moveNavEntry(page.id, -1)}
                                   type="button"
                                 >
-                                  ↑
+                                  <ArrowUpIcon size={13} />
                                 </button>
                                 <button
                                   aria-label={`${wb.moveDownNav} ${page.title}`}
@@ -1081,7 +1083,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                                   onClick={() => moveNavEntry(page.id, 1)}
                                   type="button"
                                 >
-                                  ↓
+                                  <ArrowDownIcon size={13} />
                                 </button>
                                 <button
                                   aria-label={`${wb.removeFromNav} ${page.title}`}

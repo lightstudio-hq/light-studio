@@ -11,6 +11,15 @@ import '../features/publish/publish.css';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
+import {
+  DesktopIcon,
+  ExternalLinkIcon,
+  MobileIcon,
+  PanelRightIcon,
+  PlayIcon,
+  RefreshIcon,
+  TabletIcon,
+} from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import type { BuildViewState } from '../data/build-events.js';
@@ -82,7 +91,7 @@ const PREVIEW_PAGE_COPY: Readonly<Record<Locale, PreviewPageCopy>> = {
     deviceTablet: '平板',
     toggleRailClose: '摺疊發布步驟',
     toggleRailOpen: '展開發布步驟',
-    openPreview: '開啟本地預覽',
+    openPreview: '開啟本機預覽',
     childSuffix: '（子頁）',
     iframeTitle: '發布整站預覽',
     readonlyBuildHint: '目前專案處於唯讀保護狀態，暫無法重新建置預覽。',
@@ -114,124 +123,6 @@ const PREVIEW_PAGE_COPY: Readonly<Record<Locale, PreviewPageCopy>> = {
     readonlyBuildHint: '現在読み取り専用保護中のため、プレビューの再ビルドはできません。',
   },
 };
-
-function DeviceDesktopIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="15"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="15"
-    >
-      <rect height="9" rx="1" width="13" x="1.5" y="2.5" />
-      <path d="M5.5 13.5h5M8 11.5v2" />
-    </svg>
-  );
-}
-
-function DeviceTabletIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="15"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="15"
-    >
-      <rect height="12" rx="1.2" width="10" x="3" y="2" />
-      <circle cx="8" cy="11.8" fill="currentColor" r="0.6" />
-    </svg>
-  );
-}
-
-function DeviceMobileIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="15"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="15"
-    >
-      <rect height="12" rx="1.2" width="7" x="4.5" y="2" />
-      <path d="M7 12h2" />
-    </svg>
-  );
-}
-
-function BuildPlayIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="13"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      viewBox="0 0 16 16"
-      width="13"
-    >
-      <path d="M4.5 3.2 12.8 8l-8.3 4.8V3.2Z" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function RefreshIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M13 4.8A5.5 5.5 0 1 0 13.4 9.2" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M13.5 2.5v2.8h-2.8" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function OpenPreviewIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="14"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="14"
-    >
-      <path d="M6.5 3.5h-3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-3" />
-      <path d="M9.5 2.5h4v4M13.5 2.5 7.5 8.5" strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function FoldRailIcon(): ReactElement {
-  return (
-    <svg
-      aria-hidden="true"
-      fill="none"
-      height="15"
-      stroke="currentColor"
-      strokeWidth="1.4"
-      viewBox="0 0 16 16"
-      width="15"
-    >
-      <rect height="11" rx="1.6" width="12" x="2" y="2.5" />
-      <path d="M10 2.5v11" />
-    </svg>
-  );
-}
 
 export function PreviewPage(props: PreviewPageProps): ReactElement {
   const lang = useUiLanguage();
@@ -519,7 +410,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
               title={readOnly ? copy.readonlyBuildHint : undefined}
               type="button"
             >
-              <BuildPlayIcon />
+              <PlayIcon size={13} />
               <span>
                 {props.build.status === 'running'
                   ? interpolate(messages.preview.buildRunning, {
@@ -538,7 +429,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
               title={messages.preview.refresh}
               type="button"
             >
-              <RefreshIcon />
+              <RefreshIcon size={14} />
             </button>
             {effectiveProbe.state === 'ready' ? (
               <a
@@ -550,7 +441,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 target="_blank"
                 title={copy.openPreview}
               >
-                <OpenPreviewIcon />
+                <ExternalLinkIcon size={14} />
               </a>
             ) : null}
 
@@ -566,7 +457,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={messages.preview.deviceDesktop}
                 type="button"
               >
-                <DeviceDesktopIcon />
+                <DesktopIcon size={15} />
               </button>
               <button
                 aria-label={copy.deviceTablet}
@@ -579,7 +470,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={copy.deviceTablet}
                 type="button"
               >
-                <DeviceTabletIcon />
+                <TabletIcon size={15} />
               </button>
               <button
                 aria-label={messages.preview.deviceMobile}
@@ -592,7 +483,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={messages.preview.deviceMobile}
                 type="button"
               >
-                <DeviceMobileIcon />
+                <MobileIcon size={15} />
               </button>
             </div>
 
@@ -610,7 +501,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={railCollapsed ? copy.toggleRailOpen : copy.toggleRailClose}
                 type="button"
               >
-                <FoldRailIcon />
+                <PanelRightIcon size={15} />
               </button>
             )}
           </div>
@@ -655,7 +546,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
           ) : (
             <div className="pub-preview-empty">
               <div aria-hidden="true" className="pub-preview-empty-icon">
-                <DeviceDesktopIcon />
+                <DesktopIcon size={15} />
               </div>
               <p className="pub-preview-empty-title">{messages.preview.pendingTitle}</p>
             </div>

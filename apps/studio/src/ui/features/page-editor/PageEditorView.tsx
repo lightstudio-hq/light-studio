@@ -28,8 +28,10 @@ import type { ChangeEvent, MouseEvent, ReactElement } from 'react';
 import {
   AddressInput,
   Badge,
+  ChevronDownIcon,
   ConfirmDialog,
   Menu,
+  MoreHorizontalIcon,
   PageHeader,
   PreviewFrame,
   SaveDock,
@@ -1270,7 +1272,7 @@ function ModuleCanvas(props: {
                   props.onSelect(selected ? null : index);
                 }}
               >
-                ⌄
+                <ChevronDownIcon size={14} />
               </button>
               <Menu.Root>
                 <Menu.Trigger
@@ -1278,7 +1280,7 @@ function ModuleCanvas(props: {
                   className="psb-row-menu-trigger psb-builder-card-menu"
                   data-testid={`builder-card-${index}-menu`}
                 >
-                  ⋯
+                  <MoreHorizontalIcon size={14} />
                 </Menu.Trigger>
                 <Menu.Portal className="psb-dialog-portal">
                   <Menu.Positioner

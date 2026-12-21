@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '@psb/ui-kit';
 
 import { useSafeImportThumbUrl } from '../library/use-safe-image.js';
 import { useRestoreOpenerFocus } from '../../hooks/use-dialog-focus.js';
@@ -151,7 +152,7 @@ function ImportLightboxDialog(props: {
           title={labels.closeAria}
           type="button"
         >
-          ✕
+          <CloseIcon size={18} />
         </button>
       </div>
       <div className="lb-stage">
@@ -165,7 +166,7 @@ function ImportLightboxDialog(props: {
             title={labels.prevAria}
             type="button"
           >
-            ←
+            <ChevronLeftIcon size={20} />
           </button>
         ) : null}
         {showImage ? (
@@ -194,7 +195,7 @@ function ImportLightboxDialog(props: {
             title={labels.nextAria}
             type="button"
           >
-            →
+            <ChevronRightIcon size={20} />
           </button>
         ) : null}
       </div>

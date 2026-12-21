@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '@psb/ui-kit';
 
 import {
   formatLocaleList,
@@ -245,7 +246,7 @@ export function MediaNativeLightbox(props: {
           title={copy.common.close}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="lb-stage" onClick={handleStageClick}>
@@ -256,7 +257,7 @@ export function MediaNativeLightbox(props: {
             onClick={() => props.onChangeIndex((props.index - 1 + total) % total)}
             type="button"
           >
-            ‹
+            <ChevronLeftIcon size={20} />
           </button>
         ) : null}
         {imageUrl !== null ? (
@@ -273,7 +274,7 @@ export function MediaNativeLightbox(props: {
             onClick={() => props.onChangeIndex((props.index + 1) % total)}
             type="button"
           >
-            ›
+            <ChevronRightIcon size={20} />
           </button>
         ) : null}
       </div>
@@ -366,7 +367,7 @@ export function CreateSeriesModal(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">
@@ -515,7 +516,7 @@ export function SwapSinglePhotoModal(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">
@@ -612,7 +613,7 @@ export function DeleteWorkConfirmModal(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">

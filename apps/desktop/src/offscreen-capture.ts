@@ -19,6 +19,8 @@ import {
 
 import { BrowserWindow, app, session as electronSession, type Session } from 'electron';
 
+import { DEFAULT_DESKTOP_LOCALE, getDesktopMessages, type DesktopLocale } from './i18n.js';
+
 const MAX_CAPTURE_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_VIEWPORTS_PER_REQUEST = 8;
 const MAX_FULL_PAGE_HEIGHT = 4096;
@@ -141,29 +143,31 @@ export function verifyCaptureToken(
 
 export function validateCapturePayload(
   raw: unknown,
+  locale: DesktopLocale = DEFAULT_DESKTOP_LOCALE,
 ):
   | { readonly ok: true; readonly value: ValidatedOffscreenCaptureRequest }
   | { readonly ok: false; readonly error: string } {
+  const m = getDesktopMessages(locale).capture;
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    return { ok: false, error: '请求体必须是 JSON 对象' };
+    return { ok: false, error: m.bodyMustBeObject };
   }
   const obj = raw as Record<string, unknown>;
   const rawTarget = obj['target'];
   if (typeof rawTarget !== 'object' || rawTarget === null || Array.isArray(rawTarget)) {
-    return { ok: false, error: '缺少 target 对象' };
+    return { ok: false, error: m.missingTarget };
   }
   const targetRec = rawTarget as Record<string, unknown>;
   let target: ValidatedOffscreenCaptureRequest['target'];
   if (targetRec['kind'] === 'html') {
     if (typeof targetRec['html'] !== 'string' || targetRec['html'].length === 0) {
-      return { ok: false, error: 'target.html 必须为非空字符串' };
+      return { ok: false, error: m.htmlRequired };
     }
     const baseUrl =
       typeof targetRec['baseUrl'] === 'string' && targetRec['baseUrl'].trim().length > 0
         ? targetRec['baseUrl'].trim()
         : undefined;
     if (baseUrl !== undefined && !isLoopbackHttpUrl(baseUrl)) {
-      return { ok: false, error: 'target.baseUrl 仅允许 127.0.0.1 环回地址' };
+      return { ok: false, error: m.baseUrlLoopbackOnly };
     }
     target = {
       kind: 'html',
@@ -172,25 +176,25 @@ export function validateCapturePayload(
     };
   } else if (targetRec['kind'] === 'url') {
     if (typeof targetRec['url'] !== 'string' || !isLoopbackHttpUrl(targetRec['url'])) {
-      return { ok: false, error: 'target.url 仅允许 127.0.0.1 环回 http(s) 地址' };
+      return { ok: false, error: m.urlLoopbackOnly };
     }
     target = { kind: 'url', url: targetRec['url'].trim() };
   } else {
-    return { ok: false, error: 'target.kind 必须是 html 或 url' };
+    return { ok: false, error: m.invalidTargetKind };
   }
 
   const rawViewports = obj['viewports'];
   if (!Array.isArray(rawViewports) || rawViewports.length === 0) {
-    return { ok: false, error: 'viewports 必须是非空数组' };
+    return { ok: false, error: m.viewportsRequired };
   }
   if (rawViewports.length > MAX_VIEWPORTS_PER_REQUEST) {
-    return { ok: false, error: `viewports 最多支持 ${String(MAX_VIEWPORTS_PER_REQUEST)} 个视口` };
+    return { ok: false, error: m.viewportsTooMany(MAX_VIEWPORTS_PER_REQUEST) };
   }
 
   const viewports: OffscreenViewportRequest[] = [];
   for (const item of rawViewports) {
     if (typeof item !== 'object' || item === null || Array.isArray(item)) {
-      return { ok: false, error: 'viewport 项必须是对象' };
+      return { ok: false, error: m.viewportMustBeObject };
     }
     const vp = item as Record<string, unknown>;
     const name =
@@ -207,7 +211,7 @@ export function validateCapturePayload(
       height < 100 ||
       height > 4096
     ) {
-      return { ok: false, error: `viewport ${name} 尺寸超出允许范围（100..3840 × 100..4096）` };
+      return { ok: false, error: m.viewportSizeOutOfRange(name) };
     }
     const dprRaw = vp['deviceScaleFactor'];
     const deviceScaleFactor =
@@ -554,10 +558,12 @@ function injectBaseTagIfLoopback(html: string, baseUrl: string | undefined): str
 function readJsonBody(
   req: IncomingMessage,
   maxBytes: number,
+  locale: DesktopLocale = DEFAULT_DESKTOP_LOCALE,
 ): Promise<
   | { readonly ok: true; readonly body: unknown }
   | { readonly ok: false; readonly status: 400 | 413; readonly error: string }
 > {
+  const m = getDesktopMessages(locale).capture;
   return new Promise((resolveBody) => {
     const chunks: Buffer[] = [];
     let total = 0;
@@ -567,7 +573,7 @@ function readJsonBody(
       total += chunk.byteLength;
       if (total > maxBytes) {
         finished = true;
-        resolveBody({ ok: false, status: 413, error: '请求体过大' });
+        resolveBody({ ok: false, status: 413, error: m.bodyTooLarge });
         req.destroy();
         return;
       }
@@ -580,18 +586,18 @@ function readJsonBody(
         const text = Buffer.concat(chunks).toString('utf8');
         resolveBody({ ok: true, body: JSON.parse(text) as unknown });
       } catch {
-        resolveBody({ ok: false, status: 400, error: '无效的 JSON 请求体' });
+        resolveBody({ ok: false, status: 400, error: m.invalidJsonBody });
       }
     });
     req.on('error', () => {
       if (finished) return;
       finished = true;
-      resolveBody({ ok: false, status: 400, error: '读取请求失败' });
+      resolveBody({ ok: false, status: 400, error: m.readRequestFailed });
     });
     req.on('close', () => {
       if (finished || req.complete) return;
       finished = true;
-      resolveBody({ ok: false, status: 400, error: '读取请求中断' });
+      resolveBody({ ok: false, status: 400, error: m.readRequestAborted });
     });
   });
 }
@@ -609,7 +615,9 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 /**
  * 启动 Electron 主进程内置的离屏视觉截图环回服务（`127.0.0.1:0`）。
  */
-export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureServer> {
+export async function startOffscreenCaptureServer(
+  getLocale: () => DesktopLocale = () => DEFAULT_DESKTOP_LOCALE,
+): Promise<OffscreenCaptureServer> {
   const token = randomBytes(24).toString('hex');
   const renderedHtmlRoutes = new Map<string, Buffer>();
   let serverPort = 0;
@@ -948,13 +956,14 @@ export async function startOffscreenCaptureServer(): Promise<OffscreenCaptureSer
       return;
     }
 
-    void readJsonBody(req, MAX_CAPTURE_BODY_BYTES)
+    const activeLocale = getLocale();
+    void readJsonBody(req, MAX_CAPTURE_BODY_BYTES, activeLocale)
       .then(async (bodyResult) => {
         if (!bodyResult.ok) {
           sendJson(res, bodyResult.status, { ok: false, error: bodyResult.error });
           return;
         }
-        const validated = validateCapturePayload(bodyResult.body);
+        const validated = validateCapturePayload(bodyResult.body, activeLocale);
         if (!validated.ok) {
           sendJson(res, 400, { ok: false, error: validated.error });
           return;

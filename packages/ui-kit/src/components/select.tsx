@@ -7,6 +7,8 @@
 import { Select as BaseSelect } from '@base-ui/react/select';
 import type { ReactElement, ReactNode } from 'react';
 
+import { CheckIcon, ChevronDownIcon } from './icons.js';
+
 export interface SelectOption {
   readonly value: string;
   readonly label: string;
@@ -94,17 +96,7 @@ export function Select(props: SelectProps): ReactElement {
           }}
         </BaseSelect.Value>
         <BaseSelect.Icon className="psb-select-icon">
-          <svg
-            aria-hidden="true"
-            fill="none"
-            height="12"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            viewBox="0 0 16 16"
-            width="12"
-          >
-            <path d="m4 6 4 4 4-4" />
-          </svg>
+          <ChevronDownIcon size={13} />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal className="psb-dialog-portal">
@@ -129,17 +121,7 @@ export function Select(props: SelectProps): ReactElement {
                     <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
                   </span>
                   <BaseSelect.ItemIndicator className="psb-select-item-indicator">
-                    <svg
-                      aria-hidden="true"
-                      fill="none"
-                      height="12"
-                      stroke="currentColor"
-                      strokeWidth="1.8"
-                      viewBox="0 0 16 16"
-                      width="12"
-                    >
-                      <path d="m3.5 8.5 3 3 6-6.5" />
-                    </svg>
+                    <CheckIcon size={13} />
                   </BaseSelect.ItemIndicator>
                 </BaseSelect.Item>
               ))}

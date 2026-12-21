@@ -8,6 +8,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '@psb/ui-kit';
 
 import {
   enMessages,
@@ -1079,7 +1080,7 @@ function ReadySeriesBody(props: {
                         onClick={() => props.onMoveMember(memberId, 'up')}
                         type="button"
                       >
-                        ←
+                        <ChevronLeftIcon size={14} />
                       </button>
                       <button
                         aria-label={extra.moveLater}
@@ -1088,7 +1089,7 @@ function ReadySeriesBody(props: {
                         onClick={() => props.onMoveMember(memberId, 'down')}
                         type="button"
                       >
-                        →
+                        <ChevronRightIcon size={14} />
                       </button>
                     </div>
                     <div className="tb-cluster">
@@ -1498,7 +1499,7 @@ function SeriesNativeLightbox(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div
@@ -1516,7 +1517,7 @@ function SeriesNativeLightbox(props: {
             onClick={props.onPrev}
             type="button"
           >
-            ←
+            <ChevronLeftIcon size={20} />
           </button>
         ) : null}
         {imageUrl !== null ? <img alt={label} src={imageUrl} /> : <IconCamera size={32} />}
@@ -1527,7 +1528,7 @@ function SeriesNativeLightbox(props: {
             onClick={props.onNext}
             type="button"
           >
-            →
+            <ChevronRightIcon size={20} />
           </button>
         ) : null}
       </div>
@@ -1575,7 +1576,7 @@ function AddMembersDialog(props: {
           onClick={props.onClose}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">
@@ -1666,7 +1667,7 @@ function DissolveModal(props: {
           onClick={props.onCancel}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">
@@ -1741,7 +1742,7 @@ function SeriesLeaveDialog(props: {
           onClick={props.onStay}
           type="button"
         >
-          ✕
+          <CloseIcon size={16} />
         </button>
       </div>
       <div className="media-modal-body">

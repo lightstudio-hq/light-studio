@@ -45,7 +45,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     footer: true,
     items: [
       { id: 'import', icon: 'import' },
-      { id: 'preview', icon: 'preview', emphasis: 'publish' },
+      { id: 'preview', icon: 'publish', emphasis: 'publish' },
       { id: 'settings', icon: 'settings' },
     ],
   },
