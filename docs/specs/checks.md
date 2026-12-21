@@ -2,7 +2,7 @@
 title: 分级检查规则
 summary: 保存 / 关系 / 源码 / 发布四级检查的规则清单（G-04）；每条规则固定五栏并绑定 code、不变量与失效 scope
 status: frozen
-updated: 2026-10-31
+updated: 2026-12-21
 sources:
   - docs/ARCHITECTURE.md
   - docs/specs/data-model.md
@@ -10,11 +10,12 @@ sources:
   - docs/specs/project-layout.md
   - docs/specs/README.md
   - docs/specs/diagnostics.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
 ---
 
-# 分级检查规则（G-04 · 草案 v0.1）
+# 分级检查规则（G-04 · 已冻结）
 
-> **状态：本文结论已冻结；文中『草案』字样为历史遗留，以 frontmatter status 为准。**
+> **状态：已冻结（2026-10-18，ADR-0002；后续增补与对账见 ADR-0017、ADR-0061、ADR-0069、ADR-0101、ADR-0119）。**
 > **上游**：`MODULES.md` M07-R03 / M07-R04 / M07-R05 / M07-R08（分级与结论绑定）、`ARCHITECTURE.md` C-05 / C-08 / C-12 / C-14 与 §11.4、`data-model.md` §7 不变量 I-01～I-12、`build-output.md` §4 指纹与 §5 过期判断、`project-layout.md` §9 路径安全。
 > **下游**：`diagnostics.md`（每条规则只能发它表里的 code）、`packages/checks`（每条规则一个纯函数）、`packages/skill-cli`（命令与退出码）。
 
@@ -72,7 +73,7 @@ sources:
 
 五栏固定：**读什么 → 判什么 → 输出哪个 code → 属于哪一级 → 结论过期条件**。code 全部来自 `diagnostics.md` §6；不变量与 Mxx-Rxx 的绑定、以及「不做这条检查用户会遇到什么」见 §4。
 
-**覆盖关系是双向的**：本表 12 条规则共发出 `diagnostics.md` 里 44 个 code（原 28 条 + ADR-0001 的 15 条 `template.*` + ADR-0002 的 1 条 `page.nav_missing_translation`）；剩下 2 个（`check.result_stale` / `check.rule_crashed`）由**执行器**在 §7 第 6 步与异常兜底时发出，规则本身发不出也发不出第二遍——这两条恰好是「规则失效」的诊断，让它由规则发出会形成自指。`scripts/check-checks.mjs` 的覆盖断言因此对 `check.*` 段豁免，其余 44 个必须至少被一条规则引用。
+**覆盖关系是双向的**：本表 12 条规则及 §11 W16 板块/迁移检查共覆盖 `diagnostics.md` §6 的 62 条总表中的 60 条（其中既有 v1 12 条规则涵盖 48 条：含 `template.*` 17 条；W16 板块与迁移检查另覆盖 12 条）；剩下 2 条（`check.result_stale` / `check.rule_crashed`）由**执行器**在 §7 第 6 步与异常兜底时发出，规则本身发不出也发不出第二遍——这两条恰好是「规则失效」的诊断，让它由规则发出会形成自指。`scripts/check-checks.mjs` 的覆盖断言因此对 `check.*` 段豁免，其余已登记 code 均须有明确发出方。
 
 ### 3.1 保存级（5 条）
 
@@ -109,12 +110,12 @@ sources:
 
 | 规则 | 读什么 | 判什么 | 输出 code | 分级 | 结论过期条件 |
 | --- | --- | --- | --- | --- | --- |
-| CHK-10 项目文件与模板契约 | `project.json`（`schemaVersion` / `site.locales` / `site.preset`）+ `content/` 里出现过的所有 `locale` 值 + `templates/<preset>/template.json` + `templates/<preset>/styles/*.css` + `packages/ui-tokens` 的变量全集 | `schemaVersion` 是否高于程序支持（G2-19 只读）；是否有块用了未声明的 `locale`；预设目录与 `template.json` 是否存在；再按 `template-contract.md` §11 的 14 条顺序判模板契约（插槽封闭集、accepts 合法、layouts 覆盖五类 kind、令牌存在、样式可读、`!important`、体积预算、颜色字面量、断点白名单） | `project.schema_too_new` / `project.locale_not_declared` / `project.preset_missing` / `template.*`（15 条，见 `diagnostics.md` §6.10） | 源码 | `project.json`、模板目录任一文件、`ui-tokens` 版本、`renderContractVersion`、`toolVersion` 任一变 |
+| CHK-10 项目文件与模板契约 | `project.json`（`schemaVersion` / `site.locales` / `site.preset`）+ `content/` 里出现过的所有 `locale` 值 + `templates/<preset>/template.json` + `templates/<preset>/styles/*.css` + `packages/ui-tokens` 的变量全集 | `schemaVersion` 是否高于程序支持（G2-19 只读）；是否有块用了未声明的 `locale`；预设目录与 `template.json` 是否存在；再按 `template-contract.md` §11 的 14 条顺序判模板契约（插槽封闭集、accepts 合法、layouts 覆盖五类 kind、令牌存在、样式可读、`!important`、体积预算、颜色字面量、断点白名单） | `project.schema_too_new` / `project.locale_not_declared` / `project.preset_missing` / `template.*`（17 条，见 `diagnostics.md` §6.10） | 源码 | `project.json`、模板目录任一文件、`ui-tokens` 版本、`renderContractVersion`、`toolVersion` 任一变 |
 | CHK-11 只能读不能改 | `project.json` 的 `schemaVersion`、项目锁 `.lock` 的持有者与 pid、Git 工作区状态 | 是否处于「版本过高只读」「他人持锁」「只读模式已激活」（C-14）——三段共享同一个「当前写入是否被允许」的事实 | 当前不产生 code（只读状态是模式不是诊断）；被拦时随保存失败返回 `git.lock_conflict` 或 `project.schema_too_new` | 源码 | 锁文件、`schemaVersion`、只读开关任一变 |
 
 **CHK-10 的分级为什么是「源码」而不是「保存」**：它的输入是 `project.json` 与模板目录，不是内容文件。用户（或另一个窗口）换了版式，**内容一行没动，但结论必须重算**——这正是 M07-R04 说的「外部变化即过期」。它的三个 `project.*` code 里有两条是 `error`（拦保存、须先修），一条是 `warning`（`locale_not_declared`，能继续干但那一块永远不会被读）。
 
-**为什么模板的 15 条并进 CHK-10，而不是新增 CHK-13（ADR-0001）**：拆成两条会让同一次换版式读两遍同一批文件、产出两份指纹——用户改一行 CSS 会看到两条「已过期」；而它们的输入集合本来就重叠（都含 `templates/` 与 `project.json`）。合成一条后 `verdict` 只有一个，`diagnostics[]` 里逐条列出失败项。代价是 CHK-10 的 code 面从 3 条涨到 18 条，所以它必须按 `template-contract.md` §11 的固定顺序短路：前面的清单/契约不过，就不跑后面的样式预算。
+**为什么模板的 17 条（初版 15 条 + ADR-0017 增补 2 条）并进 CHK-10，而不是新增 CHK-13（ADR-0001）**：拆成两条会让同一次换版式读两遍同一批文件、产出两份指纹——用户改一行 CSS 会看到两条「已过期」；而它们的输入集合本来就重叠（都含 `templates/` 与 `project.json`）。合成一条后 `verdict` 只有一个，`diagnostics[]` 里逐条列出失败项。代价是 CHK-10 的 code 面从 3 条涨到 20 条（3 条 `project.*` + 17 条 `template.*`），所以它必须按 `template-contract.md` §11 的固定顺序短路：前面的清单/契约不过，就不跑后面的样式预算。
 
 **CHK-11 刻意不产 code**。它是前置门而不是判定规则：产出一个「你不能写」的 code 会让诊断列表在正常只读会话里永久挂一条红，用户学会忽略红色之后，真正的 `error` 就失效了。它的输出是 `Result.ok=false` + `errorKind: 'readonly' | 'locked'`，走的是失败通道（`diagnostics.md` §7）。
 
@@ -276,7 +277,7 @@ C-14 规定只读模式覆盖所有窗口与写入入口；审核 AI 常常只�
 | 关系级 | 合集/作品/照片/文字/链接绑定存在性、当前作品上下文、删除守卫、实例锚点和组合待绑定槽位 | 断引用拦保存或关系操作；待绑定组合可保存但不可当完成页面发布 |
 | 源码级 | block.json 文件闭包、来源/摘要、CSS AST 作用域、字体/本地 URL、脚本静态能力、旧资产隔离 | 不合格资源不进入可选库；旧资源只供 legacy 读取 |
 | 发布级 | 最小内容数量、显式中性降级确认、空态/失效态、脚本失败不白屏、同族闭包和产物摘要 | 内容不足按块策略阻断或进入已确认中性态；不复制照片凑数 |
-| 迁移级 | v1→v2 前置备份、preimage、版本过高、升级冲突、原子替换结果 | 失败保留原项目和现场，不自动解锁或重放 |
+| 迁移级 | v1→v2 前置备份、preimage、版本过高、升级冲突、原子替换结果（注：`v1→v2` 迁移通道已按 ADR-0101 / D-302 退役，保留既有历史迁移审计记录与 v1 只读兼容） | 失败保留原项目和现场，不自动解锁或重放 |
 
 检查输入必须来自同一个 `sourceSnapshot`，预览、检查和正式构建不得各自重新读取项目。旧 v1 项目只读兼容检查仍按旧字段运行；没有明确升级动作时，不把 `modules` 推断成 `blocks[]`。
 

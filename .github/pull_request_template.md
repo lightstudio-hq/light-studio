@@ -1,6 +1,6 @@
 <!--
 PR 标题将作为 squash 合并后的提交标题，格式：`<type>[(scope)]: <summary>`
-示例：`fix: 修复工作台刷新后丢草稿` 或 `feat(studio): support batch upload`
+示例 / Example: `fix(studio): preserve draft state after reload` or `feat(studio): support batch upload`
 合并方式固定为 Squash and merge，合并后自动删除分支。
 请勿使用相对路径 Markdown 链接（在 `.github/` 下会失效），请用反引号书写仓库路径。
 -->

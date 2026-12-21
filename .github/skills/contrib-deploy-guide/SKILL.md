@@ -31,7 +31,7 @@ Keep every deployment guide concise, reproducible, and structured with these exa
    - [ ] All 4 site locales switch cleanly without broken relative assets
    - [ ] High-resolution WebP/AVIF derived images load with expected cache headers (`immutable` on `/assets/*`, `no-cache` on HTML)
    - [ ] Self-hosted only: HTTPS works end-to-end and admin login cookie (`HttpOnly`, `SameSite=Lax`, `Secure`) persists across reload
-   - [ ] Self-hosted only: Chunked upload of large RAW/HEIC files (`4 MiB` chunks, total up to `100 MiB`) succeeds without hitting `client_max_body_size` / proxy body limits
+   - [ ] Self-hosted only: Chunked upload of large RAW/HEIC files (`4 MB` chunks, total up to `100 MB`, 1024-based) succeeds without hitting `client_max_body_size` / proxy body limits
    - [ ] Self-hosted only: Full-project `.tar.gz` backup download and 3-step restore round-trip succeeds
 5. **常见报错与排障（Troubleshooting）**: Real error codes/symptoms observed during testing (`403 Origin`, `413 Request Entity Too Large`, SSE buffering, `404` on `/zh/about/`) and exact fixes.
 6. **隐私与安全脱敏核对（Sanitization Confirmation）**: Confirm the guide contains zero real secrets or personal identifiers.

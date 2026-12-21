@@ -222,4 +222,19 @@ describe('release-manifest', () => {
     expect(result.stderr).toContain(files.zip);
     expect(existsSync(join(dir, 'manifest.json'))).toBe(false);
   });
+
+  it('release.yml 发布清单复用 INPUT_RELEASE_TAG 计算后的 tag，且不残留 0.0.0 硬编码', () => {
+    const workflow = readFileSync(join(REPO_ROOT, '.github', 'workflows', 'release.yml'), 'utf8');
+    expect(workflow).toContain(
+      'const tag = (process.env.INPUT_RELEASE_TAG || "").trim() || (process.env.GITHUB_REF_NAME || "").trim();',
+    );
+    expect(workflow).toContain('const tagName = tag;');
+    expect(workflow).not.toContain('0.0.0');
+
+    const studioMain = readFileSync(
+      join(REPO_ROOT, 'apps', 'studio', 'src', 'server', 'main.ts'),
+      'utf8',
+    );
+    expect(studioMain).not.toContain("appVersion: '0.0.0'");
+  });
 });

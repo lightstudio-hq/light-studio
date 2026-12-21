@@ -1,10 +1,11 @@
 ---
 title: Template & Block Resource Contract (English Reference)
 summary: Closed slots, design tokens, CSS/image/link prohibitions (TC-01..TC-08), non-destructive swap checks, renderer.mjs sandbox, and Render Contract v3/v4 (G-05)
-status: living
-updated: 2026-12-11
+status: frozen
+updated: 2026-12-21
 sources:
   - docs/specs/template-contract.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
 ---
 
 # Template & Block Resource Contract (`G-05` · English Reference)

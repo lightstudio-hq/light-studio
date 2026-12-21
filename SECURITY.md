@@ -8,9 +8,9 @@
 
 ## 1. Product Surfaces & Threat Model
 
-Light Studio (Photography Site Builder / 光影工坊) is a local-first and single-owner site builder with four distinct product surfaces. Understanding where trust boundaries sit helps keep reports actionable:
+Light Studio is a local-first and single-owner site builder with four distinct product surfaces. Understanding where trust boundaries sit helps keep reports actionable:
 
-1. **Windows Electron Desktop App (`apps/desktop`)**
+1. **Electron Desktop App — Windows & macOS `arm64`/`x64` (`apps/desktop`)**
    - Runs under the local OS user's permissions and spawns the local Node kernel bound exclusively to loopback (`127.0.0.1`) on an ephemeral port.
    - Authenticates local requests via a per-session one-time `x-psb-token` (stored in `.studio/session.json`), paired with `Origin` and `Sec-Fetch-Site` validation to prevent malicious web pages on the same machine from issuing unauthorized requests to the local API.
 2. **Self-Hosted Single-Admin Web Studio (`apps/studio`, `PSB_RUNTIME_MODE=server`)**
@@ -19,6 +19,7 @@ Light Studio (Photography Site Builder / 光影工坊) is a local-first and sing
    - Passwords are verified with `node:crypto` `scryptSync` + `crypto.timingSafeEqual`; sessions use HMAC-signed `HttpOnly`, `SameSite=Lax` (`Secure` over HTTPS) cookies with brute-force rate limiting.
    - Resumable 3-step chunked uploads enforce a **4-layer CSRF guard** on binary chunk writes (`PUT` non-simple method, `Sec-Fetch-Site`, exact `Origin === PSB_ADMIN_ORIGIN`, and valid authenticated session + active `uploadId`), followed by real image decoding via `sharp`.
    - Five desktop-only host filesystem routes (`/api/open`, `/api/migration/*`, `/api/import/scan`, `/api/import/apply`, `/api/import/thumb/:sha`) are explicitly disabled in `server` mode. Public site output mounts atomically via `PSB_WEB_ROOT` symlink swap.
+   - Remote Streamable HTTP MCP (`/api/mcp`) is available in `server` mode only when authenticated with a dedicated Bearer access token (stored solely as a `scrypt` hash in `.studio/mcp-tokens.json` with `0600` permissions; browser cookies are not accepted on `/api/mcp`).
 3. **CLI (`psb` / `packages/skill-cli`)**
    - Operates directly on local project files using advisory `.lock` concurrency control, strict path traversal guards, Windows reserved-name checks, and safe external URL allowlisting (`https://`, `http://`, `mailto:`, `tel:` only).
 4. **Exported Static Sites (`dist/<locale>/`, `apps/site-runtime`)**
@@ -72,9 +73,9 @@ We do not backport patches to older tags or maintain legacy release branches dur
 
 ## 1. 产品受众面与威胁模型
 
-**Light Studio（光影工坊 / Photography Site Builder）**面向本地单机与个人自托管场景，包含四个产品端别，对应的信任边界如下：
+**Light Studio（光影工坊）**面向本地单机与个人自托管场景，包含四个产品端别，对应的信任边界如下：
 
-1. **Windows Electron 桌面端（`apps/desktop`）**
+1. **Electron 桌面端（Windows 与 macOS `arm64` / `x64`，`apps/desktop`）**
    - 以当前操作系统用户权限运行，拉起仅绑定环回地址（`127.0.0.1`）与随机空闲端口的本地 Node 内核。
    - 通过每次启动生成的单次令牌 `x-psb-token`（落盘于 `.studio/session.json`）配合 `Origin` 与 `Sec-Fetch-Site` 校验鉴权，防止同机浏览器中的恶意网页向本地 API 发起未授权写请求。
 2. **个人自托管单站长 Web Studio（`apps/studio`，`PSB_RUNTIME_MODE=server`）**
@@ -83,6 +84,7 @@ We do not backport patches to older tags or maintain legacy release branches dur
    - 密码验证采用 `node:crypto` `scryptSync` + `crypto.timingSafeEqual`；登录态采用 HMAC 签名 Cookie（`HttpOnly`、`SameSite=Lax`，HTTPS 下启用 `Secure`）并带失败锁定限流。
    - 3 步断点续传分片上传在二进制分片写入时强制**四重 CSRF 防线**（`PUT` 非简单方法、`Sec-Fetch-Site` 校验、`Origin` 严格匹配 `PSB_ADMIN_ORIGIN`、已登录有效 Session + 活跃 `uploadId` 校验），提交阶段由 `sharp` 执行真实图像解码校验。
    - `server` 模式下显式禁用 5 类桌面专属宿主机探测路由（`/api/open`、`/api/migration/*`、`/api/import/scan`、`/api/import/apply`、`/api/import/thumb/:sha`）；公开站点通过 `PSB_WEB_ROOT` 原子切换符号链接发布。
+   - `server` 模式下提供的远程 Streamable HTTP MCP 接口（`/api/mcp`）仅接受独立签发的 Bearer 访问令牌（仅以 `scrypt` 哈希存盘于 `0600` 权限的 `.studio/mcp-tokens.json`，不接受浏览器登录 Cookie）。
 3. **命令行工具（`psb` / `packages/skill-cli`）**
    - 直接操作本地项目文件，通过 `.lock` 文件锁协调并发，内置路径穿越防护、Windows 保留文件名拦截及安全外部链接白名单校验（仅允许 `https://`、`http://`、`mailto:`、`tel:`）。
 4. **导出静态站点（`dist/<locale>/`、`apps/site-runtime`）**

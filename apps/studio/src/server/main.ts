@@ -38,6 +38,8 @@ export interface StartStudioOptions {
   readonly root: string;
   /** 监听端口；缺省由内核选空闲端口。 */
   readonly port?: number;
+  /** 进锁记录与 /api/health 的 `appVersion`；缺省由 `createStudioServer` 读取 `@psb/skill-cli` 真实版本。 */
+  readonly appVersion?: string;
   /**
    * 生产模式界面目录（Wave 7 S1）：有值时由本服务提供界面静态文件与 SPA
    * 兜底，界面与 `/api/*` 同源；缺省不提供（开发 / 测试路径零回归）。
@@ -164,7 +166,7 @@ export async function startStudio(options: StartStudioOptions): Promise<void> {
 
   const server = await createStudioServer({
     root,
-    appVersion: '0.0.0',
+    ...(options.appVersion === undefined ? {} : { appVersion: options.appVersion }),
     ...(BUILTIN_TEMPLATES === undefined ? {} : { builtinTemplatesDir: BUILTIN_TEMPLATES }),
     productionStyleFamilyRoots: await readStyleFamilyRoots(PRODUCTION_STYLE_FAMILIES).catch(
       (error: unknown) => {

@@ -20,7 +20,7 @@ version: 4
 
 - Never run concurrent writes: inspect lock status before any write; if occupied by another session or unrecovered process, stop immediately—never run `force-unlock` on your own (crashed sessions are recovered by the user in Studio via "Restore Clean State" or explicit `psb session force-unlock --ack-i-checked`).
 - Never modify, overwrite, or delete any bytes under `assets/originals/`; watermarks, EXIF frames, rotation, and focal points apply only to derived images and metadata.
-- Never fabricate facts: keep photographer, location, camera settings, and dates factual; ask if unknown. Never read or output EXIF GPS coordinates, and never write API keys, tokens, or passwords into site files, `.studio/`, or chat.
+- Never fabricate facts: keep photographer, location, camera settings, and dates factual; ask if unknown. Never read or output EXIF GPS coordinates, and never write plaintext third-party hosting API keys, plaintext access tokens, or plaintext passwords into site files, `.studio/`, or chat (in self-hosted server mode, `.studio/auth.json`, `sessions.json`, and `mcp-tokens.json` are strictly system-managed `0600` hashed stores).
 - Never memorize or duplicate parameter tables, schema tables, diagnostic codes, or exit codes; run `psb --help` when needed.
 - For v2 official content, prefer approved bundled blocks from the active style family (`swiss-editorial` / `soft-minimal`); for exploratory interactive layouts start with `psb-prototype`, and place finalized private blocks under `blocks/<block-id>/<version>/` (`psb-custom-block`). Never collide with official block names or modify bundled originals. Keep v1 projects read-only compatible; never silently upgrade them.
 - Always confirm before deleting, and check whether any page references the target first; one invocation equals one intent and one commit.
@@ -30,8 +30,8 @@ version: 4
 
 - `.studio/ai-policy.json` (configurable in Studio `#/ai`) governs how AI writes take effect:
   1. **Direct (`auto`)**: valid writes apply and commit immediately after checks pass.
-  2. **Tiered (`tiered`, default)**: focused single-entity copy updates, curation metadata, and minor parameter tweaks apply directly; high-impact changes (full page recompose, batch >= 5 entities, cross-family `style-swap`, deletions, enabling custom blocks, deploy) stage as proposals in `.studio/ai-proposals/` for visual diff review (`Apply` / `Discard`).
-  3. **Staging (`staging`)**: all write intents stage as proposals for human review before touching formal files.
+  2. **Tiered (`tiered`, default)**: focused single-entity copy updates, curation metadata, minor parameter tweaks, and local `build` apply directly, and offline ZIP `export` writes directly to `exports/`; high-impact changes (full page recompose, batch >= 5 entities, cross-family `style-swap`, deletions, enabling custom blocks, formal `publish`) stage as proposals in `.studio/ai-proposals/` for visual diff review (`Apply` / `Discard`).
+  3. **Staging (`staging`)**: all write intents (including `build` and `publish`) stage as proposals for human review before touching formal files; offline ZIP `export` is refused for AI (`human-approval-required`, requiring manual export in Studio or changing the safety tier).
 - Outside the red lines above, everything in a task card means "default approach"; a single sentence from the user overrides it. Each task card defines at most 2 hard rules.
 
 ## 4. Routing Table (18 Task Cards)

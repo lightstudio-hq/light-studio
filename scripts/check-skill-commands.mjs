@@ -46,6 +46,9 @@ const LEGAL_EXIT_CODES = new Set([0, 1, 2, 3, 4, 5, 6]);
 /** §9 断言 7 / ADR-0037 §2.2：13 条内容与结构命令禁止的自由文本型参数名。 */
 const FREE_TEXT_PARAM_BLACKLIST = new Set(['title', 'text', 'description', 'name']);
 
+/** ADR-0119 / D-320：沙盒原型命令 `psb proto init|clone-block` 唯一豁免的画稿名参数。 */
+const PROTO_TITLE_EXEMPT_ACTIONS = new Set(['init', 'clone-block']);
+
 /* ------------------------------------------------------------------------------------------ */
 /* 规格（skill-commands.md / ADR-0037）解析                                                     */
 /* ------------------------------------------------------------------------------------------ */
@@ -304,44 +307,56 @@ function typeLiteralsOf(source, declaration) {
 }
 
 /**
- * 断言 1 的实现侧：按 args.ts 的组装规则推出命令面（信封 `command` 的值域）——
- * 单词命令 + `session <动作>` ×4 + `content <动作路径>` ×8 + `link <动作>`。
+ * 断言 1 的实现侧：按 args.ts 的组装规则推出完整命令面（12 个顶级命令全覆盖，ADR-0119 / D-320）——
+ * 单词命令（含 `deploy-check` / `mcp`）+ `session <动作>` ×4 + `content <动作路径>` ×8
+ * + `link <动作>` + `proto <动作>` ×4。
  */
 export function parseImplCommands(argsText) {
   const commandNames = stringLiteralsOf(argsText, 'export const COMMAND_NAMES');
   const sessionActions = stringLiteralsOf(argsText, 'export const SESSION_ACTIONS');
   const contentPaths = typeLiteralsOf(argsText, 'export type ContentActionPath');
   const linkActions = stringLiteralsOf(argsText, 'export const LINK_ACTIONS');
+  const protoActions = stringLiteralsOf(argsText, 'export const PROTO_ACTIONS');
   if (
     commandNames === null ||
     sessionActions === null ||
     contentPaths === null ||
-    linkActions === null
+    linkActions === null ||
+    protoActions === null
   ) {
     return {
       error:
-        'args.ts 里找不到 COMMAND_NAMES / SESSION_ACTIONS / ContentActionPath / LINK_ACTIONS。',
+        'args.ts 里找不到 COMMAND_NAMES / SESSION_ACTIONS / ContentActionPath / LINK_ACTIONS / PROTO_ACTIONS。',
     };
   }
-  const composedRoots = new Set(['session', 'content', 'link']);
-  // 依 ADR-0103 / D-304：`psb mcp` 是长连接 stdio JSON-RPC 2.0 服务桥接子命令；
-  // `psb deploy-check` 是上线前/后只读体检伴随命令；`psb proto` 是同源交互原型沙盒与转正工厂子命令——均不改变冻结规格 §2.1 创作命令面。
-  const serviceBridgeCommands = new Set(['mcp', 'deploy-check', 'proto']);
+  const commandSet = new Set(commandNames);
+  const composedRoots = new Set(['session', 'content', 'link', 'proto']);
   const names = new Set();
   for (const name of commandNames) {
-    if (composedRoots.has(name) || serviceBridgeCommands.has(name)) {
+    if (composedRoots.has(name)) {
       continue;
     }
     names.add(name);
   }
-  for (const action of sessionActions) {
-    names.add(`session ${action}`);
+  if (commandSet.has('session')) {
+    for (const action of sessionActions) {
+      names.add(`session ${action}`);
+    }
   }
-  for (const path of contentPaths) {
-    names.add(`content ${path}`);
+  if (commandSet.has('content')) {
+    for (const path of contentPaths) {
+      names.add(`content ${path}`);
+    }
   }
-  for (const action of linkActions) {
-    names.add(`link ${action}`);
+  if (commandSet.has('link')) {
+    for (const action of linkActions) {
+      names.add(`link ${action}`);
+    }
+  }
+  if (commandSet.has('proto')) {
+    for (const action of protoActions) {
+      names.add(`proto ${action}`);
+    }
   }
   return { names };
 }
@@ -417,13 +432,20 @@ export function parseImplOptions(argsText) {
   const perCommand = optionNamesByRecord(argsText, 'export const COMMAND_OPTIONS');
   const perSession = optionNamesByRecord(argsText, 'export const SESSION_OPTIONS');
   const perContent = optionNamesByRecord(argsText, 'export const CONTENT_OPTIONS');
-  if (globalBlock === null || perCommand === null || perSession === null || perContent === null) {
+  const perProto = optionNamesByRecord(argsText, 'export const PROTO_OPTIONS');
+  if (
+    globalBlock === null ||
+    perCommand === null ||
+    perSession === null ||
+    perContent === null ||
+    perProto === null
+  ) {
     return {
       error:
-        'args.ts 里找不到 GLOBAL_OPTIONS / COMMAND_OPTIONS / SESSION_OPTIONS / CONTENT_OPTIONS。',
+        'args.ts 里找不到 GLOBAL_OPTIONS / COMMAND_OPTIONS / SESSION_OPTIONS / CONTENT_OPTIONS / PROTO_OPTIONS。',
     };
   }
-  return { global: new Set(globalBlock), perCommand, perSession, perContent };
+  return { global: new Set(globalBlock), perCommand, perSession, perContent, perProto };
 }
 
 /** 断言 2 的实现侧补充：全部源码里的 exit 字面量（`exit(n)` / `process.exitCode = n`）。 */
@@ -564,12 +586,24 @@ export function checkStatic({ specText, argsText, envelopeText, adr0037Text, imp
         sessionAll.add(name);
       }
     }
+    const protoAll = new Set();
+    for (const names of implOptions.perProto.values()) {
+      for (const name of names) {
+        protoAll.add(name);
+      }
+    }
     for (const [command, specNames] of specPerCommand.map) {
       const implNames =
         command === 'session'
           ? new Set([...sessionAll, ...implOptions.global])
-          : (implOptions.perCommand.get(command.split(' ')[0]) ?? new Set());
-      if (implNames.size === 0 && command.split(' ')[0] !== 'session') {
+          : command === 'proto'
+            ? new Set([...protoAll, ...implOptions.global])
+            : (implOptions.perCommand.get(command.split(' ')[0]) ?? new Set());
+      if (
+        implNames.size === 0 &&
+        command.split(' ')[0] !== 'session' &&
+        command.split(' ')[0] !== 'proto'
+      ) {
         failures.push(
           `断言 3：规格 §5 有 \`${command}\` 的参数表，args.ts COMMAND_OPTIONS 里没有这个命令。`,
         );
@@ -631,6 +665,21 @@ export function checkStatic({ specText, argsText, envelopeText, adr0037Text, imp
       if (!structuralNames.has(name)) {
         failures.push(
           `断言 7：ADR-0037 §2.3 登记 \`--${name}\`，args.ts 的 content/link/export 选项表里没有。`,
+        );
+      }
+    }
+    // ADR-0119 / D-320：沙盒原型命令 `proto` 仅允许 `init` 与 `clone-block` 豁免 `--title`（写沙盒画稿元数据），
+    // 禁止其余自由文本参数或其余 proto 子命令携带 `--title`。
+    for (const [action, names] of implOptions.perProto) {
+      for (const name of names) {
+        if (!FREE_TEXT_PARAM_BLACKLIST.has(name)) {
+          continue;
+        }
+        if (name === 'title' && PROTO_TITLE_EXEMPT_ACTIONS.has(action)) {
+          continue;
+        }
+        failures.push(
+          `断言 7：实现给 \`proto ${action}\` 收了未获 ADR-0119 豁免的自由文本参数 \`--${name}\`。`,
         );
       }
     }

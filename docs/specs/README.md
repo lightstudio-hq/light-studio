@@ -2,7 +2,7 @@
 title: 规格索引
 summary: 准备物 G-01～G-12 的索引、依赖顺序、字段归属与已关闭的待确认项
 status: living
-updated: 2026-10-31
+updated: 2026-12-21
 sources:
   - docs/ARCHITECTURE.md
   - docs/specs/data-model.md
@@ -29,18 +29,18 @@ sources:
 
 | 编号 | 文件 | 状态 | 行数 | 冻结与否 |
 | --- | --- | --- | --- | --- |
-| G-01 | [data-model.md](data-model.md) | **冻结** | 349 | 已冻结（2026-10-18） |
-| G-02 | [project-layout.md](project-layout.md) | **冻结** | 246 | 已冻结（2026-10-18） |
-| G-08 | [build-output.md](build-output.md) | **冻结** | 380 | 已冻结（2026-10-18） |
-| G-03 | [diagnostics.md](diagnostics.md) | **冻结** | 403 | 61 个 code；已冻结（2026-10-18，ADR-0002；后续增补由 ADR-0062、ADR-0067、ADR-0069 登记） |
-| G-04 | [checks.md](checks.md) | **冻结** | 267 | 12 条规则；已冻结（2026-10-18，ADR-0002） |
-| G-05 | [template-contract.md](template-contract.md) | **冻结** | 399 | 10 条待确认全部关闭；已冻结（2026-10-18，ADR-0002；§16 为 W16 增补） |
-| G-06 | [skill-commands.md](skill-commands.md) | **冻结** | 437 | 命令面 5 + `session`；S-Q 7 条已关闭（ADR-0003 / ADR-0005） |
-| G-07 | [`docs/architecture/packages.md`](../architecture/packages.md) | **冻结** | 509 | 13 包；P-Q 7 条已关闭（ADR-0004）；P-Q 七条已裁决 |
-| G-09 | [`docs/dev/testing.md`](../dev/testing.md) | **冻结** | 350 | 分层 / 三样本 / 10 条 e2e；TS-Q 10 条已关闭 |
-| G-10 | `docs/dev/toolchain.md` | 部分（D-028 已定版本） | — | — |
-| G-11 | `CONTRIBUTING.md` 等 | 已写（2026-10-18，Round 13） | — | — |
-| G-12 | [performance.md](performance.md) | **冻结** | 108 | 四个预算（导入 90s / 派生 2s / 内存 1GB / 首屏 1.5s）+ 测量口径；已冻结（2026-10-18，ADR-0014）。测量脚本 `pnpm perf:measure` 与首条基线见 `docs/records/2026-10-18-perf-baseline.md`（ADR-0020） |
+| G-01 | [data-model.md](data-model.md) | **冻结** | 575 | 已冻结（2026-10-18；后续增补见 ADR-0061 / 0093 / 0095 / 0098 / 0102 / 0104 / 0117） |
+| G-02 | [project-layout.md](project-layout.md) | **冻结** | 300 | 已冻结（2026-10-18；后续增补与对账见 ADR-0061 / 0093 / 0097 / 0119） |
+| G-08 | [build-output.md](build-output.md) | **冻结** | 441 | 已冻结（2026-10-18；后续增补见 ADR-0061 / 0096 / 0097） |
+| G-03 | [diagnostics.md](diagnostics.md) | **冻结** | 414 | 12 段 / 62 个 code；已冻结（2026-10-18，ADR-0002；后续增补与对账由 ADR-0017 / 0062 / 0067 / 0069 / 0079 / 0093 / 0096 / 0119 登记） |
+| G-04 | [checks.md](checks.md) | **冻结** | 298 | 12 条规则 + W16 板块/迁移覆盖；已冻结（2026-10-18，ADR-0002；对账见 ADR-0119） |
+| G-05 | [template-contract.md](template-contract.md) | **冻结** | 527 | 10 条待确认全部关闭；已冻结（2026-10-18，ADR-0002；§16–§17 为 W16/v4 增补，退役说明见 ADR-0101 / 0119） |
+| G-06 | [skill-commands.md](skill-commands.md) | **冻结** | 521 | 12 个顶级命令（18 创作与导出 + `session` 组 + `deploy-check`/`mcp`/`proto`）；S-Q 7 条已关闭（ADR-0003 / 0005 / 0037 / 0119） |
+| G-07 | [`docs/architecture/packages.md`](../architecture/packages.md) | **冻结** | 578 | 13 包；P-Q 7 条已关闭（ADR-0004） |
+| G-09 | [`docs/dev/testing.md`](../dev/testing.md) | **冻结** | 365 | 分层 / 三样本 / 10 条 e2e；TS-Q 10 条已关闭 |
+| G-10 | [`docs/dev/toolchain.md`](../dev/toolchain.md) | **冻结** | 313 | 工具链版本与依赖白名单已冻结（Round 14；D-028 定 TS 6.0.3） |
+| G-11 | [`CONTRIBUTING.md`](../../CONTRIBUTING.md) 等 | `living` | — | 已写（2026-10-18，Round 13；随治理记录演进） |
+| G-12 | [performance.md](performance.md) | **冻结** | 116 | 四个预算（导入 90s / 派生 2s / 内存 1GB / 首屏 1.5s）+ 测量口径；已冻结（2026-10-18，ADR-0014）。测量脚本 `pnpm perf:measure` 与首条基线见 `docs/records/2026-10-18-perf-baseline.md`（ADR-0020） |
 
 **十一项冻结准备物的含义**：12 项里已有 11 项冻结——G-01～G-09、G-10（工具链，Round 14）与 G-12（性能预算，Round 18）；只有 G-11（治理）是 `living`。正文与附录里的「待确认」已全部有结论，之后任何改动都要开 ADR（见 `docs/adr/`）。G-06 / G-07 / G-09 三份后补规格的 24 条待确认项也已全部裁决并写进正文，同日转为 `frozen`。
 
@@ -107,7 +107,7 @@ G-06 + G-07 → G-09 测试策略          契约的交叉点就是契约测试�
 | L-Q03 | 原件不允许符号链接到项目外 | 搬迁必缺件；Win 上还要开发者模式 |
 | L-Q04 | 同图不同扩展名按字节算两份 | 指纹是字节级；UI 提示「疑似同图转码」 |
 | L-Q06 | 陈旧锁不设自动阈值 | 只显示时间与 pid，让人判断 |
-| L-Q07 | 产物一律 `webp`，原件保原格式 | 浏览器兼容性由产物层解决 |
+| L-Q07 | 产物默认双格式 `webp + avif`（历史初版仅 `webp`；现行按 `build-output.md` §7 与 `ADR-0119` 对账），原件保原格式 | 浏览器兼容性与压缩率由产物层解决 |
 | L-Q08 | 允许网络盘但强警告 | Git 的 `index.lock` 在 SMB 上不可靠 |
 | B-Q04 | 首版**输出** `sitemap.xml` / `robots.txt` | 撤下页要能 `noindex`，没这两个文件这条保证不成立 |
 | B-Q06 | 首版就输出 `hreflang` | D-018 已有多产物，交叉引用靠 id，成本极低 |

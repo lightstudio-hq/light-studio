@@ -1,8 +1,8 @@
 ---
 title: Build Output & Fingerprints (English Reference)
 summary: dist/ structure, site-manifest.json fields, 5-scope canonical SHA-256 fingerprints, staleness detection, image derivation, publish-record.json, and PSB_WEB_ROOT (G-08)
-status: living
-updated: 2026-12-11
+status: frozen
+updated: 2026-12-08
 sources:
   - docs/specs/build-output.md
 ---

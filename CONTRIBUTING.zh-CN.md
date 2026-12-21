@@ -2,7 +2,7 @@
 
 # 贡献指南
 
-欢迎参与 **Light Studio（光影工坊 / Photography Site Builder）** 开发。本文件说明开发环境、仓库结构、门禁命令、分支与 PR 流程、冻结契约变更以及协作规范。规则唯一权威在 [AGENTS.md](AGENTS.md)，项目进度只看 [docs/ROADMAP.md](docs/ROADMAP.md)，三大低门槛贡献赛道见 [docs/contributing/ways-to-contribute.md](docs/contributing/ways-to-contribute.md)。
+欢迎参与 **Light Studio（光影工坊）** 开发。本文件说明开发环境、仓库结构、门禁命令、分支与 PR 流程、冻结契约变更以及协作规范。规则唯一权威在 [AGENTS.md](AGENTS.md)，项目进度只看 [docs/ROADMAP.md](docs/ROADMAP.md)，三大低门槛贡献赛道见 [docs/contributing/ways-to-contribute.md](docs/contributing/ways-to-contribute.md)。
 
 ## 1. 职责边界与单一事实源
 
@@ -42,7 +42,7 @@ pnpm check
 
 - `packages/*`（13 个内核与可复用包）：`checks`、`compose`、`core-schema`、`git-service`、`i18n`、`media`、`project-io`、`site-runtime`、`skill-cli`、`templates`、`ui-kit`、`ui-tokens`、`validation`。导出清单与分层见 [docs/architecture/packages.md](docs/architecture/packages.md)。
 - `apps/*`（3 个应用）：
-  - `apps/desktop`：Windows Electron 桌面壳，拉起无头内核与 Studio 界面。
+  - `apps/desktop`：Windows 与 macOS（`arm64` / `x64`）Electron 桌面壳，拉起无头内核与 Studio 界面。
   - `apps/studio`：本地 Web Studio 与个人自托管单站长后台模式（`PSB_RUNTIME_MODE=server`，见 [ADR-0097](docs/adr/0097-self-hosted-single-admin-mode.md)）。
   - `apps/site-runtime`：静态站运行时、内置模板、离线运行时依赖与官方风格族。
 - **双端渲染、官方板块与多语言**：
@@ -96,7 +96,7 @@ pnpm check
 
 ### 修改冻结契约（必须先写 ADR）
 
-仓库中有 **9 份冻结契约**：`docs/specs/` 下 7 份 `status: frozen` 文档（`data-model.md`、`project-layout.md`、`build-output.md`、`diagnostics.md`、`checks.md`、`template-contract.md`、`skill-commands.md`），以及 [docs/architecture/packages.md](docs/architecture/packages.md) 和 [docs/dev/testing.md](docs/dev/testing.md)（涉及版本锁定时还含 [docs/dev/toolchain.md](docs/dev/toolchain.md)）。
+仓库中有 **11 份冻结契约**：`docs/specs/` 下 8 份 `status: frozen` 文档（`data-model.md`、`project-layout.md`、`build-output.md`、`diagnostics.md`、`checks.md`、`template-contract.md`、`skill-commands.md`、`performance.md`），以及 [docs/architecture/packages.md](docs/architecture/packages.md)、[docs/dev/testing.md](docs/dev/testing.md) 和 [docs/dev/toolchain.md](docs/dev/toolchain.md)（完整索引见 [docs/specs/README.md](docs/specs/README.md) §2）。
 
 修改任何冻结契约前，必须按以下步骤执行：
 
@@ -144,6 +144,7 @@ pnpm check
 ```bash
 pnpm check
 pnpm docs:check   # 改动文档时运行
+pnpm docs:bilingual:check   # 改动双语文档时运行
 node scripts/refresh-block-digests.mjs --family all --check   # 改动官方板块时运行
 git status
 git diff

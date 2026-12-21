@@ -434,7 +434,7 @@ export function cssVar(name: `--${string}`): string;             // 返回 `var(
 **一句话**：工作台外观层——行为基元封装 + 数据件封装 + 自研黑金组件，全仓唯一允许 import `@base-ui/react` 的地方。
 **拥有**：`AppShell` / `SplitPane` / `Toolbar` / `StatusBadge` / `DiagnosisList` / `DeviceFrame` / `PreviewFrame` / `AddressInput` / `EmptyState` / `ReadOnlyBanner` / `ImportQueueRow` / `FieldGroup` / `WorkbenchTable` / `ConfirmDialog`；`ThemeProvider`；展示型 `DiagnosisView` 类型。
 **不拥有**：任何业务判断、任何 `node:` API、任何 `fetch`；不读项目文件；不格式化诊断文案（只渲染调用方给的字符串）。
-**依赖**：内部**仅** `ui-tokens`——明确**不** `import type` `core-schema` 的 `Diagnostic`（P-Q07）：`DiagnosisView` 是本包自有形状，`Diagnostic` → `DiagnosisView` 的映射写在 `apps/studio`。第三方 `@base-ui/react@1.9.0`（行为与无障碍；1.x 已有 3 次 breaking，故必须由本包封装）、`clsx`、`@tanstack/react-table@9` + `@tanstack/react-virtual@3`、`pragmatic-drag-and-drop@4`。**这五者只许在本包出现**，业务代码与 `apps/*` 直接 import 一律违规（§5.10.5 第 1 条）。
+**依赖**：内部**仅** `ui-tokens`——明确**不** `import type` `core-schema` 的 `Diagnostic`（P-Q07）：`DiagnosisView` 是本包自有形状，`Diagnostic` → `DiagnosisView` 的映射写在 `apps/studio`。第三方 `@base-ui/react@1.9.0`（行为与无障碍；1.x 已有 3 次 breaking，故必须由本包封装）、`lucide-react`（纯向量图标依赖，见 `ADR-0120` / `D-321`，对外只经语义图标组件导出）、`clsx`、`@tanstack/react-table@9` + `@tanstack/react-virtual@3`、`pragmatic-drag-and-drop@4`。**这些第三方依赖只许在本包封装后对外暴露**，业务代码与 `apps/*` 直接 import 一律违规（§5.10.5 第 1 条）。
 
 ```ts
 export interface DiagnosisView { code: string; severity: 'error' | 'warning' | 'info'; message: string; targetLabel: string; evidencePath?: string; }
@@ -482,7 +482,7 @@ export function checkExportedSite(ctx: CommandContext, input: { global: GlobalAr
 ### 5.13 `i18n`
 
 **一句话**：诊断与界面文案的唯一目录——`code` → 字符串，按 locale 取，缺键回退 `sourceLocale`；纯数据 + 插值，零 I/O、零第三方。
-**拥有**：`codes/<locale>/*.json` 文案目录（54 条 `DiagnosticCode` 全覆盖，每个 code 一个键）；`t(code, params, locale)` 插值（占位符 `{name}`）；`LOCALES` 与 `SOURCE_LOCALE`；缺键回退到 `sourceLocale` 并在开发模式打一条日志（不抛错，不阻塞构建）。
+**拥有**：`codes/<locale>/*.json` 文案目录（62 条 `DiagnosticCode` 全覆盖，每个 code 一个键）；`t(code, params, locale)` 插值（占位符 `{name}`）；`LOCALES` 与 `SOURCE_LOCALE`；缺键回退到 `sourceLocale` 并在开发模式打一条日志（不抛错，不阻塞构建）。
 **不拥有**：发 code（`checks` / `templates` / `git-service` 各自发，code 集合由 `core-schema` 的 `DIAGNOSTIC_CODES` 定）；severity 判定；任何业务规则；语言列表的读写与语言切换 UI（`project.json` 的 `locales` 由 `project-io` 读写，切换入口在 `apps/studio`）。
 **依赖**：内部只有 `core-schema`（取 `DiagnosticCode` 与 `Locale` 类型）；本包处在 `core-schema` 之上的最低层（§3 的 L0+），不依赖任何其他包。第三方**零**——插值是几十行纯函数，引 `i18next` 等于把「缺键怎么办」换成别人的默认值，还要把运行时拖进 CLI。
 
@@ -502,8 +502,8 @@ export function missingKeys(locale: Locale): readonly string[];   // 开发态�
 
 | # | 契约 | 测什么 | 位置 |
 | --- | --- | --- | --- |
-| T1 | `core-schema` × 六份规格 | 54 条 code 与 `diagnostics.md` §6 集合相等；12 条不变量各一条测试；`params` 键名与表一致 | `tests/contracts/schema--specs.test.ts` |
-| T2 | `checks` × `diagnostics` | 每条规则声明的 code ⊆ 表；43 个非 `check.*` code 至少被一条规则引用（ADR-0001 §4） | `tests/contracts/checks--diagnostics.test.ts` |
+| T1 | `core-schema` × 六份规格 | 62 条 code 与 `diagnostics.md` §6 集合相等；12 条不变量各一条测试；`params` 键名与表一致 | `tests/contracts/schema--specs.test.ts` |
+| T2 | `checks` × `diagnostics` | 每条规则声明的 code ⊆ 表；60 个非 `check.*` code 至少被一条规则或板块/迁移检查引用（ADR-0001 §4 / ADR-0119） | `tests/contracts/checks--diagnostics.test.ts` |
 | T3 | `templates` × `diagnostics` | 14 条加载校验的 code、级别、**执行顺序**与 `template-contract.md` §11 一致；短路行为有测试 | `tests/contracts/templates--diagnostics.test.ts` |
 | T4 | `compose` × `templates` | `accepts` 不覆盖时返回阻塞项而非静默丢弃（T-Q05）；章节下标不因模板重排而漂移 | `tests/contracts/compose--templates.test.ts` |
 | T5 | `compose` × `build-output` | `SiteManifestSchema` round-trip；五个 scope 齐全；`<slug>/index.html`；`builtAt` 不进指纹 | `tests/contracts/compose--manifest.test.ts` |
@@ -513,7 +513,7 @@ export function missingKeys(locale: Locale): readonly string[];   // 开发态�
 | T9 | `site-runtime` × `build-output` §8 | 渲染出的 `href`/`src` 与 `resolveHref` 同源；相对与 `basePath` 不混用 | `tests/contracts/runtime--links.test.ts` |
 | T10 | `ui-tokens` × `templates` | `tokens.allowed` ⊆ `TOKEN_NAMES`；断点 ⊆ `BREAKPOINTS` | `tests/contracts/tokens--templates.test.ts` |
 | T11 | 全域边界 | F1–F9 无违规；13 包 `exports` 形状一致（只有 `.` 与已登记例外）；公共面快照与源码一致 | `tests/contracts/boundaries.test.ts` |
-| T12 | `i18n` × 六份冻结规格 | 规格里 5 处 `packages/i18n` 引用（`diagnostics.md` §6 头注与 §9 门禁 3、`build-output.md` §3 的 `warnings`、`template-contract.md` §9 的模板令牌可读名、`ARCHITECTURE.md` §6.5）都能在包内找到对应导出；54 条 code 在每个 locale 都有键（`missingKeys()` 为空集） | `tests/contracts/i18n--specs.test.ts` |
+| T12 | `i18n` × 六份冻结规格 | 规格里 5 处 `packages/i18n` 引用（`diagnostics.md` §6 头注与 §9 门禁 3、`build-output.md` §3 的 `warnings`、`template-contract.md` §9 的模板令牌可读名、`ARCHITECTURE.md` §6.5）都能在包内找到对应导出；62 条 code 在每个 locale 都有键（`missingKeys()` 为空集） | `tests/contracts/i18n--specs.test.ts` |
 
 ## 7. 反例清单
 
@@ -542,7 +542,7 @@ export function missingKeys(locale: Locale): readonly string[];   // 开发态�
 
 | 序 | 包 | 进入阶段 1 的范围 | 前置 |
 | --- | --- | --- | --- |
-| 1 | `core-schema` | 全部 schema + `Result`/`Diagnostic` + 54 条 code 常量 + 地址纯函数 | — |
+| 1 | `core-schema` | 全部 schema + `Result`/`Diagnostic` + 62 条 code 常量 + 地址纯函数 | — |
 | 2 | `i18n` | `codes/zh-CN` 全量 + `t()` + `LOCALES` + 缺键回退（ADR-0004：紧跟 `core-schema`） | 1 |
 | 3 | `ui-tokens` | `tokens.css` + `TOKEN_NAMES` + `BREAKPOINTS` | — |
 | 4 | `project-io` | 读写 + `canonicalJson` / `scopeDigest` + 原子写 + `.lock`（ADR-0003 三可选字段）+ `resolveWritePermission` | 1 |

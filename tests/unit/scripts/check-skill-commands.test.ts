@@ -41,9 +41,24 @@ describe('check-skill-commands（§9 断言脚本）', () => {
     expect(runStatic().failures).toEqual([]);
   });
 
-  it('坏样本：实现删命令 → 断言 1 红', () => {
-    const result = runStatic({ argsText: argsText.replace("  'export',\n", '') });
-    expect(result.failures.some((line: string) => line.startsWith('断言 1'))).toBe(true);
+  it('坏样本：实现删命令（含曾被排除的 deploy-check / mcp / proto）→ 断言 1 红', () => {
+    for (const target of ["  'export',\n", "  'deploy-check',\n", "  'mcp',\n", "  'proto',\n"]) {
+      const result = runStatic({ argsText: argsText.replace(target, '') });
+      expect(
+        result.failures.some((line: string) => line.startsWith('断言 1')),
+        `删除 ${target.trim()} 必须触发断言 1`,
+      ).toBe(true);
+    }
+  });
+
+  it('坏样本：给 proto check 塞未豁免的 --title → 断言 7 红', () => {
+    const result = runStatic({
+      argsText: argsText.replace(
+        "    { name: 'visual', kind: 'flag' },",
+        "    { name: 'visual', kind: 'flag' },\n    { name: 'title', kind: 'value' },",
+      ),
+    });
+    expect(result.failures.some((line: string) => line.startsWith('断言 7'))).toBe(true);
   });
 
   it('坏样本：退出码越界 → 断言 2 红', () => {

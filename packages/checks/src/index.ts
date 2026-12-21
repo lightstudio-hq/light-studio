@@ -1,7 +1,7 @@
 /**
  * @psb/checks —— 12 条检查规则（CHK-01～CHK-12）的纯函数实现。
  *
- * 契约：docs/specs/checks.md（12 条 v1 规则及 W16 增补）、docs/specs/diagnostics.md（61 条 code）。
+ * 契约：docs/specs/checks.md（12 条 v1 规则及 W16 增补）、docs/specs/diagnostics.md（62 条 code）。
  *
  * 三条设计约束：
  * 1. 规则只输出 `{ code, severity, params, target }`，不拼成品句子，也不决定「拦不拦」。

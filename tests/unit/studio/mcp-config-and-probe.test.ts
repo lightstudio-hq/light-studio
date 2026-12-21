@@ -12,6 +12,8 @@ import { inflateRawSync } from 'node:zlib';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { PSB_VERSION } from '../../../packages/skill-cli/src/index.js';
+
 import { setUiLanguage } from '../../../apps/studio/src/ui/app/messages.js';
 import {
   RuntimeProvider,
@@ -301,6 +303,13 @@ describe('11 客户端 MCP 配置矩阵、--follow-active 与 .mcpb 扩展包', 
     expect(manifest.server.mcp_config.args).toContain('--follow-active');
     expect(entries['README.md']).toContain('psb mcp --root .');
     expect(existsSync(join(base, 'home'))).toBe(false);
+
+    // 省略 appVersion 时回退至真实 PSB_VERSION，绝不硬编码 0.0.0
+    const defaultArchive = buildMcpBundleArchive({ env });
+    const defaultEntries = extractZipTextEntries(defaultArchive.bytes);
+    const defaultManifest = JSON.parse(defaultEntries['manifest.json']!) as { version: string };
+    expect(defaultManifest.version).toBe(PSB_VERSION);
+    expect(defaultManifest.version).not.toBe('0.0.0');
   });
 });
 

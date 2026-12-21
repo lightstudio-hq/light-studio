@@ -8,7 +8,7 @@
 
 ## Our Pledge
 
-We as members, contributors, and leaders of Light Studio (Photography Site Builder / 光影工坊) pledge to make participation in our community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, sexual identity and orientation, native language, or choice of editors and AI-assisted development tools.
+We as members, contributors, and leaders of Light Studio pledge to make participation in our community a harassment-free experience for everyone, regardless of age, body size, visible or invisible disability, ethnicity, sex characteristics, gender identity and expression, level of experience, education, socio-economic status, nationality, personal appearance, race, caste, color, religion, sexual identity and orientation, native language, or choice of editors and AI-assisted development tools.
 
 We pledge to act and interact in ways that contribute to an open, welcoming, diverse, inclusive, and healthy community.
 
@@ -88,7 +88,7 @@ Community Impact Guidelines were inspired by [Mozilla's code of conduct enforcem
 
 # 行为准则（简体中文导读）
 
-本行为准则适用于 **Light Studio（光影工坊 / Photography Site Builder）** 社区，基于 **Contributor Covenant 2.1（CC BY 4.0）**，旨在为所有参与本项目的贡献者提供友善、务实、免受骚扰的协作空间。英文完整正文见上方。
+本行为准则适用于 **Light Studio（光影工坊）** 社区，基于 **Contributor Covenant 2.1（CC BY 4.0）**，旨在为所有参与本项目的贡献者提供友善、务实、免受骚扰的协作空间。英文完整正文见上方。
 
 ## 1. 我们的立场
 

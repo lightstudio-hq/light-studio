@@ -408,7 +408,7 @@ jobs:
             const notesPath = path.join(uploadDir, "release-notes.md");
             fs.writeFileSync(notesPath, notes, "utf8");
 
-            const tagName = (process.env.GITHUB_REF_NAME || `v${firstMeta.version ?? "0.0.0"}`).trim();
+            const tagName = tag;
             const repoName = (process.env.GITHUB_REPOSITORY || "lightstudio-hq/light-studio").trim();
             const updateManifest = {
               latest: firstMeta.version ?? tagName.replace(/^v/u, ""),

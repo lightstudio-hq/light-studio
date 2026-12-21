@@ -1,10 +1,11 @@
 ---
 title: Tiered Check Rules (English Reference)
 summary: Four check levels (save/relation/source/publish), 12 rules (CHK-01 to CHK-12), Conclusion shape, read-only execution, and W16 block coverage (G-04)
-status: living
-updated: 2026-12-11
+status: frozen
+updated: 2026-12-21
 sources:
   - docs/specs/checks.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
 ---
 
 # Tiered Check Rules (`G-04` · English Reference)
@@ -42,7 +43,7 @@ sources:
 | `CHK-07` | `relation` | `content/**/*.md`, `collections.json` | `media.delete_blocked_by_reference`, `collection.delete_blocked_by_page`, `collection.has_children` | `I-04`, `I-11` |
 | `CHK-08` | `relation` | `content/works/*.md` (`kind='series'`) | `work.missing_asset`, `work.cover_not_in_members`, `work.series_single_member` | `I-06`, `I-08` |
 | `CHK-09` | `relation` | `content/pages/*.md`, `collections.json`, `project.json` (`navigation`) | `page.module_follow_missing`, `page.detail_preset_multiple`, `page.nav_missing_page`, `page.catalog_target_missing`, `page.nav_missing_translation` | `I-09`, `I-10`, `I-11` |
-| `CHK-10` | `source` | `project.json`, template/block contracts, `ui-tokens` | `project.*` (3) + `template.*` (15+) | `G2-19`, `I-12` |
+| `CHK-10` | `source` | `project.json`, template/block contracts, `ui-tokens` | `project.*` (3) + `template.*` (17) | `G2-19`, `I-12` |
 | `CHK-11` | `source` | `schemaVersion`, `.lock`, Git state | No code; returns `Result.ok=false` (`readonly` / `locked`) | `C-14` |
 | `CHK-12` | `publish` | `dist/<locale>/site-manifest.json`, output bytes, `sitemap.xml`, 5 scopes | `build.*` (4) + reuses `CHK-06..09` | `C-08`, `M07-R04`, `M07-R08` |
 

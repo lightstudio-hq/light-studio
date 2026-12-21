@@ -1,7 +1,7 @@
 ---
 title: Data Model (English Reference)
 summary: Entities, fields, 12 invariants (I-01 to I-12), v2 block/composition model, Stage 4 bindings/theme, 13 supported image MIMEs, and nondestructive rotation/focalPoint/ambientColors/defaultLightbox (G-01)
-status: living
+status: frozen
 updated: 2026-12-19
 sources:
   - docs/specs/data-model.md

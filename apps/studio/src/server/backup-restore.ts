@@ -6,8 +6,9 @@
  *    磁盘安全余量与覆盖确认（已有站点未传 `confirmReplace: true` 一律拒绝）；
  * 2. `PUT /api/backup/restore/:restoreId/chunk/:index`：复用四重 CSRF 守卫与 `chunk-store` 流式写盘；
  * 3. `POST /api/backup/restore/:restoreId/commit`：拼接核验 `sha256` → 受限流式 `gunzip` + POSIX ustar/PAX/GNU
- *    tar 解包进隔离 `staged/`（防解压炸弹、禁软硬链/设备节点、严查 `..` 穿越，白名单仅放行
- *    `project.json`/`.gitignore`/`.gitattributes`/`content/`/`assets/originals/`/`.git/`/`blocks/`/`.agents/`，
+ *    tar 解包进隔离 `staged/`（防解压炸弹、禁软硬链/设备节点、严查 `..` 穿越，白名单与 `backup-archive.ts`
+ *    共用 `backup-manifest.ts`，仅放行 `project.json`/`.gitignore`/`.gitattributes`/`AGENTS.md`/`content/`/
+ *    `assets/originals/`/`.git/`/`blocks/`/`compositions/`/`migrations/`/`.agents/`，
  *    绝不覆盖 `.studio/` 口令与 `.lock`）→ `v2` 结构校验 → 写锁内 `prev/` 备份互换 + 失败自动回退 →
  *    缺 `.git` 时用 `APP_GIT_IDENTITY` 自动建史，并后台触发公开派生图重建。
  */
@@ -23,6 +24,12 @@ import { APP_GIT_IDENTITY, formatCommitMessage, gitCommit, gitInit } from '@psb/
 import { ensureProjectLayout, isProjectRoot, readProjectDocument } from '@psb/project-io';
 import { withWriteLock } from '@psb/skill-cli';
 
+import {
+  BACKUP_ALLOWED_DIR_PREFIXES,
+  BACKUP_ALLOWED_EXACT_FILES,
+  BACKUP_ALLOWED_TOP_DIRS,
+  BACKUP_GIT_TRACK_PATHS,
+} from './backup-manifest.js';
 import {
   DEFAULT_ORPHAN_MAX_AGE_MS,
   MAX_TOTAL_CHUNKS,
@@ -221,16 +228,9 @@ function parsePaxRecords(data: Buffer): { path?: string; size?: number } {
   return result;
 }
 
-const ALLOWED_DIR_PREFIXES = ['content/', 'assets/originals/', '.git/', 'blocks/', '.agents/'];
-const ALLOWED_TOP_DIRS = new Set([
-  'assets',
-  'content',
-  'assets/originals',
-  '.git',
-  'blocks',
-  '.agents',
-]);
-const ALLOWED_EXACT_FILES = new Set(['project.json', '.gitignore', '.gitattributes']);
+const ALLOWED_DIR_PREFIXES = BACKUP_ALLOWED_DIR_PREFIXES;
+const ALLOWED_TOP_DIRS = BACKUP_ALLOWED_TOP_DIRS;
+const ALLOWED_EXACT_FILES = BACKUP_ALLOWED_EXACT_FILES;
 const CLEAN_GIT_CONFIG =
   '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n';
 
@@ -989,14 +989,7 @@ export class BackupRestoreManager {
                   throw new Error('git-init-failed');
                 }
                 const trackPaths: string[] = [];
-                for (const candidate of [
-                  'project.json',
-                  '.gitignore',
-                  '.gitattributes',
-                  'content',
-                  'blocks',
-                  '.agents',
-                ]) {
+                for (const candidate of BACKUP_GIT_TRACK_PATHS) {
                   if ((await stat(join(options.root, candidate)).catch(() => null)) !== null) {
                     trackPaths.push(candidate);
                   }

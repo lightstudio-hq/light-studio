@@ -101,7 +101,7 @@ const SITE_ROOT_AGENTS_MD = [
   '## 3. Hard Red Lines',
   '',
   '- **NEVER write, overwrite, resize, or delete files inside `assets/originals/`** — originals are 100% read-only; derived images live in `assets/public/` and `dist/`.',
-  '- **Zero GPS & Zero Secrets**: never read, extract, or publish EXIF GPS coordinates; never write API tokens, passwords, or private credentials into `project.json`, `content/`, `blocks/`, or `.studio/`.',
+  '- **Zero GPS & Zero Plaintext Secrets**: never read, extract, or publish EXIF GPS coordinates; never write plaintext third-party API keys, access tokens, or passwords into `project.json`, `content/`, `blocks/`, or `.studio/` (in self-hosted mode, `.studio/auth.json`, `sessions.json`, and `mcp-tokens.json` are system-managed `0600` hashed credential stores).',
   '- **Custom blocks (`blocks/<id>/<version>/`)**: follow `.agents/skills/psb-prototype/SKILL.md` and `.agents/skills/psb-custom-block/SKILL.md` (`--psb-*` tokens, system fonts, static fallback, AST-safe `init({ root, inputs, params, signal, reducedMotion })` with no `innerHTML`, network calls, or storage).',
   '- **Use relative commands only**: run commands relative to this site directory—never hardcode machine-specific paths.',
   '',

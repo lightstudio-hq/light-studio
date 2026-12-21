@@ -2,7 +2,7 @@
 
 # Contributing to Light Studio
 
-Welcome! Light Studio (Photography Site Builder / 光影工坊) welcomes contributors of all backgrounds. This guide explains how to set up your environment, follow repository boundaries, verify changes, and submit pull requests. For agent coding rules and the authoritative command table, see [AGENTS.md](AGENTS.md). For project progress, see [docs/ROADMAP.md](docs/ROADMAP.md). For low-barrier contribution tracks beyond core packages, see [docs/contributing/ways-to-contribute.md](docs/contributing/ways-to-contribute.md).
+Welcome! Light Studio welcomes contributors of all backgrounds. This guide explains how to set up your environment, follow repository boundaries, verify changes, and submit pull requests. For agent coding rules and the authoritative command table, see [AGENTS.md](AGENTS.md). For project progress, see [docs/ROADMAP.md](docs/ROADMAP.md). For low-barrier contribution tracks beyond core packages, see [docs/contributing/ways-to-contribute.md](docs/contributing/ways-to-contribute.md).
 
 ## 1. Scope & Single Source of Truth
 
@@ -42,7 +42,7 @@ This repository is a `pnpm` workspace monorepo:
 
 - `packages/*` (13 packages): `checks`, `compose`, `core-schema`, `git-service`, `i18n`, `media`, `project-io`, `site-runtime`, `skill-cli`, `templates`, `ui-kit`, `ui-tokens`, `validation`. See [docs/architecture/packages.md](docs/architecture/packages.md) for package exports and dependency layers.
 - `apps/*` (3 apps):
-  - `apps/desktop`: Windows Electron shell wrapping the headless kernel and Web Studio UI.
+  - `apps/desktop`: Windows & macOS (`arm64` / `x64`) Electron desktop shell wrapping the headless kernel and Web Studio UI.
   - `apps/studio`: Local Web Studio and self-hosted single-admin Web Studio (`PSB_RUNTIME_MODE=server`, see [ADR-0097](docs/adr/0097-self-hosted-single-admin-mode.md)).
   - `apps/site-runtime`: Static site runtime, built-in templates, offline runtime vendors, and official style families.
 - **Dual-end rendering, blocks & locales**:
@@ -96,7 +96,7 @@ All 13 packages under `packages/*` belong to a `fixed` changesets group (sharing
 
 ### Modifying Frozen Specs (ADR Required)
 
-The repository has **9 frozen specifications**: the 7 `status: frozen` specs in `docs/specs/` (`data-model.md`, `project-layout.md`, `build-output.md`, `diagnostics.md`, `checks.md`, `template-contract.md`, `skill-commands.md`), plus [docs/architecture/packages.md](docs/architecture/packages.md) and [docs/dev/testing.md](docs/dev/testing.md) (and [docs/dev/toolchain.md](docs/dev/toolchain.md) for pinned tool versions).
+The repository has **11 frozen specifications**: the 8 `status: frozen` specs in `docs/specs/` (`data-model.md`, `project-layout.md`, `build-output.md`, `diagnostics.md`, `checks.md`, `template-contract.md`, `skill-commands.md`, `performance.md`), plus [docs/architecture/packages.md](docs/architecture/packages.md), [docs/dev/testing.md](docs/dev/testing.md), and [docs/dev/toolchain.md](docs/dev/toolchain.md) (full index in [docs/specs/README.md](docs/specs/README.md) §2).
 
 Before modifying any frozen spec:
 
@@ -144,6 +144,7 @@ This project is licensed under **AGPL-3.0** (see [LICENSE](LICENSE) and `D-016`)
 ```bash
 pnpm check
 pnpm docs:check   # when docs changed
+pnpm docs:bilingual:check   # when bilingual docs changed
 node scripts/refresh-block-digests.mjs --family all --check   # when official blocks changed
 git status
 git diff

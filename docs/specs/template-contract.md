@@ -2,7 +2,7 @@
 title: 模板契约
 summary: 模板的身份、目录、插槽、令牌、图片与链接规则，以及换版式不丢内容的兼容性校验（G-05）
 status: frozen
-updated: 2026-12-08
+updated: 2026-12-21
 sources:
   - docs/ARCHITECTURE.md
   - docs/specs/data-model.md
@@ -420,13 +420,13 @@ SSR 消费 S4 已核验的 items 有限标记和已解析内容；标记语法�
 
 ### 整站搭配与内容标记（D-274 / D-275）
 
-整站搭配使用独立 ID 和视觉分类。一种分类可有多套搭配。配方引用确切资源，创建普通、可编辑的站点实体。四个原创板块的资源与来源登记见 `apps/site-runtime/style-families/folio-paper` 和 `folio-gallery`。
+整站搭配使用独立 ID 和视觉分类。一种分类可有多套搭配。配方引用确切资源，创建普通、可编辑的站点实体。历史初代四个原创板块曾登记于 `folio-paper` 与 `folio-gallery`（**已按 ADR-0101 / D-302 正式退役**，现行生产风格族为 `apps/site-runtime/style-families/swiss-editorial` 与 `soft-minimal`）。
 
 `{{text.名称}}` 输出经过转义的文本绑定，亦可通过 `{{text.名称.字段}}` 读取详情上下文的文本字段。`{{link.名称}}` 输出链接绑定的首个站内目标。`{{item.href}}` 输出作品项的详情链接。链接由渲染器根据产物位置转换，缺地址的作品项显示文字和图像。
 
 ### 个人站基础板块与多条链接/分段标记（ADR-0093 / D-277、D-278）
 
-1. `folio-paper` 新增 `folio-author`、`folio-pricing`、`folio-contact` 3 个原创静态随包板块，全部使用系统自带字体与站内照片，无外网依赖，开放给 `pageKinds: ["home", "about", "custom"]`。
+1. （历史记录；`folio-paper` 已按 ADR-0101 / D-302 正式退役）初代曾在 `folio-paper` 新增 `folio-author`、`folio-pricing`、`folio-contact` 3 个原创静态随包板块，全部使用系统自带字体与站内照片，无外网依赖，开放给 `pageKinds: ["home", "about", "custom"]`；现行同类个人站基础板块已归入 `swiss-editorial` 与 `soft-minimal`。
 2. `prepareBlockMarkup` 支持以下扩展标记与安全规则：
    - 多条链接循环：`{{#links.<名称>}}...{{/links.<名称>}}`，块内使用 `{{link.href}}` 与 `{{link.label}}`（均经 HTML 转义；空列表渲染为空串；未闭合或嵌套畸形按 `block.resource_invalid` 失败关闭）。
    - 分段文本：`{{paragraphs.<名称>}}` 按空行分段输出 `<p>...</p>`，段内单换行转 `<br />` 且逐段转义；`{{text.<名称>}}` 先归一 `\r\n`/`\r` 为 `\n` 再转义，配合 CSS `white-space: pre-wrap` 保留换行。
@@ -446,7 +446,7 @@ SSR 消费 S4 已核验的 items 有限标记和已解析内容；标记语法�
 
 ## 17. 阶段四增补：板块资源契约 v4（ADR-0096）
 
-本节由 [ADR-0096](../adr/0096-render-contract-v4-and-site-chrome.md)（`D-289`～`D-291`）授权，扩展 §16 板块资源契约至 **Render Contract v4**（`BLOCK_RESOURCE_RENDER_CONTRACT_VERSION = 4`），同时**向后兼容加载 v3 与 v4 清单**（`3 | 4`），确保既有 `folio-paper` / `folio-gallery` 与历史夹具继续零修改通过。
+本节由 [ADR-0096](../adr/0096-render-contract-v4-and-site-chrome.md)（`D-289`～`D-291`）授权，扩展 §16 板块资源契约至 **Render Contract v4**（`BLOCK_RESOURCE_RENDER_CONTRACT_VERSION = 4`），同时**向后兼容加载 v3 与 v4 清单**（`3 | 4`），确保历史 v3 夹具与已退役初代风格族样本继续零修改通过。
 
 ### 17.1 清单结构、UI 元数据与三类内容门槛
 

@@ -1,6 +1,6 @@
 # 仓库治理（GOVERNANCE）
 
-本文件适用于 **Light Studio（光影工坊 / Photography Site Builder）**，回答四个问题：**谁决定、能改什么、怎么合并、怎么发版**。它不写「怎么贡献」（见 `CONTRIBUTING.md`）、不写「漏洞怎么报」（见 `SECURITY.md`）、不写「行为规范」（见 `CODE_OF_CONDUCT.md`）。三者与本文件冲突时，以本文件的过程条款为准，并在下一次治理变更里对齐。
+本文件适用于 **Light Studio（光影工坊）**，回答四个问题：**谁决定、能改什么、怎么合并、怎么发版**。它不写「怎么贡献」（见 `CONTRIBUTING.md`）、不写「漏洞怎么报」（见 `SECURITY.md`）、不写「行为规范」（见 `CODE_OF_CONDUCT.md`）。三者与本文件冲突时，以本文件的过程条款为准，并在下一次治理变更里对齐。
 
 ## 1. 适用范围与效力
 
@@ -35,7 +35,7 @@
 
 | 签署日期 | PR | GitHub 用户名 | 姓名（可选） | CLA 版本 | 记录人 |
 | --- | --- | --- | --- | --- | --- |
-| 2026-10-18 | #12 | @someone | 张三 | v1 | @Fu-Jumping |
+| 2026-10-18 | #12 | @someone | 张三 | v1.0 | @Fu-Jumping |
 
 4. 上表首行只是格式示例，不是真实签署记录；取数规则：GitHub 用户名以 PR 作者为准，`CLA 版本` 取 CLA 正文的版本号，`记录人` 写执行合并的人。
 5. 未勾选、或勾选了但没记录的 PR，状态是「待补签」，不是拒稿；补齐后继续合并。
@@ -70,7 +70,7 @@
 | --- | --- | --- |
 | 产品范围（做什么、不做什么、顺序） | Owner | `docs/ROADMAP.md`、`docs/ARCHITECTURE.md` 决策表 |
 | 工程决策（接口、目录、规则、依赖、协议） | Owner 拍板，ADR 留档 | `docs/adr/NNNN-标题.md` |
-| 改冻结契约（9 份 `status: frozen`） | 先有 ADR，再改契约正文 | ADR + `docs/specs/*` 等 |
+| 改冻结契约（11 份 `status: frozen`） | 先有 ADR，再改契约正文 | ADR + `docs/specs/*` 等 |
 | 实现细节（怎么写、命名、测试组织） | 作者与评审共识 | PR 描述、`docs/dev/` |
 
 ### 5.1 ADR 规则
@@ -91,7 +91,7 @@
 ## 6. 分支与合并
 
 - 主干是 `main`。**禁止直接 push**，一个字也走 PR；唯一例外是建仓期尚未开启 PR 权限的初始化提交。
-- 分支名 `<类型>/<主题>`，主题用小写英文与短横线。日常六类（`feat`、`fix`、`docs`、`refactor`、`test`、`chore`）的定义与命名细则见 `CONTRIBUTING.md` §5；本文件在此基础上只补一个 `release`，用于发版准备：
+- 分支名 `<类型>/<主题>`，主题用小写英文与短横线。贡献者日常九类（`feat`、`fix`、`docs`、`refactor`、`test`、`chore`、`ci`、`build`、`perf`）与 Owner 专用的两类（`release`、`hotfix`）与 `CONTRIBUTING.md` §5 及 `docs/dev/release.md` 保持一致：
 
 | 类型 | 用于 |
 | --- | --- |
@@ -101,10 +101,14 @@
 | `refactor` | 不改行为的重构 |
 | `test` | 测试与夹具 |
 | `chore` | 配置、依赖、脚本 |
+| `ci` | CI 工作流与自动化门禁 |
+| `build` | 构建系统与打包配置 |
+| `perf` | 性能优化 |
 | `release` | 发版准备（仅 Owner） |
+| `hotfix` | 紧急线上热修（仅 Owner） |
 
 - 一条分支一个目的；不打算合并的分支不留长期挂着——超过一个发布周期就关闭或写明原因。
-- PR 正文写清四段（PR 模板落地后按模板填）：Before / After / Why / release-note；没有用户可见变化时，release-note 写「无」。
+- PR 正文按 `.github/pull_request_template.md` 写清六段：`Summary` / `Before & After` / `Why & Scope` / `Validation & Screenshots` / `Release Note` / `Checklist`；没有用户可见变化时，`Release Note` 保持 `NONE`。
 - 评审必须看完整 diff；评审人不能是作者本人。
 - `main` 的期望保护：需要 PR + 至少一次 Owner 评审。分支保护在 GitHub 免费私有仓不可用时，靠本条款与 `CODEOWNERS` 人工执行，不因此放宽。
 
@@ -163,7 +167,7 @@
 | `SECURITY.md` | 漏洞报告、支持版本、披露政策 | 第 8 节流程 |
 | `.github/CODEOWNERS` | 评审归属 | 第 8 节流程 |
 | `docs/ARCHITECTURE.md` | 决策表、硬约束、架构事实 | 新决策走 ADR |
-| 9 份 `status: frozen` 契约 | `docs/specs/` 7 份 + `docs/architecture/packages.md` + `docs/dev/testing.md`，清单见 `docs/specs/README.md` §2 | 先 ADR |
+| 11 份 `status: frozen` 契约 | `docs/specs/` 8 份（含 `performance.md`）+ `docs/architecture/packages.md` + `docs/dev/testing.md` + `docs/dev/toolchain.md`，清单见 `docs/specs/README.md` §2 | 先 ADR |
 | `docs/dev/release.md` | 发版操作细节 | Owner |
 | `docs/records/` | 一次性记录：治理变更、移交、调研 | 只增不改 |
 | `docs/contributing/cla-signees.md` | CLA 签署台账 | Owner |

@@ -18,7 +18,7 @@ import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
 
 import { readProjectDocument, writeTextAtomic } from '@psb/project-io';
-import { createZip, dosDateTimeOf } from '@psb/skill-cli';
+import { PSB_VERSION, createZip, dosDateTimeOf } from '@psb/skill-cli';
 
 import { normalizeOrigin } from './auth.js';
 import type { StudioFailure, StudioRuntimeMode } from './types.js';
@@ -791,7 +791,7 @@ export function buildMcpBundleArchive(options?: {
 }): McpBundleArchive {
   const resolved = resolveEnv(options?.env);
   const spec = resolveDesktopCommand(options?.env);
-  const version = options?.appVersion ?? '0.0.0';
+  const version = options?.appVersion ?? PSB_VERSION;
   const { dosDate, dosTime } = dosDateTimeOf(resolved.now());
   const encoder = new TextEncoder();
 

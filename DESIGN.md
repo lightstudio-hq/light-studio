@@ -1,11 +1,11 @@
-# DESIGN.md — 摄影建站工具视觉规范（现代圆角平面化 / 柔弧极简）
+# DESIGN.md — Light Studio（光影工坊）视觉规范（现代圆角平面化 / 柔弧极简）
 
 > **适用范围与治理位阶**  
 > 本文件是本仓库面向编码智能体、界面设计与原型重构的活体视觉规范，服务两张界面：
 > - **界面 A（静态摄影站产出）**：特别是「现代圆角平面化 / 柔弧极简」风格族及后续新画廊版式；
 > - **界面 B（Studio 本地编辑台与桌面壳）**：基于 Base UI（`AGENTS.md` §3 第 4 条 D-007）的桌面端本地工作台。
 >
-> **边界与优先级**：本文件约束审美、颜色、圆角、排版节奏与微交互取向；**凡与 `docs/specs/` 下 `status: frozen` 契约冲突之处（例如 `template-contract.md` 中的模板禁止 `<script>`、禁止 `!important`、禁止裸像素字面量与令牌化要求），一律以冻结契约为准**。
+> **边界与优先级**：本文件约束审美、颜色、圆角、排版节奏与微交互取向；**凡与 `docs/specs/` 下 `status: frozen` 契约冲突之处，一律以冻结契约为准**——其中按 `template-contract.md`（§7.3、§16.7、§17.5）：板块 `index.html` 严禁内联 `<script>` 与内联事件，交互仅通过经 AST 静态守卫的站点私有 `script.mjs`（`project-guarded`）或经仓库审计锁定摘要的官方随包 `script.mjs`（`host-reviewed`）以严格 `script-src 'self'` 方式加载；样式层面遵守 `TC-08` 不滥用 `!important` 覆盖全局布局（仅允许经作用域隔离的块内交互状态切换与 `prefers-reduced-motion` 无障碍覆盖），同时遵守令牌化与零外链约束。
 
 ---
 

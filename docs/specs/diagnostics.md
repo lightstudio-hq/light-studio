@@ -2,7 +2,7 @@
 title: 诊断 code 表
 summary: 诊断 code、severity、参数名与目标的唯一权威表（G-03）；规则只输出 code + params，任何面向用户的句子都在 packages/i18n
 status: frozen
-updated: 2026-10-31
+updated: 2026-12-21
 sources:
   - docs/ARCHITECTURE.md
   - docs/specs/data-model.md
@@ -10,11 +10,12 @@ sources:
   - docs/specs/project-layout.md
   - docs/specs/README.md
   - docs/specs/checks.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
 ---
 
-# 诊断 code 表（G-03 · 草案 v0.1）
+# 诊断 code 表（G-03 · 已冻结）
 
-> **状态：草案 2026-10-18，未冻结。** 冻结前 §10 的 5 条待确认需要有结论；冻结后任何改动必须开 ADR（`docs/adr/`），不得就地改。
+> **状态：已冻结（2026-10-18，ADR-0002；后续增补与对账由 ADR-0017、ADR-0062、ADR-0067、ADR-0069、ADR-0079、ADR-0093、ADR-0096、ADR-0119 登记）。** 任何新增、删改或语义变更必须先开 ADR（`docs/adr/`），不得就地改。
 > **上游**：`ARCHITECTURE.md` §6.2（C-12 展开）与 §11.5（Diagnostic 形状）、`data-model.md` §7 不变量 I-01～I-12、`build-output.md` §5 过期判断与 §11 verify 八项、`project-layout.md` §9 路径安全与 §10 外部变化。
 > **下游**：`checks.md`（G-04，规则只能引本表的 code）、`packages/i18n`（每个 code 一份文案）、`packages/skill-cli`（退出码要能对上 code）。
 >
@@ -72,26 +73,28 @@ sources:
 
 ```text
 <seg>.<name>
-   seg  ∈ 9 个固定段之一，全小写 ASCII
+   seg  ∈ 12 个固定段之一，全小写 ASCII
    name ∈ [a-z][a-z0-9_]*，snake_case，描述「哪条判定不成立」而不是「要显示什么」
 ```
 
 **为什么全小写**：任务书正文写的是「大写段」，但给出的两个样例 `address.too_long`、`media.missing_original` 都是小写。本文按样例执行——段名会进文件路径（`packages/i18n/messages/<locale>/diagnostics.json` 的键）、CLI 参数与日志，混入大写会让大小写不敏感的 Windows 路径与 `core.quotepath` 多一类分支。（这条差异已记入 §10 D-Q02。）
 
-### 3.2 段清单（10 个；第 10 段按 ADR-0001 追加）
+### 3.2 段清单（12 个；合计 62 条，按 ADR-0001 / ADR-0017 / ADR-0062 / ADR-0067 / ADR-0069 / ADR-0079 逐次登记）
 
 | 段 | 管什么 | 本表条数 | 谁最容易发它 |
 | --- | --- | --- | --- |
 | `address` | 地址池：词法、长度、唯一性、保留字、父子联动 | 5 | 保存级校验器 |
 | `media` | 素材：原件在场、字节指纹、疑似重复、删除前置 | 4 | 关系级检查 |
-| `work` | 作品：标题长度、单图身份、组照成员与封面 | 5 | 保存级校验器 + 发布级检查 |
-| `collection` | 合集：删除前置（页面引用、子合集） | 2 | 关系级检查 |
+| `work` | 作品：标题长度、单图身份、组照成员与封面、引用失效 | 6 | 保存级校验器 + 关系/发布级检查 |
+| `collection` | 合集：删除前置（页面引用、子合集）、父子成环 | 3 | 关系级检查 |
 | `page` | 页面：模块取材、导航（含缺翻译）、详情预设、目录目标 | 5 | 关系级检查 + 发布级检查 |
 | `project` | 项目文件：`schemaVersion`、语言声明、模板预设 | 3 | 保存级校验器 + 源码级门禁 |
 | `build` | 产物：过期、哈希、链接策略、撤下页 | 4 | 发布级检查 |
 | `git` | 仓库：锁与串行队列 | 1 | 保存级前置 |
 | `check` | 检查自身：结论过期、规则执行失败 | 2 | 规则执行器 |
-| `template` | 模板加载与换版式兼容性（G-05） | 15 | 源码级检查 |
+| `template` | 模板加载与换版式兼容性（G-05） | 17 | 源码级检查 |
+| `block` | 板块清单、资源、适配、参数、绑定与发布容量（v3/v4） | 11 | 源码/保存/关系/发布级检查 |
+| `migration` | 历史迁移恢复时的第三方编辑冲突预检 | 1 | 保存级检查 |
 
 **为什么 `git` 只有 1 条**：其余 git 失败（非零退出、hook 拒绝、身份未配置、磁盘满）是**环境错误**，没有稳定的判定条件，也没有能写进表的修复入口。把它们编进表会让这张表退化成 stderr 镜像——真正的 code 会被噪声淹没。它们走 `Result.ok=false` 的失败通道（§11.5），`params` 里带 `exitCode` 与 `stderrTail`，但不占 code（见 §7）。
 
@@ -264,7 +267,7 @@ sources:
 | --- | --- | --- | --- | --- | --- |
 | `block.invalid_manifest` | error | 清单声明非法：清单文件缺失/不是合法 JSON/严格 schema 违例；`id` 与目录名不一致、`version` 与版本目录或引用不一致；`styleFamilyId`/`familyVersion` 与族清单不符；块 digest 与族登记摘要不符（含内容被篡改但 digest 值原样保留时的自洽性复核）；`pageKinds`/`variants`/`inputs` 重复声明、同一块内声明文件大小写冲突、内容约束引用未声明输入、参数默认值不符合自身约束；清单未按准入登记（`reason` ∈ `family-json-missing` / `family-json-parse` / `block-json-missing` / `block-json-parse` / `composition-json-missing` / `composition-json-parse` / `schema` / `digest-mismatch` / `id-mismatch` / `version-mismatch` / `family-mismatch` / `family-version-mismatch` / `variant-missing` / `variant-ambiguous` / `duplicate` / `case-collision` / `unknown-input` / `default-mismatch` / `not-registered` / `unregistered-directory` / `unregistered-file` / `entry-unregistered`） | `blockId: string`, `field: string`, `reason: string` | `artifact` / 族根相对路径 | 源码 |
 | `block.resource_invalid` | error | 资源文件不可用：声明路径非法（绝对路径/盘符/UNC/`..`/空路径段/Windows 保留字符与设备名）；文件缺失或不是普通文件；bytes 或 SHA-256 与声明不符；文本解码失败；块声明的字体 id 在族级字体清单中不存在；realpath 解析后越出族根（symlink/junction 逃逸）；来源实现的意外读写故障（`reason` ∈ `invalid-path` / `missing` / `not-file` / `sha256` / `bytes` / `encoding` / `font-missing` / `escape` / `io`） | `blockId: string`, `resource: string`, `reason: string` | `artifact` / 族根相对路径 | 源码 |
-| `block.version_unsupported` | error | 资源清单 `manifestVersion` ≠ 1 或 `renderContractVersion` ≠ 3（族与块同一判定；组合沿用清单 schema 的 `schemaVersion`，不在本 code 内） | `blockId: string`, `found: number`, `supported: number` | `artifact` / 族根相对路径 | 源码 |
+| `block.version_unsupported` | error | 资源清单 `manifestVersion` ≠ 1 或 `renderContractVersion` ∉ `{3, 4}`（ADR-0096 起双版本准入 `3` 或 `4`；族与块同一判定；组合沿用清单 schema 的 `schemaVersion`，不在本 code 内） | `blockId: string`, `found: number`, `supported: number` | `artifact` / 族根相对路径 | 源码 |
 | `block.adaptation_unsupported` | error | CSS/HTML AST 适配无法证明保留原语义或无法安全隔离实例时拒收（`reason` ∈ `css-parse` / `selector-parse` / `selector-global` / `at-rule-unsupported` / `namespace-collision` / `html-reference`）；不表示字体许可结论 | `blockId: string`, `resource: string`, `reason: string` | `artifact` / 族根相对路径 | 源码 |
 | `block.incompatible` | error | 页面实例的块版本、变体或风格族约束与当前页面/项目不兼容 | `blockId: string`, `reason: string` | `page` / 页面 id | 保存 |
 | `block.params_invalid` | error | 实例 `params` 不符合块声明的参数 schema | `blockId: string`, `field: string`, `reason: string` | `page` / 页面 id | 保存 |
@@ -368,7 +371,7 @@ console.log(`diagnostics ok: ${table.size} codes x ${locales.length} locales`);
 | 2 | 把用户标题塞进 `params` | 标题可能 2000 字符、含任意字符；文案变得不可控，且内容会泄进日志与 issue | 用 `target` 指向实体，界面自己读标题 |
 | 3 | `params: { ids: ['a','b'] }` | §11.5 的类型只允许 `string \| number` | `ids: 'a,b'`（已排序）+ `count: 2` |
 | 4 | 同一个 code 在保存规则里是 error、在发布规则里是 warning | code 的 severity 是全局常量；两处不一致时用户看到的行为不可预测 | 一个 code 一个 severity；要区分轻重就分两个 code |
-| 5 | 新增 `slug.duplicate` 这类第 10 个段 | 段清单是契约，散装段会让文案目录长成垃圾场 | 复用 9 段之一；确实需要新段就开 ADR |
+| 5 | 随意新增未登记的新段（如 `slug.duplicate`） | 段清单是契约，散装段会让文案目录长成垃圾场 | 复用既有 12 段之一；确实需要新段就先开 ADR |
 | 6 | 用 `warning` 兜住本该是 `error` 的断链，理由「先让用户能存下去」 | 存下去之后产物必然带着坏链接上线，故障从「保存被挡」变成「网站坏了」 | 该断的断；要放行就显式给「已确认排除」的留档（M07-R08），不是降级 severity |
 | 7 | 规则虚构 `evidence.range`（「大概在这几行」） | 跳转会跳到错位置，用户点两次就不再信这个功能 | 读不到精确位置就不填；`evidence` 是可选的 |
 | 8 | 把 git 非零退出、磁盘满也编成 code | 表退化成 stderr 镜像，真 code 被淹没 | 走 `Result.ok=false` 的失败通道（§7） |
@@ -402,7 +405,7 @@ console.log(`diagnostics ok: ${table.size} codes x ${locales.length} locales`);
 
 ## 12. W16 增补：板块诊断注册闸门（ADR-0061、ADR-0067）
 
-W16 会产生板块定义、变体、实例、绑定、资源闭包、迁移和脚本失败等新判定面，但本轮只正式化架构，不把候选 code 注册进现有 50 条表。实现前必须另开 ADR，逐条补齐 code、severity、params、文案键、target 和实现镜像；在此之前业务代码不得发出未登记的 `block.*`、`page.migration_*` 或类似新 code。
+W16 初期（2026-10-31）只正式化架构，未把候选 code 注册进当时的 50 条表；此后已按历次 ADR 逐条注册并扩充至当前 62 条（见文末状态记录）。未来如需新增任何未登记的 `block.*`、`migration.*` 或其他新 code，仍必须先开 ADR 逐条补齐 code、severity、params、文案键、target 和实现镜像。
 
 所有 W16 诊断继续遵守既有机器形状：`{ code, severity, params, target }`。`target` 沿用现有 page/project/template 等种类，`instanceId`、`input`、`blockId`、字段名、资源摘要和原因放入 `params`；不新增未经授权的 `target.kind: 'block'`，规则层不拼中文句子。
 

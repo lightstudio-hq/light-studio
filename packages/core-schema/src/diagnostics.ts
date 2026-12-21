@@ -1,5 +1,5 @@
 /**
- * 诊断 code 的唯一镜像（docs/specs/diagnostics.md §6.1～§6.11）。
+ * 诊断 code 的唯一镜像（docs/specs/diagnostics.md §6.1～§6.12）。
  *
  * 落点契约：docs/specs/diagnostics.md §8.1、§11 要求这张表在 packages/core-schema；
  * docs/architecture/packages.md §5.1 把 DIAGNOSTIC_CODES 列进 core-schema 的冻结公开面。
@@ -490,7 +490,7 @@ export const DIAGNOSTIC_CODES: readonly DiagnosticCodeSpec[] = CODE_TABLE;
 
 /**
  * 跨包统一的诊断形状（docs/architecture/packages.md §5.1、docs/ARCHITECTURE.md §11.5）。
- * `code` 收窄到 61 条业务 code；schema 级诊断另有 SchemaDiagnostic（diagnostics.md §7）。
+ * `code` 收窄到 62 条业务 code；schema 级诊断另有 SchemaDiagnostic（diagnostics.md §7）。
  */
 export interface Diagnostic {
   readonly code: DiagnosticCode;

@@ -19,6 +19,7 @@ body:
       description: Which entry point or surface did you encounter the bug on? / 问题出现在哪一端？
       options:
         - Windows Desktop (Electron)
+        - macOS Desktop (Electron)
         - Self-hosted Web Studio
         - CLI (psb)
         - Exported Static Site
@@ -30,7 +31,7 @@ body:
     attributes:
       label: App Version & OS / 应用版本与系统环境
       description: App version (installer name or About page), OS version, and Node.js version if applicable (`node -v`).
-      placeholder: '0.1.0 / Windows 11 24H2 / Node 24.11.1'
+      placeholder: '0.1.0 / Windows 11 24H2 or macOS 15 arm64 / Node 24.11.1'
     validations:
       required: true
 

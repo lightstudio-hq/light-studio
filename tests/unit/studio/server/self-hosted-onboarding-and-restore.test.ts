@@ -455,6 +455,22 @@ describe('自托管第一批：空目录冷启动、网页向导建站与分片�
     });
     const srcCookie = extractSessionCookie(srcSetup.headers);
 
+    // 写入用户组合配方与迁移记录，验证打包与恢复往返不丢 compositions/ 等正式目录
+    const sampleCompositionPayload = '{"schemaVersion":1,"id":"comp-roundtrip"}\n';
+    const sampleMigrationPayload = '{"id":"mig-roundtrip","status":"done"}\n';
+    await mkdir(join(srcRoot, 'compositions'), { recursive: true });
+    await writeFile(
+      join(srcRoot, 'compositions', '01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json'),
+      sampleCompositionPayload,
+      'utf8',
+    );
+    await mkdir(join(srcRoot, 'migrations', 'mig-roundtrip'), { recursive: true });
+    await writeFile(
+      join(srcRoot, 'migrations', 'mig-roundtrip', 'manifest.json'),
+      sampleMigrationPayload,
+      'utf8',
+    );
+
     const archiveWithGit = Buffer.from(
       await (
         await fetch(`${srcServer.url}/api/backup/archive`, {
@@ -540,6 +556,14 @@ describe('自托管第一批：空目录冷启动、网页向导建站与分片�
     ).json()) as { ok: boolean; value: { project: { site: { name: string } } } };
     expect(state1.ok).toBe(true);
     expect(state1.value.project.site.name).toBe('源站点光影录');
+    expect(
+      await readFile(join(targetRoot, 'compositions', '01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json'), 'utf8'),
+    ).toBe(sampleCompositionPayload);
+    expect(
+      await readFile(join(targetRoot, 'migrations', 'mig-roundtrip', 'manifest.json'), 'utf8'),
+    ).toBe(sampleMigrationPayload);
+    expect(existsSync(join(targetRoot, '.agents', '_shared', 'version.json'))).toBe(true);
+    expect(existsSync(join(targetRoot, 'AGENTS.md'))).toBe(true);
 
     // 3. 已有站点覆盖时，未传 confirmReplace=true 必须拒；传 true 后替换且保留口令并重初始化无 .git 归档
     const blockedReplace = await uploadArchiveChunks({
@@ -578,6 +602,20 @@ describe('自托管第一批：空目录冷启动、网页向导建站与分片�
     ).json()) as { ok: boolean; value: { commits: readonly { summary: string }[] } };
     expect(timeline.ok).toBe(true);
     expect(timeline.value.commits.length).toBeGreaterThanOrEqual(1);
+    expect(
+      await readFile(join(targetRoot, 'compositions', '01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json'), 'utf8'),
+    ).toBe(sampleCompositionPayload);
+    expect(
+      await readFile(join(targetRoot, 'migrations', 'mig-roundtrip', 'manifest.json'), 'utf8'),
+    ).toBe(sampleMigrationPayload);
+    const trackedAfterNoGit = execFileSync(
+      'git',
+      ['ls-files', 'compositions', 'migrations', 'AGENTS.md'],
+      { cwd: targetRoot, encoding: 'utf8' },
+    );
+    expect(trackedAfterNoGit).toContain('compositions/01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json');
+    expect(trackedAfterNoGit).toContain('migrations/mig-roundtrip/manifest.json');
+    expect(trackedAfterNoGit).toContain('AGENTS.md');
     expect(await readdir(join(targetRoot, '.studio', 'restore-uploads')).catch(() => [])).toEqual(
       [],
     );

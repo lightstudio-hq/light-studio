@@ -2,9 +2,10 @@
 title: Specifications Index (English Reference)
 summary: Index of preparations G-01 to G-12, dependency order, field ownership, and closed open questions
 status: living
-updated: 2026-12-11
+updated: 2026-12-21
 sources:
   - docs/specs/README.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
 ---
 
 # Specifications Index (English Reference)
@@ -28,7 +29,7 @@ sources:
 | G-03 | [`diagnostics.md`](diagnostics.md) | [`diagnostics.en.md`](diagnostics.en.md) | **frozen** | 62 diagnostic codes across 12 segments (`address`..`migration`), severity, `params`, `target`, `evidence` |
 | G-04 | [`checks.md`](checks.md) | [`checks.en.md`](checks.en.md) | **frozen** | 4 check levels (`save`/`relation`/`source`/`publish`), 12 rules (`CHK-01`–`CHK-12`), `Conclusion` shape, read-only execution |
 | G-05 | [`template-contract.md`](template-contract.md) | [`template-contract.en.md`](template-contract.en.md) | **frozen** | 10 closed slots, tokens, CSS/image/link rules, swap compatibility, `renderer.mjs` sandbox, Render Contract v3/v4, official & custom blocks |
-| G-06 | [`skill-commands.md`](skill-commands.md) | [`skill-commands.en.md`](skill-commands.en.md) | **frozen** | `psb` CLI command surface (18 commands + `session` group), 7 exit codes (`0`–`6`), 9 `errorKind`s, stdout JSON envelope, lock semantics |
+| G-06 | [`skill-commands.md`](skill-commands.md) | [`skill-commands.en.md`](skill-commands.en.md) | **frozen** | `psb` CLI command surface (12 top-level commands: 18 core/content commands + `session` + `deploy-check`/`mcp`/`proto`), 7 exit codes (`0`–`6`), 9 `errorKind`s, stdout JSON envelope, lock semantics |
 | G-07 | [`docs/architecture/packages.md`](../architecture/packages.md) | — | **frozen** | 13 workspace packages, layer dependency matrix, forbidden edges (`F1`–`F9`) |
 | G-09 | [`docs/dev/testing.md`](../dev/testing.md) | — | **frozen** | Test tiers, `typical` / `broken` / `minimal` fixtures, E2E & visual baseline policy |
 | G-10 | [`docs/dev/toolchain.md`](../dev/toolchain.md) | — | **frozen** (versions) | Pinned Node 24.11.1, pnpm 12.14.0, TypeScript 6.0.3, dependency admission rules |

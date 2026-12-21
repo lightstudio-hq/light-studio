@@ -1,8 +1,8 @@
 ---
 title: Performance Budgets (English Reference)
 summary: G-12 measurable budgets for 50-image import (<=90s), single-image derivation (<=2s), peak RSS memory (<=1GB), and preview first paint (<=1.5s)
-status: living
-updated: 2026-12-11
+status: frozen
+updated: 2026-10-31
 sources:
   - docs/specs/performance.md
 ---

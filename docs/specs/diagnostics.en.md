@@ -1,10 +1,11 @@
 ---
 title: Diagnostic Codes Table (English Reference)
 summary: Authoritative 62 diagnostic codes across 12 segments, severity semantics, params contracts, target/evidence rules, and automated verification (G-03)
-status: living
-updated: 2026-12-11
+status: frozen
+updated: 2026-12-21
 sources:
   - docs/specs/diagnostics.md
+  - docs/adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md
 ---
 
 # Diagnostic Codes Table (`G-03` · English Reference)

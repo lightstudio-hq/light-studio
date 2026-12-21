@@ -2,7 +2,9 @@
  * 完整项目流式归档打包下载（`POST /api/backup/archive`，ADR-0097 / D-292）。
  *
  * 与仅打包 `dist/` 的 `POST /api/export` 严格区分：
- * - 严格白名单：`project.json`、`content/`、`assets/originals/`、`.git/`（受 `includeGit` 控制）、`blocks/`；
+ * - 严格白名单（与 `backup-restore.ts` 共用 `backup-manifest.ts`）：`project.json`、`.gitignore`、
+ *   `.gitattributes`、`AGENTS.md`、`content/`、`assets/originals/`、`blocks/`、`compositions/`、
+ *   `migrations/`、`.agents/`、`.git/`（受 `includeGit` 控制）；
  * - 显式排除：`.studio/`、`.lock`、`dist/`、`exports/`、`.drafts/`、`.trash/`、`assets/public/`；
  * - 纯 Node POSIX ustar（长路径/非 ASCII 自动附 PAX 扩展头）+ `node:zlib.createGzip()` 流式输出，
  *   零第三方依赖、不写多余的服务器磁盘临时归档副本。
@@ -17,6 +19,11 @@ import { createGzip } from 'node:zlib';
 import { readProjectDocument, readLockInfo } from '@psb/project-io';
 import { toLockSnapshot } from '@psb/skill-cli';
 
+import {
+  BACKUP_FORMAL_DIRS,
+  BACKUP_FORMAL_FILES,
+  BACKUP_OPTIONAL_GIT_DIR,
+} from './backup-manifest.js';
 import { sendEnvelope, usageFailure } from './http.js';
 import { ioFailure, preconditionFailure } from './state.js';
 
@@ -115,13 +122,15 @@ async function collectBackupEntries(root: string, includeGit: boolean): Promise<
     }
   }
 
-  await addFile('project.json', join(root, 'project.json'));
-  await walkDir('content', join(root, 'content'));
-  await walkDir('assets/originals', join(root, 'assets', 'originals'));
-  if (includeGit) {
-    await walkDir('.git', join(root, '.git'));
+  for (const fileName of BACKUP_FORMAL_FILES) {
+    await addFile(fileName, join(root, fileName));
   }
-  await walkDir('blocks', join(root, 'blocks'));
+  for (const dirRel of BACKUP_FORMAL_DIRS) {
+    await walkDir(dirRel, join(root, ...dirRel.split('/')));
+  }
+  if (includeGit) {
+    await walkDir(BACKUP_OPTIONAL_GIT_DIR, join(root, BACKUP_OPTIONAL_GIT_DIR));
+  }
 
   return entries;
 }
