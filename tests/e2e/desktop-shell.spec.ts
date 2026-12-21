@@ -290,15 +290,15 @@ test('托盘：关窗只隐藏不退出，第二个实例把窗口唤回', async
   await expect(page.getByRole('list', { name: '工作台导航' })).toBeVisible();
 });
 
-test('协议激活（D-166）：第二实例带 psb-studio:// 参数把收进托盘的窗口唤回', async () => {
+test('协议激活（D-166 / D-322）：第二实例带 light-studio:// 参数把收进托盘的窗口唤回', async () => {
   // 真实 toast 点击无法自动化；这里验证协议激活链路的接收端——Windows 把
-  // 通知中心点击转成 shell 打开 psb-studio://，落到壳上是第二次启动带该参数。
+  // 通知中心点击转成 shell 打开 light-studio://，落到壳上是第二次启动带该参数。
   const { app, page, userData } = await launchApp('protocol');
   await app.evaluate(({ BrowserWindow }) => {
     BrowserWindow.getAllWindows()[0]?.close();
   });
   await expect.poll(() => isWindowVisible(app)).toBe(false);
-  const second = spawn(ELECTRON_EXE, [APP_DIR, 'psb-studio://build-done'], {
+  const second = spawn(ELECTRON_EXE, [APP_DIR, 'light-studio://build-done'], {
     cwd: REPO_ROOT,
     env: baseEnv(userData),
     stdio: 'ignore',

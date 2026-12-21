@@ -1,11 +1,11 @@
 # Dokploy 部署模板（由 Dokploy 内置 Traefik 接管 HTTPS 证书与路由，避免 80/443 端口冲突）
 # 使用提示：
-# 1. 在 Dokploy Domains 中将 /admin/ 与 /api/ 路由至 psb-studio:4318，确保 /api/events 关闭响应缓冲并设置足够读超时。
+# 1. 在 Dokploy Domains 中将 /admin/ 与 /api/ 路由至 light-studio:4318，确保 /api/events 关闭响应缓冲并设置足够读超时。
 # 2. 在 Environment 中设置 PSB_ADMIN_ORIGIN（完整 https:// 域名）与一次性 PSB_SETUP_CODE（或 PSB_INIT_PASSWORD_HASH）。
 # 3. 公开摄影站静态产物输出到命名卷 psb_web（/srv/psb/web/current），请按需挂载只读静态站点服务对外提供 `/` 访问。
 
 services:
-  psb-studio:
+  light-studio:
     image: ghcr.io/lightstudio-hq/light-studio:latest
     restart: unless-stopped
     security_opt:

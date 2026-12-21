@@ -10,7 +10,7 @@
 
 import { DEFAULT_DESKTOP_LOCALE, getDesktopMessages, type DesktopLocale } from './i18n.js';
 
-export const BUILD_DONE_PROTOCOL = 'psb-studio';
+export const BUILD_DONE_PROTOCOL = 'light-studio';
 export const BUILD_DONE_LAUNCH_URL = `${BUILD_DONE_PROTOCOL}://build-done`;
 
 /** toast XML 文本节点转义（& < >）。属性值只来自本模块常量，无需属性转义。 */

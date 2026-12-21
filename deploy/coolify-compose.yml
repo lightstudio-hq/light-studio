@@ -1,11 +1,11 @@
 # Coolify 部署模板（由 Coolify 自身接管 HTTPS 证书与反向代理，避免 80/443 端口冲突）
 # 使用提示：
-# 1. 在 Coolify 中为 psb-studio 绑定公网域名与容器端口 4318，确保 /api/events 关闭响应缓冲。
+# 1. 在 Coolify 中为 light-studio 绑定公网域名与容器端口 4318，确保 /api/events 关闭响应缓冲。
 # 2. 在环境变量面板填写 PSB_ADMIN_ORIGIN（须为完整 https:// 域名）与 PSB_SETUP_CODE（或 PSB_INIT_PASSWORD_HASH）。
 # 3. 公开摄影站静态产物输出到命名卷 psb_web（/srv/psb/web/current），请按需挂载只读静态站点服务对外提供 `/` 访问。
 
 services:
-  psb-studio:
+  light-studio:
     image: ghcr.io/lightstudio-hq/light-studio:latest
     restart: unless-stopped
     security_opt:

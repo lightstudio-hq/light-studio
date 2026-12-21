@@ -34,13 +34,13 @@ function writeFixtureTree(): string {
     ].join('\n'),
     'GOVERNANCE.md': '| Owner | ... | 一人，`@OWNER` |\n',
     'deploy/docker-compose.yml':
-      'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
+      'services:\n  light-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
     'deploy/docker-compose.caddy.yml':
-      'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
+      'services:\n  light-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
     'deploy/coolify-compose.yml':
-      'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
+      'services:\n  light-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
     'deploy/dokploy-compose.yml':
-      'services:\n  psb-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
+      'services:\n  light-studio:\n    image: ghcr.io/OWNER/lightstudio:latest\n',
     'apps/studio/src/ui/app/open-source-links.ts': [
       "export const LIGHTSTUDIO_REPO_OWNER = 'OWNER';",
       "export const LIGHTSTUDIO_REPO_NAME = 'lightstudio';",

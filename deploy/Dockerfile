@@ -31,7 +31,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \
   && rm -rf /var/lib/apt/lists/* \
   && git config --system safe.directory /srv/psb/project \
-  && git config --system user.name "PSB Studio" \
+  && git config --system user.name "Light Studio" \
   && git config --system user.email "psb@localhost" \
   && git config --system commit.gpgsign false \
   && mkdir -p /srv/psb/project /srv/psb/web \

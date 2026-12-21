@@ -1,5 +1,5 @@
 services:
-  psb-studio:
+  light-studio:
     image: ghcr.io/lightstudio-hq/light-studio:latest
     # 未发布 GHCR 镜像前可直接执行 `docker compose -f deploy/docker-compose.caddy.yml up --build` 从本地源码构建
     build:
@@ -60,7 +60,7 @@ services:
         max-size: '10m'
         max-file: '3'
     depends_on:
-      psb-studio:
+      light-studio:
         condition: service_healthy
     ports:
       - '80:80'

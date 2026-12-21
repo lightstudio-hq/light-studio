@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
 import { BUILD_DONE_LAUNCH_URL, buildToastXml } from '../../../apps/desktop/src/toast.js';
 
 describe('buildToastXml', () => {
-  it('launch 指向 psb-studio 协议且 activationType=protocol', () => {
+  it('launch 指向 light-studio 协议且 activationType=protocol', () => {
+    expect(BUILD_DONE_LAUNCH_URL).toBe('light-studio://build-done');
     const xml = buildToastXml('构建完成', '预览已更新，点击回到 Studio。');
     expect(xml).toContain(`<toast launch="${BUILD_DONE_LAUNCH_URL}" activationType="protocol">`);
     expect(xml).toContain('<text>构建完成</text>');

@@ -12,7 +12,7 @@
 #
 # 内核在 extraResources 里（asar 之外），sharp 的 .node/.dylib 不需要再解包；asarUnpack
 # 仍覆盖 **/*.node 作为兜底，防止以后有原生依赖落进 app.asar。
-appId: com.psb.studio
+appId: com.lightstudiohq.app
 productName: LightStudio
 directories:
   output: release
@@ -75,8 +75,8 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Light Studio
-  # 卸载器「同时删除用户数据」复选框（默认不勾；删除面只有 %APPDATA%\@psb，
-  # 不碰项目目录）。静默卸载（/S）不出现该页、不删数据。见 scripts/nsis-uninstall.nsh。
+  # 卸载器「同时删除用户数据」复选框（默认不勾；删除面只有 %APPDATA%\light-studio 与
+  # %APPDATA%\@psb 两处壳私有目录，不碰项目目录）。静默卸载（/S）不出现该页、不删数据。见 scripts/nsis-uninstall.nsh。
   include: scripts/nsis-uninstall.nsh
 portable:
   # NSIS 与 portable 的扩展名都是 .exe；顶层 artifactName（任务书 S3）留给安装包，

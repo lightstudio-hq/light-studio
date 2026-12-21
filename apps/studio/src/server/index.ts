@@ -257,7 +257,7 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
     };
     handleRequest(req, res, deps).catch((error: unknown) => {
       // 走到这里是程序 bug：按信封的 `internal` 回（头还没发时），并把栈留在 stderr。
-      process.stderr.write(`psb-studio: 请求处理失败：${describe(error)}\n`);
+      process.stderr.write(`light-studio: 请求处理失败：${describe(error)}\n`);
       sendEnvelope(res, {
         ok: false,
         errorKind: 'internal',

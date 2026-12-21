@@ -159,7 +159,7 @@ if (userDataOverride !== undefined && userDataOverride.length > 0) {
 // 按同一个 appId 写入。开发期没有快捷方式时系统可能静默不显示（notifyBuildDone
 // 已把它降级为日志），不影响主流程。
 if (process.platform === 'win32') {
-  app.setAppUserModelId('com.psb.studio');
+  app.setAppUserModelId('com.lightstudiohq.app');
 }
 
 /**
@@ -179,7 +179,9 @@ if (
         ])
       : app.setAsDefaultProtocolClient(BUILD_DONE_PROTOCOL);
   if (!registered) {
-    console.warn(`[psb-desktop] 协议 ${BUILD_DONE_PROTOCOL} 注册失败，通知中心点击无法唤回窗口`);
+    console.warn(
+      `[psb-desktop] Failed to register protocol ${BUILD_DONE_PROTOCOL}; notification clicks cannot restore the window`,
+    );
   }
 }
 
@@ -412,7 +414,7 @@ async function ensureOffscreenCaptureServer(): Promise<OffscreenCaptureServer | 
   }
   captureServerPromise = (async () => {
     try {
-      const server = await startOffscreenCaptureServer();
+      const server = await startOffscreenCaptureServer(() => getActiveLocale());
       captureServer = server;
       await writeDesktopCapturePointer({
         url: server.url,
@@ -421,7 +423,7 @@ async function ensureOffscreenCaptureServer(): Promise<OffscreenCaptureServer | 
       }).catch(() => undefined);
       return server;
     } catch (error) {
-      console.warn('[psb-desktop] 离屏截图服务启动失败，将降级处理：', error);
+      console.warn('[psb-desktop] Offscreen capture service failed to start; falling back:', error);
       return null;
     } finally {
       captureServerPromise = null;
@@ -1606,7 +1608,7 @@ function createTray(): void {
   try {
     const icon = nativeImage.createFromPath(trayIconPath());
     if (icon.isEmpty()) {
-      throw new Error(`图标为空：${trayIconPath()}`);
+      throw new Error(getDesktopMessages(getActiveLocale()).capture.trayIconEmpty(trayIconPath()));
     }
     const traySize = process.platform === 'darwin' ? 18 : 16;
     tray = new Tray(icon.resize({ width: traySize, height: traySize }));
@@ -1617,7 +1619,7 @@ function createTray(): void {
     void refreshTrayMenu();
   } catch (error) {
     tray = null;
-    console.warn('[psb-desktop] 托盘不可用，关窗将直接退出：', error);
+    console.warn('[psb-desktop] Tray unavailable; closing the window will quit the app:', error);
   }
 }
 
@@ -1630,7 +1632,7 @@ async function refreshTrayMenu(): Promise<void> {
   try {
     recent = await readValidRecent();
   } catch (error) {
-    console.warn('[psb-desktop] 读取最近项目失败，托盘菜单退回空表：', error);
+    console.warn('[psb-desktop] Failed to read recent projects; using empty tray menu:', error);
   }
   if (tray === null) {
     return;
@@ -1678,15 +1680,15 @@ function notifyBuildDone(): boolean {
   }
   try {
     if (!Notification.isSupported()) {
-      console.warn('[psb-desktop] 系统通知不可用，跳过构建完成通知');
+      console.warn('[psb-desktop] OS notifications unavailable; skipping build-done notification');
       return false;
     }
     const { title, body, xml } = buildBuildDoneToast(getActiveLocale());
     const notification = new Notification({
       title,
       body,
-      // D-166：Windows 用协议激活的 toast XML——通知中心里 Electron 的 click
-      // 不触发（electron#49002），点击经 psb-studio:// 第二次启动转发回壳；
+      // D-166 / D-322：Windows 用协议激活的 toast XML——通知中心里 Electron 的 click
+      // 不触发（electron#49002），点击经 light-studio:// 第二次启动转发回壳；
       // 弹出期点击与 macOS 仍走下面的 click 回调，两条路径都收敛到 showMainWindow。
       ...(process.platform === 'win32' ? { toastXml: xml } : {}),
     });
@@ -1702,7 +1704,7 @@ function notifyBuildDone(): boolean {
     notification.show();
     return true;
   } catch (error) {
-    console.warn('[psb-desktop] 构建完成通知失败：', error);
+    console.warn('[psb-desktop] Build-done notification failed:', error);
     return false;
   }
 }

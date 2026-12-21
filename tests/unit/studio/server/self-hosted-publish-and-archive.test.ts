@@ -367,13 +367,31 @@ describe('自托管模式 ③：POSIX 原子目录切换、K=3 回退、流式�
     for (const entry of await readdir(TYPICAL_FIXTURE)) {
       await cp(join(TYPICAL_FIXTURE, entry), join(root, entry), { recursive: true });
     }
-    // 补充 blocks/（含超长路径与中文文件名以校验 PAX 扩展头）与运行态排除目录（dist/、exports/）
+    // 补充 blocks/（含超长路径与中文文件名以校验 PAX 扩展头）、compositions/、migrations/、
+    // .agents/、.gitignore/.gitattributes/AGENTS.md 与运行态排除目录（dist/、exports/）
     await mkdir(join(root, 'blocks', 'custom-hero', '1.0.0'), { recursive: true });
     await writeFile(
       join(root, 'blocks', 'custom-hero', '1.0.0', 'block.json'),
       '{"id":"custom-hero","version":"1.0.0"}\n',
       'utf8',
     );
+    await mkdir(join(root, 'compositions'), { recursive: true });
+    await writeFile(
+      join(root, 'compositions', '01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json'),
+      '{"schemaVersion":1,"id":"comp-custom"}\n',
+      'utf8',
+    );
+    await mkdir(join(root, 'migrations', 'mig-01'), { recursive: true });
+    await writeFile(
+      join(root, 'migrations', 'mig-01', 'manifest.json'),
+      '{"id":"mig-01","status":"done"}\n',
+      'utf8',
+    );
+    await mkdir(join(root, '.agents', '_shared'), { recursive: true });
+    await writeFile(join(root, '.agents', '_shared', 'version.json'), '{"version":1}\n', 'utf8');
+    await writeFile(join(root, '.gitignore'), '.studio/\ndist/\n', 'utf8');
+    await writeFile(join(root, '.gitattributes'), '* text=auto eol=lf\n', 'utf8');
+    await writeFile(join(root, 'AGENTS.md'), '# Site Agents\n', 'utf8');
     const longBlockDir = join(
       root,
       'blocks',
@@ -427,12 +445,19 @@ describe('自托管模式 ③：POSIX 原子目录切换、K=3 回退、流式�
     const entries = parseTarArchive(tarBuf);
     const paths = entries.map((e) => e.path);
 
-    // 必须包含 project.json、content/、assets/originals/、.git/、blocks/
+    // 必须包含 project.json、.gitignore/.gitattributes/AGENTS.md、content/、assets/originals/、
+    // .git/、blocks/、compositions/、migrations/、.agents/
     expect(paths).toContain('project.json');
+    expect(paths).toContain('.gitignore');
+    expect(paths).toContain('.gitattributes');
+    expect(paths).toContain('AGENTS.md');
     expect(paths.some((p) => p.startsWith('content/'))).toBe(true);
     expect(paths.some((p) => p.startsWith('assets/originals/'))).toBe(true);
     expect(paths.some((p) => p.startsWith('.git/'))).toBe(true);
     expect(paths).toContain('blocks/custom-hero/1.0.0/block.json');
+    expect(paths).toContain('compositions/01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json');
+    expect(paths).toContain('migrations/mig-01/manifest.json');
+    expect(paths).toContain('.agents/_shared/version.json');
     expect(paths).toContain(
       'blocks/very-long-custom-block-namespace-segment-for-pax-ustar-verification/1.0.0-alpha.1/样式说明-extra-long-filename.css',
     );
@@ -440,6 +465,12 @@ describe('自托管模式 ③：POSIX 原子目录切换、K=3 回退、流式�
     // 校验文件内容逐字节一致
     const archivedProjectJson = entries.find((e) => e.path === 'project.json')?.data;
     expect(archivedProjectJson).toEqual(await readFile(join(root, 'project.json')));
+    const archivedCompJson = entries.find(
+      (e) => e.path === 'compositions/01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json',
+    )?.data;
+    expect(archivedCompJson).toEqual(
+      await readFile(join(root, 'compositions', '01JD8Q2W3X4Y5Z6A7B8C9DCOMP.json')),
+    );
 
     // 严格排除 .studio/、.lock、dist/、exports/、assets/public/
     expect(paths.some((p) => p.startsWith('.studio'))).toBe(false);
@@ -498,17 +529,19 @@ describe('自托管模式 ③：POSIX 原子目录切换、K=3 回退、流式�
     expect(dockerfile).toContain('PSB_KEEP_RELEASES=3');
     expect(dockerfile).toContain('PSB_MAX_UPLOAD_FILE_BYTES=104857600');
 
+    expect(compose).toContain('light-studio:');
     expect(compose).toContain('psb_web:/srv/psb/web:ro');
     expect(compose).toContain('127.0.0.1:4318:4318');
     expect(compose).toContain('nginx:1.27-alpine');
 
     expect(nginx).toContain('root /srv/psb/web/current;');
     expect(nginx).toContain('location ^~ /admin/');
+    expect(nginx).toContain('proxy_pass http://light-studio:4318;');
     expect(nginx).toContain('proxy_request_buffering off;');
     expect(nginx).toContain('location = /api/events');
     expect(nginx).toContain('proxy_buffering off;');
 
-    expect(caddy).toContain('reverse_proxy psb-studio:4318');
+    expect(caddy).toContain('reverse_proxy light-studio:4318');
     expect(caddy).toContain('flush_interval -1');
 
     expect(envExample).toContain('PSB_UI_BASE=/admin/');

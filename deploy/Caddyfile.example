@@ -14,7 +14,7 @@ photos.example.com {
 
 	# 1. SSE 实时事件流：关闭响应缓冲
 	handle /api/events {
-		reverse_proxy psb-studio:4318 {
+		reverse_proxy light-studio:4318 {
 			flush_interval -1
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
@@ -35,7 +35,7 @@ photos.example.com {
 		# 		window 1m
 		# 	}
 		# }
-		reverse_proxy psb-studio:4318 {
+		reverse_proxy light-studio:4318 {
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Forwarded-Host {host}
@@ -54,7 +54,7 @@ photos.example.com {
 		# 		window 1m
 		# 	}
 		# }
-		reverse_proxy psb-studio:4318 {
+		reverse_proxy light-studio:4318 {
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Forwarded-Host {host}
@@ -66,7 +66,7 @@ photos.example.com {
 		request_body {
 			max_size 16MB
 		}
-		reverse_proxy psb-studio:4318 {
+		reverse_proxy light-studio:4318 {
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Forwarded-Host {host}
@@ -76,7 +76,7 @@ photos.example.com {
 	# 5. 同域管理端入口 /admin/（精确匹配，避免劫持 /admin-notes/ 等公开页）
 	@admin path /admin /admin/*
 	handle @admin {
-		reverse_proxy psb-studio:4318 {
+		reverse_proxy light-studio:4318 {
 			header_up X-Real-IP {remote_host}
 			header_up X-Forwarded-Proto {scheme}
 			header_up X-Forwarded-Host {host}

@@ -4,12 +4,12 @@ This file is the single authoritative entry point for coding agents (Codex, Clau
 
 ## 1. Project Overview
 
-**Light Studio** (`photography-site-builder`): a local-first photography portfolio builder and site manager supporting a Windows Electron desktop app (`apps/desktop`), a self-hosted single-admin web Studio (`apps/studio`), a CLI & built-in MCP server (`packages/skill-cli`), and a static site runtime (`apps/site-runtime`) exporting zero-network-dependency static sites across 597 official blocks (`swiss-editorial` and `soft-minimal`) and 4 locales (`zh-CN`, `zh-TW`, `en`, `ja`).
+**Light Studio** (`light-studio`): a local-first photography portfolio builder and site manager supporting a Windows & macOS (arm64/x64) Electron desktop app (`apps/desktop`), a self-hosted single-admin web Studio (`apps/studio`), a CLI & built-in MCP server (`packages/skill-cli`), and a static site runtime (`apps/site-runtime`) exporting zero-network-dependency static sites across 597 official blocks (`swiss-editorial` and `soft-minimal`) and 4 locales (`zh-CN`, `zh-TW`, `en`, `ja`).
 
 Three core product facts:
 
 1. **Project files and Git are the only formal history.** Drafts only prevent data loss; check reports are not versions.
-2. **No cloud accounts, cloud storage, or hosted multi-tenant deployment.** Everything runs locally or on the user's own single-admin server (`PSB_RUNTIME_MODE=server`), while `psb mcp` exposes local-only AI assistant integration without cloud API keys.
+2. **No cloud accounts, cloud storage, or hosted multi-tenant deployment.** Everything runs locally or on the user's own single-admin server (`PSB_RUNTIME_MODE=server`): local stdio `psb mcp` integrates AI assistants on the local machine without cloud API keys, while self-hosted server mode optionally exposes a Bearer-token-protected remote HTTP JSON-RPC `/api/mcp` endpoint with rate limiting and audit logging (`ADR-0115`).
 3. **Target users are photographers and photography enthusiasts**, not enterprise CMS operators.
 
 Current repository status: **Phase 4 core capabilities are merged on `main`** (597 official blocks with interactive scripts and dark/light thumbnails, `HEIC`/8 camera `RAW` import, photo culling and lossless watermark/EXIF-frame/anti-theft protection, built-in `psb mcp` server and Studio AI assistant hub, bilingual open-source docs). For exact current progress and next milestones, always read `docs/ROADMAP.md` §2 — do not maintain progress tables elsewhere.
