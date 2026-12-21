@@ -88,6 +88,52 @@ describe('deploy-sync 加密摘要与阿里云 OSS V4 签名', () => {
     );
     expect(signed.canonicalRequest).toContain('/light-gallery/my%20site/zh-CN/photo%201.avif');
   });
+
+  it('OSS V4 签名对空路径段做统一归一化，保证 canonicalUri 与请求路径严格一致', () => {
+    const fixedNow = new Date('2026-12-16T08:30:00.000Z');
+    const bucket = 'light-gallery';
+    const cases: readonly {
+      readonly objectKey?: string;
+      readonly query?: Readonly<Record<string, string | undefined>>;
+      readonly expectedPath: string;
+      readonly expectedSuffix: string;
+    }[] = [
+      { objectKey: 'a//b', expectedPath: '/a/b', expectedSuffix: '/a/b' },
+      { objectKey: 'a/b/', expectedPath: '/a/b', expectedSuffix: '/a/b' },
+      { objectKey: '///', expectedPath: '/', expectedSuffix: '/' },
+      {
+        objectKey: '/my site//zh-CN/photo 1.avif/',
+        expectedPath: '/my%20site/zh-CN/photo%201.avif',
+        expectedSuffix: '/my%20site/zh-CN/photo%201.avif',
+      },
+      {
+        query: { website: '' },
+        expectedPath: '/',
+        expectedSuffix: '/?website',
+      },
+    ];
+
+    for (const testCase of cases) {
+      const signed = signOssV4Request({
+        method: 'GET',
+        bucket,
+        region: 'oss-cn-hongkong',
+        ...(testCase.objectKey === undefined ? {} : { objectKey: testCase.objectKey }),
+        ...(testCase.query === undefined ? {} : { query: testCase.query }),
+        accessKeyId: 'LTAI_TEST_ID_1234',
+        accessKeySecret: 'TEST_SECRET_VALUE',
+        now: fixedNow,
+      });
+
+      const canonicalUri = signed.canonicalRequest.split('\n')[1];
+      const expectedCanonicalUri = `/${bucket}${testCase.expectedPath}`;
+      expect(canonicalUri).toBe(expectedCanonicalUri);
+      expect(canonicalUri).toBe(`/${bucket}${new URL(signed.url).pathname}`);
+      expect(signed.url).toBe(
+        `https://${bucket}.oss-cn-hongkong.aliyuncs.com${testCase.expectedSuffix}`,
+      );
+    }
+  });
 });
 
 describe('deploy-sync 受管差量防误删、快照留存与目标配置脱敏', () => {
