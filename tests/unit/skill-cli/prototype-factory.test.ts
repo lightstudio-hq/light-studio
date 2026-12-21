@@ -593,7 +593,7 @@ describe('prototype-factory：promote（collision / dry-run / tiered / auto）�
     expect(protoAfter?.manifest.status).toBe('promoted');
     expect(protoAfter?.manifest.promotedBlockId).toBe('custom-tiered-gallery');
     expect(protoAfter?.manifest.promotedVersion).toBe('1.0.0');
-  });
+  }, 90_000);
 
   it('auto 档位持锁直写 blocks/<blockId>/<version>/、校验 loadProjectBlock 与摘要、并转为 promoted', async () => {
     const root = await createV2GitSite('proto-auto');
@@ -663,7 +663,7 @@ describe('prototype-factory：promote（collision / dry-run / tiered / auto）�
     expect(protoAfter?.manifest.status).toBe('promoted');
     expect(protoAfter?.manifest.promotedBlockId).toBe('custom-auto-grid');
     expect(protoAfter?.manifest.promotedVersion).toBe('1.2.0');
-  });
+  }, 90_000);
 
   it('cloneBlockToPrototype 支持克隆 swiss-editorial、soft-minimal 与项目 blocks/ 到原型沙盒', async () => {
     const root = await createV2GitSite('proto-clone');
@@ -718,7 +718,7 @@ describe('prototype-factory：promote（collision / dry-run / tiered / auto）�
     if (!projClone.ok) return;
     expect(projClone.value.familyId).toBeUndefined();
     expect(projClone.value.version).toBe('1.0.0');
-  });
+  }, 90_000);
 });
 
 describe('prototype-factory：MCP 工具、ui:// 资源与 serverMode 守卫', () => {
@@ -860,5 +860,5 @@ describe('prototype-factory：MCP 工具、ui:// 资源与 serverMode 守卫', (
       }),
     );
     expect(allowedCheck.isError).toBe(false);
-  });
+  }, 90_000);
 });

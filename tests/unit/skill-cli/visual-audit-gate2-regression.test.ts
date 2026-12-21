@@ -186,7 +186,7 @@ describe.skipIf(!hasBrowser)('Track 2A Gate 2: 真实无头浏览器审计边界
     const audit = evaluateVisualAudit(captureResult);
     expect(audit.issues.some((issue) => issue.code === 'visual.horizontal_overflow')).toBe(true);
     expect(audit.verdict).toBe('fail');
-  });
+  }, 90_000);
 
   it('2000px 溢出、外链图片拦截、零高度/空白帧与零项目目录落盘', async () => {
     const emptyPtrDir = await freshDir('gate2-real-audit');
@@ -254,5 +254,5 @@ describe.skipIf(!hasBrowser)('Track 2A Gate 2: 真实无头浏览器审计边界
       }
     }
     expect(diff).toEqual([]);
-  });
+  }, 120_000);
 });

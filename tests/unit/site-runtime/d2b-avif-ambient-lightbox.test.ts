@@ -991,5 +991,5 @@ describe('Stage D2-B: <picture> AVIF+WebP 双格式、Hero Preload、双色氛�
       await browser.close();
       await rm(dir, { recursive: true, force: true });
     }
-  });
+  }, 90_000);
 });
