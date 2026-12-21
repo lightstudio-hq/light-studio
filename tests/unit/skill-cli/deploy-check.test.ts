@@ -2,7 +2,7 @@
  * `psb deploy-check` 命令行参数解析、上线前本地产物检查与上线后真实 HTTP 巡检测试。
  */
 
-import { mkdir, open, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import { join } from 'node:path';
 
@@ -15,6 +15,7 @@ import {
   parseInvocation,
   runBuild,
   runDeployCheck,
+  runExport,
   type DeployCheckValue,
 } from '../../../packages/skill-cli/src/index.js';
 import { upgradeDirToV2 } from '../../support/block-build-fixture.js';
@@ -175,6 +176,78 @@ describe('psb deploy-check 参数解析与上线前检查', () => {
     const bigVal = bigOutcome.value as DeployCheckValue;
     expect(bigVal.status).toBe('failed');
     expect(bigVal.items.some((i) => i.code === 'cloudflare.max_file_bytes')).toBe(true);
+  });
+
+  it('多语言站点预检计入根 robots.txt，与导出包文件数一致并在 1,000/1,001 边界触发告警', async () => {
+    const root = await copyMinimalFixture('deploy-check-multilocale-robots');
+    createdDirs.push(root);
+    await upgradeDirToV2(root);
+    const projectPath = join(root, 'project.json');
+    const project = JSON.parse(await readFile(projectPath, 'utf8')) as {
+      site: { locales: string[]; sourceLocale: string };
+      addresses: Record<string, Record<string, string>>;
+    };
+    project.site.locales = ['zh-CN', 'en'];
+    project.site.sourceLocale = 'zh-CN';
+    project.addresses['en'] = { ...(project.addresses['zh-CN'] ?? {}) };
+    await writeFile(projectPath, `${JSON.stringify(project, null, 2)}\n`, 'utf8');
+
+    await deriveOriginals(root);
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const ctx = { cwd: root, deps, json: true } as const;
+    const built = await runBuild(ctx, {
+      global: { root, waitSeconds: 0, noCommit: true, quiet: true },
+      build: { locales: [], preview: false, allowPartial: false },
+    });
+    expect(built.failure).toBeUndefined();
+
+    const preOutcome = await runDeployCheck(ctx, {
+      global: { root, waitSeconds: 0, noCommit: false, quiet: true },
+      deployCheck: { platform: 'cloudflare-pages', timeoutMs: 5000 },
+    });
+    expect(preOutcome.failure).toBeUndefined();
+    const preVal = preOutcome.value as DeployCheckValue;
+    const baseTotal = preVal.preDeploy?.totalFiles ?? 0;
+    expect(baseTotal).toBeGreaterThan(0);
+
+    const outZip = join(root, '..', 'deploy-check-multilocale-robots.zip');
+    try {
+      const exportOutcome = await runExport(ctx, {
+        global: { root, waitSeconds: 0, noCommit: true, quiet: true },
+        exportArgs: { out: outZip },
+      });
+      expect(exportOutcome.failure).toBeUndefined();
+      const exportedFiles = (exportOutcome.value as { files: number }).files;
+      expect(baseTotal).toBe(exportedFiles);
+    } finally {
+      await rm(outZip, { force: true });
+    }
+
+    // 补齐到恰好 1,001 个打包文件（不含 robots.txt 时只有 1,000 个）。
+    const extraNeeded = CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES + 1 - baseTotal;
+    expect(extraNeeded).toBeGreaterThan(0);
+    const extraDir = join(root, 'dist', 'zh-CN', 'extra-boundary');
+    await mkdir(extraDir, { recursive: true });
+    await Promise.all(
+      Array.from({ length: extraNeeded }, (_, i) =>
+        writeFile(join(extraDir, `f-${String(i)}.txt`), 'x'),
+      ),
+    );
+
+    const boundaryOutcome = await runDeployCheck(ctx, {
+      global: { root, waitSeconds: 0, noCommit: false, quiet: true },
+      deployCheck: { platform: 'cloudflare-pages', timeoutMs: 5000 },
+    });
+    expect(boundaryOutcome.failure).toBeUndefined();
+    const boundaryVal = boundaryOutcome.value as DeployCheckValue;
+    expect(boundaryVal.preDeploy?.totalFiles).toBe(CLOUDFLARE_DIRECT_UPLOAD_MAX_FILES + 1);
+    expect(boundaryVal.status).toBe('warnings');
+    expect(boundaryVal.items.some((i) => i.code === 'cloudflare.direct_upload_file_limit')).toBe(
+      true,
+    );
   });
 });
 

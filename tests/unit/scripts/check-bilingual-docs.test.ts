@@ -38,11 +38,6 @@ const EXPECTED_19_SKILLS = [
 const BODY_SAMPLE =
   '# Sample Document\n\nThis is a sufficiently long markdown body exceeding fifty characters for bilingual doc validation.\n';
 
-const SKILL_NAMES = Array.from(
-  { length: 17 },
-  (_, index) => `psb-sample-${String(index + 1).padStart(2, '0')}`,
-);
-
 interface RunResult {
   readonly code: number;
   readonly output: string;
@@ -82,7 +77,7 @@ async function createCleanFixture(base: string): Promise<string> {
     'docs/specs/data-model.md': BODY_SAMPLE,
     'docs/specs/data-model.en.md': BODY_SAMPLE,
   };
-  for (const skill of SKILL_NAMES) {
+  for (const skill of EXPECTED_19_SKILLS) {
     files[`.agents/skills/${skill}/SKILL.md`] = BODY_SAMPLE;
     files[`.agents/skills/${skill}/SKILL.en.md`] = BODY_SAMPLE;
   }
@@ -159,10 +154,10 @@ describe('scripts/check-bilingual-docs.mjs', () => {
 
   it('缺少 SKILL.en.md 时必须失败并点名缺失文件', async () => {
     const dir = await makeFixture();
-    await rm(path.join(dir, '.agents', 'skills', SKILL_NAMES[0]!, 'SKILL.en.md'));
+    await rm(path.join(dir, '.agents', 'skills', 'psb-site', 'SKILL.en.md'));
     const result = await runBilingualCheck(['--root', dir]);
     expect(result.code, result.output).toBe(1);
-    expect(result.output).toContain(`.agents/skills/${SKILL_NAMES[0]!}/SKILL.en.md`);
+    expect(result.output).toContain('.agents/skills/psb-site/SKILL.en.md');
   });
 
   it('缺少 specs/*.en.md 时必须失败并点名缺失文件', async () => {
@@ -194,15 +189,15 @@ describe('scripts/check-bilingual-docs.mjs', () => {
     expect(result.output).toContain('docs/specs/data-model.en.md');
   });
 
-  it('建站指南少于 17 对时必须失败', async () => {
+  it('整套 psb-deploy 缺失时，即使剩余 18 对均完整也必须失败', async () => {
     const dir = await makeFixture();
-    await rm(path.join(dir, '.agents', 'skills', SKILL_NAMES[16]!), {
+    await rm(path.join(dir, '.agents', 'skills', 'psb-deploy'), {
       recursive: true,
       force: true,
     });
     const result = await runBilingualCheck(['--root', dir]);
     expect(result.code, result.output).toBe(1);
-    expect(result.output).toContain('17');
+    expect(result.output).toContain('至少 19 对');
   });
 
   it('--root 指向不存在目录或未知参数时返回退出码 2', async () => {
@@ -215,12 +210,6 @@ describe('scripts/check-bilingual-docs.mjs', () => {
 
   it('19 对技能卡样本中若 psb-deploy 或 psb-prototype 缺英译或正文过短必须失败', async () => {
     const dir = await makeFixture();
-    for (const extra of ['psb-deploy', 'psb-prototype']) {
-      const skillDir = path.join(dir, '.agents', 'skills', extra);
-      await mkdir(skillDir, { recursive: true });
-      await writeFile(path.join(skillDir, 'SKILL.md'), BODY_SAMPLE, 'utf8');
-      await writeFile(path.join(skillDir, 'SKILL.en.md'), BODY_SAMPLE, 'utf8');
-    }
     const clean = await runBilingualCheck(['--root', dir]);
     expect(clean.code, clean.output).toBe(0);
     expect(clean.output).toContain('建站指南 19 对');

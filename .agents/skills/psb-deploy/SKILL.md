@@ -1,6 +1,6 @@
 ---
 name: psb-deploy
-description: "Pre-deploy readiness checks, deploy-ready ZIP export, Desktop 3-platform sync guidance, live URL verification, and secret-free deployment ledger. 用户说“导出上线包”“检查能不能传 Cloudflare/GitHub/OSS”“同步上线”“巡检线上网址”“看发版记录”时用。"
+description: "Pre-deploy readiness checks, deploy-ready ZIP export, Desktop 3-platform sync guidance, live URL verification, and secret-free deployment ledger. 用户说“导出上线包”“检查能不能传 Cloudflare/GitHub/OSS”“首次上线”“覆盖更新”“回退版本”“线上排障”“看发版记录”时用。"
 version: 4
 ---
 **What** — prepare, export, preflight-check, live-probe, and record deployments for a published site.
@@ -11,7 +11,7 @@ version: 4
 # 部署导出与上线巡检
 
 ## 什么时候用我
-- 「把成品打包成可以直接拖到 Cloudflare Pages / Netlify / GitHub Pages 的 ZIP。」
+- 「把成品导出为 ZIP，帮我选合适的上传方式。」
 - 「帮我检查一下这个站符合 Cloudflare Pages 的 1,000 文件和 25 MiB 限制吗？」
 - 「我刚在桌面端一键同步上线了，帮我巡检一下公网网址是否正常。」
 - 「查一下之前发版到了哪里、记录这次上线的版本。」
@@ -19,23 +19,47 @@ version: 4
 - "Check my live deployed URL and record the deployment."
 
 ## 我怎么干
-1. **先确认正式产物新鲜**：
-   - 上线前必须确保 `psb verify` 与 `psb build` / `psb publish` 已产出最新 `dist/<locale>/`（未构建或过期先交 `psb-publish`）。
-   - 查看历史发版位置可调用 MCP `psb_get_deployments`（读取无密钥的 `.studio/deployments.json`）。
-2. **上线前本地体检（只读、不取锁）**：
-   - 跑 `psb deploy-check --platform generic`（平台可选 `generic` / `cloudflare-pages` / `github-pages` / `alibaba-oss` / `tencent-cos`，或 MCP `psb_deploy_check`）。
-   - 自动核对单语言扁平布局 vs 多语言根网关（`index.html`）、`.nojekyll`、单 `*` 规则 `_headers`、`basePath` 对齐，以及 Cloudflare Pages 网页直传 1,000 文件上限与 25 MiB 单文件限制。
-3. **两条安全上线出口（绝不碰密钥）**：
-   - **导出开箱即用 ZIP**：执行 `psb export --out <zip路径>`（或 MCP `psb_build_or_publish` 且 `mode: "export"`）；单语言自动平铺根目录，多语言自动附带根跳转页、`.nojekyll` 与 `_headers`（默认 `tiered` 把关下，AI 触发导出/部署类动作会先进入安全把关确认）。
-   - **桌面端一键增量同步**：`cloudflare-pages`、`github-pages`、`alibaba-oss` 的账号令牌由 Electron 主进程系统安全保险箱（`safeStorage`）加密隔离管理；在 Studio 桌面版「发布 → 一键同步上线」执行同步与回退，AI 永不索要、读取、保存或打印任何令牌与密码。
-4. **上线后公网巡检与无密钥发版档案**：
-   - 用户提供公开网址后，跑只读巡检 `psb deploy-check --platform <平台> --url <网址>`（核对首页、各语言入口与样图缓存头和 `Content-Type`）。
-   - 通过 MCP `psb_record_deployment` 将平台、公网 URL、自定义域名、`basePath`、公开项目名/桶名、版本标签与巡检结果记入 `.studio/deployments.json`（自动拦截任何疑似密钥文本）。
+
+### 1. 先读档案，再做只读体检
+- 先调 MCP `psb_get_deployments` 读取 `.studio/deployments.json`。原地更新沿用原平台、项目或桶、正式网址和 `basePath`。多条记录无法确定目标时先问用户。只查历史到此为止，线上排障直接做第 4 步的只读巡检。
+- 首发或更新先确认 `psb verify` 通过，正式产物 `dist/<locale>/` 完整且最新。缺失或过期交给 `psb-publish` 本地构建，检查报错交给 `psb-fix`。
+- 运行 `psb deploy-check --platform <平台>` 或 MCP `psb_deploy_check`，不传网址，不写盘、不取锁。平台未定时用 `generic`，有预期子路径时加 `--base-path`。核对 `preDeploy` 中的文件总数、最大文件、布局和路径，检查 `_headers` 是否有重复星号。逐项看 `items`，有错误先停，按平台限制选择通道。
+- 仅体检到此为止。仅导出时直接执行第 3 步的导出操作，无需登录托管平台。
+
+### 2. 三道人工确认
+以下每一关都由用户本人确认，AI 不代点，未确认就停。已有登录态也不能代替后续确认。
+1. **账号授权**：用户在浏览器完成 OAuth 登录或账号授权。
+2. **公开目标**：请用户核对平台、公开项目名、仓库名或桶名、子路径 `basePath` 和自定义域名。目标有变就重新体检。
+3. **上线动作**：正式上传、覆盖更新或回退历史版本前，列出目标网址、版本和会被替换或删除的文件，等用户明确同意本次操作。
+
+### 3. 按平台引导用户操作
+- **导出**：`psb export --out <zip路径>` 或 MCP `psb_build_or_publish`（`mode: "export"`，提供 `outZipPath`）。全部暂存（`staging`）模式下 MCP 会直接拒绝导出（不会生成提案），此时请引导用户在工作台手动导出或先调整安全档位；`build` / `publish` 进入提案时则等用户在工作台采纳。只要求导出时交付 ZIP 即停。单语言平铺，多语言上传解压后直接包含根 `index.html`、各语言目录、`.nojekyll`、`_headers` 和 `robots.txt` 的那一层，别上传工程或原片。
+- **桌面同步**：Cloudflare Pages、GitHub Pages、阿里云 OSS 也可由用户在「发布 → 一键同步上线」同步或回退，凭据由 Electron 主进程的 `safeStorage` 管理。
+
+**Cloudflare Pages（`cloudflare-pages`）**
+- 单文件超过 25 MiB 先停，缩小后重新导出。文件总数 ≤ 1,000 可选官方网页拖拽或命令行。超过 1,000 个文件即使只报 warning 也禁止网页拖拽，改用 `wrangler pages deploy`，先核对 Wrangler 的 20,000 文件上限。
+- Wrangler 4.172.1 仅首次建项用 `wrangler pages project create <项目名> --production-branch <生产分支> --force`，避免误入 Workers。首发和更新均用 `wrangler pages deploy <导出目录> --project-name <项目名> --branch <生产分支>`。回退只选成功的生产部署。
+- Windows 凭据保存依赖系统 `keyring`。跨盘读取报 `ENOTSUP` 时改在同盘解压或使用原包。多语言图片缓存规则用单星号 `/:locale/assets/*`。
+
+**GitHub Pages（`github-pages`）**
+- 推送前分别核实目标仓库写入权与 Pages 配置权，组织成员身份不能证明有权限。项目站的站点配置与构建 `basePath` 都要对齐 `/repo-name`，用 `psb deploy-check --platform github-pages --base-path /repo-name` 核对。
+- 确认 Pages 发布分支和目录。专用发布仓库先查 `git status --short`，有改动就停。保留 `.git/`，将旧导出移到仓外备份，再复制新包内容。核对增删清单，确保旧指纹图片已删除，避免叠加残留引发 `git revert` 冲突。提交并推送到发布分支，记录提交号，等 Actions 成功。回退时撤销对应提交再推送。
+
+**阿里云 OSS（`alibaba-oss`）**
+- 引导用户开启静态网站子目录首页（`SupportSubDir: true`），避免语言目录 404。绑定自定义域名并配置 CNAME，避免默认桶域名返回 `Content-Disposition: attachment` 导致下载。
+- 使用 ossutil 2.4.0。确认仅同步专用发布目录且已备份，覆盖时用 `aliyun ossutil sync` 加 `--delete` 清理废弃图片。每次同步后用 `aliyun ossutil set-props` 分别设置 `*.html` 为 `no-cache`、`*/assets/*` 为 `public, max-age=31536000, immutable`。回退时用保留的旧包重复同步和缓存设置。
+
+**腾讯云 COS（`tencent-cos`）** 暂未完成真机指南实测，只做通用体检与公网复检，不编造专属命令。
+
+### 4. 等公网生效，再验收记档
+- 先确认平台部署任务完成。实测刷新约需 12–53 秒，按正式网址无缓存复检，仍是旧版就等待后重试。用本次新增或撤下的作品确认版本，不凭上传成功或 HTTP 200 宣告上线。
+- 调 `psb_deploy_check` 传入 `platform` 和正式 `url`，或运行 `psb deploy-check --platform <平台> --url <正式网址>`。检查根入口、首张 AVIF/WebP 的状态码、MIME、`Cache-Control` 及异常 `attachment`，多语言站还要检查语言跳转入口。按 `items[].scope` 区分本地提醒与公网问题。应有的探测项缺失或公网有告警、错误时先排障再复检。
+- 单纯巡检不记档。桌面同步或回退后重读 `psb_get_deployments`：仅当本次操作对应的最新记录已是 `verifyStatus: "passed"` 时跳过重复追加；若桌面端首次自动探测因刷新未完成而记下了 `failed` / `warnings` / `unverified`，请在复检全部通过且版本吻合后重新追加一条 `verifyStatus: "passed"` 的记录。档案只保留最近 10 条。
+- 需要记档时，公网检查全部通过且版本吻合后，才调 `psb_record_deployment` 追加无密钥记录。填入实际 `platform`（`generic` 仅用于体检）、`url`、`projectOrBucket`，明确传 `verifyStatus: "passed"`，按实补充 `customDomain`、`basePath`、`editionTag`、`filesCount`、`note`。若返回 `staged: true`（如 `staging` 模式），说明尚未写入 `.studio/deployments.json`，请引导用户在工作台「提案箱」采纳该提案，再重读 `psb_get_deployments` 确认已落盘。
 
 ## 我不干什么
-- **硬红线 1**：严禁读取、索要、写入或转述任何 API Token、SecretKey、密码或带凭证 URL（`apps/desktop` 凭证保险箱由桌面主进程隔离，AI 不可见）。
-- **硬红线 2**：正式构建未通过 `psb verify` 前不导出、不上报「已可上线」；不替用户改线上域名 DNS 或控制台配置。
+- 不索要、读取、转述或写入账号密码、API Token、AccessKey、Cookie、`ghp_` / `LTAI` / `AKID` 等密钥或带 `user:pass@` 的 URL，备注也不例外。
+- 不替用户授权、决定公开目标、确认上传或回退，不替用户修改 DNS 或控制台配置。
 
 ## 收工前
-- 列出本次执行的 `psb deploy-check` 结果（含文件数、最大单文件体积、布局与 `basePath`）、ZIP 路径或公网巡检结论。
-- 最后一句人话：「上线前体检全绿，已导出开箱即用 ZIP（或公网巡检通过并已记入无密钥上线档案）。」
+报告实际完成的步骤、体检结果、ZIP 路径或正式网址、是否记档。若记档返回 `staged: true`，报告待采纳提案编号并提醒采纳前尚未落盘。未通过时说明阻塞项和下一步，不提前宣告成功。

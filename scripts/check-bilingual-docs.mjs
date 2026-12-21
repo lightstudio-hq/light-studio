@@ -4,7 +4,7 @@
  *
  * 核对三类核心双语文档集合成对存在、有效正文非空（> 50 字符）且互不缺配对：
  *   1. 根目录：`README.md` <-> `README.zh-CN.md`，`CONTRIBUTING.md` <-> `CONTRIBUTING.zh-CN.md`；
- *   2. 摄影师建站指南：`.agents/skills/` 下全部子目录的 `SKILL.md` <-> `SKILL.en.md`（且 >= 17 对）；
+ *   2. 摄影师建站指南：`.agents/skills/` 下全部子目录的 `SKILL.md` <-> `SKILL.en.md`（且 >= 19 对）；
  *   3. 核心规格手册：`docs/specs/*.md`（排除 `*.en.md`）<-> 同级 `*.en.md`（禁止孤儿 `.en.md`）。
  *
  * 用法：node scripts/check-bilingual-docs.mjs [--root <目录>]
@@ -16,7 +16,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const MIN_BODY_LENGTH = 51;
-const MIN_SKILL_PAIRS = 17;
+const MIN_SKILL_PAIRS = 19;
 
 const ROOT_PAIRS = [
   ['README.md', 'README.zh-CN.md'],
