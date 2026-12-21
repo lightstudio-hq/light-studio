@@ -177,6 +177,36 @@ export function throwForFailure(args: readonly string[], result: GitRunResult): 
   });
 }
 
+async function runGitExeca(
+  git: ResolvedGit,
+  args: readonly string[],
+  childEnv: NodeJS.ProcessEnv,
+): Promise<GitRunResult> {
+  try {
+    const result = await execa(git.command, args, {
+      shell: false,
+      reject: false,
+      extendEnv: false,
+      env: childEnv,
+      windowsHide: true,
+      stripFinalNewline: true,
+    });
+    return { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode ?? 0 };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      throw new GitServiceError(
+        'git-not-found',
+        git.bundled ? `随包 Git 不可用：${git.command}` : 'PATH 上找不到 git 可执行文件',
+        { command: [...args], cause: error },
+      );
+    }
+    throw new GitServiceError('git-failed', `git 子进程启动失败: ${String(error)}`, {
+      command: [...args],
+      cause: error,
+    });
+  }
+}
+
 /**
  * 探测 git 是否可用（packages.md §5.4 `probeGit`）。
  *
@@ -189,44 +219,15 @@ export function throwForFailure(args: readonly string[], result: GitRunResult): 
 export async function probeGit(env?: NodeJS.ProcessEnv): Promise<Result<GitInfo>> {
   const git = resolveGitExecutable({ ...process.env, ...env });
   const childEnv = { ...sanitizeGitEnv(process.env), ...env };
-  let version: GitRunResult;
-  try {
-    const result = await execa(git.command, ['--version'], {
-      shell: false,
-      reject: false,
-      extendEnv: false,
-      env: childEnv,
-      windowsHide: true,
-      stripFinalNewline: true,
-    });
-    version = { stdout: result.stdout, stderr: result.stderr, exitCode: result.exitCode ?? 0 };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      throw new GitServiceError(
-        'git-not-found',
-        git.bundled ? `随包 Git 不可用：${git.command}` : 'PATH 上找不到 git 可执行文件',
-        { command: ['--version'], cause: error },
-      );
-    }
-    throw new GitServiceError('git-failed', `git 子进程启动失败: ${String(error)}`, {
-      command: ['--version'],
-      cause: error,
-    });
-  }
+
+  const version = await runGitExeca(git, ['--version'], childEnv);
 
   const matched = /^git version (\S+)/.exec(version.stdout.trim());
   if (version.exitCode !== 0 || matched === null) {
     throw throwForFailure(['--version'], version);
   }
 
-  const execPath = await execa(git.command, ['--exec-path'], {
-    shell: false,
-    reject: false,
-    extendEnv: false,
-    env: childEnv,
-    windowsHide: true,
-    stripFinalNewline: true,
-  });
+  const execPath = await runGitExeca(git, ['--exec-path'], childEnv);
   const execPathValue = execPath.exitCode === 0 ? execPath.stdout.trim() : '';
 
   return {
