@@ -11,11 +11,11 @@
  *    绝不使用递归强删，也绝不触碰 `assets/originals/` 或父目录。
  */
 
-import { lstat, mkdir, readdir, readFile, realpath, rename, rmdir, unlink } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rmdir, unlink } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { AssetSchema, type Asset } from '@psb/core-schema';
 
-import { errorMessage, writeTextAtomic } from './atomic.js';
+import { errorMessage, renameWithRetry, writeTextAtomic } from './atomic.js';
 import { canonicalJson } from './canonical.js';
 import { readFrontMatter } from './frontmatter.js';
 import {
@@ -104,9 +104,6 @@ export type PurgeAssetOutcome =
   | { readonly ok: false; readonly reason: PurgeAssetFailureReason; readonly detail?: string };
 
 const ASSET_TRASH_COMMAND = 'content asset delete';
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const RENAME_RETRY_MS = 50;
-const RENAME_RETRY_LIMIT = 5;
 
 const EMPTY_REFERENCES: TrashReferences = {
   collectionIds: [],
@@ -131,32 +128,6 @@ function isAbsentError(error: unknown): boolean {
 
 function toPosix(path: string): string {
   return sep === '/' ? path : path.split(sep).join('/');
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolveFn) => setTimeout(resolveFn, ms));
-}
-
-async function renameWithRetry(from: string, to: string): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await rename(from, to);
-      return;
-    } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? (error as { code?: unknown }).code
-          : undefined;
-      if (
-        typeof code !== 'string' ||
-        !RETRYABLE_RENAME_CODES.has(code) ||
-        attempt >= RENAME_RETRY_LIMIT
-      ) {
-        throw error;
-      }
-      await sleep(RENAME_RETRY_MS);
-    }
-  }
 }
 
 async function listMarkdownFiles(dir: string): Promise<string[]> {

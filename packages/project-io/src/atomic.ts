@@ -10,8 +10,8 @@
  * dev/testing.md §7.1 `F-TX-01`（内容完整、LF 落盘、无 BOM、目录里不留 `*.tmp`）与
  * `F-TX-02`（rename 之前注入异常 → 目标保持旧内容且 `*.tmp` 被清理）。
  *
- * 适用范围：**只在持锁期间用**。临时文件名固定为 `<目标>.tmp`，靠 `.lock` 保证同一
- * 项目同时只有一个写者；如果哪天要在锁外写，临时名必须改成唯一名。
+ * 适用范围：锁内与锁外并发调用均可。临时文件名带进程号与随机后缀
+ * （`<目标>.<pid>.<hex>.tmp`），避免同目录并发写入互相覆盖；如项目锁外写入用户级指针等场景。
  */
 
 import { randomBytes } from 'node:crypto';
@@ -54,8 +54,11 @@ function sleep(ms: number): Promise<void> {
 }
 
 /**
- * 有界重试 rename：只吞 Windows 杀毒/索引服务的**瞬时**句柄（EPERM/EBUSY/EACCES），
- * 最多 5 次、每次间隔 50ms。界外或非瞬态错误照常抛出，不掩盖真实的权限/路径问题。
+ * 全仓统一的 `rename` 有界重试原语（契约源自 ADR-0027 / D-137，由 `@psb/project-io` 单点导出）。
+ *
+ * 仅对 Windows 杀毒/索引服务的**瞬时**句柄占用错误码（`EPERM` / `EBUSY` / `EACCES`）重试：
+ * 最多尝试 5 次，相邻两次之间固定等待 50ms（共 4 次等待，计划等待约 200ms，不含 `rename`
+ * 本身耗时）。其余错误码立即原样抛出，达到重试上限后亦原样抛出，不掩盖真实的权限或路径问题。
  */
 export async function renameWithRetry(from: string, to: string): Promise<void> {
   for (let attempt = 1; ; attempt += 1) {
