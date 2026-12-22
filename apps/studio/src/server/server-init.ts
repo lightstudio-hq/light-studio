@@ -9,10 +9,10 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { lstat, mkdir, readdir, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { isProjectRoot } from '@psb/project-io';
+import { isProjectRoot, renameWithRetry } from '@psb/project-io';
 import { runInit, type KernelDeps } from '@psb/skill-cli';
 
 import { describeUnknownValue } from './chunk-store.js';
@@ -128,22 +128,6 @@ export async function inspectServerProjectDir(root: string): Promise<ServerProje
     return 'empty';
   }
   return 'non-empty';
-}
-
-export async function renameWithRetry(from: string, to: string): Promise<void> {
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    try {
-      await rename(from, to);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code;
-      if ((code === 'EPERM' || code === 'EBUSY') && attempt < 3) {
-        await new Promise((resolveDelay) => setTimeout(resolveDelay, 40 * (attempt + 1)));
-        continue;
-      }
-      throw error;
-    }
-  }
 }
 
 export function parseServerSiteInitRequest(

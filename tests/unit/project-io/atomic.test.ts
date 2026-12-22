@@ -14,20 +14,31 @@ import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { errorMessage, writeTextAtomic } from '../../../packages/project-io/src/atomic.js';
+import {
+  errorMessage,
+  renameWithRetry,
+  writeTextAtomic,
+} from '../../../packages/project-io/src/atomic.js';
 import { makeTempDir, removeTempDir } from './helpers.js';
 
-// 瞬时 EPERM 注入：Windows 上杀毒/索引服务的瞬时句柄会把 `rename` 挡成 EPERM/EBUSY
-// （ADR-0027 / D-137 的同一现象）。这里只拦 rename，其余 fs 操作委托真实实现。
-const faults = vi.hoisted(() => ({ renameEpermRemaining: 0 }));
+// 瞬时 EPERM/EBUSY/EACCES 注入：Windows 上杀毒/索引服务的瞬时句柄会把 `rename` 挡成
+// 这三类错误码（ADR-0027 / D-137）。这里只拦 rename，其余 fs 操作委托真实实现。
+const faults = vi.hoisted(() => ({
+  renameFaultCode: 'EPERM',
+  renameEpermRemaining: 0,
+  renameCalls: 0,
+}));
 vi.mock('node:fs/promises', async (original) => {
   const actual = await original<typeof FileSystem>();
   return {
     ...actual,
     rename: async (...args: Parameters<typeof actual.rename>) => {
+      faults.renameCalls += 1;
       if (faults.renameEpermRemaining > 0) {
         faults.renameEpermRemaining -= 1;
-        throw Object.assign(new Error('injected transient EPERM'), { code: 'EPERM' });
+        throw Object.assign(new Error(`injected transient ${faults.renameFaultCode}`), {
+          code: faults.renameFaultCode,
+        });
       }
       return actual.rename(...args);
     },
@@ -37,7 +48,9 @@ vi.mock('node:fs/promises', async (original) => {
 const created: string[] = [];
 
 afterEach(async () => {
+  faults.renameFaultCode = 'EPERM';
   faults.renameEpermRemaining = 0;
+  faults.renameCalls = 0;
   for (const dir of created.splice(0)) await removeTempDir(dir);
 });
 
@@ -142,6 +155,51 @@ describe('writeTextAtomic', () => {
 
     expect(await readFile(target, 'utf8')).toBe('old\n');
     expect((await readdir(root)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+});
+
+describe('renameWithRetry', () => {
+  it.each(['EPERM', 'EBUSY', 'EACCES'])('瞬时 %s 错误在上限内重试后成功', async (code) => {
+    const root = await makeTempDir('rename-retry-transient', created);
+    const from = join(root, 'from.txt');
+    const to = join(root, 'to.txt');
+    await writeFile(from, 'payload\n', 'utf8');
+
+    faults.renameFaultCode = code;
+    faults.renameEpermRemaining = 2;
+
+    await renameWithRetry(from, to);
+
+    expect(faults.renameCalls).toBe(3);
+    expect(await readFile(to, 'utf8')).toBe('payload\n');
+  });
+
+  it.each(['EPERM', 'EBUSY'])('持续 %s 错误恰好尝试 5 次后原样抛出', async (code) => {
+    const root = await makeTempDir('rename-retry-exhausted', created);
+    const from = join(root, 'from.txt');
+    const to = join(root, 'to.txt');
+    await writeFile(from, 'payload\n', 'utf8');
+
+    faults.renameFaultCode = code;
+    faults.renameEpermRemaining = 99;
+
+    await expect(renameWithRetry(from, to)).rejects.toMatchObject({ code });
+    expect(faults.renameCalls).toBe(5);
+    expect(await readFile(from, 'utf8')).toBe('payload\n');
+  });
+
+  it.each(['ENOSPC', 'ENOENT'])('非瞬态 %s 错误不重试，立即原样抛出', async (code) => {
+    const root = await makeTempDir('rename-retry-fatal', created);
+    const from = join(root, 'from.txt');
+    const to = join(root, 'to.txt');
+    await writeFile(from, 'payload\n', 'utf8');
+
+    faults.renameFaultCode = code;
+    faults.renameEpermRemaining = 99;
+
+    await expect(renameWithRetry(from, to)).rejects.toMatchObject({ code });
+    expect(faults.renameCalls).toBe(1);
+    expect(await readFile(from, 'utf8')).toBe('payload\n');
   });
 });
 

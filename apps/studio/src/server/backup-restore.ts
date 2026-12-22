@@ -21,7 +21,12 @@ import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createGunzip } from 'node:zlib';
 
 import { APP_GIT_IDENTITY, formatCommitMessage, gitCommit, gitInit } from '@psb/git-service';
-import { ensureProjectLayout, isProjectRoot, readProjectDocument } from '@psb/project-io';
+import {
+  ensureProjectLayout,
+  isProjectRoot,
+  readProjectDocument,
+  renameWithRetry,
+} from '@psb/project-io';
 import { withWriteLock } from '@psb/skill-cli';
 
 import {
@@ -51,7 +56,6 @@ import { scheduleVariantCompletion, type ImportedAsset } from './import.js';
 import {
   DEFAULT_PROJECT_GITATTRIBUTES,
   DEFAULT_PROJECT_GITIGNORE,
-  renameWithRetry,
   type ServerLifecycleMutex,
 } from './server-init.js';
 import {

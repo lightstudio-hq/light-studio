@@ -12,16 +12,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import {
-  copyFile,
-  mkdir,
-  readFile,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { copyFile, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, relative, sep } from 'node:path';
 
 import { composeSite, finalizeManifest, serializeManifest } from '@psb/compose';
@@ -44,6 +35,7 @@ import {
   isActiveTrashEntry,
   readFrontMatter,
   readTrashManifest,
+  renameWithRetry,
   trashContentEntityPath,
   writeTextAtomic,
 } from '@psb/project-io';
@@ -596,29 +588,6 @@ async function promote(
     throw error;
   }
   await pruneTrash(distRoot, locale).catch(() => undefined);
-}
-
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const RENAME_RETRY_MS = 50;
-const RENAME_RETRY_LIMIT = 5;
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-async function renameWithRetry(from: string, to: string): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await rename(from, to);
-      return;
-    } catch (error) {
-      const code = errorCode(error);
-      if (code === null || !RETRYABLE_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_LIMIT) {
-        throw error;
-      }
-      await sleep(RENAME_RETRY_MS);
-    }
-  }
 }
 
 /** `.trash/` 只留最近 1 份（build-output.md §2）：够回滚一次，又不至于越攒越大。 */

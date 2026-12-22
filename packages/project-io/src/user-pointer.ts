@@ -10,10 +10,11 @@
  * - 使用临时文件 + rename 原子写入，容错读取损坏或缺失文件。
  */
 
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { basename, dirname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
+import { writeTextAtomic } from './atomic.js';
 import type { ActiveSitePointer, KnownSiteEntry, KnownSitesStore } from './types.js';
 
 export const USER_POINTER_DIR_NAME = 'light-studio';
@@ -23,9 +24,6 @@ export const USER_POINTER_DIR_ENV = 'PSB_USER_POINTER_DIR';
 export const DESKTOP_USER_DATA_ENV = 'PSB_DESKTOP_USER_DATA';
 
 const MAX_KNOWN_SITES = 50;
-const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
-const RENAME_RETRY_MS = 40;
-const RENAME_RETRY_LIMIT = 5;
 
 export interface UserPointerOptions {
   readonly env?: Readonly<Record<string, string | undefined>>;
@@ -96,40 +94,8 @@ function normalizeRootKey(root: string, platform: NodeJS.Platform): string {
   return platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-}
-
-async function renameWithRetry(from: string, to: string): Promise<void> {
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      await rename(from, to);
-      return;
-    } catch (error) {
-      const code =
-        typeof error === 'object' && error !== null && 'code' in error
-          ? String((error as { code?: unknown }).code)
-          : '';
-      if (!RETRYABLE_RENAME_CODES.has(code) || attempt >= RENAME_RETRY_LIMIT) {
-        throw error;
-      }
-      await sleep(RENAME_RETRY_MS);
-    }
-  }
-}
-
 async function writeJsonAtomicUnique(target: string, payload: unknown): Promise<void> {
-  const dir = dirname(target);
-  const nonce = `${String(process.pid)}.${String(Date.now())}.${Math.random().toString(36).slice(2, 8)}`;
-  const temp = join(dir, `${basename(target)}.${nonce}.tmp`);
-  await mkdir(dir, { recursive: true });
-  try {
-    await writeFile(temp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-    await renameWithRetry(temp, target);
-  } catch (error) {
-    await rm(temp, { force: true }).catch(() => undefined);
-    throw error;
-  }
+  await writeTextAtomic(target, `${JSON.stringify(payload, null, 2)}\n`);
 }
 
 async function readJsonSafe(file: string): Promise<unknown> {
