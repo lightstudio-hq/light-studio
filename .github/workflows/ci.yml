@@ -173,5 +173,8 @@ jobs:
       - name: 检查板块校验码
         run: node scripts/refresh-block-digests.mjs --family all --check
 
+      # macOS arm64 runner 默认 Node 堆上限约 2GB，`eslint .` 全仓类型检查会触发 OOM（exit 134）。
       - name: pnpm check
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm check
