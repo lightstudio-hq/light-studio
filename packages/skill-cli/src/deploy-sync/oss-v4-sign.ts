@@ -1,5 +1,7 @@
 import { createHash, createHmac } from 'node:crypto';
 
+import { sanitizeSecretText } from './types.js';
+
 export function normalizeOssRegion(raw: string): string {
   const trimmed = raw.trim().toLowerCase();
   const stripped = trimmed.startsWith('oss-') ? trimmed.slice(4) : trimmed;
@@ -170,4 +172,79 @@ export function signOssV4Request(input: SignOssV4Input): SignedOssV4Request {
     stringToSign,
     scope,
   };
+}
+
+export interface OssXmlErrorSummary {
+  readonly code?: string;
+  readonly message?: string;
+  readonly requestId?: string;
+}
+
+function extractXmlTagText(xml: string, tag: string): string | undefined {
+  const match = new RegExp(`<${tag}>([\\s\\S]*?)</${tag}>`, 'iu').exec(xml);
+  const value = match?.[1]?.trim();
+  return value !== undefined && value !== '' ? value : undefined;
+}
+
+export function parseOssXmlError(bodyText: string): OssXmlErrorSummary {
+  const code = extractXmlTagText(bodyText, 'Code');
+  const message = extractXmlTagText(bodyText, 'Message');
+  const requestId = extractXmlTagText(bodyText, 'RequestId');
+  return {
+    ...(code === undefined ? {} : { code }),
+    ...(message === undefined ? {} : { message }),
+    ...(requestId === undefined ? {} : { requestId }),
+  };
+}
+
+export function isOssSignatureMismatchError(status: number, bodyText: string): boolean {
+  if (status !== 403) return false;
+  const parsed = parseOssXmlError(bodyText);
+  if (parsed.code !== undefined) {
+    return parsed.code.toLowerCase() === 'signaturedoesnotmatch';
+  }
+  return /\bSignatureDoesNotMatch\b/iu.test(bodyText);
+}
+
+export interface FormatOssV4SignatureDebugInput {
+  readonly operation: string;
+  readonly status: number;
+  readonly signed: SignedOssV4Request;
+  readonly responseBody?: string;
+  readonly secrets?: readonly string[];
+}
+
+export function formatOssV4SignatureDebug(input: FormatOssV4SignatureDebugInput): string {
+  const authHeader = input.signed.headers['authorization'] ?? '';
+  const additionalMatch = /\bAdditionalHeaders=([^,\s]*)/u.exec(authHeader);
+  const additionalHeaders = additionalMatch?.[1] ?? '';
+  const authTemplate = `OSS4-HMAC-SHA256 Credential=[REDACTED],AdditionalHeaders=${additionalHeaders},Signature=[REDACTED]`;
+  const parsed =
+    input.responseBody === undefined ? undefined : parseOssXmlError(input.responseBody);
+
+  const lines: string[] = [
+    `[psb:deploy-sync:oss-v4-debug] OSS signature mismatch (HTTP ${String(input.status)}, operation=${input.operation})`,
+  ];
+  if (parsed?.code !== undefined) {
+    lines.push(`code: ${parsed.code}`);
+  }
+  if (parsed?.requestId !== undefined) {
+    lines.push(`requestId: ${parsed.requestId}`);
+  }
+  const ossDate = input.signed.headers['x-oss-date'];
+  if (ossDate !== undefined) {
+    lines.push(`x-oss-date: ${ossDate}`);
+  }
+  lines.push(
+    `scope: ${input.signed.scope}`,
+    `additionalHeaders: ${additionalHeaders}`,
+    `authTemplate: ${authTemplate}`,
+    '--- canonicalRequest ---',
+    input.signed.canonicalRequest,
+    '--- stringToSign ---',
+    input.signed.stringToSign,
+    '--- end oss-v4-debug ---',
+  );
+
+  return sanitizeSecretText(lines.join('\n'), input.secrets);
 }

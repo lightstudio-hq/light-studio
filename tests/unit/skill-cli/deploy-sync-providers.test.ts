@@ -1,7 +1,8 @@
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  DEPLOY_DEBUG_ENV,
   MANAGED_MANIFEST_FILE,
   cloudflareAssetHash,
   collectDeployReadyBundle,
@@ -569,5 +570,240 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     );
     expect(rolled.ok).toBe(true);
     expect(remoteStore.has('keep-me.txt')).toBe(true);
+  });
+
+  it('阿里云 OSS 5 处失败点均保留脱敏错误摘要，默认不输出签名调试日志，开启开关后仅在 SignatureDoesNotMatch 输出脱敏诊断', async () => {
+    const { root, ctx } = await createBuiltSite('oss-sig-debug');
+    const collected = await collectDeployReadyBundle(root, ctx);
+    expect(collected.ok).toBe(true);
+    if (!collected.ok) return;
+
+    const target = {
+      platform: 'alibaba-oss' as const,
+      region: 'cn-hongkong',
+      bucket: 'photo-bucket',
+      customDomain: 'img.example.com',
+    };
+    const creds = {
+      accessKeyId: 'LTAI_SECRET_KEY_ID_7788',
+      accessKeySecret: 'OSS_SUPER_SECRET_VALUE_9900',
+    };
+    const sigMismatchBody = (reqId: string): string =>
+      `<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code><Message>Signature mismatch for ${creds.accessKeyId}</Message><RequestId>${reqId}</RequestId><OSSAccessKeyId>${creds.accessKeyId}</OSSAccessKeyId><SignatureProvided>abcdef1234567890abcdef1234567890</SignatureProvided></Error>`;
+    const accessDeniedBody =
+      '<?xml version="1.0" encoding="UTF-8"?><Error><Code>AccessDenied</Code><Message>Bucket access denied</Message><RequestId>REQ-DENIED-1</RequestId></Error>';
+
+    const staleKey = 'assets/stale-to-delete.avif';
+    const remoteManifestJson = JSON.stringify({
+      schemaVersion: 1,
+      platform: 'alibaba-oss',
+      updatedAt: '2026-12-22T08:00:00.000Z',
+      files: {
+        [staleKey]: {
+          sha256: 'dd'.repeat(32),
+          cacheControl: 'public, max-age=31536000, immutable',
+          contentType: 'image/avif',
+        },
+      },
+    });
+
+    type FailStage =
+      'website-check' | 'read-manifest' | 'upload' | 'batch-delete' | 'write-manifest';
+
+    const makeStageFailFetch =
+      (failStage: FailStage, status: number, body: string): typeof fetch =>
+      (input, init) => {
+        const url = new URL(urlOf(input));
+        const method = init?.method ?? 'GET';
+        if (url.searchParams.has('website') && method === 'GET') {
+          if (failStage === 'website-check') {
+            return Promise.resolve(new Response(body, { status }));
+          }
+          return Promise.resolve(
+            new Response(
+              '<WebsiteConfiguration><SupportSubDir>true</SupportSubDir></WebsiteConfiguration>',
+              { status: 200 },
+            ),
+          );
+        }
+        if (url.searchParams.has('delete') && method === 'POST') {
+          if (failStage === 'batch-delete') {
+            return Promise.resolve(new Response(body, { status }));
+          }
+          return Promise.resolve(new Response('', { status: 200 }));
+        }
+        const key = url.pathname.replace(/^\/+/u, '');
+        if (key === MANAGED_MANIFEST_FILE && method === 'GET') {
+          if (failStage === 'read-manifest') {
+            return Promise.resolve(new Response(body, { status }));
+          }
+          return Promise.resolve(new Response(remoteManifestJson, { status: 200 }));
+        }
+        if (key === MANAGED_MANIFEST_FILE && method === 'PUT') {
+          if (failStage === 'write-manifest') {
+            return Promise.resolve(new Response(body, { status }));
+          }
+          return Promise.resolve(new Response('', { status: 200 }));
+        }
+        if (method === 'PUT') {
+          if (failStage === 'upload') {
+            return Promise.resolve(new Response(body, { status }));
+          }
+          return Promise.resolve(new Response('', { status: 200 }));
+        }
+        return Promise.resolve(new Response('unexpected', { status: 500 }));
+      };
+
+    const assertNoSecrets = (text: string): void => {
+      expect(text).not.toContain(creds.accessKeyId);
+      expect(text).not.toContain(creds.accessKeySecret);
+      expect(text).not.toContain('abcdef1234567890abcdef1234567890');
+    };
+
+    // 1. 默认关闭（debug: false）时，5 处失败点均返回脱敏摘要且零调试日志
+    const silentLogs: string[] = [];
+    const preSilent = await preflightDeploySync(root, ctx, target, creds, {
+      fetchImpl: makeStageFailFetch('website-check', 403, sigMismatchBody('REQ-WEB-1')),
+      ossEndpointOriginOverride: 'http://127.0.0.1:9',
+      debug: false,
+      debugLog: (m) => silentLogs.push(m),
+    });
+    expect(preSilent.ok).toBe(false);
+    expect(preSilent.notices[0]?.message).toContain('SignatureDoesNotMatch');
+    expect(preSilent.notices[0]?.message).toContain('REQ-WEB-1');
+    assertNoSecrets(preSilent.notices[0]?.message ?? '');
+    expect(silentLogs).toHaveLength(0);
+
+    await expect(
+      planDeploySync(root, ctx, target, creds, {
+        fetchImpl: makeStageFailFetch('read-manifest', 403, sigMismatchBody('REQ-RM-1')),
+        ossEndpointOriginOverride: 'http://127.0.0.1:9',
+        debug: false,
+        debugLog: (m) => silentLogs.push(m),
+      }),
+    ).rejects.toThrow(/读取 OSS 受管清单失败（HTTP 403）：SignatureDoesNotMatch.*REQ-RM-1/u);
+    expect(silentLogs).toHaveLength(0);
+
+    for (const [stage, reqId, prefix] of [
+      ['upload', 'REQ-UP-1', 'OSS 上传'],
+      ['batch-delete', 'REQ-DEL-1', 'OSS 清理过期受管文件失败'],
+      ['write-manifest', 'REQ-WM-1', '写入 OSS 受管清单失败'],
+    ] as const) {
+      const res = await executeDeploySync(
+        root,
+        ctx,
+        { target, credentials: creds },
+        {
+          fetchImpl: makeStageFailFetch(stage, 403, sigMismatchBody(reqId)),
+          ossEndpointOriginOverride: 'http://127.0.0.1:9',
+          skipLiveVerify: true,
+          debug: false,
+          debugLog: (m) => silentLogs.push(m),
+        },
+      );
+      expect(res.ok).toBe(false);
+      expect(res.error).toContain(prefix);
+      expect(res.error).toContain('SignatureDoesNotMatch');
+      expect(res.error).toContain(reqId);
+      assertNoSecrets(res.error ?? '');
+    }
+    expect(silentLogs).toHaveLength(0);
+
+    // 2. 开启 debug: true 后，5 处 SignatureDoesNotMatch 均输出完整脱敏签名排查块
+    for (const [stage, reqId] of [
+      ['website-check', 'REQ-DBG-WEB'],
+      ['read-manifest', 'REQ-DBG-RM'],
+      ['upload', 'REQ-DBG-UP'],
+      ['batch-delete', 'REQ-DBG-DEL'],
+      ['write-manifest', 'REQ-DBG-WM'],
+    ] as const) {
+      const logs: string[] = [];
+      const res = await executeDeploySync(
+        root,
+        ctx,
+        { target, credentials: creds },
+        {
+          fetchImpl: makeStageFailFetch(stage, 403, sigMismatchBody(reqId)),
+          ossEndpointOriginOverride: 'http://127.0.0.1:9',
+          skipLiveVerify: true,
+          now: () => new Date('2026-12-22T10:15:00.000Z'),
+          debug: true,
+          debugLog: (m) => logs.push(m),
+        },
+      );
+      expect(res.ok).toBe(false);
+      expect(logs).toHaveLength(1);
+      const entry = logs[0]!;
+      expect(entry).toContain(`operation=${stage}`);
+      expect(entry).toContain(`requestId: ${reqId}`);
+      expect(entry).toContain('x-oss-date: 20261222T101500Z');
+      expect(entry).toContain('scope: 20261222/cn-hongkong/oss/aliyun_v4_request');
+      expect(entry).toContain('--- canonicalRequest ---');
+      expect(entry).toContain('--- stringToSign ---');
+      expect(entry).toContain('authTemplate: OSS4-HMAC-SHA256 Credential=[REDACTED]');
+      expect(entry).toContain('Signature=[REDACTED]');
+      assertNoSecrets(entry);
+    }
+
+    // 3. 开启 debug: true 但命中非签名错误（403 AccessDenied / 500）时，不误打签名调试日志
+    const nonSigLogs: string[] = [];
+    const deniedRes = await preflightDeploySync(root, ctx, target, creds, {
+      fetchImpl: makeStageFailFetch('website-check', 403, accessDeniedBody),
+      ossEndpointOriginOverride: 'http://127.0.0.1:9',
+      debug: true,
+      debugLog: (m) => nonSigLogs.push(m),
+    });
+    expect(deniedRes.ok).toBe(false);
+    expect(deniedRes.notices[0]?.message).toContain('AccessDenied');
+    expect(nonSigLogs).toHaveLength(0);
+
+    const serverErrRes = await preflightDeploySync(root, ctx, target, creds, {
+      fetchImpl: makeStageFailFetch(
+        'website-check',
+        500,
+        '<Error><Code>InternalError</Code></Error>',
+      ),
+      ossEndpointOriginOverride: 'http://127.0.0.1:9',
+      debug: true,
+      debugLog: (m) => nonSigLogs.push(m),
+    });
+    expect(serverErrRes.ok).toBe(false);
+    expect(nonSigLogs).toHaveLength(0);
+
+    // 4. 通过真实环境变量 PSB_DEPLOY_DEBUG=1 走默认 stderr 通道，且绝不污染 stdout
+    const prevEnv = process.env[DEPLOY_DEBUG_ENV];
+    const stderrChunks: string[] = [];
+    const stdoutChunks: string[] = [];
+    const stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation((chunk) => {
+      stderrChunks.push(String(chunk));
+      return true;
+    });
+    const stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation((chunk) => {
+      stdoutChunks.push(String(chunk));
+      return true;
+    });
+    try {
+      process.env[DEPLOY_DEBUG_ENV] = '1';
+      const envRes = await preflightDeploySync(root, ctx, target, creds, {
+        fetchImpl: makeStageFailFetch('website-check', 403, sigMismatchBody('REQ-ENV-1')),
+        ossEndpointOriginOverride: 'http://127.0.0.1:9',
+        now: () => new Date('2026-12-22T11:00:00.000Z'),
+      });
+      expect(envRes.ok).toBe(false);
+    } finally {
+      stderrSpy.mockRestore();
+      stdoutSpy.mockRestore();
+      if (prevEnv === undefined) {
+        delete process.env[DEPLOY_DEBUG_ENV];
+      } else {
+        process.env[DEPLOY_DEBUG_ENV] = prevEnv;
+      }
+    }
+    const stderrOutput = stderrChunks.join('');
+    expect(stderrOutput).toContain('[psb:deploy-sync:oss-v4-debug]');
+    expect(stderrOutput).toContain('operation=website-check');
+    expect(stderrOutput).toContain('REQ-ENV-1');
+    assertNoSecrets(stderrOutput);
+    expect(stdoutChunks).toHaveLength(0);
   });
 });
