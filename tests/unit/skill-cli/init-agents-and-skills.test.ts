@@ -165,7 +165,7 @@ describe('psb init 写入根目录 AGENTS.md 与 19 套技能卡 v4（ADR-0114�
     expect(card).toContain('user:pass@');
   });
 
-  it('出厂部署卡按平台说明上传限制、更新清理与未实测边界', () => {
+  it('出厂部署卡按平台说明上传限制、更新清理与实操细则', () => {
     const card = SKILL_FILES['psb-deploy/SKILL.md']?.content;
     expect(card).toMatch(/超过 1,000 .*禁止.*拖拽.*wrangler pages deploy/u);
     expect(card).toContain('/:locale/assets/*');
@@ -173,7 +173,8 @@ describe('psb init 写入根目录 AGENTS.md 与 19 套技能卡 v4（ADR-0114�
     expect(card).toContain('SupportSubDir: true');
     expect(card).toContain('--delete');
     expect(card).toContain('set-props');
-    expect(card).toMatch(/腾讯云 COS.*未完成真机/u);
+    expect(card).toContain('coscli sync');
+    expect(card).toContain('edgeone makers deploy');
     expect(card).toMatch(/staging.*拒绝导出/u);
     expect(card).toContain('staged: true');
     expect(card).toMatch(/failed.*warnings.*unverified.*verifyStatus: "passed"/u);
