@@ -7,9 +7,17 @@ import {
   PROTECTED_REMOTE_FILES,
   collectDeployReadyBundle,
 } from '../manifest.js';
-import { normalizeOssRegion, signOssV4Request } from '../oss-v4-sign.js';
+import {
+  formatOssV4SignatureDebug,
+  isOssSignatureMismatchError,
+  normalizeOssRegion,
+  parseOssXmlError,
+  signOssV4Request,
+  type SignedOssV4Request,
+} from '../oss-v4-sign.js';
 import { readDeploySnapshot, saveDeploySnapshot } from '../snapshots.js';
 import {
+  isDeployDebugEnabled,
   isSyncPlatform,
   sanitizeSecretText,
   type AlibabaOssCredentials,
@@ -30,6 +38,8 @@ export interface AlibabaOssProviderOptions {
   readonly newId?: () => string;
   readonly requestTimeoutMs?: number;
   readonly retryBaseMs?: number;
+  readonly debug?: boolean;
+  readonly debugLog?: (message: string) => void;
 }
 
 interface OssManagedFileMeta {
@@ -84,6 +94,55 @@ function escapeXml(value: string): string {
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;')
     .replaceAll("'", '&apos;');
+}
+
+function formatOssErrorDetail(bodyText: string, secrets: readonly string[]): string {
+  const trimmed = bodyText.trim();
+  if (trimmed === '') return '';
+  const parsed = parseOssXmlError(trimmed);
+  if (parsed.code !== undefined || parsed.message !== undefined) {
+    const parts: string[] = [];
+    if (parsed.code !== undefined) parts.push(parsed.code);
+    if (parsed.message !== undefined) parts.push(parsed.message);
+    const base = parts.join(': ');
+    const withReqId =
+      parsed.requestId === undefined ? base : `${base} (RequestId: ${parsed.requestId})`;
+    return sanitizeSecretText(withReqId, secrets).slice(0, 300);
+  }
+  return sanitizeSecretText(trimmed, secrets).slice(0, 200);
+}
+
+interface OssHttpErrorInput {
+  readonly operation: string;
+  readonly label: string;
+  readonly res: Response;
+  readonly signed: SignedOssV4Request;
+  readonly creds: AlibabaOssCredentials;
+  readonly options: AlibabaOssProviderOptions;
+}
+
+async function createOssHttpError(input: OssHttpErrorInput): Promise<Error> {
+  const secrets = [input.creds.accessKeyId, input.creds.accessKeySecret];
+  const bodyText = await input.res.text().catch(() => '');
+  const debugEnabled = input.options.debug ?? isDeployDebugEnabled();
+  if (debugEnabled && isOssSignatureMismatchError(input.res.status, bodyText)) {
+    const formatted = formatOssV4SignatureDebug({
+      operation: input.operation,
+      status: input.res.status,
+      signed: input.signed,
+      responseBody: bodyText,
+      secrets,
+    });
+    // 未提供自定义日志出口时只写入 stderr，避免污染 MCP / CLI 的 stdout 通道。
+    if (input.options.debugLog !== undefined) {
+      input.options.debugLog(formatted);
+    } else {
+      process.stderr.write(`${formatted}\n`);
+    }
+  }
+  const detail = formatOssErrorDetail(bodyText, secrets);
+  const suffix = detail === '' ? '' : `：${detail}`;
+  return new Error(`${input.label}（HTTP ${String(input.res.status)}）${suffix}`);
 }
 
 function parseOssManagedManifest(rawText: string): OssManagedManifest | null {
@@ -199,10 +258,14 @@ async function fetchOssWebsiteCheck(
     return notices;
   }
   if (!res.ok) {
-    const bodyText = await res.text().catch(() => '');
-    throw new Error(
-      `阿里云 OSS 检查失败（HTTP ${String(res.status)}）：${sanitizeSecretText(bodyText.slice(0, 200), [creds.accessKeyId, creds.accessKeySecret])}`,
-    );
+    throw await createOssHttpError({
+      operation: 'website-check',
+      label: '阿里云 OSS 检查失败',
+      res,
+      signed,
+      creds,
+      options,
+    });
   }
   const xml = await res.text();
   if (!/<SupportSubDir>\s*true\s*<\/SupportSubDir>/iu.test(xml)) {
@@ -249,7 +312,14 @@ async function fetchRemoteOssManifest(
     return null;
   }
   if (!res.ok) {
-    throw new Error(`读取 OSS 受管清单失败（HTTP ${String(res.status)}）`);
+    throw await createOssHttpError({
+      operation: 'read-manifest',
+      label: '读取 OSS 受管清单失败',
+      res,
+      signed,
+      creds,
+      options,
+    });
   }
   return parseOssManagedManifest(await res.text());
 }
@@ -393,7 +463,6 @@ async function applyFilesToOss(
   const fetchImpl = options.fetchImpl ?? fetch;
   const now = options.now ?? (() => new Date());
   const prefix = normalizePrefix(target.prefix);
-  const secrets = [creds.accessKeyId, creds.accessKeySecret];
 
   const remoteManifest = await fetchRemoteOssManifest(target, creds, options);
   const diff = diffAgainstOssManifest(files, remoteManifest);
@@ -434,10 +503,14 @@ async function applyFilesToOss(
       },
     );
     if (!res.ok) {
-      const errBody = await res.text().catch(() => '');
-      throw new Error(
-        `OSS 上传 ${objectKey} 失败（HTTP ${String(res.status)}）：${sanitizeSecretText(errBody.slice(0, 200), secrets)}`,
-      );
+      throw await createOssHttpError({
+        operation: 'upload',
+        label: `OSS 上传 ${objectKey} 失败`,
+        res,
+        signed,
+        creds,
+        options,
+      });
     }
     uploadedDone += 1;
     onProgress?.({ phase: 'upload', done: uploadedDone, total: uploadPaths.length });
@@ -487,7 +560,14 @@ async function applyFilesToOss(
         },
       );
       if (!delRes.ok) {
-        throw new Error(`OSS 清理过期受管文件失败（HTTP ${String(delRes.status)}）`);
+        throw await createOssHttpError({
+          operation: 'batch-delete',
+          label: 'OSS 清理过期受管文件失败',
+          res: delRes,
+          signed: signedDelete,
+          creds,
+          options,
+        });
       }
     }
     onProgress?.({ phase: 'cleanup', done: diff.deleted.length, total: diff.deleted.length });
@@ -524,7 +604,14 @@ async function applyFilesToOss(
     },
   );
   if (!manifestRes.ok) {
-    throw new Error(`写入 OSS 受管清单失败（HTTP ${String(manifestRes.status)}）`);
+    throw await createOssHttpError({
+      operation: 'write-manifest',
+      label: '写入 OSS 受管清单失败',
+      res: manifestRes,
+      signed: manifestSigned,
+      creds,
+      options,
+    });
   }
 
   return {

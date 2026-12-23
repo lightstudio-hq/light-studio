@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  DEPLOY_DEBUG_ENV,
   MAX_DEPLOY_SNAPSHOTS,
   blake3Hex,
   cacheControlForPath,
@@ -10,8 +11,12 @@ import {
   computeGitBlobSha1,
   computeManagedDiff,
   contentTypeForPath,
+  formatOssV4SignatureDebug,
+  isDeployDebugEnabled,
+  isOssSignatureMismatchError,
   listDeploySnapshots,
   normalizeOssRegion,
+  parseOssXmlError,
   readDeploySnapshot,
   readDeployTargets,
   sanitizeSecretText,
@@ -242,12 +247,87 @@ describe('deploy-sync 受管差量防误删、快照留存与目标配置脱敏'
     expect((await listDeploySnapshots(root)).snapshots).toHaveLength(0);
   });
 
-  it('sanitizeSecretText 彻底抹除错误文案中的密钥、Bearer 与 OSS 签名串', () => {
+  it('sanitizeSecretText 彻底抹除错误文案中的密钥、Bearer、OSS 签名与 XML 敏感标签', () => {
     const raw =
-      'Failed Bearer my-secret-token-xyz and LTAI5tSecretKeyHere and OSS4-HMAC-SHA256 Credential=abc/def/oss/aliyun_v4_request';
+      'Failed Bearer my-secret-token-xyz and LTAI5tSecretKeyHere and OSS4-HMAC-SHA256 Credential=abc/def/oss/aliyun_v4_request,AdditionalHeaders=host,Signature=0123456789abcdef0123456789abcdef <OSSAccessKeyId>AK1</OSSAccessKeyId><SignatureProvided>deadbeefcafebabe</SignatureProvided>';
     const clean = sanitizeSecretText(raw, ['my-secret-token-xyz']);
     expect(clean).not.toContain('my-secret-token-xyz');
     expect(clean).not.toContain('LTAI5tSecretKeyHere');
     expect(clean).not.toContain('Credential=abc');
+    expect(clean).not.toContain('0123456789abcdef0123456789abcdef');
+    expect(clean).toContain('Signature=[REDACTED]');
+    expect(clean).toContain('<OSSAccessKeyId>[REDACTED]</OSSAccessKeyId>');
+    expect(clean).toContain('<SignatureProvided>[REDACTED]</SignatureProvided>');
+  });
+
+  it('isDeployDebugEnabled 仅在显式设为 1 或 true 时开启，默认关闭', () => {
+    expect(DEPLOY_DEBUG_ENV).toBe('PSB_DEPLOY_DEBUG');
+    expect(isDeployDebugEnabled({})).toBe(false);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: '' })).toBe(false);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: '0' })).toBe(false);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: 'false' })).toBe(false);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: 'yes' })).toBe(false);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: '1' })).toBe(true);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: ' 1 ' })).toBe(true);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: 'true' })).toBe(true);
+    expect(isDeployDebugEnabled({ PSB_DEPLOY_DEBUG: 'TRUE' })).toBe(true);
+  });
+
+  it('parseOssXmlError / isOssSignatureMismatchError / formatOssV4SignatureDebug 精准识别且绝不泄露密钥与真实签名', () => {
+    const mismatchXml =
+      '<?xml version="1.0" encoding="UTF-8"?><Error><Code>SignatureDoesNotMatch</Code><Message>The request signature we calculated does not match.</Message><RequestId>REQ-OSS-403-1</RequestId><OSSAccessKeyId>AK1</OSSAccessKeyId></Error>';
+    expect(parseOssXmlError(mismatchXml)).toEqual({
+      code: 'SignatureDoesNotMatch',
+      message: 'The request signature we calculated does not match.',
+      requestId: 'REQ-OSS-403-1',
+    });
+    expect(isOssSignatureMismatchError(403, mismatchXml)).toBe(true);
+    expect(isOssSignatureMismatchError(500, mismatchXml)).toBe(false);
+    expect(
+      isOssSignatureMismatchError(
+        403,
+        '<Error><Code>AccessDenied</Code><Message>Not SignatureDoesNotMatch</Message></Error>',
+      ),
+    ).toBe(false);
+    expect(isOssSignatureMismatchError(403, 'SignatureDoesNotMatch plain text')).toBe(true);
+
+    const signed = signOssV4Request({
+      method: 'PUT',
+      bucket: 'light-gallery',
+      region: 'oss-cn-hongkong',
+      objectKey: 'zh-CN/index.html',
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-cache',
+      },
+      accessKeyId: 'AK1',
+      accessKeySecret: 'SUPER_SECRET_OSS_KEY',
+      now: new Date('2026-12-22T09:00:00.000Z'),
+    });
+    const rawSig = /Signature=([a-f0-9]+)/u.exec(signed.headers['authorization'] ?? '')?.[1] ?? '';
+    expect(rawSig).toHaveLength(64);
+
+    const debugText = formatOssV4SignatureDebug({
+      operation: 'upload',
+      status: 403,
+      signed,
+      responseBody: mismatchXml,
+      secrets: ['AK1', 'SUPER_SECRET_OSS_KEY'],
+    });
+    expect(debugText).toContain('[psb:deploy-sync:oss-v4-debug]');
+    expect(debugText).toContain('operation=upload');
+    expect(debugText).toContain('code: SignatureDoesNotMatch');
+    expect(debugText).toContain('requestId: REQ-OSS-403-1');
+    expect(debugText).toContain('x-oss-date: 20261222T090000Z');
+    expect(debugText).toContain('scope: 20261222/cn-hongkong/oss/aliyun_v4_request');
+    expect(debugText).toContain('additionalHeaders: cache-control;host');
+    expect(debugText).toContain(
+      'authTemplate: OSS4-HMAC-SHA256 Credential=[REDACTED],AdditionalHeaders=cache-control;host,Signature=[REDACTED]',
+    );
+    expect(debugText).toContain(signed.canonicalRequest);
+    expect(debugText).toContain(signed.stringToSign);
+    expect(debugText).not.toContain('AK1');
+    expect(debugText).not.toContain('SUPER_SECRET_OSS_KEY');
+    expect(debugText).not.toContain(rawSig);
   });
 });

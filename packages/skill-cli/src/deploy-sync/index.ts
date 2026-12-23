@@ -1,6 +1,8 @@
 export {
+  DEPLOY_DEBUG_ENV,
   SYNC_PLATFORMS,
   extractCredentialSecrets,
+  isDeployDebugEnabled,
   isSyncPlatform,
   sanitizeSecretText,
 } from './types.js';
@@ -30,8 +32,20 @@ export type {
 } from './types.js';
 
 export { blake3, blake3Hex, cloudflareAssetHash } from './blake3.js';
-export { encodeRfc3986, normalizeOssRegion, signOssV4Request } from './oss-v4-sign.js';
-export type { SignOssV4Input, SignedOssV4Request } from './oss-v4-sign.js';
+export {
+  encodeRfc3986,
+  formatOssV4SignatureDebug,
+  isOssSignatureMismatchError,
+  normalizeOssRegion,
+  parseOssXmlError,
+  signOssV4Request,
+} from './oss-v4-sign.js';
+export type {
+  FormatOssV4SignatureDebugInput,
+  OssXmlErrorSummary,
+  SignOssV4Input,
+  SignedOssV4Request,
+} from './oss-v4-sign.js';
 
 export {
   DEPLOY_TARGETS_RELATIVE_PATH,

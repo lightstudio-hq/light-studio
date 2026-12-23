@@ -185,6 +185,15 @@ export function extractCredentialSecrets(credentials: DeploySyncCredentials | un
   return out;
 }
 
+export const DEPLOY_DEBUG_ENV = 'PSB_DEPLOY_DEBUG';
+
+export function isDeployDebugEnabled(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  const raw = env[DEPLOY_DEBUG_ENV]?.trim().toLowerCase();
+  return raw === '1' || raw === 'true';
+}
+
 export function sanitizeSecretText(text: string, secrets: readonly string[] = []): string {
   let cleaned = text;
   for (const secret of secrets) {
@@ -199,7 +208,10 @@ export function sanitizeSecretText(text: string, secrets: readonly string[] = []
       /OSS4-HMAC-SHA256\s+Credential=[^,\s]+/giu,
       'OSS4-HMAC-SHA256 Credential=[REDACTED]',
     )
+    .replaceAll(/(OSS4-HMAC-SHA256\b[^\r\n]*?\bSignature=)[A-Fa-f0-9]{16,}/giu, '$1[REDACTED]')
     .replaceAll(/Authorization:\s*[^\r\n]+/giu, 'Authorization: [REDACTED]')
+    .replaceAll(/(<OSSAccessKeyId>)[^<]*(<\/OSSAccessKeyId>)/giu, '$1[REDACTED]$2')
+    .replaceAll(/(<SignatureProvided>)[^<]*(<\/SignatureProvided>)/giu, '$1[REDACTED]$2')
     .replaceAll(KNOWN_SECRET_PATTERN, '[REDACTED]');
   return cleaned;
 }

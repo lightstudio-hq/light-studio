@@ -46,6 +46,8 @@ export interface DeploySyncRunnerOptions {
   readonly skipLiveVerify?: boolean;
   readonly now?: () => Date;
   readonly newId?: () => string;
+  readonly debug?: boolean;
+  readonly debugLog?: (message: string) => void;
 }
 
 function projectOrBucketOf(target: DeploySyncTarget): string {
@@ -134,6 +136,8 @@ export async function preflightDeploySync(
         ? {}
         : { endpointOriginOverride: options.ossEndpointOriginOverride }),
       ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.debug === undefined ? {} : { debug: options.debug }),
+      ...(options.debugLog === undefined ? {} : { debugLog: options.debugLog }),
     });
     return { platform: target.platform, ...res };
   } catch (err) {
@@ -188,6 +192,8 @@ export async function planDeploySync(
         ? {}
         : { endpointOriginOverride: options.ossEndpointOriginOverride }),
       ...(options.now === undefined ? {} : { now: options.now }),
+      ...(options.debug === undefined ? {} : { debug: options.debug }),
+      ...(options.debugLog === undefined ? {} : { debugLog: options.debugLog }),
     });
   } catch (err) {
     safeErrMsg = sanitizeSecretText(err instanceof Error ? err.message : String(err), secrets);
@@ -282,6 +288,8 @@ export async function executeDeploySync(
             : { endpointOriginOverride: options.ossEndpointOriginOverride }),
           now,
           newId,
+          ...(options.debug === undefined ? {} : { debug: options.debug }),
+          ...(options.debugLog === undefined ? {} : { debugLog: options.debugLog }),
         },
         onProgress,
         input.editionTag,
@@ -432,6 +440,8 @@ export async function rollbackDeploySync(
             ? {}
             : { endpointOriginOverride: options.ossEndpointOriginOverride }),
           now,
+          ...(options.debug === undefined ? {} : { debug: options.debug }),
+          ...(options.debugLog === undefined ? {} : { debugLog: options.debugLog }),
         },
         onProgress,
       );

@@ -220,6 +220,7 @@ export type {
   RecordDeployLedgerResult,
 } from './deploy-ledger.js';
 export {
+  DEPLOY_DEBUG_ENV,
   DEPLOY_TARGETS_RELATIVE_PATH,
   MANAGED_MANIFEST_FILE,
   MAX_DEPLOY_SNAPSHOTS,
@@ -234,9 +235,13 @@ export {
   computeManagedDiff,
   contentTypeForPath,
   executeDeploySync,
+  formatOssV4SignatureDebug,
+  isDeployDebugEnabled,
+  isOssSignatureMismatchError,
   isSyncPlatform,
   listDeploySnapshots,
   normalizeOssRegion,
+  parseOssXmlError,
   planDeploySync,
   preflightDeploySync,
   readDeploySnapshot,
