@@ -98,11 +98,13 @@ section[data-psb-lightbox="1"] img[data-psb-lb-src] {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  fill: currentColor;
+  stroke: none;
+}
+
+.psb-lb-overlay .psb-lb-nav svg {
+  width: 20px;
+  height: 20px;
 }
 
 .psb-lb-overlay .psb-lb-ctrl[data-zoomed="true"] {
@@ -376,10 +378,28 @@ export function isSafeLightboxUrl(raw, allowExternalHttp = false) {
   return true;
 }
 
-function createSvgIcon(doc, paths) {
+const ZOOM_IN_PATH =
+  'M152,112a8,8,0,0,1-8,8H120v24a8,8,0,0,1-16,0V120H80a8,8,0,0,1,0-16h24V80a8,8,0,0,1,16,0v24h24A8,8,0,0,1,152,112Zm77.66,117.66a8,8,0,0,1-11.32,0l-50.06-50.07a88.11,88.11,0,1,1,11.31-11.31l50.07,50.06A8,8,0,0,1,229.66,229.66ZM112,184a72,72,0,1,0-72-72A72.08,72.08,0,0,0,112,184Z';
+const ZOOM_OUT_PATH =
+  'M152,112a8,8,0,0,1-8,8H80a8,8,0,0,1,0-16h64A8,8,0,0,1,152,112Zm77.66,117.66a8,8,0,0,1-11.32,0l-50.06-50.07a88.11,88.11,0,1,1,11.31-11.31l50.07,50.06A8,8,0,0,1,229.66,229.66ZM112,184a72,72,0,1,0-72-72A72.08,72.08,0,0,0,112,184Z';
+const CLOSE_PATH =
+  'M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z';
+const CARET_LEFT_PATH =
+  'M165.66,202.34a8,8,0,0,1-11.32,11.32l-80-80a8,8,0,0,1,0-11.32l80-80a8,8,0,0,1,11.32,11.32L91.31,128Z';
+const CARET_RIGHT_PATH =
+  'M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z';
+const ARROW_RIGHT_PATH =
+  'M221.66,133.66l-72,72a8,8,0,0,1-11.32-11.32L196.69,136H40a8,8,0,0,1,0-16H196.69L138.34,61.66a8,8,0,0,1,11.32-11.32l72,72A8,8,0,0,1,221.66,133.66Z';
+
+function createSvgIcon(doc, paths, size) {
+  const px = String(size || 16);
   const svg = doc.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('viewBox', '0 0 256 256');
+  svg.setAttribute('width', px);
+  svg.setAttribute('height', px);
+  svg.setAttribute('fill', 'currentColor');
   svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
   for (const d of paths) {
     const path = doc.createElementNS(SVG_NS, 'path');
     path.setAttribute('d', d);
@@ -530,14 +550,11 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
     zoomBtn.type = 'button';
     zoomBtn.className = 'psb-lb-ctrl psb-lb-zoom';
     zoomBtn.dataset.psbLbAction = 'zoom';
-    const zoomIcon = createSvgIcon(doc, [
-      'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z',
-      'M21 21l-4.35-4.35',
-      'M11 8v6',
-      'M8 11h6',
-    ]);
+    const zoomIcon = createSvgIcon(doc, [ZOOM_IN_PATH], 16);
+    const zoomIconPath = zoomIcon.querySelector('path');
     const zoomLabel = doc.createElement('span');
     zoomLabel.className = 'psb-lb-zoom-text';
+    zoomBtn.dataset.zoomIcon = 'zoom-in';
     zoomBtn.append(zoomIcon, zoomLabel);
 
     const closeBtn = doc.createElement('button');
@@ -545,7 +562,7 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
     closeBtn.className = 'psb-lb-ctrl psb-lb-close';
     closeBtn.dataset.psbLbAction = 'close';
     closeBtn.setAttribute('aria-label', copy.close);
-    const closeIcon = createSvgIcon(doc, ['M18 6L6 18', 'M6 6l12 12']);
+    const closeIcon = createSvgIcon(doc, [CLOSE_PATH], 16);
     const closeText = doc.createElement('span');
     closeText.className = 'psb-lb-close-text';
     closeText.textContent = copy.close;
@@ -562,14 +579,14 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
     prevBtn.className = 'psb-lb-ctrl psb-lb-nav is-prev';
     prevBtn.dataset.psbLbAction = 'prev';
     prevBtn.setAttribute('aria-label', copy.prev);
-    prevBtn.appendChild(createSvgIcon(doc, ['M15 18l-6-6 6-6']));
+    prevBtn.appendChild(createSvgIcon(doc, [CARET_LEFT_PATH], 20));
 
     const nextBtn = doc.createElement('button');
     nextBtn.type = 'button';
     nextBtn.className = 'psb-lb-ctrl psb-lb-nav is-next';
     nextBtn.dataset.psbLbAction = 'next';
     nextBtn.setAttribute('aria-label', copy.next);
-    nextBtn.appendChild(createSvgIcon(doc, ['M9 18l6-6-6-6']));
+    nextBtn.appendChild(createSvgIcon(doc, [CARET_RIGHT_PATH], 20));
 
     if (items.length <= 1) {
       prevBtn.hidden = true;
@@ -608,7 +625,7 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
     workLink.dataset.psbLbAction = 'work-link';
     const workLinkLabel = doc.createElement('span');
     workLinkLabel.textContent = copy.viewWork;
-    const workLinkArrow = createSvgIcon(doc, ['M5 12h14', 'M13 6l6 6-6 6']);
+    const workLinkArrow = createSvgIcon(doc, [ARROW_RIGHT_PATH], 16);
     workLink.append(workLinkLabel, workLinkArrow);
 
     bottombar.append(metaBox, workLink);
@@ -648,6 +665,10 @@ export function initDarkroomLightbox(doc = typeof document !== 'undefined' ? doc
       }
       stage.dataset.zoomed = isZoomed ? 'true' : 'false';
       zoomBtn.dataset.zoomed = isZoomed ? 'true' : 'false';
+      zoomBtn.dataset.zoomIcon = isZoomed ? 'zoom-out' : 'zoom-in';
+      if (zoomIconPath) {
+        zoomIconPath.setAttribute('d', isZoomed ? ZOOM_OUT_PATH : ZOOM_IN_PATH);
+      }
       zoomBtn.setAttribute('aria-pressed', isZoomed ? 'true' : 'false');
       zoomBtn.setAttribute('aria-label', isZoomed ? copy.zoomOut : copy.zoomIn);
       const displayZoom = Number.isInteger(Number(zoom.toFixed(1)))

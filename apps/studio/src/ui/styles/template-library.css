@@ -264,10 +264,24 @@
 }
 
 .tl-search-inline {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+}
+
+.tl-search-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted, var(--psb-text-muted));
+  pointer-events: none;
+}
+
+.tl-search-inline .tl-search-input {
+  padding-left: 32px;
 }
 
 .tl-search-inline-grow {

@@ -14,6 +14,7 @@ import {
   Badge,
   ConfirmDialog,
   EmptyState,
+  FileTextIcon,
   InlineAlert,
   Menu,
   PageHeader,
@@ -1016,6 +1017,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
       ) : null}
       {sortedPages.length === 0 ? (
         <EmptyState
+          icon={<FileTextIcon size={36} weight="duotone" />}
           action={
             <button
               className="psb-button psb-button--primary"
@@ -1072,7 +1074,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                                   onClick={() => moveNavEntry(page.id, -1)}
                                   type="button"
                                 >
-                                  <ArrowUpIcon size={13} />
+                                  <ArrowUpIcon size={14} />
                                 </button>
                                 <button
                                   aria-label={`${wb.moveDownNav} ${page.title}`}
@@ -1083,7 +1085,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                                   onClick={() => moveNavEntry(page.id, 1)}
                                   type="button"
                                 >
-                                  <ArrowDownIcon size={13} />
+                                  <ArrowDownIcon size={14} />
                                 </button>
                                 <button
                                   aria-label={`${wb.removeFromNav} ${page.title}`}

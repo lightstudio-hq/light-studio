@@ -12,15 +12,18 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  CollectionIcon,
   EditIcon,
-  FolderIcon,
   LayersIcon,
   Menu,
   PanelLeftIcon,
   PhotoIcon,
+  PlusIcon,
+  TrashIcon,
 } from '@psb/ui-kit';
 
 import {
@@ -36,14 +39,6 @@ import { workEditorHash } from '../../app/router.js';
 import { localeDisplayName } from '../../components/site-locales-model.js';
 import type { ErrorKind, WorkSummaryView } from '../../data/types.js';
 import { u3Copy } from '../library/u3-copy.js';
-import {
-  IconCamera,
-  IconCheck,
-  IconChevronDown,
-  IconChevronRight,
-  IconPlus,
-  IconTrash,
-} from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
 import { descendantIds, filterVisibleTreeRows, workLabel } from './collections-model.js';
 import type { CollectionTreeRow } from './collections-model.js';
@@ -885,7 +880,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
               onClick={openAddWorksPicker}
               type="button"
             >
-              <IconPlus size={14} />
+              <PlusIcon size={14} />
               <span>{extra.addWorksBtn}</span>
             </button>
           )}
@@ -1096,7 +1091,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
         <section className="col-section">
           {directIds.length > 0 ? (
             <div className="col-sec-head">
-              <FolderIcon size={14} />
+              <CollectionIcon size={14} />
               <span>
                 {interpolate(extra.fromSubCollectionsCount, { count: summaryItems.length })}
               </span>
@@ -1115,7 +1110,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                   onClick={openAddWorksPicker}
                   type="button"
                 >
-                  <IconPlus size={14} />
+                  <PlusIcon size={14} />
                   <span>{extra.addWorksBtn}</span>
                 </button>
               )}
@@ -1224,7 +1219,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             onClick={() => openCreateModal('')}
             type="button"
           >
-            <IconPlus size={13} />
+            <PlusIcon size={14} />
             <span>{extra.newBtn}</span>
           </button>
         </div>
@@ -1451,7 +1446,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                     onClick={() => openCreateModal('')}
                     type="button"
                   >
-                    <IconPlus size={14} />
+                    <PlusIcon size={14} />
                     <span>{copy.collections.newRootBtn}</span>
                   </button>
                 )}
@@ -1503,7 +1498,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                   onClick={openAddWorksPicker}
                   type="button"
                 >
-                  <IconPlus size={14} />
+                  <PlusIcon size={14} />
                   <span>{extra.addWorksBtn}</span>
                 </button>
 
@@ -1515,7 +1510,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                     id="col-manage-btn"
                   >
                     <span>{extra.manageBtn}</span>
-                    <IconChevronDown size={13} />
+                    <ChevronDownIcon size={14} />
                   </Menu.Trigger>
                   <Menu.Portal className="psb-dialog-portal">
                     <Menu.Positioner
@@ -1546,7 +1541,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           onClick={openReparentModal}
                         >
                           <span className="popover-item-main">
-                            <FolderIcon size={14} />
+                            <CollectionIcon size={14} />
                             <span>{extra.reparentMenu}</span>
                           </span>
                         </Menu.Item>
@@ -1557,7 +1552,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           onClick={() => openCreateModal(selected.id)}
                         >
                           <span className="popover-item-main">
-                            <IconPlus size={14} />
+                            <PlusIcon size={14} />
                             <span>{extra.newSubMenu}</span>
                           </span>
                         </Menu.Item>
@@ -1592,7 +1587,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           onClick={props.onArmDelete}
                         >
                           <span className="popover-item-main">
-                            <IconTrash size={14} />
+                            <TrashIcon size={14} />
                             <span>{extra.deleteMenu}</span>
                           </span>
                         </Menu.Item>
@@ -1644,7 +1639,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                   onClick={() => openCreateModal(selected.id)}
                   type="button"
                 >
-                  <IconPlus size={13} />
+                  <PlusIcon size={14} />
                   <span>{extra.newSubBtn}</span>
                 </button>
               </div>
@@ -2086,7 +2081,7 @@ function CollectionTreeItems(props: {
             }}
             type="button"
           >
-            {isCollapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+            {isCollapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
           </button>
         ) : (
           <span aria-hidden="true" className="col-tree-fold-spacer" />
@@ -2155,7 +2150,7 @@ function CollectionTreeItems(props: {
                     }}
                     type="button"
                   >
-                    {subCollapsed ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
+                    {subCollapsed ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
                   </button>
                 ) : anyChildHasChildren ? (
                   <span aria-hidden="true" className="col-tree-fold-spacer" />
@@ -2368,7 +2363,7 @@ function WorkMultiPickerDialog(props: {
           onClick={toggleAllVisible}
           type="button"
         >
-          <IconCheck size={13} />
+          <CheckIcon size={14} />
           <span>
             {allVisibleSelected ? extra.pickerUnselectVisible : extra.pickerSelectVisible}
           </span>
@@ -2766,7 +2761,7 @@ function SidebarFoldButton(props: {
       title={label}
       type="button"
     >
-      <PanelLeftIcon size={15} />
+      <PanelLeftIcon size={16} />
     </button>
   );
 }
@@ -2779,7 +2774,7 @@ function WorkThumb(props: {
   if (thumbUrl === null) {
     return (
       <span aria-hidden="true" className="col-card-placeholder">
-        <IconCamera size={22} />
+        <PhotoIcon size={24} />
       </span>
     );
   }

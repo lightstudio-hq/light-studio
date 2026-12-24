@@ -954,10 +954,15 @@ describe('Stage D2-B: <picture> AVIF+WebP 双格式、Hero Preload、双色氛�
 
       // Zoom 1x -> 2x + drag to pan
       const zoomBtn = page.locator('button[data-psb-lb-action="zoom"]');
+      const zoomPath = zoomBtn.locator('svg path');
       expect(await zoomBtn.textContent()).toBe('1×');
+      expect(await zoomBtn.getAttribute('data-zoom-icon')).toBe('zoom-in');
+      const zoomInPathD = await zoomPath.getAttribute('d');
       await zoomBtn.click();
       expect(await zoomBtn.textContent()).toBe('2×');
       expect(await zoomBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(await zoomBtn.getAttribute('data-zoom-icon')).toBe('zoom-out');
+      expect(await zoomPath.getAttribute('d')).not.toBe(zoomInPathD);
 
       const stageBox = await page.locator('.psb-lb-stage').boundingBox();
       expect(stageBox).not.toBeNull();
@@ -980,6 +985,8 @@ describe('Stage D2-B: <picture> AVIF+WebP 双格式、Hero Preload、双色氛�
       expect(await page.locator('.psb-lb-work-link').textContent()).toContain('8 枚の組写真を見る');
       expect(await page.locator('.psb-lb-work-link').getAttribute('href')).toBe('#series-8');
       expect(await zoomBtn.textContent()).toBe('1×');
+      expect(await zoomBtn.getAttribute('data-zoom-icon')).toBe('zoom-in');
+      expect(await zoomPath.getAttribute('d')).toBe(zoomInPathD);
 
       // Escape closes modal and restores focus to #photo-1
       await page.keyboard.press('Escape');

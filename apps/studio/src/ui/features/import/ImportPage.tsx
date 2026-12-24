@@ -15,10 +15,12 @@ import type {
 import {
   AlertTriangleIcon,
   CheckIcon,
-  EyeIcon,
+  FolderIcon,
   HistoryRestoreIcon,
-  ImportIcon,
+  ImportPhotoIcon,
   PhotoIcon,
+  PlusIcon,
+  ZoomInIcon,
 } from '@psb/ui-kit';
 
 import {
@@ -40,7 +42,6 @@ import type {
   ImportScanPayload,
 } from '../../data/types.js';
 import { u3Copy } from '../library/u3-copy.js';
-import { IconFolder, IconPlus } from '../library/u3-icons.js';
 import { useReadOnlyLock } from '../library/use-readonly-lock.js';
 import { useSafeImportThumbUrl } from '../library/use-safe-image.js';
 import { ImportBottomBar } from './ImportBottomBar.js';
@@ -1156,7 +1157,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
           <h1 className="imp-top-title">{copy.importFlow.heading}</h1>
           {topMetaLabel === null ? null : (
             <span className="imp-top-meta" id="imp-top-meta" title={topMetaLabel}>
-              <IconFolder size={13} />
+              <FolderIcon size={14} />
               <span>{topMetaLabel}</span>
             </span>
           )}
@@ -1172,7 +1173,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                 }}
                 type="button"
               >
-                <IconPlus size={13} />
+                <PlusIcon size={14} />
                 <span>{ui.appendPhotosBtn}</span>
               </button>
               {props.onReset === undefined ? null : (
@@ -1185,7 +1186,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                   }}
                   type="button"
                 >
-                  <HistoryRestoreIcon size={13} />
+                  <HistoryRestoreIcon size={14} />
                   <span>{ui.reselectBtn}</span>
                 </button>
               )}
@@ -1267,7 +1268,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
               <span aria-hidden="true" className="imp-corner imp-corner-bl" />
               <span aria-hidden="true" className="imp-corner imp-corner-br" />
               <div aria-hidden="true" className="imp-drop-emblem">
-                <ImportIcon size={20} />
+                <ImportPhotoIcon size={36} weight="duotone" />
               </div>
               <h2 className="imp-drop-heading">{ui.serverHeroTitle}</h2>
               <div className="imp-hero-actions">
@@ -1292,7 +1293,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                   }}
                   type="button"
                 >
-                  <IconFolder size={14} />
+                  <FolderIcon size={14} />
                   <span>{ui.pickFolderBtn}</span>
                 </button>
               </div>
@@ -1481,7 +1482,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                               title={ui.zoomTitle}
                               type="button"
                             >
-                              <EyeIcon size={14} />
+                              <ZoomInIcon size={14} />
                             </button>
                           ) : null}
                         </div>
@@ -2300,7 +2301,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
           <h1 className="imp-top-title">{copy.importFlow.heading}</h1>
           {topMetaLabel === null ? null : (
             <span className="imp-top-meta" id="imp-top-meta" title={topMetaLabel}>
-              <IconFolder size={13} />
+              <FolderIcon size={14} />
               <span>{topMetaLabel}</span>
             </span>
           )}
@@ -2327,7 +2328,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
               }}
               type="button"
             >
-              <HistoryRestoreIcon size={13} />
+              <HistoryRestoreIcon size={14} />
               <span>{ui.reselectBtn}</span>
             </button>
           ) : null}
@@ -2386,7 +2387,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
               <span aria-hidden="true" className="imp-corner imp-corner-bl" />
               <span aria-hidden="true" className="imp-corner imp-corner-br" />
               <div aria-hidden="true" className="imp-drop-emblem">
-                <ImportIcon size={20} />
+                <ImportPhotoIcon size={36} weight="duotone" />
               </div>
               <h2 className="imp-drop-heading">{ui.desktopHeroTitle}</h2>
               {props.scanning ? <p className="imp-drop-sub">{ui.scanningFolder}</p> : null}
@@ -2412,7 +2413,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
                     onClick={props.onPickDirectory}
                     type="button"
                   >
-                    <IconFolder size={14} />
+                    <FolderIcon size={14} />
                     <span>
                       {props.picking === true ? messages.import.picking : ui.pickFolderBtn}
                     </span>
@@ -2448,7 +2449,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
                     onClick={props.onScan}
                     type="button"
                   >
-                    <IconFolder size={14} />
+                    <FolderIcon size={14} />
                     <span>{props.scanning ? messages.import.scanning : messages.import.scan}</span>
                   </button>
                 </div>
@@ -2832,7 +2833,7 @@ function DesktopCandidateCard(props: {
             title={ui.zoomTitle}
             type="button"
           >
-            <EyeIcon size={14} />
+            <ZoomInIcon size={14} />
           </button>
         ) : null}
       </div>

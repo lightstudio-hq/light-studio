@@ -9,7 +9,18 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { CloseIcon } from '@psb/ui-kit';
+import {
+  ApertureIcon,
+  ArrowLeftIcon,
+  CheckIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  PhotoIcon,
+  PlusIcon,
+  SwapIcon,
+  TrashIcon,
+  ZoomInIcon,
+} from '@psb/ui-kit';
 
 import {
   enMessages,
@@ -36,15 +47,6 @@ import type {
 import { buildExifRows, fileNameOf, pickLocalizedText } from '../library/library-filter.js';
 import type { ExifDisplayFieldKey } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
-import {
-  IconArrowLeft,
-  IconCamera,
-  IconCheck,
-  IconChevronRight,
-  IconPlus,
-  IconTrash,
-  IconZoomIn,
-} from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
 import { localeDisplayName } from '../../components/site-locales-model.js';
 import { FocalPointEditor, PhotoRotationBar } from '../media/MediaAdjustmentControls.js';
@@ -632,7 +634,7 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
       <div className="ed-sub-toolbar sub-toolbar" data-psb="work-editor-toolbar">
         <div className="tb-cluster">
           <a className="btn btn-sm ed-back-link" data-psb="work-back" href={routeToHash('media')}>
-            <IconArrowLeft size={14} />
+            <ArrowLeftIcon size={14} />
             <span>{copy.editors.backToMedia}</span>
           </a>
           <span className="ed-tb-title">
@@ -663,7 +665,7 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
             onClick={props.onSave}
             type="button"
           >
-            <IconCheck size={14} />
+            <CheckIcon size={14} />
             <span>{saving ? copy.common.saving : copy.common.save}</span>
           </button>
         </div>
@@ -878,7 +880,7 @@ function ReadyWorkBody(props: {
             <p className="media-empty-desc">{extra.noPhotoTitle}</p>
           ) : heroUrl === null ? (
             <span className="media-card-placeholder">
-              <IconCamera size={32} />
+              <PhotoIcon size={36} weight="duotone" />
             </span>
           ) : (
             <button
@@ -902,7 +904,7 @@ function ReadyWorkBody(props: {
                 onClick={props.onOpenLightbox}
                 type="button"
               >
-                <IconZoomIn size={14} />
+                <ZoomInIcon size={14} />
                 <span>{extra.zoomOpen}</span>
               </button>
             ) : null}
@@ -914,7 +916,7 @@ function ReadyWorkBody(props: {
                 onClick={props.onOpenReplace}
                 type="button"
               >
-                <IconCamera size={14} />
+                <SwapIcon size={14} />
                 <span>{extra.replacePhoto}</span>
               </button>
             ) : null}
@@ -926,7 +928,7 @@ function ReadyWorkBody(props: {
                 onClick={props.onRescanExif}
                 type="button"
               >
-                <IconCamera size={14} />
+                <ApertureIcon size={14} />
                 <span>{props.rescanningExif ? extra.refreshingExif : extra.refreshExif}</span>
               </button>
             ) : null}
@@ -996,7 +998,7 @@ function ReadyWorkBody(props: {
                 <li key={usage.workId}>
                   <a className="media-usage-link" href={workEditorHash(usage.workId)}>
                     <span>{usage.title || copy.common.untitledWork}</span>
-                    <IconChevronRight size={13} />
+                    <ChevronRightIcon size={14} />
                   </a>
                 </li>
               ))}
@@ -1152,7 +1154,7 @@ function ReadyWorkBody(props: {
                 onClick={addCustomField}
                 type="button"
               >
-                <IconPlus size={12} />
+                <PlusIcon size={12} />
                 <span>{copy.editors.customFieldAdd}</span>
               </button>
             </div>
@@ -1185,7 +1187,7 @@ function ReadyWorkBody(props: {
                   onClick={() => removeCustomField(idx)}
                   type="button"
                 >
-                  <IconTrash size={13} />
+                  <TrashIcon size={14} />
                 </button>
               </div>
             ))}
@@ -1259,7 +1261,7 @@ function StripThumb(props: {
   if (url === null) {
     return (
       <span className="media-card-placeholder">
-        <IconCamera size={16} />
+        <PhotoIcon size={16} />
       </span>
     );
   }
@@ -1323,7 +1325,11 @@ function WorkNativeLightbox(props: {
         </button>
       </div>
       <div className="lb-stage" onClick={handleStageClick}>
-        {url !== null ? <img alt={props.title} src={url} /> : <IconCamera size={32} />}
+        {url !== null ? (
+          <img alt={props.title} src={url} />
+        ) : (
+          <PhotoIcon size={36} weight="duotone" />
+        )}
       </div>
     </dialog>
   );

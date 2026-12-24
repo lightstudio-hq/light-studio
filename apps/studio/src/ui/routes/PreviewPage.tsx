@@ -16,7 +16,6 @@ import {
   ExternalLinkIcon,
   MobileIcon,
   PanelRightIcon,
-  PlayIcon,
   RefreshIcon,
   TabletIcon,
 } from '@psb/ui-kit';
@@ -410,7 +409,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
               title={readOnly ? copy.readonlyBuildHint : undefined}
               type="button"
             >
-              <PlayIcon size={13} />
+              <RefreshIcon size={14} />
               <span>
                 {props.build.status === 'running'
                   ? interpolate(messages.preview.buildRunning, {
@@ -457,7 +456,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={messages.preview.deviceDesktop}
                 type="button"
               >
-                <DesktopIcon size={15} />
+                <DesktopIcon size={16} />
               </button>
               <button
                 aria-label={copy.deviceTablet}
@@ -470,7 +469,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={copy.deviceTablet}
                 type="button"
               >
-                <TabletIcon size={15} />
+                <TabletIcon size={16} />
               </button>
               <button
                 aria-label={messages.preview.deviceMobile}
@@ -483,7 +482,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={messages.preview.deviceMobile}
                 type="button"
               >
-                <MobileIcon size={15} />
+                <MobileIcon size={16} />
               </button>
             </div>
 
@@ -501,7 +500,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 title={railCollapsed ? copy.toggleRailOpen : copy.toggleRailClose}
                 type="button"
               >
-                <PanelRightIcon size={15} />
+                <PanelRightIcon size={16} />
               </button>
             )}
           </div>
@@ -546,7 +545,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
           ) : (
             <div className="pub-preview-empty">
               <div aria-hidden="true" className="pub-preview-empty-icon">
-                <DesktopIcon size={15} />
+                <DesktopIcon size={16} />
               </div>
               <p className="pub-preview-empty-title">{messages.preview.pendingTitle}</p>
             </div>

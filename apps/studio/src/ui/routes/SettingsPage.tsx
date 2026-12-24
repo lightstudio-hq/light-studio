@@ -9,6 +9,7 @@ import '../styles/culling-protection.css';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 import {
+  CheckIcon,
   Checkbox,
   CodeIcon,
   EyeOffIcon,
@@ -26,11 +27,11 @@ import {
   PanelLeftIcon,
   PanelTopIcon,
   PlugIcon,
-  SaveIcon,
   ShieldCheckIcon,
   SlidersIcon,
   SparklesIcon,
-  WatermarkIcon,
+  SplitDiffIcon,
+  WatermarkFrameIcon,
   readStoredTheme,
   syncPortalThemes,
   writeStoredTheme,
@@ -804,7 +805,7 @@ function NavTabIcon(props: { readonly tab: SettingsTabKey }): ReactElement {
     case 'theme':
       return <PaletteIcon size={16} />;
     case 'protection':
-      return <WatermarkIcon size={16} />;
+      return <WatermarkFrameIcon size={16} />;
     case 'storage':
       return <HardDriveIcon size={16} />;
     case 'agent':
@@ -1501,7 +1502,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               title={navCollapsed ? copy.foldNavOpen : copy.foldNavClose}
               type="button"
             >
-              <PanelLeftIcon size={15} />
+              <PanelLeftIcon size={16} />
             </button>
             <span className="settings-pane-root">{chapterScope(activeTab, copy)}</span>
             <span aria-hidden="true" className="settings-pane-sep">
@@ -1539,7 +1540,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               onClick={handleSave}
               type="button"
             >
-              <SaveIcon size={14} />
+              <CheckIcon size={14} />
               <span>{status === 'saving' ? messages.settings.saving : messages.settings.save}</span>
             </button>
           </div>
@@ -2341,7 +2342,11 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                             }
                             type="button"
                           >
-                            <HistoryRestoreIcon size={13} />
+                            {index === 0 ? (
+                              <SplitDiffIcon size={14} />
+                            ) : (
+                              <HistoryRestoreIcon size={14} />
+                            )}
                             <span>
                               {index === 0
                                 ? lang === 'en'

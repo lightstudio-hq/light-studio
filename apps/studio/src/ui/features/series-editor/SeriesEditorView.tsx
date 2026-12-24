@@ -8,7 +8,18 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '@psb/ui-kit';
+import {
+  ApertureIcon,
+  ArrowLeftIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  PhotoIcon,
+  PlusIcon,
+  TrashIcon,
+  ZoomInIcon,
+} from '@psb/ui-kit';
 
 import {
   enMessages,
@@ -33,14 +44,6 @@ import type {
 import { buildExifRows, fileNameOf, pickLocalizedText } from '../library/library-filter.js';
 import type { ExifDisplayFieldKey } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
-import {
-  IconArrowLeft,
-  IconCamera,
-  IconCheck,
-  IconPlus,
-  IconTrash,
-  IconZoomIn,
-} from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
 import { localeDisplayName } from '../../components/site-locales-model.js';
 import { PhotoRotationBar } from '../media/MediaAdjustmentControls.js';
@@ -564,7 +567,7 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
       <div className="ed-sub-toolbar sub-toolbar" data-psb="series-editor-toolbar">
         <div className="tb-cluster">
           <a className="btn btn-sm ed-back-link" data-psb="series-back" href={routeToHash('media')}>
-            <IconArrowLeft size={14} />
+            <ArrowLeftIcon size={14} />
             <span>{copy.editors.backToMedia}</span>
           </a>
           <span className="ed-tb-title">
@@ -599,7 +602,7 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
             onClick={props.onSave}
             type="button"
           >
-            <IconCheck size={14} />
+            <CheckIcon size={14} />
             <span>{saving ? copy.common.saving : copy.common.save}</span>
           </button>
         </div>
@@ -910,7 +913,7 @@ function ReadySeriesBody(props: {
                 onClick={props.onRescanExif}
                 type="button"
               >
-                <IconCamera size={14} />
+                <ApertureIcon size={14} />
                 <span>{props.rescanningExif ? extra.refreshingExif : extra.refreshExif}</span>
               </button>
             ) : null}
@@ -922,7 +925,7 @@ function ReadySeriesBody(props: {
                 onClick={props.onOpenAddPicker}
                 type="button"
               >
-                <IconPlus size={14} />
+                <PlusIcon size={14} />
                 <span>{copy.editors.addSeriesMembersBtn}</span>
               </button>
             ) : null}
@@ -1099,7 +1102,7 @@ function ReadySeriesBody(props: {
                         onClick={() => props.onOpenLightbox(index)}
                         type="button"
                       >
-                        <IconZoomIn size={13} />
+                        <ZoomInIcon size={14} />
                       </button>
                       <button
                         className="btn btn-sm"
@@ -1121,7 +1124,7 @@ function ReadySeriesBody(props: {
                         }
                         type="button"
                       >
-                        <IconTrash size={13} />
+                        <TrashIcon size={14} />
                       </button>
                     </div>
                   </div>
@@ -1279,7 +1282,7 @@ function ReadySeriesBody(props: {
                 onClick={addCustomField}
                 type="button"
               >
-                <IconPlus size={12} />
+                <PlusIcon size={12} />
                 <span>{copy.editors.customFieldAdd}</span>
               </button>
             </div>
@@ -1312,7 +1315,7 @@ function ReadySeriesBody(props: {
                   onClick={() => removeCustomField(idx)}
                   type="button"
                 >
-                  <IconTrash size={13} />
+                  <TrashIcon size={14} />
                 </button>
               </div>
             ))}
@@ -1400,7 +1403,7 @@ function ReadySeriesBody(props: {
               onClick={props.onArmDissolve}
               type="button"
             >
-              <IconTrash size={13} />
+              <TrashIcon size={14} />
               <span>{msg.series.dissolve}</span>
             </button>
           </div>
@@ -1419,7 +1422,7 @@ function MemberThumb(props: {
   if (url === null) {
     return (
       <span className="media-card-placeholder">
-        <IconCamera size={18} />
+        <PhotoIcon size={20} />
       </span>
     );
   }
@@ -1520,7 +1523,11 @@ function SeriesNativeLightbox(props: {
             <ChevronLeftIcon size={20} />
           </button>
         ) : null}
-        {imageUrl !== null ? <img alt={label} src={imageUrl} /> : <IconCamera size={32} />}
+        {imageUrl !== null ? (
+          <img alt={label} src={imageUrl} />
+        ) : (
+          <PhotoIcon size={36} weight="duotone" />
+        )}
         {props.members.length > 1 ? (
           <button
             aria-label={props.extra.lightboxNext}
@@ -1612,7 +1619,7 @@ function AddMembersDialog(props: {
           onClick={props.onConfirm}
           type="button"
         >
-          <IconCheck size={13} />
+          <CheckIcon size={14} />
           <span>{props.copy.editors.addSeriesMembersConfirm}</span>
         </button>
       </div>

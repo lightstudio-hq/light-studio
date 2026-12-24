@@ -329,7 +329,7 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
               onClick={() => void handleRestore()}
               type="button"
             >
-              <HistoryRestoreIcon size={15} />
+              <HistoryRestoreIcon size={16} />
               <span>{restoring ? copy.restoringBtn : copy.restoreBtn}</span>
             </button>
           ) : null}

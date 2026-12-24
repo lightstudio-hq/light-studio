@@ -91,6 +91,23 @@
   border-left-color: var(--psb-danger);
 }
 
+.psb-inline-alert-icon {
+  margin-top: 2px;
+  color: var(--psb-info);
+}
+
+.psb-inline-alert[data-tone='success'] .psb-inline-alert-icon {
+  color: var(--psb-success);
+}
+
+.psb-inline-alert[data-tone='warning'] .psb-inline-alert-icon {
+  color: var(--psb-warning);
+}
+
+.psb-inline-alert[data-tone='danger'] .psb-inline-alert-icon {
+  color: var(--psb-danger);
+}
+
 .psb-inline-alert-content {
   flex: 1;
   min-width: 0;
@@ -141,9 +158,9 @@
 .psb-empty-state-icon {
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
-  color: var(--psb-accent);
+  width: var(--psb-icon-2xl, 36px);
+  height: var(--psb-icon-2xl, 36px);
+  color: var(--psb-text-muted);
 }
 
 .psb-empty-state-icon > svg {

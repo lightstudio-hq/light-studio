@@ -7,6 +7,8 @@
  */
 import type { ReactElement, ReactNode } from 'react';
 
+import { AlertCircleIcon, CheckCircleIcon, InfoIcon } from './icons.js';
+
 export type ToastTone = 'info' | 'success' | 'danger';
 
 export interface ToastProps {
@@ -14,20 +16,33 @@ export interface ToastProps {
   readonly tone?: ToastTone;
 }
 
+function renderToastIcon(tone: ToastTone): ReactElement {
+  switch (tone) {
+    case 'danger':
+      return <AlertCircleIcon className="psb-toast-icon" size={16} />;
+    case 'info':
+      return <InfoIcon className="psb-toast-icon" size={16} />;
+    case 'success':
+      return <CheckCircleIcon className="psb-toast-icon" size={16} />;
+  }
+}
+
 export function Toast(props: ToastProps): ReactElement | null {
   if (props.message === null) {
     return null;
   }
+  const tone = props.tone ?? 'success';
   return (
     <div
       aria-atomic="true"
       aria-live="polite"
       className="psb-toast"
       data-psb="toast"
-      data-tone={props.tone ?? 'success'}
+      data-tone={tone}
       role="status"
     >
-      {props.message}
+      {renderToastIcon(tone)}
+      <span>{props.message}</span>
     </div>
   );
 }

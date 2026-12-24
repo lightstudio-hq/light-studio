@@ -11,19 +11,18 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
-  ArrowUpRightIcon,
+  ArrowRightIcon,
   CheckIcon,
-  ClipboardCheckIcon,
   CopyIcon,
   DesktopIcon,
   DownloadIcon,
-  GaugeIcon,
+  InboxIcon,
   KeyIcon,
   PackageIcon,
   PlugIcon,
+  PulseIcon,
   RefreshIcon,
-  SaveIcon,
-  SearchCheckIcon,
+  ShieldCheckIcon,
   SparklesIcon,
   TerminalIcon,
   WandIcon,
@@ -169,12 +168,12 @@ function buildFallbackPrompt(
 
 function TierIcon(props: { readonly tier: SafetyTierView }): ReactElement {
   if (props.tier === 'auto') {
-    return <WandIcon size={15} />;
+    return <WandIcon size={16} />;
   }
   if (props.tier === 'tiered') {
-    return <GaugeIcon size={15} />;
+    return <ShieldCheckIcon size={16} />;
   }
-  return <ClipboardCheckIcon size={15} />;
+  return <InboxIcon size={16} />;
 }
 
 function WizardTabIcon(props: { readonly tab: AiHubWizardTabId }): ReactElement {
@@ -793,7 +792,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           data-psb="ai-jump-pages"
           href={routeToHash('pages')}
         >
-          <ArrowUpRightIcon size={14} />
+          <ArrowRightIcon size={14} />
           <span>{copy.goPagesBtn}</span>
         </a>
       </header>
@@ -1032,7 +1031,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                     }}
                     type="button"
                   >
-                    {copiedId === 'token-once' ? <CheckIcon size={13} /> : <CopyIcon size={13} />}
+                    {copiedId === 'token-once' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
                     <span>{copiedId === 'token-once' ? copy.copiedBtn : copy.copyTokenBtn}</span>
                   </button>
                 </div>
@@ -1111,7 +1110,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           <div className="psb-ai-error-box" role="alert">
             <span>{copy.loadPresetsFailed}</span>
             <button className="btn btn-sm" onClick={reloadPresets} type="button">
-              <RefreshIcon size={13} />
+              <RefreshIcon size={14} />
               <span>{copy.retryBtn}</span>
             </button>
           </div>
@@ -1150,7 +1149,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <SaveIcon size={14} />
+                <CheckIcon size={14} />
                 <span>
                   {applyState.kind === 'applying' && applyState.clientId === activeClientId
                     ? copy.writingConfigBtn
@@ -1206,7 +1205,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <SearchCheckIcon size={14} />
+                <PulseIcon size={14} />
                 <span>{probeState.kind === 'probing' ? copy.probingBtn : copy.probeBtn}</span>
               </button>
             ) : null}

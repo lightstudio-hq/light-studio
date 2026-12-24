@@ -75,10 +75,10 @@ const LOCALE_SHORT_CODES: Readonly<Record<string, string>> = {
 };
 
 const GLOBE_SVG =
-  '<svg class="psb-locale-icon" aria-hidden="true" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.75"></circle><path d="M2.5 8h11M8 2.25c1.85 2 1.85 9.5 0 11.5M8 2.25c-1.85 2-1.85 9.5 0 11.5"></path></svg>';
+  '<svg class="psb-locale-icon" aria-hidden="true" focusable="false" width="16" height="16" viewBox="0 0 256 256" fill="currentColor"><path d="M247.15,212.42l-56-112a8,8,0,0,0-14.31,0l-21.71,43.43A88,88,0,0,1,108,126.93,103.65,103.65,0,0,0,135.69,64H160a8,8,0,0,0,0-16H104V32a8,8,0,0,0-16,0V48H32a8,8,0,0,0,0,16h87.63A87.76,87.76,0,0,1,96,116.35a87.74,87.74,0,0,1-19-31,8,8,0,1,0-15.08,5.34A103.63,103.63,0,0,0,84,127a87.55,87.55,0,0,1-52,17,8,8,0,0,0,0,16,103.46,103.46,0,0,0,64-22.08,104.18,104.18,0,0,0,51.44,21.31l-26.6,53.19a8,8,0,0,0,14.31,7.16L148.94,192h70.11l13.79,27.58A8,8,0,0,0,240,224a8,8,0,0,0,7.15-11.58ZM156.94,176,184,121.89,211.05,176Z"></path></svg>';
 
 const CHEVRON_SVG =
-  '<svg class="psb-locale-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6l4 4 4-4" stroke-linecap="round" stroke-linejoin="round"></path></svg>';
+  '<svg class="psb-locale-chevron" aria-hidden="true" focusable="false" width="12" height="12" viewBox="0 0 256 256" fill="currentColor"><path d="M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z"></path></svg>';
 
 const POLICE_BADGE_SVG =
   '<svg class="psb-footer-badge" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5 4.5 5.6v5.9c0 5.1 3.2 9.4 7.5 10.9 4.3-1.5 7.5-5.8 7.5-10.9V5.6L12 2.5Z"></path><path d="m12 7.8 1.25 2.55 2.8.4-2.02 1.97.48 2.78L12 14.2l-2.51 1.3.48-2.78-2.02-1.97 2.8-.4L12 7.8Z"></path></svg>';

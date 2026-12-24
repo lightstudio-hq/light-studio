@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
+  CheckIcon,
   CloudSyncIcon,
   ConfirmDialog,
   DatabaseIcon,
@@ -9,8 +10,7 @@ import {
   InlineAlert,
   KeyIcon,
   LockIcon,
-  SaveIcon,
-  SearchCheckIcon,
+  PulseIcon,
   TrashIcon,
 } from '@psb/ui-kit';
 
@@ -328,7 +328,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
             onClick={props.onSaveTarget}
             type="button"
           >
-            <SaveIcon size={13} />
+            <CheckIcon size={14} />
             <span>{copy.vault.saveTargetBtn}</span>
           </button>
         </div>
@@ -343,7 +343,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
           <div className="pub-sync-vault-box" data-testid="deploy-vault-box">
             <div className="pub-sync-vault-head">
               <span className="pub-sync-vault-title">
-                <LockIcon size={13} />
+                <LockIcon size={14} />
                 <span>{copy.vault.title}</span>
               </span>
               <span className="pub-muted-note" data-testid="deploy-vault-status">
@@ -422,7 +422,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                     onClick={props.onSaveSecret}
                     type="button"
                   >
-                    <LockIcon size={13} />
+                    <LockIcon size={14} />
                     <span>{copy.vault.saveSecretBtn}</span>
                   </button>
                   {hasStoredSecret ? (
@@ -444,7 +444,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   onClick={() => props.onToggleEditSecret(true)}
                   type="button"
                 >
-                  <KeyIcon size={13} />
+                  <KeyIcon size={14} />
                   <span>{copy.vault.replaceSecretBtn}</span>
                 </button>
                 <button
@@ -454,7 +454,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   onClick={props.onDeleteSecret}
                   type="button"
                 >
-                  <TrashIcon size={13} />
+                  <TrashIcon size={14} />
                   <span>{copy.vault.removeSecretBtn}</span>
                 </button>
               </div>
@@ -476,7 +476,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
             onClick={props.onCheckPlan}
             type="button"
           >
-            <SearchCheckIcon size={13} />
+            <PulseIcon size={14} />
             <span>{props.planning ? copy.actions.checkingPlan : copy.actions.checkPlanBtn}</span>
           </button>
 
@@ -574,7 +574,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                 onClick={props.onOpenClearSnapshotsConfirm ?? props.onClearSnapshots}
                 type="button"
               >
-                <TrashIcon size={13} />
+                <TrashIcon size={14} />
                 <span>{copy.actions.clearSnapshotsBtn}</span>
               </button>
             ) : null}
@@ -635,7 +635,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                       onClick={() => props.onOpenRollback(entry)}
                       type="button"
                     >
-                      <HistoryRestoreIcon size={13} />
+                      <HistoryRestoreIcon size={14} />
                       <span>{copy.actions.rollbackBtn}</span>
                     </button>
                   </li>

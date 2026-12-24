@@ -225,7 +225,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
                       <span className="tl-badge">{badge}</span>
                     </span>
                     <span className="tl-page-pick-action">
-                      {isBusy ? copy.pagePicker.applying : <ArrowRightIcon size={15} />}
+                      {isBusy ? copy.pagePicker.applying : <ArrowRightIcon size={16} />}
                     </span>
                   </button>
                 </li>

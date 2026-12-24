@@ -188,7 +188,7 @@ export function BoardCard({
         <div className="board-card-head-left">
           {isHome ? (
             <span aria-label={bt.homeTag} className="board-home-icon" title={bt.homeTag}>
-              <HomeIcon size={13} />
+              <HomeIcon size={14} />
             </span>
           ) : null}
           <strong className="board-card-title" title={page.title}>
@@ -378,7 +378,7 @@ export function BoardCard({
           href={pageEditorHash(page.id)}
           onClick={(event) => event.stopPropagation()}
         >
-          <EditIcon size={13} />
+          <EditIcon size={14} />
           <span>{bt.boardEditPageBtn}</span>
         </a>
       </footer>

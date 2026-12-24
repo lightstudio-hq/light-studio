@@ -614,7 +614,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                       }}
                       data-psb={`proposal-item-${proposal.id}`}
                     >
-                      <FileTextIcon size={15} />
+                      <FileTextIcon size={16} />
                       <span className="psb-proposals-item-name">{proposal.title}</span>
                       <span className={statusPillClass(proposal.status)}>
                         {statusTextOf(proposal.status, copy)}
@@ -635,7 +635,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 onClick={() => setDiffMode('wipe')}
                 data-psb="diff-mode-wipe"
               >
-                <SplitDiffIcon size={13} />
+                <SplitDiffIcon size={14} />
                 <span>{copy.modeWipe}</span>
               </button>
               <button
@@ -645,7 +645,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 onClick={() => setDiffMode('split')}
                 data-psb="diff-mode-split"
               >
-                <ColumnsIcon size={13} />
+                <ColumnsIcon size={14} />
                 <span>{copy.modeSplit}</span>
               </button>
               <button
@@ -655,7 +655,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 onClick={() => setDiffMode('details')}
                 data-psb="diff-mode-details"
               >
-                <FileTextIcon size={13} />
+                <FileTextIcon size={14} />
                 <span>{copy.modeDetails}</span>
               </button>
             </div>
@@ -674,7 +674,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     onClick={() => setViewport('desktop')}
                     data-psb="diff-vp-desktop"
                   >
-                    <DesktopIcon size={13} />
+                    <DesktopIcon size={14} />
                     <span>{copy.viewportDesktop}</span>
                   </button>
                   <button
@@ -684,7 +684,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     onClick={() => setViewport('mobile')}
                     data-psb="diff-vp-mobile"
                   >
-                    <MobileIcon size={13} />
+                    <MobileIcon size={14} />
                     <span>{copy.viewportMobile}</span>
                   </button>
                 </div>

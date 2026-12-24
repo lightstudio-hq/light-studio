@@ -8,7 +8,22 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon, PlayIcon } from '@psb/ui-kit';
+import {
+  ApertureIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  CollectionIcon,
+  FolderIcon,
+  ImportIcon,
+  PhotoIcon,
+  PlayIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+  ZoomInIcon,
+} from '@psb/ui-kit';
 
 import {
   errorKindLabels,
@@ -49,17 +64,6 @@ import '../../styles/culling-protection.css';
 import { u3Copy } from './u3-copy.js';
 import { CullingToolbar, type CullingPatch } from '../media/CullingControls.js';
 import { matchCullingShortcut, useAutoAdvancePreference } from '../media/culling-model.js';
-import {
-  IconCamera,
-  IconCheck,
-  IconChevronRight,
-  IconFolder,
-  IconPlus,
-  IconSearch,
-  IconTrash,
-  IconUpload,
-  IconZoomIn,
-} from './u3-icons.js';
 import { useReadOnlyLock } from './use-readonly-lock.js';
 import { useSafeAssetImageUrl } from './use-safe-image.js';
 
@@ -1013,7 +1017,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
 
           <span className="media-search-wrap">
             <span aria-hidden="true" className="media-search-icon">
-              <IconSearch size={14} />
+              <SearchIcon size={14} />
             </span>
             <input
               aria-label={messages.library.searchPlaceholder}
@@ -1038,7 +1042,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
               onClick={props.onRescanExif}
               type="button"
             >
-              <IconCamera size={14} />
+              <ApertureIcon size={14} />
               <span>
                 {rescanState.phase === 'running'
                   ? messages.library.rescanningExif
@@ -1056,7 +1060,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                 onClick={props.onCreateSeries}
                 type="button"
               >
-                <IconPlus size={14} />
+                <PlusIcon size={14} />
                 <span>
                   {props.creating
                     ? messages.library.creating
@@ -1064,7 +1068,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                 </span>
               </button>
               <a className="btn btn-sm" data-psb="library-import-link" href={routeToHash('import')}>
-                <IconUpload size={14} />
+                <ImportIcon size={14} />
                 <span>{messages.works.importAction}</span>
               </a>
             </>
@@ -1078,7 +1082,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                 onClick={() => setBatchMode((prev) => !prev)}
                 type="button"
               >
-                <IconCheck size={14} />
+                <CheckIcon size={14} />
                 <span>{batchMode ? extra.batchExit : extra.batchCreateSeries}</span>
               </button>
               <a
@@ -1086,7 +1090,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                 data-psb="library-import-link"
                 href={routeToHash('import')}
               >
-                <IconUpload size={14} />
+                <ImportIcon size={14} />
                 <span>{messages.works.importAction}</span>
               </a>
             </>
@@ -1163,7 +1167,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                 data-psb="empty-state-action"
                 href={routeToHash('import')}
               >
-                <IconUpload size={14} />
+                <ImportIcon size={14} />
                 <span>{messages.works.importAction}</span>
               </a>
             </div>
@@ -1219,7 +1223,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                         title={selected ? extra.unselectPhoto : extra.selectPhoto}
                         type="button"
                       >
-                        <IconCheck size={12} />
+                        <CheckIcon size={12} />
                       </button>
 
                       <button
@@ -1288,7 +1292,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                 onClick={props.onCreateSeries}
                 type="button"
               >
-                <IconPlus size={13} />
+                <PlusIcon size={14} />
                 <span>{props.creating ? messages.library.creating : extra.batchCreateSeries}</span>
               </button>
               {props.onCreateSingle !== undefined ? (
@@ -1310,7 +1314,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                   onClick={props.onOpenCollectionPicker}
                   type="button"
                 >
-                  <IconFolder size={13} />
+                  <CollectionIcon size={14} />
                   <span>{extra.assignCollection}</span>
                 </button>
               ) : null}
@@ -1393,7 +1397,7 @@ function ContactThumb(props: {
   if (url === null) {
     return (
       <span className="media-card-placeholder" data-image="placeholder">
-        <IconCamera size={20} />
+        <PhotoIcon size={20} />
       </span>
     );
   }
@@ -1537,7 +1541,7 @@ function LibraryInspectorPane(props: {
           <img alt={info.title || fileNameOf(info.path)} src={previewUrl} />
         ) : (
           <span className="media-card-placeholder">
-            <IconCamera size={24} />
+            <PhotoIcon size={24} />
           </span>
         )}
         <button
@@ -1547,7 +1551,7 @@ function LibraryInspectorPane(props: {
           title={copy.media.zoomPhoto}
           type="button"
         >
-          <IconZoomIn size={14} />
+          <ZoomInIcon size={14} />
         </button>
       </div>
 
@@ -1569,7 +1573,7 @@ function LibraryInspectorPane(props: {
             onClick={() => props.onReveal?.(info.path)}
             type="button"
           >
-            <IconFolder size={13} />
+            <FolderIcon size={14} />
             <span>{messages.library.revealInFolder}</span>
           </button>
         ) : null}
@@ -1580,7 +1584,7 @@ function LibraryInspectorPane(props: {
             onClick={() => props.onDeleteAsset?.(info.id)}
             type="button"
           >
-            <IconTrash size={13} />
+            <TrashIcon size={14} />
             <span>{props.extra.deleteUnusedBtn}</span>
           </button>
         ) : null}
@@ -1602,7 +1606,7 @@ function LibraryInspectorPane(props: {
                   <span>
                     {props.workTitles.get(info.usage.singleWorkId) || copy.common.untitledWork}
                   </span>
-                  <IconChevronRight size={13} />
+                  <ChevronRightIcon size={14} />
                 </a>
               </li>
             ) : null}
@@ -1610,7 +1614,7 @@ function LibraryInspectorPane(props: {
               <li key={seriesId}>
                 <a className="media-usage-link" href={workEditorHash(seriesId)}>
                   <span>{props.workTitles.get(seriesId) || copy.common.untitledWork}</span>
-                  <IconChevronRight size={13} />
+                  <ChevronRightIcon size={14} />
                 </a>
               </li>
             ))}
@@ -1907,7 +1911,7 @@ function LibraryNativeLightbox(props: {
             onClick={() => props.onToggleSelect(current.id, !selected)}
             type="button"
           >
-            <IconCheck size={13} />
+            <CheckIcon size={14} />
             <span>{selected ? extra.unselectPhoto : extra.selectPhoto}</span>
           </button>
           {props.onRescanExif !== undefined ? (
@@ -1917,7 +1921,7 @@ function LibraryNativeLightbox(props: {
               onClick={props.onRescanExif}
               type="button"
             >
-              <IconCamera size={13} />
+              <ApertureIcon size={14} />
               <span>{messages.library.rescanExif}</span>
             </button>
           ) : null}
@@ -1933,7 +1937,7 @@ function LibraryNativeLightbox(props: {
               onClick={() => props.onCreateSingle?.(current.id)}
               type="button"
             >
-              <IconPlus size={13} />
+              <PlusIcon size={14} />
               <span>{props.creatingSingle ? extra.creatingSingle : extra.createSingle}</span>
             </button>
           ) : null}
@@ -1944,7 +1948,7 @@ function LibraryNativeLightbox(props: {
               onClick={() => props.onDeleteAsset?.(current.id)}
               type="button"
             >
-              <IconTrash size={13} />
+              <TrashIcon size={14} />
               <span>{extra.deleteUnusedBtn}</span>
             </button>
           ) : null}

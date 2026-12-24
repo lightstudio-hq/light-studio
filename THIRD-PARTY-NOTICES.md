@@ -24,7 +24,7 @@ This document lists key third-party open-source components bundled or used acros
 | **React** (`react`, `react-dom`) | `MIT` | Web Studio user interface (`apps/studio`) | https://github.com/facebook/react |
 | **Electron** | `MIT` | Windows & macOS desktop application shell (`apps/desktop`) | https://github.com/electron/electron |
 | **@base-ui/react** | `MIT` | Accessible headless UI primitives (`packages/ui-kit`) | https://github.com/mui/base-ui |
-| **lucide-react** | `ISC` | Unified vector icons (`1.94.0`, encapsulated exclusively inside `packages/ui-kit`, `ADR-0120`) | https://github.com/lucide-icons/lucide |
+| **@phosphor-icons/react** | `MIT` | Unified multi-weight vector icons (`2.1.10`, encapsulated exclusively inside `packages/ui-kit`, `ADR-0123`) | https://github.com/phosphor-icons/react |
 | **@tanstack/react-table** | `MIT` | Structured table views in Web Studio (`packages/ui-kit`) | https://github.com/TanStack/table |
 | **exifr** | `MIT` | Local EXIF camera parameter extraction with `gps: false` enforced (`packages/media`) | https://github.com/MikeKovarik/exifr |
 | **zod** | `MIT` | Runtime schema validation (`packages/core-schema`) | https://github.com/colinhacks/zod |

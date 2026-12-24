@@ -23,12 +23,17 @@ import {
   CloseIcon,
   ConfirmDialog,
   DesktopIcon,
+  EditViewIcon,
   EyeIcon,
+  EyeOffIcon,
+  FlowBoardIcon,
   HeartIcon,
   HomeIcon,
   InlineAlert,
   LinkIcon,
   MobileIcon,
+  NavAddIcon,
+  NavRemoveIcon,
   PaletteIcon,
   PanelLeftIcon,
   PanelRightIcon,
@@ -36,6 +41,7 @@ import {
   RedoIcon,
   Switch,
   TabletIcon,
+  TrashIcon,
   UndoIcon,
 } from '@psb/ui-kit';
 import type {
@@ -1205,7 +1211,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   type="button"
                 >
                   <span className="popover-item-main">
-                    {p.kind === 'home' ? <HomeIcon size={13} /> : null}
+                    {p.kind === 'home' ? <HomeIcon size={14} /> : null}
                     <span>{p.title || pageMsg.untitled}</span>
                   </span>
                   {current ? (
@@ -1301,7 +1307,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           role="tab"
           type="button"
         >
-          <PanelLeftIcon size={14} />
+          <EditViewIcon size={14} />
           <span>{ui.modeEdit}</span>
         </button>
         <button
@@ -1312,6 +1318,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           role="tab"
           type="button"
         >
+          <FlowBoardIcon size={14} />
           <span>{ui.modeBoard}</span>
         </button>
       </div>
@@ -1329,7 +1336,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.deviceDesktop}
           type="button"
         >
-          <DesktopIcon size={15} />
+          <DesktopIcon size={16} />
         </button>
         <button
           aria-label={ui.deviceTablet}
@@ -1341,7 +1348,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.deviceTablet}
           type="button"
         >
-          <TabletIcon size={15} />
+          <TabletIcon size={16} />
         </button>
         <button
           aria-label={ui.deviceMobile}
@@ -1353,7 +1360,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           title={ui.deviceMobile}
           type="button"
         >
-          <MobileIcon size={15} />
+          <MobileIcon size={16} />
         </button>
       </div>
 
@@ -1514,7 +1521,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.setHomeAction}
                         type="button"
                       >
-                        <HomeIcon size={13} />
+                        <HomeIcon size={14} />
                       </button>
                     ) : null}
                     {!isHome && props.onToggleNav !== undefined ? (
@@ -1528,7 +1535,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.removeFromNav}
                         type="button"
                       >
-                        <ArrowUpRightIcon size={13} />
+                        <NavRemoveIcon size={14} />
                       </button>
                     ) : null}
                     {canOfferDeletePage(p) && props.onDeletePage !== undefined ? (
@@ -1540,7 +1547,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.deletePageAction}
                         type="button"
                       >
-                        <CloseIcon size={13} />
+                        <TrashIcon size={14} />
                       </button>
                     ) : null}
                   </div>
@@ -1597,7 +1604,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.setHomeAction}
                         type="button"
                       >
-                        <HomeIcon size={13} />
+                        <HomeIcon size={14} />
                       </button>
                     ) : null}
                     {props.onToggleNav !== undefined ? (
@@ -1611,7 +1618,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.addToNav}
                         type="button"
                       >
-                        <ArrowUpIcon size={13} />
+                        <NavAddIcon size={14} />
                       </button>
                     ) : null}
                     {canOfferDeletePage(p) && props.onDeletePage !== undefined ? (
@@ -1623,7 +1630,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={bt.deletePageAction}
                         type="button"
                       >
-                        <CloseIcon size={13} />
+                        <TrashIcon size={14} />
                       </button>
                     ) : null}
                   </div>
@@ -1828,7 +1835,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={text.up}
                     type="button"
                   >
-                    <ArrowUpIcon size={13} />
+                    <ArrowUpIcon size={14} />
                   </button>
                   <button
                     aria-label={`${text.down} ${label}`}
@@ -1843,7 +1850,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={text.down}
                     type="button"
                   >
-                    <ArrowDownIcon size={13} />
+                    <ArrowDownIcon size={14} />
                   </button>
                   <button
                     aria-label={isHidden ? ui.outlineShow : ui.outlineHide}
@@ -1861,7 +1868,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={isHidden ? ui.outlineShow : ui.outlineHide}
                     type="button"
                   >
-                    <EyeIcon size={14} />
+                    {isHidden ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />}
                   </button>
                   <button
                     aria-label={`${text.remove} ${label}`}
@@ -1874,7 +1881,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     title={text.remove}
                     type="button"
                   >
-                    <CloseIcon size={13} />
+                    <TrashIcon size={14} />
                   </button>
                 </div>
               </div>
@@ -1938,7 +1945,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           type="button"
         >
           <span>{ui.openTemplateLibrary}</span>
-          <ArrowUpRightIcon size={13} />
+          <ArrowUpRightIcon size={14} />
         </button>
       </div>
 
@@ -2085,7 +2092,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 }}
                 type="button"
               >
-                <HeartIcon filled={onlyFavorites} size={13} />
+                <HeartIcon filled={onlyFavorites} size={14} />
                 <span>{ui.favoritesOnly}</span>
               </button>
             </div>
@@ -2161,7 +2168,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         title={isFav ? ui.favoriteRemove : ui.favoriteAdd}
                         type="button"
                       >
-                        <HeartIcon filled={isFav} size={13} />
+                        <HeartIcon filled={isFav} size={14} />
                       </button>
                       <button
                         aria-label={`${ui.previewBlock} ${name}`}

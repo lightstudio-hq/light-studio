@@ -6,6 +6,8 @@
  */
 import type { ReactElement, ReactNode } from 'react';
 
+import { AlertCircleIcon, AlertTriangleIcon, CheckCircleIcon, InfoIcon } from './icons.js';
+
 export type InlineAlertTone = 'info' | 'success' | 'warning' | 'danger';
 
 export interface InlineAlertProps {
@@ -14,6 +16,19 @@ export interface InlineAlertProps {
   readonly children?: ReactNode;
   readonly action?: ReactNode;
   readonly role?: 'status' | 'alert';
+}
+
+function renderToneIcon(tone: InlineAlertTone): ReactElement {
+  switch (tone) {
+    case 'success':
+      return <CheckCircleIcon className="psb-inline-alert-icon" size={16} />;
+    case 'warning':
+      return <AlertTriangleIcon className="psb-inline-alert-icon" size={16} />;
+    case 'danger':
+      return <AlertCircleIcon className="psb-inline-alert-icon" size={16} />;
+    case 'info':
+      return <InfoIcon className="psb-inline-alert-icon" size={16} />;
+  }
 }
 
 export function InlineAlert(props: InlineAlertProps): ReactElement {
@@ -25,6 +40,7 @@ export function InlineAlert(props: InlineAlertProps): ReactElement {
       data-tone={tone}
       role={props.role ?? (tone === 'danger' ? 'alert' : 'status')}
     >
+      {renderToneIcon(tone)}
       <div className="psb-inline-alert-content">
         {props.title === undefined ? null : (
           <p className="psb-inline-alert-title" data-psb="inline-alert-title">

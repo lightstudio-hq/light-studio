@@ -3,11 +3,10 @@
  * 承载待导入计数 / 上传与导入进度 / 完成摘要 / 导入后建单作或建组照选项 / 主 CTA 按钮。
  */
 import type { ReactElement, ReactNode } from 'react';
-import { ImportIcon } from '@psb/ui-kit';
+import { CheckIcon, ImportIcon, PlusIcon } from '@psb/ui-kit';
 
 import { workEditorHash } from '../../app/router.js';
 import { u3Copy } from '../library/u3-copy.js';
-import { IconCheck, IconPlus } from '../library/u3-icons.js';
 import type { PostImportMode, PostImportSummary } from './ImportPage.js';
 
 export interface ServerChunkProgressItem {
@@ -101,7 +100,7 @@ export function ImportBottomBar(props: ImportBottomBarProps): ReactElement {
     return (
       <div className="imp-bottom-bar">
         <div className="imp-bottom-summary imp-done-summary" role="status">
-          <IconCheck size={16} />
+          <CheckIcon size={16} />
           <div className="imp-done-text">
             <div>{props.doneContent}</div>
             {postSummary !== null && postSummary.mode !== 'library-only' ? (
@@ -133,7 +132,7 @@ export function ImportBottomBar(props: ImportBottomBarProps): ReactElement {
           ) : null}
           {props.onReset !== undefined ? (
             <button className="btn btn-with-icon" onClick={props.onReset} type="button">
-              <IconPlus size={14} />
+              <PlusIcon size={14} />
               <span>{copy.continueNextLabel}</span>
             </button>
           ) : null}

@@ -7,6 +7,7 @@ import {
   EyeIcon,
   HeartIcon,
   MoonIcon,
+  SearchIcon,
   SunIcon,
 } from '@psb/ui-kit';
 
@@ -1119,7 +1120,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
           aria-pressed={tone === 'dark'}
           onClick={() => setToneOverride(tone === 'dark' ? 'light' : 'dark')}
         >
-          {tone === 'dark' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+          {tone === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
         </button>
       </div>
 
@@ -1322,6 +1323,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                 <div className="tl-facet-row">
                   <span className="tl-facet-label">{copy.blocksTab.searchRowLabel}</span>
                   <div className="tl-search-inline">
+                    <SearchIcon className="tl-search-icon" size={14} />
                     <input
                       type="search"
                       className="tl-search-input"
@@ -1382,6 +1384,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
               <div className="tl-facet-shell" data-psb="tpl-facet-panel">
                 <div className="tl-facet-top-bar">
                   <div className="tl-search-inline tl-search-inline-grow">
+                    <SearchIcon className="tl-search-icon" size={14} />
                     <input
                       type="search"
                       className="tl-search-input"

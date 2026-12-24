@@ -9,7 +9,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import type { ReactElement } from 'react';
 
-import { ArrowLeftIcon, ArrowRightIcon } from './icons.js';
+import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons.js';
 
 export interface LightboxItem {
   readonly id: string;
@@ -88,7 +88,8 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
               onClick={onClose}
               type="button"
             >
-              {props.closeLabel}
+              <CloseIcon size={14} />
+              <span>{props.closeLabel}</span>
             </button>
           </div>
           <div className="psb-lightbox-stage">
@@ -101,7 +102,7 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
               }}
               type="button"
             >
-              <ArrowLeftIcon size={18} />
+              <ChevronLeftIcon size={20} />
             </button>
             {current.imageUrl === null ? (
               <p className="psb-lightbox-fallback">{props.failedLabel ?? current.title}</p>
@@ -122,7 +123,7 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
               }}
               type="button"
             >
-              <ArrowRightIcon size={18} />
+              <ChevronRightIcon size={20} />
             </button>
           </div>
           {current.caption === undefined ? null : (

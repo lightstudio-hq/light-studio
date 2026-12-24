@@ -1581,7 +1581,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                           title={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} ${cmdkShortcut}`}
                           type="button"
                         >
-                          <SearchIcon size={15} />
+                          <SearchIcon size={16} />
                           <span className="num">{cmdkShortcut}</span>
                         </button>
                         <LanguageSwitcher variant="menu" />
@@ -1771,7 +1771,7 @@ function NavList(props: {
                     href={routeToHash(item.id)}
                     title={label}
                   >
-                    <NavIcon name={item.icon} />
+                    <NavIcon active={props.route === item.id} name={item.icon} />
                     <span className="psb-nav-label">{label}</span>
                   </a>
                 </li>
@@ -2087,8 +2087,13 @@ function MainArea(props: {
             <>
               <TopbarPortal
                 left={
-                  <a className="btn btn-sm" data-psb="editor-exit" href={routeToHash('project')}>
-                    {messages.app.exitEdit}
+                  <a
+                    className="btn btn-sm btn-with-icon"
+                    data-psb="editor-exit"
+                    href={routeToHash('project')}
+                  >
+                    <ArrowLeftIcon size={14} />
+                    <span>{messages.app.exitEdit.replace(/^←\s*/u, '')}</span>
                   </a>
                 }
               />

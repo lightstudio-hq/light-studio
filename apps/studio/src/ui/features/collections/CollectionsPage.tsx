@@ -5,7 +5,7 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
-import { CheckIcon } from '@psb/ui-kit';
+import { CheckIcon, PhotoIcon, SearchIcon } from '@psb/ui-kit';
 
 import { interpolate, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { useStudioClient } from '../../data/context.js';
@@ -16,7 +16,6 @@ import type {
   WorkSummaryView,
 } from '../../data/types.js';
 import { u3Copy } from '../library/u3-copy.js';
-import { IconCamera, IconSearch } from '../library/u3-icons.js';
 import { explainStudioFailure, useReadOnlyLock } from '../library/use-readonly-lock.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
 import { CollectionsView } from './CollectionsView.js';
@@ -952,7 +951,7 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
 
       <div className="picker-toolbar">
         <div className="col-topic-search-wrap">
-          <IconSearch size={14} />
+          <SearchIcon size={14} />
           <input
             aria-label={copy.collections.pickerSearchPlaceholder}
             className="field-input"
@@ -1044,7 +1043,7 @@ function TopicCardThumb(props: {
   if (url === null) {
     return (
       <span aria-hidden="true" className="col-picker-stage-placeholder">
-        <IconCamera size={18} />
+        <PhotoIcon size={20} />
       </span>
     );
   }

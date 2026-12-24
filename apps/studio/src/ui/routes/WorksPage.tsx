@@ -8,7 +8,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { CloseIcon } from '@psb/ui-kit';
+import {
+  CheckIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  CollectionIcon,
+  PhotoIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+} from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage } from '../app/messages.js';
 import type { StudioLang } from '../app/messages.js';
@@ -23,15 +32,6 @@ import type {
 } from '../data/types.js';
 import { fileNameOf, pickLocalizedText } from '../features/library/library-filter.js';
 import { u3Copy } from '../features/library/u3-copy.js';
-import {
-  IconCamera,
-  IconCheck,
-  IconChevronRight,
-  IconFolder,
-  IconPlus,
-  IconSearch,
-  IconTrash,
-} from '../features/library/u3-icons.js';
 import { explainStudioFailure, useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { useSafeAssetImageUrl } from '../features/library/use-safe-image.js';
 
@@ -625,7 +625,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
 
           <span className="media-search-wrap">
             <span aria-hidden="true" className="media-search-icon">
-              <IconSearch size={14} />
+              <SearchIcon size={14} />
             </span>
             <input
               aria-label={extra.searchPlaceholder}
@@ -648,7 +648,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
               onClick={props.onOpenCreateSeries}
               type="button"
             >
-              <IconPlus size={14} />
+              <PlusIcon size={14} />
               <span>{copy.media.newSeries}</span>
             </button>
           ) : (
@@ -657,7 +657,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
               data-psb="works-go-library"
               href={mediaRouteHash('library')}
             >
-              <IconPlus size={14} />
+              <PlusIcon size={14} />
               <span>{extra.selectFromLibrary}</span>
             </a>
           )}
@@ -780,7 +780,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
                         href={workEditorHash(work.id)}
                       >
                         <span>{extra.openEdit}</span>
-                        <IconChevronRight size={13} />
+                        <ChevronRightIcon size={14} />
                       </a>
                       <div className="work-card-actions">
                         {props.onAssignToCollection !== undefined &&
@@ -793,7 +793,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
                             title={extra.addToCollection}
                             type="button"
                           >
-                            <IconFolder size={13} />
+                            <CollectionIcon size={14} />
                           </button>
                         ) : null}
                         {props.onRequestDeleteWork !== undefined ? (
@@ -805,7 +805,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
                             title={pageCount > 0 ? extra.deleteProtectedHint : extra.removeWork}
                             type="button"
                           >
-                            <IconTrash size={13} />
+                            <TrashIcon size={14} />
                           </button>
                         ) : null}
                       </div>
@@ -908,7 +908,7 @@ function WorkThumb(props: { readonly assetId: string | null | undefined }): Reac
   if (!ready) {
     return (
       <span className="work-card-placeholder" data-image="placeholder">
-        <IconCamera size={22} />
+        <PhotoIcon size={24} />
       </span>
     );
   }
@@ -1015,7 +1015,7 @@ function WorksCreateSeriesModal(props: {
           onClick={() => props.onSubmit(title, picked)}
           type="button"
         >
-          <IconCheck size={13} />
+          <CheckIcon size={14} />
           <span>{props.busy ? copy.common.saving : copy.media.createSeriesSubmit}</span>
         </button>
       </div>
@@ -1028,7 +1028,7 @@ function PickerThumb(props: { readonly asset: AssetSummaryView }): ReactElement 
   if (url === null) {
     return (
       <span className="media-card-placeholder">
-        <IconCamera size={18} />
+        <PhotoIcon size={20} />
       </span>
     );
   }

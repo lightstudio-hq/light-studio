@@ -24,8 +24,8 @@
   ],
   "dependencies": {
     "@base-ui/react": "1.9.0",
+    "@phosphor-icons/react": "2.1.10",
     "@psb/ui-tokens": "workspace:*",
-    "lucide-react": "1.94.0",
     "react": "19.3.1"
   },
   "devDependencies": {

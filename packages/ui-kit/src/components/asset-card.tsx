@@ -89,7 +89,7 @@ export function AssetCard(props: AssetCardProps): ReactElement {
           )}
           {props.selected === true ? (
             <span aria-hidden="true" className="psb-asset-card-corner" data-psb="asset-card-corner">
-              <CheckIcon size={12} strokeWidth={2} />
+              <CheckIcon size={12} weight="bold" />
             </span>
           ) : null}
         </span>

@@ -6,7 +6,15 @@ import '../styles/onboarding.css';
 
 import { useId, useState } from 'react';
 import type { ChangeEvent, DragEvent, FormEvent, ReactElement } from 'react';
-import { BrandMark, FieldGroup, InlineAlert, SurfaceCard } from '@psb/ui-kit';
+import {
+  BrandMark,
+  FieldGroup,
+  InlineAlert,
+  LogOutIcon,
+  MoonIcon,
+  SunIcon,
+  SurfaceCard,
+} from '@psb/ui-kit';
 
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import { errorKindLabels, messages, useUiLanguage } from './messages.js';
@@ -208,7 +216,8 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
               onClick={toggleTheme}
               type="button"
             >
-              {theme === 'light' ? extraCopy.themeToDark : extraCopy.themeToLight}
+              {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+              <span>{theme === 'light' ? extraCopy.themeToDark : extraCopy.themeToLight}</span>
             </button>
             <button
               className="psb-button psb-button--subtle psb-button--sm"
@@ -219,7 +228,8 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
               }}
               type="button"
             >
-              {text.logout}
+              <LogOutIcon size={14} />
+              <span>{text.logout}</span>
             </button>
           </div>
         </div>

@@ -6,6 +6,16 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactElement } from 'react';
+import {
+  CloseIcon,
+  CollectionIcon,
+  FileTextIcon,
+  InboxIcon,
+  NavIcon,
+  PhotoIcon,
+  SearchIcon,
+  type NavIconName,
+} from '@psb/ui-kit';
 
 import { pickText, useUiLanguage } from '../app/messages.js';
 import type { CollectionSummaryView, PageSummaryView, WorkSummaryView } from '../data/types.js';
@@ -24,6 +34,44 @@ export interface CommandPaletteProps {
   readonly onClose: () => void;
   readonly onNavigate: (hash: string) => void;
   readonly onOpenProposals?: () => void;
+}
+
+const ROUTE_NAV_ICONS: Readonly<Record<string, NavIconName>> = {
+  '#/project': 'project',
+  '#/pages': 'pages',
+  '#/pages/board': 'navigation',
+  '#/templates': 'templates',
+  '#/ai': 'ai',
+  '#/prototypes': 'prototypes',
+  '#/media': 'media',
+  '#/collections': 'collections',
+  '#/import': 'import',
+  '#/preview': 'publish',
+  '#/publish': 'publish',
+  '#/settings': 'settings',
+};
+
+function renderPaletteItemIcon(item: CommandPaletteItem): ReactElement {
+  if (item.id === 'action:proposals') {
+    return <InboxIcon size={16} />;
+  }
+  switch (item.kind) {
+    case 'page':
+      return <FileTextIcon size={16} />;
+    case 'work':
+      return <PhotoIcon size={16} />;
+    case 'collection':
+      return <CollectionIcon size={16} />;
+    case 'route': {
+      const navName = ROUTE_NAV_ICONS[item.hash];
+      if (navName !== undefined) {
+        return <NavIcon name={navName} size={16} />;
+      }
+      return <NavIcon name="project" size={16} />;
+    }
+    default:
+      return <InboxIcon size={16} />;
+  }
 }
 
 export function CommandPalette(props: CommandPaletteProps): ReactElement | null {
@@ -156,6 +204,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
     >
       <div className="psb-cmdk-panel">
         <div className="psb-cmdk-head">
+          <SearchIcon className="psb-cmdk-search-icon" size={16} />
           <input
             aria-label={copy.placeholder}
             className="psb-cmdk-input"
@@ -170,12 +219,13 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
             value={query}
           />
           <button
-            className="btn btn-sm"
+            className="btn btn-sm btn-with-icon"
             data-psb="command-palette-close"
             onClick={handleClose}
             type="button"
           >
-            {copy.closeBtn}
+            <CloseIcon size={14} />
+            <span>{copy.closeBtn}</span>
           </button>
         </div>
         {filtered.length === 0 ? (
@@ -198,7 +248,10 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
                   onClick={() => choose(item)}
                   type="button"
                 >
-                  <span>{item.label}</span>
+                  <span className="psb-cmdk-item-main">
+                    {renderPaletteItemIcon(item)}
+                    <span>{item.label}</span>
+                  </span>
                   <span className="psb-cmdk-kind">{copy.kindLabels[item.kind]}</span>
                 </button>
               </li>

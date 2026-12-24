@@ -420,6 +420,9 @@
   bottom: 30px;
   left: 50%;
   z-index: var(--psb-z-toast);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   width: max-content;
   max-width: calc(100vw - 40px);
   padding: 12px 18px;

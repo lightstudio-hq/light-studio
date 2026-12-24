@@ -210,6 +210,7 @@ describe('TemplateLibraryPage SSR rendering', () => {
     expect(html).toContain('data-psb="tpl-lib-tab-custom"');
     expect(html).toContain('data-psb="tpl-facet-panel"');
     expect(html).toContain('data-psb="tpl-blocks-masonry"');
+    expect(html).toMatch(/data-psb="tpl-tone-toggle"[\s\S]*?data-icon="sun"/u);
     expect(html).toContain('薄雾开场大屏');
     expect(html).toContain('添加到页面');
     expect(html).not.toContain('展厅');
