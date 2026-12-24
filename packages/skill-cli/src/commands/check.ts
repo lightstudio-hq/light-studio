@@ -13,11 +13,18 @@
  * 「为什么 stale」而不必去猜目录状态。
  */
 
-import { stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { isAbsolute, join, relative, resolve } from 'node:path';
 
-import type { Diagnostic } from '@psb/core-schema';
-import { sha256Hex } from '@psb/media';
+import type {
+  ArtifactAssetSnapshot,
+  ArtifactFileFacts,
+  ArtifactPageSnapshot,
+  ArtifactSnapshot,
+  ScopeHashes,
+} from '@psb/checks';
+import { SiteManifestV2Schema, type Diagnostic } from '@psb/core-schema';
+import { sha256File, sha256Hex } from '@psb/media';
 import { resolveWritePermission } from '@psb/project-io';
 import { RENDER_CONTRACT_VERSION } from '@psb/site-runtime';
 import { assembleReport } from '@psb/validation';
@@ -35,8 +42,12 @@ import {
 } from '../check-run.js';
 import type { EnvelopeConclusionSummary } from '../envelope.js';
 import { envError, internalError, readonlyError, type CliFailure } from '../errors.js';
-import { loadLayers } from '../project.js';
-import { loadPreset } from '../templates.js';
+import { loadLayers, type ProjectLayers } from '../project.js';
+import { loadPreset, type PresetLoad } from '../templates.js';
+
+type LoadedBlockSource = Extract<Awaited<ReturnType<typeof loadBlockSource>>, { ok: true }>;
+import { planLocale } from './build-shared.js';
+import { loadBlockHistory, planBlockLocale } from './block-build.js';
 import { failed, succeeded, type CommandContext, type CommandOutcome } from '../types.js';
 
 /** 用户模板目录名（`project-layout.md` §2：项目根的 `templates/` 覆盖内置模板）。 */
@@ -45,6 +56,7 @@ const TEMPLATES_DIR_NAME = 'templates';
 /** 产物目录与站点清单文件名（`build-output.md` §2；这里只判存在性，不解析内容）。 */
 const DIST_DIR_NAME = 'dist';
 const SITE_MANIFEST_FILE_NAME = 'site-manifest.json';
+const CHECK_READONLY_BUILD_ID = '01ARZ3NDEKTSV4RRFFQ69G5FAV';
 
 /**
  * §5.2 的 `--level` 缺省值：`save,relation,source`（不含 `publish`）。
@@ -136,20 +148,32 @@ export async function runCheck(
       assetFullHash: levels.includes('publish'),
     });
 
-    // §5.2 末条：`--level publish` 时 dist 不存在不是错误，是「过期」。这条事实只有读盘层
-    // 看得见（规则不许自己读盘，checks.md §8 第 6 条），所以在这里算一次、给 CHK-12 用。
+    // §5.2 末条：`--level publish` 或 `--only CHK-12` 时 dist 不存在不是错误，是「过期」。
+    // 产物存在时装配真实 ArtifactSnapshot（含流式哈希、路径越界防线、sitemap 与五 scope 指纹）。
     const artifactPresent = await hasArtifact(root, project.site.locales);
+    const wantsArtifactCheck = levels.includes('publish') || check.only.includes('CHK-12');
+    const artifact =
+      wantsArtifactCheck && artifactPresent
+        ? await loadArtifactSnapshotForCheck({
+            ctx,
+            root,
+            locales: project.site.locales,
+            sourceLocale: project.site.sourceLocale,
+            v1: { layers: layers.value, preset },
+          })
+        : undefined;
+    const effectiveCheckInput = artifact === undefined ? checkInput : { ...checkInput, artifact };
 
     // `inputs` 用 `loadLayers` 已算好的源文件摘要（`build-output.md` §4.3 的口径）；
     // `externalInputs` 留空：本命令没读 git 状态，不猜（`check-input.ts` 的 `gitClean` 同理）。
-    const run: CheckRun = runChecks(checkInput, {
+    const run: CheckRun = runChecks(effectiveCheckInput, {
       levels,
       only: check.only,
       inputs: layers.value.sourceFiles.map(({ path, sha256 }) => ({ path, sha256 })),
       externalInputs: [],
       checkedAt: ctx.deps.now().toISOString(),
       sha256Hex,
-      ...(levels.includes('publish') && !artifactPresent ? { artifactMissing: true } : {}),
+      ...(wantsArtifactCheck && !artifactPresent ? { artifactMissing: true } : {}),
     });
 
     // §3.4：规则自己抛异常是程序 bug（`check.rule_crashed`），不能混进「业务失败」的 exit 1。
@@ -261,7 +285,19 @@ async function runBlockProjectCheck(
     { root: global.root, diagnostics: loaded.diagnostics, fullHash: levels.includes('publish') },
   );
   const artifactPresent = await hasArtifact(global.root, loaded.snapshot.project.site.locales);
-  const run = runChecks(checkInput, {
+  const wantsArtifactCheck = levels.includes('publish') || check.only.includes('CHK-12');
+  const artifact =
+    wantsArtifactCheck && artifactPresent
+      ? await loadArtifactSnapshotForCheck({
+          ctx,
+          root: global.root,
+          locales: loaded.snapshot.project.site.locales,
+          sourceLocale: loaded.snapshot.project.site.sourceLocale,
+          v2: loaded,
+        })
+      : undefined;
+  const effectiveCheckInput = artifact === undefined ? checkInput : { ...checkInput, artifact };
+  const run = runChecks(effectiveCheckInput, {
     levels,
     only: check.only,
     inputs: loaded.sourceFiles,
@@ -346,6 +382,317 @@ async function hasArtifact(root: string, locales: readonly string[]): Promise<bo
     }
   }
   return false;
+}
+
+const ARTIFACT_HASH_CONCURRENCY = 8;
+
+function isSafeRelativeDistPath(raw: string): boolean {
+  if (
+    raw.length === 0 ||
+    raw.includes('\0') ||
+    raw.includes('\\') ||
+    raw.startsWith('/') ||
+    isAbsolute(raw)
+  ) {
+    return false;
+  }
+  return raw.split('/').every((seg) => seg.length > 0 && seg !== '.' && seg !== '..');
+}
+
+async function resolveSafeDistFile(localeReal: string, relPath: string): Promise<string | null> {
+  if (!isSafeRelativeDistPath(relPath)) {
+    return null;
+  }
+  const abs = resolve(localeReal, ...relPath.split('/'));
+  const rel = relative(localeReal, abs);
+  if (rel.length === 0 || rel.startsWith('..') || isAbsolute(rel)) {
+    return null;
+  }
+  const real = await realpath(abs).catch(() => null);
+  if (real === null) {
+    return null;
+  }
+  const realRel = relative(localeReal, real);
+  if (realRel.length === 0 || realRel.startsWith('..') || isAbsolute(realRel)) {
+    return null;
+  }
+  const info = await stat(real).catch(() => null);
+  return info !== null && info.isFile() ? real : null;
+}
+
+async function hashFilesWithLimit(
+  localeDirName: string,
+  localeReal: string,
+  relPaths: readonly string[],
+): Promise<ArtifactFileFacts[]> {
+  const unique = [...new Set(relPaths)];
+  const results = new Array<ArtifactFileFacts>(unique.length);
+  let cursor = 0;
+
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const idx = cursor;
+      cursor += 1;
+      if (idx >= unique.length) {
+        return;
+      }
+      const relPath = unique[idx]!;
+      const artifactKey = `${localeDirName}/${relPath}`;
+      const resolved = await resolveSafeDistFile(localeReal, relPath);
+      if (resolved === null) {
+        results[idx] = { path: artifactKey, exists: false };
+        continue;
+      }
+      try {
+        const [sha256, info] = await Promise.all([sha256File(resolved), stat(resolved)]);
+        results[idx] = { path: artifactKey, exists: true, sha256, bytes: info.size };
+      } catch {
+        results[idx] = { path: artifactKey, exists: false };
+      }
+    }
+  };
+
+  const count = Math.min(ARTIFACT_HASH_CONCURRENCY, unique.length);
+  await Promise.all(Array.from({ length: count }, () => worker()));
+  return results;
+}
+
+function readScopeHashes(raw: unknown): ScopeHashes | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const rec = raw as Record<string, unknown>;
+  const scopes: {
+    content?: string;
+    assets?: string;
+    project?: string;
+    templates?: string;
+    renderer?: string;
+  } = {};
+  for (const key of ['content', 'assets', 'project', 'templates', 'renderer'] as const) {
+    if (typeof rec[key] === 'string') {
+      scopes[key] = rec[key];
+    }
+  }
+  return Object.keys(scopes).length > 0 ? scopes : undefined;
+}
+
+function extractSitemapLocs(xml: string): string[] {
+  const locs: string[] = [];
+  for (const match of xml.matchAll(/<loc>\s*([^<]+?)\s*<\/loc>/giu)) {
+    const raw = match[1]?.trim();
+    if (raw === undefined || raw.length === 0) continue;
+    let normalized = raw;
+    try {
+      const parsed = new URL(raw);
+      normalized = parsed.pathname;
+    } catch {
+      // 相对地址保持原样
+    }
+    normalized = normalized
+      .replace(/^\/+/u, '')
+      .replace(/(?:^|\/)index\.html$/u, '')
+      .replace(/\/+$/u, '');
+    if (normalized.length > 0) {
+      locs.push(normalized);
+    }
+  }
+  return locs;
+}
+
+function corruptManifestSnapshot(locale: string): ArtifactSnapshot {
+  const manifestRel = `${DIST_DIR_NAME}/${locale}/${SITE_MANIFEST_FILE_NAME}`;
+  return {
+    distDir: DIST_DIR_NAME,
+    locale,
+    manifestPath: manifestRel,
+    files: [{ path: manifestRel, exists: true, sha256: 'corrupt-manifest' }],
+    pages: [],
+    assets: [{ assetId: 'manifest', path: manifestRel, sha256: 'valid-manifest' }],
+    sitemapLocs: [],
+  };
+}
+
+async function loadArtifactSnapshotForCheck(options: {
+  readonly ctx: CommandContext;
+  readonly root: string;
+  readonly locales: readonly string[];
+  readonly sourceLocale: string;
+  readonly v1?: { readonly layers: ProjectLayers; readonly preset: PresetLoad };
+  readonly v2?: LoadedBlockSource;
+}): Promise<ArtifactSnapshot | undefined> {
+  const orderedLocales = [
+    options.sourceLocale,
+    ...options.locales.filter((loc) => loc !== options.sourceLocale),
+  ];
+  let chosenLocale: string | undefined;
+  let manifestText: string | undefined;
+  for (const locale of orderedLocales) {
+    const manifestPath = join(options.root, DIST_DIR_NAME, locale, SITE_MANIFEST_FILE_NAME);
+    const info = await stat(manifestPath).catch(() => null);
+    if (info !== null && info.isFile()) {
+      chosenLocale = locale;
+      manifestText = await readFile(manifestPath, 'utf8').catch(() => undefined);
+      break;
+    }
+  }
+  if (chosenLocale === undefined) {
+    return undefined;
+  }
+  if (manifestText === undefined || manifestText.trim().length === 0) {
+    return corruptManifestSnapshot(chosenLocale);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(manifestText.replace(/^\uFEFF/u, ''));
+  } catch {
+    return corruptManifestSnapshot(chosenLocale);
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return corruptManifestSnapshot(chosenLocale);
+  }
+  const rec = parsed as Record<string, unknown>;
+  if (!Array.isArray(rec['pages']) || !Array.isArray(rec['assets'])) {
+    return corruptManifestSnapshot(chosenLocale);
+  }
+
+  const localeDir = join(options.root, DIST_DIR_NAME, chosenLocale);
+  const localeReal = await realpath(localeDir).catch(() => null);
+  if (localeReal === null) {
+    return corruptManifestSnapshot(chosenLocale);
+  }
+  const localeDirName = `${DIST_DIR_NAME}/${chosenLocale}`;
+  const manifestRel = `${localeDirName}/${SITE_MANIFEST_FILE_NAME}`;
+
+  const declaredPaths: string[] = [];
+  const pages: ArtifactPageSnapshot[] = [];
+  for (const entry of rec['pages']) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return corruptManifestSnapshot(chosenLocale);
+    }
+    const p = entry as Record<string, unknown>;
+    const path = typeof p['path'] === 'string' ? p['path'] : '';
+    if (path === '') {
+      return corruptManifestSnapshot(chosenLocale);
+    }
+    declaredPaths.push(path);
+    const address = typeof p['address'] === 'string' ? p['address'] : null;
+    pages.push({
+      path: `${localeDirName}/${path}`,
+      pageId: typeof p['id'] === 'string' ? p['id'] : path,
+      slug: address ?? path,
+      address,
+      indexable: p['indexable'] === true,
+      ...(typeof p['sha256'] === 'string' ? { sha256: p['sha256'] } : {}),
+      links: [],
+    });
+  }
+
+  const assets: ArtifactAssetSnapshot[] = [];
+  for (const entry of rec['assets']) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      return corruptManifestSnapshot(chosenLocale);
+    }
+    const a = entry as Record<string, unknown>;
+    const assetId = typeof a['assetId'] === 'string' ? a['assetId'] : '';
+    const filesArr = Array.isArray(a['files']) ? a['files'] : [];
+    for (const fileEntry of filesArr) {
+      if (typeof fileEntry !== 'object' || fileEntry === null || Array.isArray(fileEntry)) {
+        return corruptManifestSnapshot(chosenLocale);
+      }
+      const f = fileEntry as Record<string, unknown>;
+      const path = typeof f['path'] === 'string' ? f['path'] : '';
+      const sha256 = typeof f['sha256'] === 'string' ? f['sha256'] : '';
+      if (path === '' || sha256 === '') {
+        return corruptManifestSnapshot(chosenLocale);
+      }
+      declaredPaths.push(path);
+      assets.push({ assetId, path: `${localeDirName}/${path}`, sha256 });
+    }
+  }
+
+  if (Array.isArray(rec['resources'])) {
+    for (const resEntry of rec['resources']) {
+      if (typeof resEntry !== 'object' || resEntry === null || Array.isArray(resEntry)) {
+        return corruptManifestSnapshot(chosenLocale);
+      }
+      const r = resEntry as Record<string, unknown>;
+      const path = typeof r['path'] === 'string' ? r['path'] : '';
+      const sha256 = typeof r['sha256'] === 'string' ? r['sha256'] : '';
+      if (path === '' || sha256 === '') {
+        return corruptManifestSnapshot(chosenLocale);
+      }
+      declaredPaths.push(path);
+      assets.push({ assetId: `resource:${path}`, path: `${localeDirName}/${path}`, sha256 });
+    }
+  }
+
+  const files = await hashFilesWithLimit(localeDirName, localeReal, declaredPaths);
+  const sitemapXml = await readFile(join(localeDir, 'sitemap.xml'), 'utf8').catch(() => '');
+  const sitemapLocs = sitemapXml.length > 0 ? extractSitemapLocs(sitemapXml) : [];
+  const manifestScopes = readScopeHashes(rec['sourceFingerprints']);
+
+  let currentScopes: ScopeHashes | undefined;
+  if (manifestScopes !== undefined) {
+    if (options.v1 !== undefined && options.v1.preset.bundle !== null) {
+      const planned = await planLocale(options.ctx, {
+        layers: options.v1.layers,
+        bundle: options.v1.preset.bundle,
+        buildId: CHECK_READONLY_BUILD_ID,
+        locale: chosenLocale,
+        sourceFiles: [...options.v1.layers.sourceFiles, ...options.v1.preset.sourceFiles],
+        allowPartial: true,
+        prevLocaleDir: localeDir,
+      }).catch(() => null);
+      if (planned !== null && planned.ok) {
+        currentScopes = readScopeHashes(planned.value.manifest.sourceFingerprints);
+      }
+    } else if (options.v2 !== undefined) {
+      try {
+        const prevParsed = SiteManifestV2Schema.safeParse(parsed);
+        const history = await loadBlockHistory(options.root);
+        const planned = planBlockLocale(options.ctx, {
+          snapshot: options.v2.snapshot,
+          bundles: options.v2.bundles,
+          ...(options.v2.runtimeVendors === undefined
+            ? {}
+            : { runtimeVendors: options.v2.runtimeVendors }),
+          locale: chosenLocale,
+          buildId: CHECK_READONLY_BUILD_ID,
+          purpose: 'production',
+          history,
+          ...(prevParsed.success ? { previousManifest: prevParsed.data } : {}),
+          verifySourceSnapshot: () => Promise.resolve(true),
+        });
+        if (planned.ok) {
+          currentScopes = readScopeHashes(planned.value.manifest.sourceFingerprints);
+        }
+      } catch {
+        currentScopes = undefined;
+      }
+    }
+  }
+
+  const basePath =
+    typeof rec['site'] === 'object' &&
+    rec['site'] !== null &&
+    typeof (rec['site'] as Record<string, unknown>)['basePath'] === 'string'
+      ? ((rec['site'] as Record<string, unknown>)['basePath'] as string)
+      : '';
+
+  return {
+    distDir: DIST_DIR_NAME,
+    basePath,
+    locale: chosenLocale,
+    manifestPath: manifestRel,
+    files,
+    pages,
+    assets,
+    sitemapLocs,
+    ...(manifestScopes === undefined ? {} : { manifestScopes }),
+    ...(currentScopes === undefined ? {} : { currentScopes }),
+  };
 }
 
 /**

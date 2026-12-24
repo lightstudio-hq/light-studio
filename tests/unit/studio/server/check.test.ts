@@ -106,15 +106,24 @@ describe('POST /api/check level=publish（dist 缺失）', () => {
 
 describe('POST /api/check 透传 wouldBlock（ADR-0053）', () => {
   it('发布级命中 → value.wouldBlock 原样透传；保存级整键省略', async () => {
-    // 最小盘面：manifest 只判存在性（CHK-12 的深核对在 psb check 链上无 artifact 快照，
-    // 不触发）；发布记录给锚点 + 空列表 ⇒ 补集 = 全部作品曾公开；夹具的 W005 是天生的
-    // 单帧组照，save 级规则会发 work.series_single_member。
+    // 先真实构建出合法产物，等待异步任务完成，再写 publish-record.json 锚点；夹具的 W005 是单帧组照，
+    // 发布级检查会报 work.series_single_member 升级提示。
+    const built = await api(server, 'POST', '/api/build', { body: { locale: 'zh-CN' } });
+    expect([200, 202]).toContain(built.status);
+    const buildJson = built.json() as { ok: boolean; value?: { taskId?: string } };
+    expect(buildJson.ok).toBe(true);
+    const manifestPath = join(root, 'dist', 'zh-CN', 'site-manifest.json');
+    const deadline = Date.now() + 15_000;
+    while (Date.now() < deadline) {
+      try {
+        const fs = await import('node:fs');
+        if (fs.existsSync(manifestPath)) break;
+      } catch {
+        // wait
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
     mkdirSync(join(root, 'dist', 'zh-CN'), { recursive: true });
-    writeFileSync(
-      join(root, 'dist', 'zh-CN', 'site-manifest.json'),
-      JSON.stringify({ schemaVersion: 1, buildId: '01JD8Q2W3X4Y5Z6A7B8C9DBWBL' }),
-      'utf8',
-    );
     writeFileSync(
       join(root, 'dist', 'zh-CN', 'publish-record.json'),
       JSON.stringify({
