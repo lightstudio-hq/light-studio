@@ -10,6 +10,8 @@ import type {
   CatalogEntry,
   ComposedImage,
   Diagnostic,
+  FooterLinkIcon,
+  FooterLinkItem,
   LinkTarget,
   PageV2,
   ResolveBlockOptions,
@@ -164,6 +166,48 @@ export function matchLocalizedTargetOnly(
     }
   }
   return matchComposeTag(entries, locale) ?? '';
+}
+
+export interface ResolvedFooterLinkItem {
+  readonly label: string;
+  readonly url: string;
+  readonly icon: FooterLinkIcon;
+}
+
+/**
+ * 解析站点页脚附加链接（ADR-0122 / D-324）：按目标语言 → 源语言 → 首个非空译文（按语言键排序）
+ * 解析展示文案，并过滤空白项；缺省图标回退 `'none'`。
+ */
+export function resolveFooterLinks(
+  items: readonly FooterLinkItem[] | undefined,
+  locale: string,
+  sourceLocale: string,
+): readonly ResolvedFooterLinkItem[] {
+  if (items === undefined || items.length === 0) {
+    return [];
+  }
+  const resolved: ResolvedFooterLinkItem[] = [];
+  for (const item of items) {
+    let label =
+      matchLocalizedTargetOnly(item.label, locale) ||
+      matchLocalizedTargetOnly(item.label, sourceLocale);
+    if (label === '') {
+      const fallbackEntry = Object.entries(item.label)
+        .filter(([, val]) => typeof val === 'string' && val.trim().length > 0)
+        .sort(([left], [right]) => left.localeCompare(right))[0];
+      label = fallbackEntry?.[1] ?? '';
+    }
+    const trimmed = label.trim();
+    if (trimmed === '') {
+      continue;
+    }
+    resolved.push({
+      label: trimmed,
+      url: item.url,
+      icon: item.icon ?? 'none',
+    });
+  }
+  return resolved;
 }
 
 /**

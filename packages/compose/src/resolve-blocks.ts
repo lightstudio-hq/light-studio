@@ -22,6 +22,7 @@ import {
   matchLocalizedTargetOnly,
   resolveBinding,
   resolveEntityTitle,
+  resolveFooterLinks,
   resolveLinkTarget,
 } from './block-inputs.js';
 import { diagnostic } from './diagnostics.js';
@@ -556,6 +557,14 @@ export function resolvePageBlocks(
     'project/footer',
     localized(snapshot.project.site.footer, options.locale, snapshot.project.site.sourceLocale),
   );
+  const resolvedFooterLinks = resolveFooterLinks(
+    snapshot.project.site.footerLinks,
+    options.locale,
+    snapshot.project.site.sourceLocale,
+  );
+  if (resolvedFooterLinks.length > 0) {
+    dependencies.add('project', 'project/footerLinks', resolvedFooterLinks);
+  }
   const excluded = snapshot.exclude?.pageIds.includes(page.id) ?? false;
   dependencies.add('content', `content/pages/${page.id}/excluded`, excluded);
   const blocks =

@@ -22,6 +22,8 @@ import {
   localized as resolveLocalizedValue,
   matchLocalizedTargetOnly,
   resolveEntityTitle,
+  resolveFooterLinks,
+  type ResolvedFooterLinkItem,
 } from './block-inputs.js';
 import { blockPageArtifactInputs } from './page-artifact.js';
 
@@ -40,6 +42,7 @@ export interface BlockPageView {
   readonly localeSwitcher?: LocaleSwitcherMode | undefined;
   readonly siteName: string;
   readonly footer: string;
+  readonly footerLinks?: readonly ResolvedFooterLinkItem[] | undefined;
   readonly navigation: readonly { readonly label: string; readonly address: string }[];
   readonly chrome: { readonly navigation: 'auto' | 'neutral'; readonly footer: 'auto' | 'neutral' };
   readonly theme?: SiteTheme | undefined;
@@ -98,6 +101,14 @@ export function createBlockPageView(
     localeSwitcher: resolveLocaleSwitcherMode(project.settings),
     siteName: project.site.name,
     footer: localized(project.site.footer),
+    ...(() => {
+      const resolvedLinks = resolveFooterLinks(
+        project.site.footerLinks,
+        locale,
+        project.site.sourceLocale,
+      );
+      return resolvedLinks.length === 0 ? {} : { footerLinks: resolvedLinks };
+    })(),
     navigation: project.navigation
       .flatMap((item) => {
         const target = snapshot.pages.find((candidate) => candidate.id === item.pageId);
