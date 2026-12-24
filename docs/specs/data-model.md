@@ -3,7 +3,7 @@ title: 数据模型
 summary: 摄影建站工具的实体、字段、不变量与 open questions（G-01）
 status: frozen
 frozen: 2026-10-18
-updated: 2026-12-19
+updated: 2026-12-24
 sources:
   - E:\project\code\lnsylight-planning\docs\plans\2026-10-07-摄影建站工具PRD初稿.md
   - E:\project\code\lnsylight-planning\docs\product\photography-site-builder\MODULES.md
@@ -14,6 +14,7 @@ sources:
   - docs/adr/0102-photo-culling-and-image-protection.md
   - docs/adr/0104-nondestructive-media-adjustments-dual-format-and-lightbox.md
   - docs/adr/0117-multilocale-entity-titles-and-scene-notes.md
+  - docs/adr/0122-site-footer-links-and-filing-badge.md
 ---
 
 > **已冻结 2026-10-18**。上级决策见 `docs/ARCHITECTURE.md` 的 D-001～D-035；本文件已无待确认项。冻结后任何改动必须开 ADR（`docs/adr/`），不得就地改。
@@ -573,3 +574,26 @@ export const AssetAmbientColorsSchema = z
 | `Page` / `PageV2` | `titleLocalized` | `Localized<string>`（可选） | 按 `resolveEntityTitle` 解析，未命中或为空白时回退 `Page.title` / `PageV2.title` |
 
 说明：`resolveEntityTitle(primary, localized, locale, sourceLocale?)` 按 BCP-47 精确键 → 同源语言标签 → `sourceLocale` 查找首个非空白字符串；仍未命中时一律回退主值 `primary`（不做首条可用值回退）。
+
+---
+
+## 16. 站点页脚附加链接与可选离线警徽（ADR-0122）
+
+本节由 [ADR-0122](../adr/0122-site-footer-links-and-filing-badge.md)（`D-324`）授权，在不破坏既有 `v1`/`v2` 项目兼容性与 §7 不变量 `I-01`～`I-12` 的前提下，为 `ProjectV2Schema.site` 增加可选字段 `footerLinks`：
+
+```ts
+export const FooterLinkIconSchema = z.enum(['none', 'police-badge']);
+
+export const FooterLinkItemSchema = z
+  .object({
+    label: zLocalized(z.string().max(160)), // 至少含一条非空白译文
+    url: SafeExternalUrlSchema,             // 复用 D-277 安全外链校验（https/http/mailto/tel）
+    icon: FooterLinkIconSchema.optional(),  // 缺省等效 'none'；'police-badge' 渲染内联离线警徽 SVG
+  })
+  .strict();
+
+// ProjectV2Schema.site.footerLinks?: z.array(FooterLinkItemSchema).max(12).optional()
+```
+
+- **向后兼容**：`footerLinks` 缺省或为空数组时，静态站渲染 HTML 与页面构建缓存摘要（`inputDigest` / `inputScopes`）保持逐字节不变。
+- **多语言与安全边界**：`label` 按目标语言查找并回退 `sourceLocale`；`url` 不写入站内 `addresses` 地址表，渲染时 `http(s)://` 自动携带 `target="_blank" rel="noopener noreferrer"`，警徽图标以内联静态 `<svg>` 输出，保持离线零外网与严格 CSP。

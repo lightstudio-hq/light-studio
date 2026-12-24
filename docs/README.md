@@ -164,6 +164,7 @@ status: living
 - [ADR-0119 CLI 命令面收口、AI 会话收尾权限、分级发布边界与冻结规格一致性对账](adr/0119-cli-surface-session-end-tiered-publish-and-spec-reconciliation.md) —— 将 deploy-check、mcp、proto 正式纳入 skill-commands 规格并取消脚本排除，确立 proto --title 沙盒画稿名豁免边界，允许 AI 过检后调用 session end 收尾释锁，明确 tiered/staging 下 build/export/publish 实际行为，并授权对多份冻结规格及英文镜像执行数量、状态与退役标注对账。
 - [ADR-0120 在 @psb/ui-kit 引入纯图标库 lucide-react 并统一语义图标导出边界](adr/0120-ui-kit-lucide-react-icon-dependency.md) —— 授权在 packages/ui-kit 引入零业务依赖的纯 SVG 图标库 lucide-react（ISC 许可）并对外封装语义化图标组件，统一工作台 24x24 网格与描边粗细，替换 201 处手写 SVG 与 Unicode 替代符号，明确不违背 D-007（不引入全能 UI 组件库）。
 - [ADR-0121 作品、合集与页面统一回收站恢复与永久清理契约](adr/0121-unified-content-trash-restore-and-purge.md) —— 延续 ADR-0038 与 ADR-0118，为已在 .trash/content/{works,collections,pages}/ 落盘的软删除作品、合集与页面补齐统一列表查询、受锁精准恢复、冲突修复/拦截、单条二次确认永久清理及构建期 restored 条目过滤，将 Studio 设置页升级为四类统一回收站，同时保持 CLI 禁清回收站红线不变。
+- [ADR-0122 站点页脚附加链接与可选离线公安备案徽标契约](adr/0122-site-footer-links-and-filing-badge.md) —— 为 ProjectV2.site 新增完全可选、向后兼容的 footerLinks 字段（最多 12 条，复用 SafeExternalUrlSchema 与多语言标签映射），并支持可选内置离线警徽 SVG（police-badge），全链贯通核心模型、编译摘要、公开站中性页脚渲染、Studio 持久化/预览/四语设置界面及 AI 提案通道，保持零外网与严格 CSP。
 
 ## 开发与发布（dev/）
 
