@@ -453,4 +453,40 @@ describe('R2-A 安全与对称路由', () => {
     });
     expect(applied.json()).toMatchObject({ ok: true });
   });
+
+  it('commits asset patch saves cleanly so subsequent POST /api/import/apply does not hit path-dirty', async () => {
+    const started = await startServerOnV2Site('r2a-asset-save-then-import', { git: true });
+    cleanups.push(() => stopServer(started.server, started.root));
+    const { server, root } = started;
+    expect((await api(server, 'POST', '/api/open', { body: { root } })).json()).toMatchObject({
+      ok: true,
+    });
+    await seedV2Assets(root);
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-m', 'seed assets'], { cwd: root });
+
+    const saved = await api(server, 'POST', '/api/save', {
+      body: { kind: 'asset', id: UNREF_ID, patch: { title: '重命名测试图' } },
+    });
+    expect(saved.json()).toMatchObject({ ok: true });
+
+    const dropDir = await freshDir('r2a-asset-save-import-drop');
+    cleanups.push(() => rm(dropDir, { recursive: true, force: true }));
+    const newImg = join(dropDir, 'after-save.png');
+    await writeFile(newImg, makePng(12, 12, 180));
+    const scanned = await api(server, 'POST', '/api/import/scan', { body: { directory: dropDir } });
+    const scanBody = scanned.json() as {
+      ok: boolean;
+      value?: { candidates: Array<{ path: string }> };
+    };
+    expect(scanBody.ok).toBe(true);
+    const applied = await api(server, 'POST', '/api/import/apply', {
+      body: {
+        directory: dropDir,
+        files: [scanBody.value?.candidates[0]?.path],
+        createWorks: false,
+      },
+    });
+    expect(applied.json()).toMatchObject({ ok: true });
+  });
 });

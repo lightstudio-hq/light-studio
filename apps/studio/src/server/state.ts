@@ -10,7 +10,8 @@
  * §4.2 判定顺序，锁被他人持有 / 版本过新原样变成信封里的 `locked` / `version`。
  */
 
-import { readFile, readdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { readFile, readdir, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import {
@@ -37,7 +38,12 @@ import {
   type ParamItem,
 } from '@psb/core-schema';
 import type { Project, ProjectV2 } from '@psb/core-schema';
-import { gitLog } from '@psb/git-service';
+import {
+  GitIsolatedCommitError,
+  formatCommitMessage,
+  gitCommitPathsIsolated,
+  gitLog,
+} from '@psb/git-service';
 import { extractAmbientColors } from '@psb/media';
 import {
   ID_PATTERN,
@@ -1195,6 +1201,27 @@ export class StudioService {
         if (!validation.ok) return failureOf(validation.failure);
       }
     }
+    if (kind === 'work' && 'kind' in parsed.data && parsed.data.kind === 'single') {
+      const nextAssetId = parsed.data.assetId;
+      const workFiles = await readdir(dir).catch(() => []);
+      for (const name of workFiles) {
+        if (!name.endsWith('.md') || name === `${id}.md`) {
+          continue;
+        }
+        const otherText = await readFile(join(dir, name), 'utf8').catch(() => null);
+        if (otherText === null) continue;
+        const otherFront = readFrontMatter(otherText);
+        if (
+          typeof otherFront === 'object' &&
+          otherFront !== null &&
+          !Array.isArray(otherFront) &&
+          (otherFront as Record<string, unknown>)['kind'] === 'single' &&
+          (otherFront as Record<string, unknown>)['assetId'] === nextAssetId
+        ) {
+          return preconditionFailure('invalid-state', relativePath);
+        }
+      }
+    }
     await writeTextAtomic(file, writeFrontMatter(parsed.data, body));
     return this.recordSaved([relativePath]);
   }
@@ -1516,8 +1543,38 @@ export class StudioService {
       }
     }
 
+    const previousAssetsText = await readFile(file, 'utf8').catch(() => null);
     list[index] = nextAsset;
     await writeTextAtomic(file, canonicalJson(list));
+    if (existsSync(join(root, '.git'))) {
+      const tempDir = join(root, '.txn', 'studio-asset-save');
+      try {
+        await gitCommitPathsIsolated(root, {
+          message: formatCommitMessage({
+            command: 'save-asset',
+            summary: `保存素材元数据（${nextAsset.id}）`,
+            details: { assetId: nextAsset.id },
+          }),
+          paths: [relativePath],
+          indexFile: join(tempDir, 'git-index'),
+        });
+      } catch (error) {
+        if (
+          error instanceof GitIsolatedCommitError &&
+          (error.reason === 'unborn-head' || error.reason === 'no-repository')
+        ) {
+          // 空仓库（尚无首个提交）或无效 .git 占位跳过历史提交，不阻断首次保存
+        } else {
+          const headUpdated = error instanceof GitIsolatedCommitError ? error.headUpdated : false;
+          if (!headUpdated && previousAssetsText !== null) {
+            await writeTextAtomic(file, previousAssetsText).catch(() => undefined);
+          }
+          return ioFailure(error);
+        }
+      } finally {
+        await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
     return this.recordSaved([relativePath]);
   }
 

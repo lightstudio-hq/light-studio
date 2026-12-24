@@ -98,6 +98,8 @@ docker compose -f deploy/docker-compose.yml exec light-studio \
 node apps/studio/scripts/server-password.mjs hash-password
 ```
 
+> 写入 `deploy/.env` 时请用单引号包裹整串（`'scrypt$...'`），或直接在 Compose YAML 里把每个 `$` 写成 `$$`，防止变量插值吞掉哈希分隔符。
+
 ## 日常运维：回退、备份与在线恢复
 
 - **健康检查**：`GET /api/health` 返回 `{ version, appVersion, startedAt, runtimeMode, projectInitialized, locked, memoryRssBytes }`，不含宿主路径、密码或锁持有者细节。

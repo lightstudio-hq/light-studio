@@ -149,6 +149,8 @@ describe('生产部署资产与多架构 CI 静态安全基线', () => {
       'location ~* "^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?assets/.*\\.(webp|avif|jpg|jpeg|png|css|js|woff2)$"',
     );
     expect(nginx).toContain('location ~ "^/api/(?:upload|backup/restore)/[^/]+/commit$"');
+    expect(nginx).toContain('location /api/ {');
+    expect(nginx).not.toContain('location ^~ /api/ {');
     expect(nginx).not.toContain('expires 365d;');
 
     const caddy = readRepoFile('deploy/Caddyfile.example');
