@@ -1,7 +1,14 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import type { Asset, AssetArtifactFile, Collection, Localized, Work } from '@psb/core-schema';
+import type {
+  Asset,
+  AssetArtifactFile,
+  Collection,
+  FooterLinkItem,
+  Localized,
+  Work,
+} from '@psb/core-schema';
 import { sha256Hex } from '@psb/media';
 import { readProjectDocument } from '@psb/project-io';
 import { loadAssetFiles, loadContentTolerant } from '@psb/skill-cli';
@@ -20,6 +27,7 @@ export interface SitePreviewOverlay {
     readonly name: string;
     readonly author: string;
     readonly footer: Localized<string>;
+    readonly footerLinks?: readonly FooterLinkItem[];
   };
   readonly assets: readonly Asset[];
   readonly assetFiles: Readonly<Record<string, readonly AssetArtifactFile[]>>;
@@ -244,6 +252,9 @@ export async function loadSitePreviewOverlay(
       name: projectDoc.value.value.site.name,
       author: projectDoc.value.value.site.author,
       footer: projectDoc.value.value.site.footer,
+      ...(projectDoc.value.value.site.footerLinks === undefined
+        ? {}
+        : { footerLinks: projectDoc.value.value.site.footerLinks }),
     },
     assets: [...usableAssets, ...basePack.assets],
     assetFiles: { ...basePack.assetFiles, ...siteAssetFiles },

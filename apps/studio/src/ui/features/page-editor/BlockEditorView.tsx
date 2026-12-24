@@ -1680,27 +1680,35 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   value={footerDraft}
                 />
               </div>
-              <button
-                className="btn btn-sm"
-                disabled={readOnly || pageTreeBusy}
-                onClick={() => {
-                  setPageTreeBusy(true);
-                  setFooterNote(null);
-                  const nextFooter = {
-                    ...(props.site?.footer ?? {}),
-                    ...footerDraftOverrides,
-                    [editLocale]: footerDraft,
-                  };
-                  void props.onSiteFooterSave?.(nextFooter).then((ok) => {
-                    setPageTreeBusy(false);
-                    if (ok) setFooterDraftOverrides({});
-                    setFooterNote(ok ? bt.footerSaved : pageMsg.pageSettings.writeFailed);
-                  });
-                }}
-                type="button"
-              >
-                {bt.footerSave}
-              </button>
+              <div className="psb-inline-row">
+                <button
+                  className="btn btn-sm"
+                  disabled={readOnly || pageTreeBusy}
+                  onClick={() => {
+                    setPageTreeBusy(true);
+                    setFooterNote(null);
+                    const nextFooter = {
+                      ...(props.site?.footer ?? {}),
+                      ...footerDraftOverrides,
+                      [editLocale]: footerDraft,
+                    };
+                    void props.onSiteFooterSave?.(nextFooter).then((ok) => {
+                      setPageTreeBusy(false);
+                      if (ok) setFooterDraftOverrides({});
+                      setFooterNote(ok ? bt.footerSaved : pageMsg.pageSettings.writeFailed);
+                    });
+                  }}
+                  type="button"
+                >
+                  {bt.footerSave}
+                </button>
+                <a className="btn btn-sm" data-psb="builder-footer-manage-links" href="#/settings">
+                  {bt.footerLinksManage.replace(
+                    '{count}',
+                    String(props.site?.footerLinks?.length ?? 0),
+                  )}
+                </a>
+              </div>
               {footerNote === null ? null : (
                 <span className="psb-builder-hint" role="status">
                   {footerNote}

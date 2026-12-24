@@ -872,6 +872,49 @@ export class StudioService {
             nextSite = { ...nextSite, footer: cleanedFooter };
           }
         }
+        if ('footerLinks' in sitePatch) {
+          const rawFooterLinks = sitePatch['footerLinks'];
+          if (rawFooterLinks === undefined || rawFooterLinks === null) {
+            const { footerLinks: _removed, ...restSite } = nextSite;
+            nextSite = restSite;
+          } else if (Array.isArray(rawFooterLinks)) {
+            if (rawFooterLinks.length === 0) {
+              const { footerLinks: _removed, ...restSite } = nextSite;
+              nextSite = restSite;
+            } else {
+              const normalizedLinks = (rawFooterLinks as readonly unknown[]).map(
+                (entry: unknown): unknown => {
+                  if (!isPlainRecord(entry) || !isPlainRecord(entry['label'])) {
+                    return entry;
+                  }
+                  const cleanedLabel: Record<string, string> = {};
+                  let allStrings = true;
+                  for (const [loc, val] of Object.entries(entry['label'])) {
+                    if (typeof val !== 'string') {
+                      allStrings = false;
+                      break;
+                    }
+                    if (val.trim() !== '') {
+                      cleanedLabel[loc] = val.trim();
+                    }
+                  }
+                  if (!allStrings) {
+                    return entry;
+                  }
+                  const normalizedEntry: Record<string, unknown> = {
+                    ...entry,
+                    label: cleanedLabel,
+                  };
+                  if (normalizedEntry['icon'] === undefined || normalizedEntry['icon'] === 'none') {
+                    delete normalizedEntry['icon'];
+                  }
+                  return normalizedEntry;
+                },
+              );
+              nextSite = { ...nextSite, footerLinks: normalizedLinks };
+            }
+          }
+        }
         if ('theme' in sitePatch) {
           const rawTheme = sitePatch['theme'];
           if (typeof rawTheme === 'object' && rawTheme !== null && !Array.isArray(rawTheme)) {

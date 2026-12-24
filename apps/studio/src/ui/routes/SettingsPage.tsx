@@ -60,6 +60,13 @@ import { AssetTrashSection } from '../components/AssetTrashSection.js';
 import { ChangePasswordSection } from '../components/ChangePasswordSection.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import { localeDisplayName } from '../components/site-locales-model.js';
+import { SiteFooterLinksEditor } from '../components/SiteFooterLinksEditor.js';
+import {
+  cleanFooterLinksForSave,
+  cloneFooterLinks,
+  sameFooterLinks,
+  validateFooterLinks,
+} from '../components/site-footer-links-model.js';
 import { SiteLocalesEditor } from '../components/SiteLocalesEditor.js';
 import { SiteThemePanel } from '../components/SiteThemePanel.js';
 import { TimelineRestoreModal } from '../components/TimelineRestoreModal.js';
@@ -72,6 +79,7 @@ import type {
   BackupRestoreProgress,
   CountsPayload,
   ErrorKind,
+  FooterLinkItemView,
   LocaleSwitcherModeView,
   MediaProtectionSettingsView,
   PageSummaryView,
@@ -259,6 +267,7 @@ interface SettingsCopy {
   readonly footerLabel: string;
   readonly footerEmpty: string;
   readonly footerPlaceholder: string;
+  readonly footerLinksLabel: string;
   readonly leaveUnsavedConfirm: string;
   readonly defaultLightboxLabel: string;
   readonly defaultLightboxSub: string;
@@ -363,6 +372,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerLabel: '页脚与版权文案',
     footerEmpty: '可在下方或动线白板中按语言统一编辑',
     footerPlaceholder: '输入该语言的页脚版权文字',
+    footerLinksLabel: '页脚附加链接',
     leaveUnsavedConfirm: '当前有未保存的设置更改，确定离开吗？',
     defaultLightboxLabel: '画廊默认开启灯箱看片',
     defaultLightboxSub: '点击照片默认放大预览',
@@ -470,6 +480,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerLabel: '頁尾與版權文案',
     footerEmpty: '可在下方或動線白板中依語言統一編輯',
     footerPlaceholder: '輸入該語言的頁尾版權文字',
+    footerLinksLabel: '頁尾附加連結',
     leaveUnsavedConfirm: '目前有未儲存的設定變更，確定離開嗎？',
     defaultLightboxLabel: '畫廊預設開啟燈箱看片',
     defaultLightboxSub: '點擊照片預設放大預覽',
@@ -578,6 +589,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerLabel: 'Footer & copyright',
     footerEmpty: 'Edit per-language footer text here or in Flow Whiteboard',
     footerPlaceholder: 'Enter footer copyright text for this language',
+    footerLinksLabel: 'Footer links',
     leaveUnsavedConfirm: 'You have unsaved settings changes. Leave without saving?',
     defaultLightboxLabel: 'Enable gallery lightbox by default',
     defaultLightboxSub: 'Click opens lightbox',
@@ -690,6 +702,7 @@ const SETTINGS_COPY: Readonly<Record<Locale, SettingsCopy>> = {
     footerLabel: 'フッターと著作権表記',
     footerEmpty: 'この画面または動線ボードで言語ごとに編集できます',
     footerPlaceholder: 'この言語のフッター表記を入力',
+    footerLinksLabel: 'フッター追加リンク',
     leaveUnsavedConfirm: '未保存の設定変更があります。保存せずに移動しますか？',
     defaultLightboxLabel: 'ギャラリーで既定のライトボックス拡大を有効化',
     defaultLightboxSub: 'クリックで拡大表示',
@@ -852,6 +865,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const [editedLocales, setEditedLocales] = useState<readonly string[] | null>(null);
   const [editedSourceLocale, setEditedSourceLocale] = useState<string | null>(null);
   const [editedFooter, setEditedFooter] = useState<Record<string, string> | null>(null);
+  const [editedFooterLinks, setEditedFooterLinks] = useState<readonly FooterLinkItemView[] | null>(
+    null,
+  );
   const [activeFooterLocale, setActiveFooterLocale] = useState<string>(props.site.sourceLocale);
   const [editedParamsEnabled, setEditedParamsEnabled] = useState<boolean | null>(null);
   const [loadedDefaultLightbox, setLoadedDefaultLightbox] = useState<boolean | undefined>(
@@ -915,6 +931,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     setEditedLocales(null);
     setEditedSourceLocale(null);
     setEditedFooter(null);
+    setEditedFooterLinks(null);
     setEditedTheme(null);
     setEditedParamsEnabled(null);
     setEditedDefaultLightbox(null);
@@ -950,6 +967,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const currentSourceLocale = editedSourceLocale ?? props.site.sourceLocale;
   const baselineFooter = cleanFooterMap(props.site.footer);
   const currentFooter = editedFooter ?? baselineFooter;
+  const baselineFooterLinks = cloneFooterLinks(props.site.footerLinks);
+  const currentFooterLinks = editedFooterLinks ?? baselineFooterLinks;
+  const footerLinksValidation = validateFooterLinks(currentFooterLinks);
   const footerActiveLoc = currentLocales.includes(activeFooterLocale)
     ? activeFooterLocale
     : currentSourceLocale;
@@ -970,7 +990,8 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const basePathError = BASE_PATH_PATTERN.test(basePath) ? null : copy.basePathInvalid;
   const localesInvalid =
     currentLocales.length === 0 || !currentLocales.includes(currentSourceLocale);
-  const hasValidationError = nameEmpty || basePathError !== null || localesInvalid;
+  const hasValidationError =
+    nameEmpty || basePathError !== null || localesInvalid || footerLinksValidation.hasError;
 
   const nameDirty = trimmedName !== props.site.name;
   const authorDirty = trimmedAuthor !== props.site.author;
@@ -985,7 +1006,12 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     props.schemaVersion !== 1 &&
     editedFooter !== null &&
     !sameStringMap(currentFooter, baselineFooter);
-  const siteDirty = nameDirty || authorDirty || basePathDirty || localesDirty || footerDirty;
+  const footerLinksDirty =
+    props.schemaVersion !== 1 &&
+    editedFooterLinks !== null &&
+    !sameFooterLinks(currentFooterLinks, baselineFooterLinks);
+  const siteDirty =
+    nameDirty || authorDirty || basePathDirty || localesDirty || footerDirty || footerLinksDirty;
 
   const paramsDirty =
     props.paramsEnabled !== undefined &&
@@ -1024,6 +1050,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     (basePathDirty ? 1 : 0) +
     (localesDirty ? 1 : 0) +
     (footerDirty ? 1 : 0) +
+    (footerLinksDirty ? 1 : 0) +
     (paramsDirty ? 1 : 0) +
     (defaultLightboxDirty ? 1 : 0) +
     (localeSwitcherDirty ? 1 : 0) +
@@ -1082,6 +1109,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     setEditedLocales(null);
     setEditedSourceLocale(null);
     setEditedFooter(null);
+    setEditedFooterLinks(null);
     setEditedParamsEnabled(null);
     setEditedDefaultLightbox(null);
     setEditedLocaleSwitcher(null);
@@ -1118,6 +1146,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       if (footerDirty) {
         sitePatch['footer'] = cleanFooterForSave(currentFooter);
       }
+      if (footerLinksDirty) {
+        sitePatch['footerLinks'] = cleanFooterLinksForSave(currentFooterLinks);
+      }
     }
     if (savingTheme && editedTheme !== null) {
       sitePatch['theme'] = editedTheme;
@@ -1146,6 +1177,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         setEditedLocales(null);
         setEditedSourceLocale(null);
         setEditedFooter(null);
+        setEditedFooterLinks(null);
         setEditedParamsEnabled(null);
         setEditedDefaultLightbox(null);
         setEditedLocaleSwitcher(null);
@@ -1206,6 +1238,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         if (footerDirty) {
           sitePatch['footer'] = cleanFooterForSave(currentFooter);
         }
+        if (footerLinksDirty) {
+          sitePatch['footerLinks'] = cleanFooterLinksForSave(currentFooterLinks);
+        }
       }
       const outcome = await props.onSave({
         ...(Object.keys(sitePatch).length > 0 ? { site: sitePatch } : {}),
@@ -1239,6 +1274,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         setEditedLocales(null);
         setEditedSourceLocale(null);
         setEditedFooter(null);
+        setEditedFooterLinks(null);
       }
       setStatus('saved');
     }
@@ -1798,6 +1834,30 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   </div>
                 </div>
               </div>
+
+              {props.schemaVersion !== 1 ? (
+                <div className="st-row">
+                  <div className="st-row-info">
+                    <span className="st-row-label">{copy.footerLinksLabel}</span>
+                  </div>
+                  <div className="st-row-ctrl st-row-control">
+                    <SiteFooterLinksEditor
+                      activeLocale={footerActiveLoc}
+                      disabled={readOnly || status === 'saving'}
+                      items={currentFooterLinks}
+                      locales={currentLocales}
+                      onActiveLocaleChange={setActiveFooterLocale}
+                      onChange={(next) => {
+                        clearFeedback();
+                        setEditedFooterLinks(next);
+                      }}
+                      sourceLocale={currentSourceLocale}
+                      uiLocale={lang}
+                      validation={footerLinksValidation}
+                    />
+                  </div>
+                </div>
+              ) : null}
 
               {props.schemaVersion !== 1 ? (
                 <div className="st-row">
