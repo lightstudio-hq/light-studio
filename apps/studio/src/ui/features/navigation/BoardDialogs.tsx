@@ -180,6 +180,14 @@ export function SiteFooterDialog(props: {
           >
             {bt.footerSave}
           </button>
+          <a
+            className="psb-button psb-button--subtle psb-button--sm"
+            data-psb="site-footer-manage-links"
+            href="#/settings"
+            onClick={() => props.onClose()}
+          >
+            {bt.footerLinksManage.replace('{count}', String(props.site?.footerLinks?.length ?? 0))}
+          </a>
         </div>
       </div>
     </SideDialog>

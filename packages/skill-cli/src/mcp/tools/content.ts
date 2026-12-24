@@ -24,6 +24,7 @@ import {
   SITE_PALETTE_IDS,
   SITE_RADIUS_TIER_IDS,
   SITE_SCALE_PRESET_IDS,
+  SiteFooterLinksSchema,
   SiteThemeSchema,
   WorkSchema,
   type BlockInstance,
@@ -2046,12 +2047,24 @@ async function handleUpdateCopyAndI18n(
         return schemaValidationErrorResult('localeSwitcher 参数不合法', modeCheck.error.issues);
       }
     }
+    if (raw['footerLinks'] !== undefined) {
+      if (targetKind !== 'project') {
+        return schemaValidationErrorResult('footerLinks 仅支持 targetKind=project', [
+          { code: 'custom', path: ['updates', 'footerLinks'], message: 'project-only' },
+        ]);
+      }
+      const linksCheck = SiteFooterLinksSchema.safeParse(raw['footerLinks']);
+      if (!linksCheck.success) {
+        return schemaValidationErrorResult('footerLinks 参数不合法', linksCheck.error.issues);
+      }
+    }
 
     const patch: Record<string, unknown> = {};
     for (const key of [
       'name',
       'author',
       'footer',
+      'footerLinks',
       'title',
       'intro',
       'text',
@@ -2522,7 +2535,8 @@ export const CONTENT_TOOL_ENTRIES: readonly McpToolEntry[] = [
   {
     definition: {
       name: 'psb_update_copy_and_i18n',
-      description: '批量或单点更新站点、页面、作品、合集及板块的多语文案与语言切换器显示模式。',
+      description:
+        '批量或单点更新站点（含页脚文字与页脚附加链接）、页面、作品、合集及板块的多语文案与语言切换器显示模式。',
       annotations: {
         title: '更新多语文案与语言切换',
         readOnlyHint: false,

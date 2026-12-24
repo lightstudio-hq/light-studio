@@ -609,6 +609,9 @@ export function buildPreviewAuxiliaryContext(
         en: localizedSiteCopy('en').footer,
         ja: localizedSiteCopy('ja').footer,
       },
+      ...(overlay?.siteInfo.footerLinks === undefined || overlay.siteInfo.footerLinks.length === 0
+        ? {}
+        : { footerLinks: [...overlay.siteInfo.footerLinks] }),
       basePath: options.basePath ?? '',
       theme: buildPreviewTheme(styleFamilyId, tone, options.theme, options.buttonKit),
     },

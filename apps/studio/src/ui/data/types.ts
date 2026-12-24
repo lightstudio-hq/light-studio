@@ -362,6 +362,14 @@ export interface PageLayoutView {
   readonly pageHeading?: PageHeadingModeView;
 }
 
+export type FooterLinkIconView = 'none' | 'police-badge';
+
+export interface FooterLinkItemView {
+  readonly label: Localized<string>;
+  readonly url: string;
+  readonly icon?: FooterLinkIconView;
+}
+
 export interface SiteView {
   readonly name: string;
   readonly author: string;
@@ -371,6 +379,7 @@ export interface SiteView {
   readonly styleFamily?: Readonly<{ id: string; version: string; digest: string }> | null;
   readonly favicon: string | null;
   readonly footer: Localized<string>;
+  readonly footerLinks?: readonly FooterLinkItemView[];
   readonly basePath: string;
   readonly theme?: SiteThemeView;
 }

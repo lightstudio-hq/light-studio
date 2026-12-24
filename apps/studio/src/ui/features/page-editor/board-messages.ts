@@ -47,6 +47,7 @@ const zh = {
   footerPlaceholder: '例如：© 2026 个人摄影作品集',
   footerSave: '保存页脚',
   footerSaved: '全站页脚已保存',
+  footerLinksManage: '管理页脚链接（{count}）',
 
   // 左栏「模板」587+ 库
   familyFilterAll: '全部风格',
@@ -162,6 +163,7 @@ const zhTW: typeof zh = {
   footerPlaceholder: '例如：© 2026 個人攝影作品集',
   footerSave: '儲存頁尾',
   footerSaved: '全站頁尾已儲存',
+  footerLinksManage: '管理頁尾連結（{count}）',
 
   familyFilterAll: '全部風格',
   familyFilterSwiss: '瑞士編輯風',
@@ -273,6 +275,7 @@ const en: typeof zh = {
   footerPlaceholder: 'e.g. © 2026 Studio Portfolio',
   footerSave: 'Save Footer',
   footerSaved: 'Footer saved',
+  footerLinksManage: 'Manage footer links ({count})',
 
   familyFilterAll: 'All Styles',
   familyFilterSwiss: 'Swiss Editorial',
@@ -385,6 +388,7 @@ const ja: typeof zh = {
   footerPlaceholder: '例：© 2026 Studio Portfolio',
   footerSave: 'フッターを保存',
   footerSaved: 'サイトフッターを保存しました',
+  footerLinksManage: 'フッターリンク管理（{count}）',
 
   familyFilterAll: 'すべてのスタイル',
   familyFilterSwiss: 'スイス編集風',

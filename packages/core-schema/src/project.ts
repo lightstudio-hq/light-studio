@@ -4,7 +4,7 @@
  */
 import { z } from 'zod';
 import { zBasePath, zId, zLocale, zLocalized } from './primitives.js';
-import { StyleFamilyReferenceSchema } from './block.js';
+import { SafeExternalUrlSchema, StyleFamilyReferenceSchema } from './block.js';
 import { SiteThemeSchema } from './theme.js';
 export { StyleFamilyReferenceSchema, type StyleFamilyReference } from './block.js';
 
@@ -151,6 +151,31 @@ export const ProjectSchema = z.object({
 });
 export type Project = z.infer<typeof ProjectSchema>;
 
+/** 页脚附加链接可选前置图标（ADR-0122 / D-324）。 */
+export const FOOTER_LINK_ICONS = ['none', 'police-badge'] as const;
+export const FooterLinkIconSchema = z.enum(FOOTER_LINK_ICONS);
+export type FooterLinkIcon = z.infer<typeof FooterLinkIconSchema>;
+
+/** 站点页脚附加链接数量与标签长度上限（ADR-0122 / D-324）。 */
+export const MAX_SITE_FOOTER_LINKS = 12;
+export const MAX_FOOTER_LINK_LABEL_LENGTH = 160;
+
+/** 站点页脚附加链接条目；复用安全外链校验，支持多语言显示文案与可选离线警徽（ADR-0122 / D-324）。 */
+export const FooterLinkItemSchema = z
+  .object({
+    label: zLocalized(z.string().max(MAX_FOOTER_LINK_LABEL_LENGTH)).refine(
+      (value) =>
+        Object.values(value).some((entry) => typeof entry === 'string' && entry.trim().length > 0),
+      { message: 'footer-link-label-required' },
+    ),
+    url: SafeExternalUrlSchema,
+    icon: FooterLinkIconSchema.optional(),
+  })
+  .strict();
+export type FooterLinkItem = z.infer<typeof FooterLinkItemSchema>;
+
+export const SiteFooterLinksSchema = z.array(FooterLinkItemSchema).max(MAX_SITE_FOOTER_LINKS);
+
 export const SiteV2Schema = z
   .object({
     name: z.string(),
@@ -160,6 +185,7 @@ export const SiteV2Schema = z
     styleFamily: StyleFamilyReferenceSchema.nullable(),
     favicon: z.string().nullable(),
     footer: zLocalized(z.string()),
+    footerLinks: SiteFooterLinksSchema.optional(),
     basePath: zBasePath.default(''),
     theme: SiteThemeSchema.optional(),
   })

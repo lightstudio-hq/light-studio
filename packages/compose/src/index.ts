@@ -40,5 +40,6 @@ export { collectBlockReferences } from './block-references.js';
 export { blockPageArtifactInputs } from './page-artifact.js';
 export { createBlockPageView, finalizeBlockManifest } from './block-manifest.js';
 export type { BlockPageView, BlockManifestPage } from './block-manifest.js';
+export type { ResolvedFooterLinkItem } from './block-inputs.js';
 
 export { blockHistoryViews, type BlockHistoryInputs } from './block-history.js';

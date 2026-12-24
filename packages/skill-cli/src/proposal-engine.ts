@@ -737,6 +737,15 @@ function applyItemToMemoryState(state: MemorySiteState, item: ProposalItem): voi
         if (isRecord(patch?.['footer'])) {
           nextSite.footer = applyLocalizedPatch(nextSite.footer, patch['footer']);
         }
+        if (Array.isArray(patch?.['footerLinks'])) {
+          if (patch['footerLinks'].length === 0) {
+            delete nextSite.footerLinks;
+          } else {
+            nextSite.footerLinks = structuredClone(
+              patch['footerLinks'],
+            ) as ProjectV2['site']['footerLinks'];
+          }
+        }
         const nextSettings = { ...state.project.settings };
         if (typeof patch?.['localeSwitcher'] === 'string') {
           nextSettings.localeSwitcher = patch['localeSwitcher'] as NonNullable<

@@ -942,6 +942,9 @@ export async function renderStarterPreview(
         en: localizedSiteCopy('en').footer,
         ja: localizedSiteCopy('ja').footer,
       },
+      ...(overlay?.siteInfo.footerLinks === undefined || overlay.siteInfo.footerLinks.length === 0
+        ? {}
+        : { footerLinks: [...overlay.siteInfo.footerLinks] }),
       basePath: PREVIEW_ASSET_BASE_PATH,
     },
     settings: { params: { enabled: true } },
@@ -1474,6 +1477,15 @@ function applyProposalItemToPreviewState(state: PreviewSiteState, item: Proposal
         if (typeof patch?.['author'] === 'string') nextSite.author = patch['author'];
         if (isPreviewRecord(patch?.['footer'])) {
           nextSite.footer = applyPreviewLocalizedPatch(nextSite.footer, patch['footer']);
+        }
+        if (Array.isArray(patch?.['footerLinks'])) {
+          if (patch['footerLinks'].length === 0) {
+            delete nextSite.footerLinks;
+          } else {
+            nextSite.footerLinks = structuredClone(
+              patch['footerLinks'],
+            ) as ProjectV2['site']['footerLinks'];
+          }
         }
         state.project = {
           ...state.project,

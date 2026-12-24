@@ -2,17 +2,18 @@
 title: Data Model (English Reference)
 summary: Entities, fields, 12 invariants (I-01 to I-12), v2 block/composition model, Stage 4 bindings/theme, 13 supported image MIMEs, and nondestructive rotation/focalPoint/ambientColors/defaultLightbox (G-01)
 status: frozen
-updated: 2026-12-19
+updated: 2026-12-24
 sources:
   - docs/specs/data-model.md
   - docs/adr/0117-multilocale-entity-titles-and-scene-notes.md
+  - docs/adr/0122-site-footer-links-and-filing-badge.md
 ---
 
 # Data Model (`G-01` · English Reference)
 
 > English reference mirror of [`data-model.md`](data-model.md). When in doubt, the frozen Simplified Chinese specification remains the single source of truth.
 
-**Status**: `data-model.md` was frozen on `2026-10-18` (with versioned supplements authorized via `ADR-0061`, `ADR-0093`, `ADR-0095`, `ADR-0098`, `ADR-0102`, `ADR-0104`, `ADR-0117`). Any modification requires an accepted ADR under `docs/adr/`.
+**Status**: `data-model.md` was frozen on `2026-10-18` (with versioned supplements authorized via `ADR-0061`, `ADR-0093`, `ADR-0095`, `ADR-0098`, `ADR-0102`, `ADR-0104`, `ADR-0117`, `ADR-0122`). Any modification requires an accepted ADR under `docs/adr/`.
 
 ## 1. Modeling Principles
 
@@ -213,3 +214,13 @@ Authorized by [`ADR-0117`](../adr/0117-multilocale-entity-titles-and-scene-notes
 | `Page` / `PageV2` | `titleLocalized` | `Localized<string>` | Resolved via `resolveEntityTitle`; falls back to `Page.title` / `PageV2.title` |
 
 `resolveEntityTitle(primary, localized, locale, sourceLocale?)` resolves by exact BCP-47 tag → cognate BCP-47 tag → `sourceLocale`, skipping blank/whitespace-only entries and disabling `fallbackToFirst`, returning `primary` when no non-empty match is found.
+
+## 13. Site Footer Additional Links & Optional Offline Filing Badge (`ADR-0122`)
+
+Authorized by [`ADR-0122`](../adr/0122-site-footer-links-and-filing-badge.md) (`D-324`), `ProjectV2Schema.site` adds a strictly optional `footerLinks` array (up to `12` entries) while preserving full backward compatibility for existing `v1`/`v2` projects and invariants `I-01`–`I-12`:
+
+- Each entry is `.strict()` with `{ label: Localized<string>, url: SafeExternalUrl, icon?: 'none' | 'police-badge' }`:
+  - `label`: localized display map (each locale value `<= 160` chars, at least one non-blank translation; falls back to `sourceLocale` at compose time).
+  - `url`: validated by `SafeExternalUrlSchema` (`ADR-0093` / `D-277`, allowing only `https://`, `http://`, `mailto:`, `tel:`; never coupled to `addresses`).
+  - `icon`: optional leading emblem defaulting to `'none'`; `'police-badge'` renders a self-contained offline inline `<svg>` shield badge with zero external network requests and zero CSP relaxation.
+- When `footerLinks` is omitted or empty, rendered HTML and build cache digests (`inputDigest` / `inputScopes`) remain byte-for-byte unchanged. Rendered `http(s)://` links automatically include `target="_blank" rel="noopener noreferrer"`.
