@@ -240,3 +240,4 @@ export type {
   ScopedCss,
 } from './scope-css.js';
 export { inspectCssScope, scopeCss } from './scope-css.js';
+export { sanitizePrototypeCss, sanitizePrototypeFragmentHtml } from './prototype-sanitize.js';

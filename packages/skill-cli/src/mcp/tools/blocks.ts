@@ -42,6 +42,8 @@ import {
   loadProjectBlocksCatalog,
   loadStyleFamily,
   projectBlockResourceView,
+  sanitizePrototypeCss,
+  sanitizePrototypeFragmentHtml,
   validateCustomBlockScript,
   type BlockBundle,
   type BlockManifest,
@@ -646,6 +648,8 @@ function buildPrototypeAuditHtml(options: {
       // 忽略非法 data.json，保留原始占位符供视觉检查暴露。
     }
   }
+  const safeFragment = sanitizePrototypeFragmentHtml(renderedFragment);
+  const safeStyleCss = sanitizePrototypeCss(options.styleCss);
   const tokensCss = buildThemeTokensCss(options.theme);
   const csp =
     "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
@@ -660,9 +664,9 @@ function buildPrototypeAuditHtml(options: {
     '</title><style>' +
     tokensCss +
     '\nbody{margin:0;background:var(--psb-bg,#0b0c0e);color:var(--psb-ink,#f0eee6);font-family:var(--psb-font-body,system-ui,sans-serif);}\n' +
-    options.styleCss +
+    safeStyleCss +
     '</style></head><body><main id="psb-main">' +
-    renderedFragment +
+    safeFragment +
     '</main>' +
     (options.hasExternalScript ? '<script type="module" src="script.mjs"></script>' : '') +
     '</body></html>'
@@ -816,7 +820,10 @@ async function handlePreviewAndAudit(
       };
 
       const scriptSource = workspace.files['script.mjs'];
-      const hasScript = typeof scriptSource === 'string' && scriptSource.trim().length > 0;
+      const hasScript =
+        typeof scriptSource === 'string' &&
+        scriptSource.trim().length > 0 &&
+        validateCustomBlockScript(scriptSource).ok;
       const htmlDoc = buildPrototypeAuditHtml({
         title: workspace.manifest.title,
         fragmentHtml: workspace.files['fragment.html'] ?? '',

@@ -109,6 +109,8 @@ export {
   loadProjectBlocksCatalog,
   loadStyleFamily,
   projectBlockResourceView,
+  sanitizePrototypeCss,
+  sanitizePrototypeFragmentHtml,
   validateCustomBlockScript,
   validateParamsValue,
   validateRelativePath,

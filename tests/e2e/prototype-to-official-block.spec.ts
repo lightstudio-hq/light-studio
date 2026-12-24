@@ -263,10 +263,10 @@ test.describe('Track 2B 原型工坊 -> 正式板块全链路 E2E', () => {
     await expect(draftBtn).toBeVisible();
     await draftBtn.click();
 
-    // 4. 校验同源 iframe（sandbox="allow-scripts allow-same-origin"）渲染真实 --psb-* 令牌与严格 CSP
+    // 4. 校验隔离 iframe（sandbox="allow-scripts"）渲染真实 --psb-* 令牌与随机 nonce 严格 CSP
     const iframeEl = page.locator('[data-psb="proto-preview-iframe"]');
     await expect(iframeEl).toBeVisible();
-    await expect(iframeEl).toHaveAttribute('sandbox', 'allow-scripts allow-same-origin');
+    await expect(iframeEl).toHaveAttribute('sandbox', 'allow-scripts');
 
     const previewSrc = await iframeEl.getAttribute('src');
     expect(previewSrc).toContain('/api/ai/prototypes/proto-draft-1/preview');
@@ -275,7 +275,7 @@ test.describe('Track 2B 原型工坊 -> 正式板块全链路 E2E', () => {
     });
     expect(previewHttpRes.status()).toBe(200);
     const cspHeader = previewHttpRes.headers()['content-security-policy'] ?? '';
-    expect(cspHeader).toContain("script-src 'self'");
+    expect(cspHeader).toMatch(/script-src 'nonce-[0-9a-f]+' blob:/u);
     expect(cspHeader).not.toMatch(/script-src[^;]*unsafe-inline/u);
 
     const frame = page.frameLocator('[data-psb="proto-preview-iframe"]');

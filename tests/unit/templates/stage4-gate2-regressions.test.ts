@@ -112,7 +112,9 @@ describe('Stage 4 Gate 2 回归用例', () => {
     });
     expect(adaptedRes.ok).toBe(true);
     if (adaptedRes.ok) {
-      expect(adaptedRes.value.html).toContain('<strong>World</strong>');
+      expect(adaptedRes.value.html).toContain(
+        '<strong data-psb-instance="i-reg-rt-adapted">World</strong>',
+      );
     }
   });
 

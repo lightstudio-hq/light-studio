@@ -639,10 +639,29 @@ export function prepareBlockMarkup(
   while (collisionCorpus.includes(slotPrefix)) {
     slotPrefix += 'X';
   }
+  const stampDeferredInstanceAttr = (renderedHtml: string): string => {
+    if (renderedHtml === '') return '';
+    const fragment = parseFragment(renderedHtml) as unknown as HtmlNode;
+    const stampNode = (node: HtmlNode): void => {
+      if (node.tagName !== undefined && node.tagName.length > 0) {
+        const attrs = (node.attrs ??= []);
+        if (!attrs.some((attribute) => attribute.name === 'data-psb-instance')) {
+          attrs.push({ name: 'data-psb-instance', value: options.instanceId });
+        }
+      }
+      for (const child of node.childNodes ?? []) {
+        stampNode(child);
+      }
+    };
+    for (const child of fragment.childNodes ?? []) {
+      stampNode(child);
+    }
+    return serialize(fragment as never);
+  };
   const deferHtml = (renderedHtml: string): string => {
     if (renderedHtml === '') return '';
     const index = deferredHtmlSlots.length;
-    deferredHtmlSlots.push(renderedHtml);
+    deferredHtmlSlots.push(stampDeferredInstanceAttr(renderedHtml));
     return `${slotPrefix}_${index}_END`;
   };
   const extracted = extractLinkLoops(bundle.html);

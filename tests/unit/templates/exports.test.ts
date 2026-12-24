@@ -74,6 +74,8 @@ describe('公开面（packages.md §5.5）', () => {
       'renderHeadingThumbnailSvg',
       'renderRichTextHtml',
       'resolveTemplate',
+      'sanitizePrototypeCss',
+      'sanitizePrototypeFragmentHtml',
       'sanitizeRichTextHtml',
       'scanStyles',
       'scopeCss',

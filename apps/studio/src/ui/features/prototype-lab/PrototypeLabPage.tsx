@@ -501,7 +501,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
                 key={previewUrl}
                 className="proto-iframe"
                 data-psb="proto-preview-iframe"
-                sandbox="allow-scripts allow-same-origin"
+                sandbox="allow-scripts"
                 src={previewUrl}
                 title={selected.title}
               />

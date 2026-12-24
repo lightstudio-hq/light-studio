@@ -402,14 +402,16 @@ describe('Track 2B Gate 2 安全与工厂回归测试', () => {
       });
       expect(previewRes.status).toBe(200);
       const csp = previewRes.headers.get('content-security-policy') ?? '';
-      expect(csp).toContain("script-src 'self'");
+      const nonceMatch = /script-src 'nonce-([0-9a-f]{32})' blob:/u.exec(csp);
+      expect(nonceMatch).not.toBeNull();
       expect(csp).not.toMatch(/script-src[^;]*'unsafe-inline'/iu);
+      expect(csp).toContain("connect-src 'none'");
+      expect(csp).toContain("default-src 'none'");
       const html = await previewRes.text();
       const scriptTags = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/giu)];
       expect(scriptTags.length).toBeGreaterThan(0);
       for (const tag of scriptTags) {
-        expect(tag[1]).toMatch(/\bsrc\s*=/iu);
-        expect(tag[2]?.trim()).toBe('');
+        expect(tag[1]).toContain(`nonce="${nonceMatch![1]}"`);
       }
     } finally {
       await stopServer(server, root);

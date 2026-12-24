@@ -78,6 +78,41 @@ const STORAGE_IDENTIFIERS = new Set([
   'webkitStorageInfo',
 ]);
 
+const SENSITIVE_HOST_IDENTIFIERS = new Set([
+  ...STORAGE_IDENTIFIERS,
+  'navigator',
+  'location',
+  'history',
+]);
+
+const FORBIDDEN_RUNTIME_APIS = new Set(['DOMParser', 'Reflect', 'Proxy', 'Image', 'Audio']);
+
+const FORBIDDEN_OBJECT_REFLECTION_METHODS = new Set([
+  'getOwnPropertyDescriptor',
+  'getOwnPropertyDescriptors',
+  'getPrototypeOf',
+  'setPrototypeOf',
+]);
+
+const OBJECT_ENUMERATION_METHODS = new Set(['entries', 'values', 'keys']);
+
+const SENSITIVE_DOM_METHODS = new Set([
+  'createElement',
+  'createElementNS',
+  'setAttribute',
+  'setAttributeNS',
+  'insertAdjacentHTML',
+  'setHTMLUnsafe',
+  'parseHTMLUnsafe',
+  'createContextualFragment',
+  'write',
+  'writeln',
+  'open',
+  'execCommand',
+]);
+
+const FUNCTION_WRAP_METHODS = new Set(['bind', 'call', 'apply']);
+
 const GLOBAL_OBJECT_IDENTIFIERS = new Set([
   'window',
   'globalThis',
@@ -115,8 +150,10 @@ const FORBIDDEN_GLOBAL_PROPERTIES = new Set([
   ...NETWORK_IDENTIFIERS,
   ...EVAL_IDENTIFIERS,
   ...STORAGE_IDENTIFIERS,
+  ...FORBIDDEN_RUNTIME_APIS,
   'open',
   'location',
+  'history',
   'navigator',
   'document',
   'cookie',
@@ -175,14 +212,62 @@ function isFunctionLikeInitializer(node: ts.Expression | undefined): boolean {
   return ts.isFunctionExpression(unwrapped) || ts.isArrowFunction(unwrapped);
 }
 
-function isGlobalRootIdentifier(node: ts.Expression): boolean {
-  const unwrapped = unwrapParens(node);
-  return ts.isIdentifier(unwrapped) && GLOBAL_OBJECT_IDENTIFIERS.has(unwrapped.text);
+function isDangerousSchemeUri(rawValue: string): boolean {
+  let compact = '';
+  for (let index = 0; index < rawValue.length; index += 1) {
+    const code = rawValue.charCodeAt(index);
+    const ch = rawValue[index]!;
+    if (code > 0x1f && code !== 0x7f && !/\s/u.test(ch)) {
+      compact += ch;
+    }
+  }
+  return /^(?:javascript|vbscript|data):/i.test(compact);
 }
 
-function isDocumentLikeExpression(node: ts.Expression): boolean {
+function isGlobalRootIdentifier(
+  node: ts.Expression,
+  globalAliases: ReadonlySet<string> = GLOBAL_OBJECT_IDENTIFIERS,
+): boolean {
   const unwrapped = unwrapParens(node);
-  if (ts.isIdentifier(unwrapped) && unwrapped.text === 'document') {
+  if (ts.isIdentifier(unwrapped) && globalAliases.has(unwrapped.text)) {
+    return true;
+  }
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    const name = unwrapped.name.text;
+    if (
+      (name === 'self' || name === 'top' || name === 'parent' || name === 'frames') &&
+      isGlobalRootIdentifier(unwrapped.expression, globalAliases)
+    ) {
+      return true;
+    }
+    if (name === 'defaultView' && isDocumentLikeExpression(unwrapped.expression)) {
+      return true;
+    }
+  }
+  if (ts.isElementAccessExpression(unwrapped)) {
+    const key = extractStaticString(unwrapped.argumentExpression);
+    if (
+      (key === 'self' || key === 'top' || key === 'parent' || key === 'frames') &&
+      isGlobalRootIdentifier(unwrapped.expression, globalAliases)
+    ) {
+      return true;
+    }
+    if (key === 'defaultView' && isDocumentLikeExpression(unwrapped.expression)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isDocumentLikeExpression(
+  node: ts.Expression,
+  documentAliases?: ReadonlySet<string>,
+): boolean {
+  const unwrapped = unwrapParens(node);
+  if (
+    ts.isIdentifier(unwrapped) &&
+    (unwrapped.text === 'document' || (documentAliases?.has(unwrapped.text) ?? false))
+  ) {
     return true;
   }
   if (ts.isPropertyAccessExpression(unwrapped)) {
@@ -191,6 +276,38 @@ function isDocumentLikeExpression(node: ts.Expression): boolean {
   if (ts.isElementAccessExpression(unwrapped)) {
     const key = extractStaticString(unwrapped.argumentExpression);
     return key === 'ownerDocument' || key === 'document';
+  }
+  return false;
+}
+
+function isSensitiveHostExpression(
+  node: ts.Expression,
+  globalAliases: ReadonlySet<string>,
+  documentAliases: ReadonlySet<string>,
+  sensitiveAliases: ReadonlySet<string>,
+): boolean {
+  const unwrapped = unwrapParens(node);
+  if (ts.isIdentifier(unwrapped)) {
+    return (
+      globalAliases.has(unwrapped.text) ||
+      documentAliases.has(unwrapped.text) ||
+      sensitiveAliases.has(unwrapped.text)
+    );
+  }
+  if (
+    isGlobalRootIdentifier(unwrapped, globalAliases) ||
+    isDocumentLikeExpression(unwrapped, documentAliases)
+  ) {
+    return true;
+  }
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    return (
+      SENSITIVE_HOST_IDENTIFIERS.has(unwrapped.name.text) || unwrapped.name.text === 'defaultView'
+    );
+  }
+  if (ts.isElementAccessExpression(unwrapped)) {
+    const key = extractStaticString(unwrapped.argumentExpression);
+    return key !== null && (SENSITIVE_HOST_IDENTIFIERS.has(key) || key === 'defaultView');
   }
   return false;
 }
@@ -345,6 +462,9 @@ function reasonForMemberName(name: string): ScriptGuardReason | null {
   if (STORAGE_IDENTIFIERS.has(name) || name === 'cookie') {
     return 'script-forbidden-storage';
   }
+  if (FORBIDDEN_RUNTIME_APIS.has(name)) {
+    return 'script-forbidden-api';
+  }
   if (FORBIDDEN_DOM_PROPERTIES.has(name)) {
     return 'script-forbidden-dom';
   }
@@ -444,9 +564,142 @@ export function validateCustomBlockScript(
     push('script-missing-init', initCheck.detail ?? 'missing init() export', initCheck.node);
   }
 
+  const globalAliases = new Set<string>(GLOBAL_OBJECT_IDENTIFIERS);
+  const documentAliases = new Set<string>(['document']);
+  const sensitiveAliases = new Set<string>(SENSITIVE_HOST_IDENTIFIERS);
+
+  const classifyAliasExpr = (expr: ts.Expression): 'global' | 'document' | 'sensitive' | null => {
+    const unwrapped = unwrapParens(expr);
+    if (isGlobalRootIdentifier(unwrapped, globalAliases)) return 'global';
+    if (isDocumentLikeExpression(unwrapped, documentAliases)) return 'document';
+    if (ts.isIdentifier(unwrapped) && sensitiveAliases.has(unwrapped.text)) {
+      return 'sensitive';
+    }
+    if (
+      ts.isPropertyAccessExpression(unwrapped) &&
+      SENSITIVE_HOST_IDENTIFIERS.has(unwrapped.name.text)
+    ) {
+      return 'sensitive';
+    }
+    if (ts.isElementAccessExpression(unwrapped)) {
+      const k = extractStaticString(unwrapped.argumentExpression);
+      if (k !== null && SENSITIVE_HOST_IDENTIFIERS.has(k)) {
+        return 'sensitive';
+      }
+    }
+    return null;
+  };
+
+  // 预扫描固定点：收集变量声明与赋值语句生成的 global/document/sensitive 别名。
+  let aliasChanged = true;
+  let passes = 0;
+  while (aliasChanged && passes < 6) {
+    aliasChanged = false;
+    passes += 1;
+    const collectAliases = (node: ts.Node): void => {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+        const kind = classifyAliasExpr(node.initializer);
+        if (kind === 'global' && !globalAliases.has(node.name.text)) {
+          globalAliases.add(node.name.text);
+          aliasChanged = true;
+        } else if (kind === 'document' && !documentAliases.has(node.name.text)) {
+          documentAliases.add(node.name.text);
+          aliasChanged = true;
+        } else if (kind === 'sensitive' && !sensitiveAliases.has(node.name.text)) {
+          sensitiveAliases.add(node.name.text);
+          aliasChanged = true;
+        }
+      } else if (
+        ts.isBinaryExpression(node) &&
+        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+        ts.isIdentifier(node.left)
+      ) {
+        const kind = classifyAliasExpr(node.right);
+        if (kind === 'global' && !globalAliases.has(node.left.text)) {
+          globalAliases.add(node.left.text);
+          aliasChanged = true;
+        } else if (kind === 'document' && !documentAliases.has(node.left.text)) {
+          documentAliases.add(node.left.text);
+          aliasChanged = true;
+        } else if (kind === 'sensitive' && !sensitiveAliases.has(node.left.text)) {
+          sensitiveAliases.add(node.left.text);
+          aliasChanged = true;
+        }
+      }
+      ts.forEachChild(node, collectAliases);
+    };
+    ts.forEachChild(sourceFile, collectAliases);
+  }
+
+  const inspectObjectAssignmentPattern = (
+    pattern: ts.ObjectLiteralExpression,
+    sourceKind: 'global' | 'document' | 'sensitive' | 'other',
+  ): void => {
+    for (const prop of pattern.properties) {
+      if (ts.isSpreadAssignment(prop)) {
+        if (sourceKind !== 'other') {
+          push(
+            'script-dynamic-global-access',
+            'rest destructuring assignment on global/document is forbidden',
+            prop,
+          );
+        }
+        continue;
+      }
+      let keyName: string | null = null;
+      if (ts.isShorthandPropertyAssignment(prop)) {
+        keyName = prop.name.text;
+      } else if (ts.isPropertyAssignment(prop)) {
+        if (ts.isIdentifier(prop.name) || ts.isStringLiteral(prop.name)) {
+          keyName = prop.name.text;
+        } else if (ts.isComputedPropertyName(prop.name)) {
+          if (ts.isTemplateExpression(prop.name.expression)) {
+            push(
+              'script-dynamic-global-access',
+              'interpolated template literal computed key is forbidden',
+              prop,
+            );
+            continue;
+          }
+          keyName = extractStaticString(prop.name.expression);
+          if (keyName === null && sourceKind !== 'other') {
+            push(
+              'script-dynamic-global-access',
+              'computed destructuring assignment key on global/document is forbidden',
+              prop,
+            );
+            continue;
+          }
+        }
+      }
+      if (keyName === null) {
+        continue;
+      }
+      const memberReason = reasonForMemberName(keyName);
+      if (memberReason !== null) {
+        push(memberReason, `forbidden property assignment "${keyName}"`, prop);
+      } else if (sourceKind === 'document' && FORBIDDEN_DOCUMENT_PROPERTIES.has(keyName)) {
+        push(
+          keyName === 'cookie' ? 'script-forbidden-storage' : 'script-forbidden-dom',
+          `forbidden document.${keyName}`,
+          prop,
+        );
+      } else if (
+        (sourceKind === 'global' || sourceKind === 'sensitive') &&
+        FORBIDDEN_GLOBAL_PROPERTIES.has(keyName)
+      ) {
+        push(
+          reasonForMemberName(keyName) ?? 'script-forbidden-dom',
+          `forbidden global.${keyName}`,
+          prop,
+        );
+      }
+    }
+  };
+
   const inspectObjectBindingPattern = (
     pattern: ts.ObjectBindingPattern,
-    sourceKind: 'global' | 'document' | 'other',
+    sourceKind: 'global' | 'document' | 'sensitive' | 'other',
   ): void => {
     for (const element of pattern.elements) {
       if (element.dotDotDotToken !== undefined) {
@@ -470,6 +723,14 @@ export function validateCustomBlockScript(
       ) {
         keyName = element.propertyName.text;
       } else if (ts.isComputedPropertyName(element.propertyName)) {
+        if (ts.isTemplateExpression(element.propertyName.expression)) {
+          push(
+            'script-dynamic-global-access',
+            'interpolated template literal computed key is forbidden',
+            element,
+          );
+          continue;
+        }
         keyName = extractStaticString(element.propertyName.expression);
         if (keyName === null && sourceKind !== 'other') {
           push(
@@ -492,7 +753,10 @@ export function validateCustomBlockScript(
           `forbidden document.${keyName}`,
           element,
         );
-      } else if (sourceKind === 'global' && FORBIDDEN_GLOBAL_PROPERTIES.has(keyName)) {
+      } else if (
+        (sourceKind === 'global' || sourceKind === 'sensitive') &&
+        FORBIDDEN_GLOBAL_PROPERTIES.has(keyName)
+      ) {
         push(
           reasonForMemberName(keyName) ?? 'script-forbidden-dom',
           `forbidden global.${keyName}`,
@@ -523,15 +787,64 @@ export function validateCustomBlockScript(
       push('script-forbidden-api', 'with statement is forbidden', node);
     }
 
+    if (ts.isComputedPropertyName(node) && ts.isTemplateExpression(node.expression)) {
+      push(
+        'script-dynamic-global-access',
+        'interpolated template literal computed property key is forbidden',
+        node,
+      );
+    }
+
     if (ts.isVariableDeclaration(node) && node.initializer !== undefined) {
       const init = unwrapParens(node.initializer);
-      const sourceKind = isGlobalRootIdentifier(init)
+      const sourceKind = isGlobalRootIdentifier(init, globalAliases)
         ? 'global'
-        : isDocumentLikeExpression(init)
+        : isDocumentLikeExpression(init, documentAliases)
           ? 'document'
-          : 'other';
+          : isSensitiveHostExpression(init, globalAliases, documentAliases, sensitiveAliases)
+            ? 'sensitive'
+            : 'other';
       if (ts.isObjectBindingPattern(node.name)) {
         inspectObjectBindingPattern(node.name, sourceKind);
+      }
+    }
+
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (ts.isObjectLiteralExpression(node.left)) {
+        const rhs = unwrapParens(node.right);
+        const sourceKind = isGlobalRootIdentifier(rhs, globalAliases)
+          ? 'global'
+          : isDocumentLikeExpression(rhs, documentAliases)
+            ? 'document'
+            : isSensitiveHostExpression(rhs, globalAliases, documentAliases, sensitiveAliases)
+              ? 'sensitive'
+              : 'other';
+        inspectObjectAssignmentPattern(node.left, sourceKind);
+      }
+      if (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left)) {
+        const targetProp = ts.isPropertyAccessExpression(node.left)
+          ? node.left.name.text
+          : extractStaticString(node.left.argumentExpression);
+        if (targetProp !== null) {
+          const lowerProp = targetProp.toLowerCase();
+          if (
+            lowerProp.startsWith('on') ||
+            targetProp === 'srcdoc' ||
+            targetProp === 'innerHTML' ||
+            targetProp === 'outerHTML'
+          ) {
+            push('script-forbidden-dom', `assigning ".${targetProp}" is forbidden`, node.left);
+          } else if (lowerProp === 'href' || lowerProp === 'src') {
+            const rhsVal = extractStaticString(node.right);
+            if (rhsVal !== null && isDangerousSchemeUri(rhsVal)) {
+              push(
+                'script-forbidden-dom',
+                `dangerous URI scheme assigned to ".${targetProp}" is forbidden`,
+                node,
+              );
+            }
+          }
+        }
       }
     }
 
@@ -547,8 +860,14 @@ export function validateCustomBlockScript(
           push('script-forbidden-dom', 'open() is forbidden', node);
         } else if (callee.text === 'setTimeout' || callee.text === 'setInterval') {
           const firstArg = node.arguments[0];
-          if (firstArg !== undefined && extractStaticString(firstArg) !== null) {
-            push('script-forbidden-eval', `${callee.text} with string argument is forbidden`, node);
+          const unwrappedFirst = firstArg === undefined ? undefined : unwrapParens(firstArg);
+          const isSafeCallback =
+            unwrappedFirst !== undefined &&
+            (ts.isArrowFunction(unwrappedFirst) ||
+              ts.isFunctionExpression(unwrappedFirst) ||
+              (ts.isIdentifier(unwrappedFirst) && !EVAL_IDENTIFIERS.has(unwrappedFirst.text)));
+          if (!isSafeCallback) {
+            push('script-forbidden-eval', `${callee.text} requires a function callback`, node);
           }
         }
       }
@@ -556,6 +875,35 @@ export function validateCustomBlockScript(
         const methodName = ts.isPropertyAccessExpression(callee)
           ? callee.name.text
           : extractStaticString(callee.argumentExpression);
+        const host = unwrapParens(callee.expression);
+        if (ts.isIdentifier(host) && host.text === 'Object' && methodName !== null) {
+          if (FORBIDDEN_OBJECT_REFLECTION_METHODS.has(methodName)) {
+            push('script-dynamic-global-access', `Object.${methodName}() is forbidden`, node);
+          } else if (
+            OBJECT_ENUMERATION_METHODS.has(methodName) &&
+            node.arguments.some((arg) =>
+              isSensitiveHostExpression(arg, globalAliases, documentAliases, sensitiveAliases),
+            )
+          ) {
+            push(
+              'script-dynamic-global-access',
+              `Object.${methodName}() on sensitive/global object is forbidden`,
+              node,
+            );
+          }
+        }
+        if (
+          methodName !== null &&
+          FUNCTION_WRAP_METHODS.has(methodName) &&
+          (ts.isPropertyAccessExpression(host) || ts.isElementAccessExpression(host))
+        ) {
+          const innerMethod = ts.isPropertyAccessExpression(host)
+            ? host.name.text
+            : extractStaticString(host.argumentExpression);
+          if (innerMethod !== null && SENSITIVE_DOM_METHODS.has(innerMethod)) {
+            push('script-forbidden-dom', `${innerMethod}.${methodName}() is forbidden`, node);
+          }
+        }
         if (methodName === 'createElement' || methodName === 'createElementNS') {
           const tagArg = methodName === 'createElementNS' ? node.arguments[1] : node.arguments[0];
           const tag = tagArg === undefined ? null : extractStaticString(tagArg);
@@ -581,22 +929,12 @@ export function validateCustomBlockScript(
           }
           if (valArg !== undefined) {
             const attrValue = extractStaticString(valArg);
-            if (attrValue !== null) {
-              let compact = '';
-              for (let index = 0; index < attrValue.length; index += 1) {
-                const code = attrValue.charCodeAt(index);
-                const ch = attrValue[index]!;
-                if (code > 0x1f && code !== 0x7f && !/\s/u.test(ch)) {
-                  compact += ch;
-                }
-              }
-              if (/^(?:javascript|vbscript|data):/i.test(compact)) {
-                push(
-                  'script-forbidden-dom',
-                  'dangerous URI scheme in setAttribute is forbidden',
-                  node,
-                );
-              }
+            if (attrValue !== null && isDangerousSchemeUri(attrValue)) {
+              push(
+                'script-forbidden-dom',
+                'dangerous URI scheme in setAttribute is forbidden',
+                node,
+              );
             }
           }
         }
@@ -605,8 +943,11 @@ export function validateCustomBlockScript(
 
     if (ts.isNewExpression(node)) {
       const target = unwrapParens(node.expression);
-      if (ts.isIdentifier(target) && EVAL_IDENTIFIERS.has(target.text)) {
-        push('script-forbidden-eval', `new ${target.text}() is forbidden`, node);
+      if (
+        ts.isIdentifier(target) &&
+        (EVAL_IDENTIFIERS.has(target.text) || FORBIDDEN_RUNTIME_APIS.has(target.text))
+      ) {
+        push('script-forbidden-api', `new ${target.text}() is forbidden`, node);
       }
     }
 
@@ -615,11 +956,14 @@ export function validateCustomBlockScript(
       const memberReason = reasonForMemberName(prop);
       if (memberReason !== null) {
         push(memberReason, `forbidden property access ".${prop}"`, node);
-      } else if (isGlobalRootIdentifier(node.expression) && FORBIDDEN_GLOBAL_PROPERTIES.has(prop)) {
+      } else if (
+        isGlobalRootIdentifier(node.expression, globalAliases) &&
+        FORBIDDEN_GLOBAL_PROPERTIES.has(prop)
+      ) {
         push(reasonForMemberName(prop) ?? 'script-forbidden-dom', `forbidden global.${prop}`, node);
       } else if (
-        isDocumentLikeExpression(node.expression) &&
-        FORBIDDEN_DOCUMENT_PROPERTIES.has(prop)
+        isDocumentLikeExpression(node.expression, documentAliases) &&
+        (FORBIDDEN_DOCUMENT_PROPERTIES.has(prop) || prop === 'defaultView')
       ) {
         push(
           prop === 'cookie' ? 'script-forbidden-storage' : 'script-forbidden-dom',
@@ -630,9 +974,23 @@ export function validateCustomBlockScript(
     }
 
     if (ts.isElementAccessExpression(node)) {
+      if (ts.isTemplateExpression(node.argumentExpression)) {
+        push(
+          'script-dynamic-global-access',
+          'interpolated template literal bracket access is forbidden',
+          node,
+        );
+      }
       const staticKey = extractStaticString(node.argumentExpression);
       const isGlobalOrDoc =
-        isGlobalRootIdentifier(node.expression) || isDocumentLikeExpression(node.expression);
+        isGlobalRootIdentifier(node.expression, globalAliases) ||
+        isDocumentLikeExpression(node.expression, documentAliases) ||
+        isSensitiveHostExpression(
+          node.expression,
+          globalAliases,
+          documentAliases,
+          sensitiveAliases,
+        );
       if (staticKey === null) {
         if (isGlobalOrDoc) {
           push(
@@ -640,14 +998,21 @@ export function validateCustomBlockScript(
             'dynamic bracket access on global/document object is forbidden',
             node,
           );
-        } else if (
-          ts.isPropertyAccessExpression(node.expression) ||
-          ts.isElementAccessExpression(node.expression) ||
-          ts.isIdentifier(node.expression)
-        ) {
+        } else {
           const base = unwrapParens(node.expression);
-          if (ts.isIdentifier(base) && STORAGE_IDENTIFIERS.has(base.text)) {
-            push('script-forbidden-storage', `access to ${base.text} is forbidden`, node);
+          if (
+            ts.isIdentifier(base) &&
+            (STORAGE_IDENTIFIERS.has(base.text) ||
+              base.text === 'Object' ||
+              base.text === 'Function')
+          ) {
+            push(
+              STORAGE_IDENTIFIERS.has(base.text)
+                ? 'script-forbidden-storage'
+                : 'script-dynamic-global-access',
+              `dynamic access on ${base.text} is forbidden`,
+              node,
+            );
           }
         }
       } else {
@@ -655,7 +1020,7 @@ export function validateCustomBlockScript(
         if (memberReason !== null) {
           push(memberReason, `forbidden bracket access ["${staticKey}"]`, node);
         } else if (
-          isGlobalRootIdentifier(node.expression) &&
+          isGlobalRootIdentifier(node.expression, globalAliases) &&
           FORBIDDEN_GLOBAL_PROPERTIES.has(staticKey)
         ) {
           push(
@@ -664,8 +1029,8 @@ export function validateCustomBlockScript(
             node,
           );
         } else if (
-          isDocumentLikeExpression(node.expression) &&
-          FORBIDDEN_DOCUMENT_PROPERTIES.has(staticKey)
+          isDocumentLikeExpression(node.expression, documentAliases) &&
+          (FORBIDDEN_DOCUMENT_PROPERTIES.has(staticKey) || staticKey === 'defaultView')
         ) {
           push(
             staticKey === 'cookie' ? 'script-forbidden-storage' : 'script-forbidden-dom',
@@ -684,8 +1049,10 @@ export function validateCustomBlockScript(
         push('script-forbidden-eval', `dynamic code API "${name}" is forbidden`, node);
       } else if (STORAGE_IDENTIFIERS.has(name)) {
         push('script-forbidden-storage', `storage API "${name}" is forbidden`, node);
-      } else if (name === 'location') {
-        push('script-forbidden-dom', 'access to global location is forbidden', node);
+      } else if (FORBIDDEN_RUNTIME_APIS.has(name)) {
+        push('script-forbidden-api', `runtime API "${name}" is forbidden`, node);
+      } else if (name === 'location' || name === 'history' || name === 'navigator') {
+        push('script-forbidden-dom', `access to global ${name} is forbidden`, node);
       } else if (GLOBAL_OBJECT_IDENTIFIERS.has(name) || name === 'document') {
         const parent = node.parent;
         const usedAsMemberHost =

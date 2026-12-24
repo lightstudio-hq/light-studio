@@ -183,12 +183,20 @@ export async function serveUiRequest(
     : segments[0] === 'assets'
       ? 'public, max-age=31536000, immutable'
       : 'no-store';
-  res.writeHead(200, {
-    'content-type':
-      CONTENT_TYPES.get(extname(resolved.file).toLowerCase()) ?? 'application/octet-stream',
+  const contentType =
+    CONTENT_TYPES.get(extname(resolved.file).toLowerCase()) ?? 'application/octet-stream';
+  const headers: Record<string, string | number> = {
+    'content-type': contentType,
     'content-length': info.size,
     'cache-control': cacheControl,
-  });
+    'x-content-type-options': 'nosniff',
+    'x-frame-options': 'SAMEORIGIN',
+  };
+  if (contentType.startsWith('text/html')) {
+    headers['content-security-policy'] =
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' ws: wss:; frame-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'; object-src 'none'";
+  }
+  res.writeHead(200, headers);
   if (method === 'HEAD') {
     res.end();
     return;

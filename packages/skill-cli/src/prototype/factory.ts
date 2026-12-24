@@ -47,6 +47,8 @@ import {
   loadBlock,
   loadProjectBlock,
   loadStyleFamily,
+  sanitizePrototypeCss,
+  sanitizePrototypeFragmentHtml,
   validateCustomBlockScript,
   type BlockInput,
   type BlockManifest,
@@ -669,12 +671,21 @@ function parseRenderDataJson(raw: string | undefined): {
 
 function isInlineOrLoopbackImageSrc(src: string): boolean {
   const trimmed = src.trim();
-  return (
-    trimmed.startsWith('data:') ||
-    trimmed.startsWith('blob:') ||
-    trimmed.startsWith('http://127.0.0.1') ||
-    trimmed.startsWith('https://127.0.0.1')
-  );
+  if (
+    /^data:image\/(?:png|jpe?g|webp|gif|avif|svg\+xml);base64,/iu.test(trimmed) ||
+    trimmed.toLowerCase().startsWith('blob:')
+  ) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      parsed.hostname === '127.0.0.1'
+    );
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -787,10 +798,15 @@ export function renderPrototypeThumbnailHtml(options: {
   );
 
   bodyHtml = bodyHtml.replace(/\{\{[^{}]+\}\}/gu, escapeHtml(options.title));
+  bodyHtml = sanitizePrototypeFragmentHtml(bodyHtml, { allowSvgDataUri: true });
 
   if (bodyHtml.trim() === '') {
     bodyHtml = `<section data-slot="root"><h2>${escapeHtml(options.title)}</h2></section>`;
   }
+
+  const safeCss = sanitizePrototypeCss(options.css);
+  const csp =
+    "default-src 'none'; style-src 'unsafe-inline'; script-src data:; img-src data: blob: http://127.0.0.1:*; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
 
   const motion = options.reducedMotion === true ? 'reduced' : 'normal';
   let runnerTag = '';
@@ -827,8 +843,9 @@ if (root) {
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}" />
   <title>${escapeHtml(options.title)}</title>
-  <style>:root { ${rootCssVars} } *, *::before, *::after { box-sizing: border-box; } html, body { margin: 0; padding: 0; background: var(--psb-bg); color: var(--psb-ink); font-family: var(--psb-font-body, system-ui, sans-serif); } #psb-proto-root { padding: 16px; } img { max-width: 100%; height: auto; } ${motion === 'reduced' ? '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }' : ''} ${options.css}</style>
+  <style>:root { ${rootCssVars} } *, *::before, *::after { box-sizing: border-box; } html, body { margin: 0; padding: 0; background: var(--psb-bg); color: var(--psb-ink); font-family: var(--psb-font-body, system-ui, sans-serif); } #psb-proto-root { padding: 16px; } img { max-width: 100%; height: auto; } ${motion === 'reduced' ? '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }' : ''} ${safeCss}</style>
 </head>
 <body>
   <main id="psb-proto-root" class="psb-block-scope" data-psb-instance="proto-preview" data-psb-root="proto-preview" data-tone="${options.tone}" data-motion="${motion}" data-inputs="${escapeHtml(JSON.stringify(data.text))}" data-params="${escapeHtml(JSON.stringify(data.params))}">${bodyHtml}</main>
@@ -1273,13 +1290,18 @@ export async function checkPrototype(
     options?.visualCaptureProvider ??
     deps.visualCaptureProvider ??
     resolveVisualCaptureProvider(deps);
+  const hasStaticErrors = issues.some((issue) => issue.severity === 'error');
   let visualAudit: PrototypeVisualAuditInfo = {
     skipped: true,
     backend: provider.backend,
-    reason: provider.backend === 'unavailable' ? 'no-capture-backend' : 'missing-source-files',
+    reason: hasStaticErrors
+      ? 'static-errors'
+      : provider.backend === 'unavailable'
+        ? 'no-capture-backend'
+        : 'missing-source-files',
   };
 
-  if (html !== undefined && css !== undefined) {
+  if (!hasStaticErrors && html !== undefined && css !== undefined) {
     const projectDoc = await readProjectDocument(root).catch(() => null);
     const theme =
       projectDoc !== null && projectDoc.ok && projectDoc.value.kind === 'v2'
