@@ -2,15 +2,14 @@
  * `psb mcp` 协作会话域工具集（Track 1A / ADR-0109）。
  */
 
-import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import {
   describeLockState,
   isAiFocusStale,
   isProjectRoot,
-  lockFilePath,
   readAiFocus,
+  releaseLockIfMatches,
   writeAiFocus,
   type AiFocusSelection,
   type AiFocusTargetKind,
@@ -177,7 +176,17 @@ async function handleSessionControl(
         return errorResult('当前锁不允许通过协作接口强制解除', { description });
       }
 
-      await rm(lockFilePath(root), { force: true });
+      if (description.lock === null) {
+        return errorResult('当前锁文件无法解析，拒绝通过协作接口盲删', { description });
+      }
+      const released = await releaseLockIfMatches(root, description.lock);
+      if (!released) {
+        return errorResult('锁状态已变化，拒绝强制解锁', { description });
+      }
+      if (ctx.sessionId === description.lock.sessionId) {
+        delete ctx.sessionId;
+        delete ctx.sessionRoot;
+      }
       return okResult({
         removed: true,
         previousLock: description.lock,

@@ -673,4 +673,173 @@ describe('psb mcp 真实流与子进程 stdio 端到端', () => {
     expect(after.isError).toBe(false);
     expect(after.data['exists']).toBe(true);
   });
+
+  it('LS-NEW-002：psb_upsert_works_and_collections 与 psb_manage_pages_and_nav 合并多语言字段并拒绝非字符串值', async () => {
+    const root = await copyMinimalFixture('mcp-ls-new-002');
+    createdDirs.push(root);
+    const extraPng = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      'base64',
+    );
+    const extraSha = createHash('sha256').update(extraPng).digest('hex');
+    const extraRel = `assets/originals/${extraSha}.png`;
+    await writeFile(join(root, ...extraRel.split('/')), extraPng);
+    const extraAssetId = '01JD8Q2W3X4Y5Z6A7B8C9D0ZZ8';
+    const extraAssetId2 = '01JD8Q2W3X4Y5Z6A7B8C9D0ZZ7';
+    const assetsFile = join(root, 'content', 'assets.json');
+    const currentAssets = JSON.parse(await readFile(assetsFile, 'utf8')) as Array<
+      Record<string, unknown>
+    >;
+    currentAssets.push(
+      {
+        id: extraAssetId,
+        sha256: extraSha,
+        bytes: extraPng.byteLength,
+        mime: 'image/png',
+        width: 1,
+        height: 1,
+        originalPath: extraRel,
+        importedAt: '2026-10-18T00:00:00.000Z',
+        title: '组照测试图 A',
+        text: {},
+        exif: null,
+        params: [],
+      },
+      {
+        id: extraAssetId2,
+        sha256: extraSha,
+        bytes: extraPng.byteLength,
+        mime: 'image/png',
+        width: 1,
+        height: 1,
+        originalPath: extraRel,
+        importedAt: '2026-10-18T00:00:00.000Z',
+        title: '组照测试图 B',
+        text: {},
+        exif: null,
+        params: [],
+      },
+    );
+    await writeFile(assetsFile, `${JSON.stringify(currentAssets, null, 2)}\n`, 'utf8');
+    await upgradeDirToV2(root);
+    await deriveOriginals(root);
+
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, deps });
+
+    // 1. 创建含多语言名称的合集 + 含多语言标题、简介、单帧说明的组照作品
+    const colCreate = await callTool(server, 41, 'psb_upsert_works_and_collections', {
+      collections: [{ name: '海边', nameLocalized: { en: 'Coast' }, order: 0 }],
+      noCommit: true,
+    });
+    expect(colCreate.isError, JSON.stringify(colCreate.data)).toBe(false);
+    expect(colCreate.data['staged']).toBe(false);
+    const listedCols = await callTool(server, 411, 'psb_list_pages_and_collections', {});
+    expect(listedCols.isError).toBe(false);
+    const colId = (
+      listedCols.data['collections'] as Array<{
+        id: string;
+        nameLocalized?: Record<string, string>;
+      }>
+    ).find((c) => c.nameLocalized?.['en'] === 'Coast')!.id;
+
+    const workCreate = await callTool(server, 42, 'psb_upsert_works_and_collections', {
+      works: [
+        {
+          assetIds: [extraAssetId, extraAssetId2],
+          title: '潮汐',
+          titleLocalized: { en: 'Tide' },
+          text: { 'zh-CN': '清晨海浪' },
+          sceneNotesLocalized: { [extraAssetId]: { en: 'First wave' } },
+        },
+      ],
+      noCommit: true,
+    });
+    expect(workCreate.isError, JSON.stringify(workCreate.data)).toBe(false);
+    const createdAssets = await callTool(server, 43, 'psb_list_assets_and_works', {});
+    const createdWorkId = (
+      createdAssets.data['works'] as Array<{ id: string; title: string }>
+    ).find((w) => w.title === '潮汐')!.id;
+
+    // 2. 增量更新多语言字段：旧语言必须保留，新语言必须合并
+    const colUpdate = await callTool(server, 44, 'psb_upsert_works_and_collections', {
+      collections: [{ id: colId, nameLocalized: { ja: '海辺' } }],
+      works: [
+        {
+          id: createdWorkId,
+          titleLocalized: { ja: '潮' },
+          text: { en: 'Morning wave' },
+          sceneNotesLocalized: { [extraAssetId]: { ja: '最初の波' } },
+        },
+      ],
+      noCommit: true,
+    });
+    expect(colUpdate.isError, JSON.stringify(colUpdate.data)).toBe(false);
+
+    const listedColsAfter = await callTool(server, 441, 'psb_list_pages_and_collections', {});
+    const colAfter = (
+      listedColsAfter.data['collections'] as Array<{
+        id: string;
+        nameLocalized?: Record<string, string>;
+      }>
+    ).find((c) => c.id === colId)!;
+    expect(colAfter.nameLocalized).toEqual({ en: 'Coast', ja: '海辺' });
+
+    const workMd = await readFile(join(root, 'content', 'works', `${createdWorkId}.md`), 'utf8');
+    expect(workMd).toContain('en: Tide');
+    expect(workMd).toContain('ja: 潮');
+    expect(workMd).toContain('zh-CN: 清晨海浪');
+    expect(workMd).toContain('en: Morning wave');
+    expect(workMd).toContain('en: First wave');
+    expect(workMd).toContain('ja: 最初の波');
+
+    // 3. 拒绝多语言映射里的非字符串值
+    const badWork = await callTool(server, 45, 'psb_upsert_works_and_collections', {
+      works: [{ id: createdWorkId, titleLocalized: { en: 123 } }],
+      noCommit: true,
+    });
+    expect(badWork.isError).toBe(true);
+    const badCol = await callTool(server, 46, 'psb_upsert_works_and_collections', {
+      collections: [{ id: colId, nameLocalized: { en: false } }],
+      noCommit: true,
+    });
+    expect(badCol.isError).toBe(true);
+
+    // 4. 页面 intro 合并与非字符串拦截
+    const pageCreate = await callTool(server, 47, 'psb_manage_pages_and_nav', {
+      action: 'create_page',
+      kind: 'custom',
+      title: '关于海边',
+      intro: { 'zh-CN': '中文简介' },
+      noCommit: true,
+    });
+    expect(pageCreate.isError, JSON.stringify(pageCreate.data)).toBe(false);
+    const pagesAfterCreate = await readPageDocuments(root);
+    const createdPage = pagesAfterCreate.find(
+      (p) => p.kind === 'v2' && p.value.title === '关于海边',
+    )!;
+    expect(createdPage.kind).toBe('v2');
+
+    const pageUpdate = await callTool(server, 48, 'psb_manage_pages_and_nav', {
+      action: 'update_page',
+      pageId: createdPage.value.id,
+      intro: { en: 'English intro' },
+      noCommit: true,
+    });
+    expect(pageUpdate.isError, JSON.stringify(pageUpdate.data)).toBe(false);
+    const pagesAfterUpdate = await readPageDocuments(root);
+    const updatedPage = pagesAfterUpdate.find((p) => p.value.id === createdPage.value.id)!;
+    expect(updatedPage.value.intro).toEqual({ 'zh-CN': '中文简介', en: 'English intro' });
+
+    const badPage = await callTool(server, 49, 'psb_manage_pages_and_nav', {
+      action: 'update_page',
+      pageId: createdPage.value.id,
+      intro: { ja: 42 },
+      noCommit: true,
+    });
+    expect(badPage.isError).toBe(true);
+  }, 60_000);
 });

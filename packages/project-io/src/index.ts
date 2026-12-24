@@ -125,6 +125,7 @@ export {
 export type { ExclusiveLockAcquireResult } from './lock.js';
 export {
   acquireLockFileExclusive,
+  releaseLockIfMatches,
   describeLock,
   isPidAlive,
   lockConflictDiagnostic,

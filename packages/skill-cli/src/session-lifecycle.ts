@@ -9,7 +9,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { readdir, rm } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
 
 import {
@@ -24,9 +24,9 @@ import {
   draftsDirPath,
   gitDirPath,
   isProjectRoot,
-  lockFilePath,
   readLockInfo,
   readSchemaVersion,
+  releaseLockIfMatches,
   resolveWritePermission,
   type ExclusiveLockAcquireResult,
   type LockInfo,
@@ -464,7 +464,7 @@ export async function finishAiSession(
     }
   }
 
-  const removeFailure = await removeLockSafe(root);
+  const removeFailure = await removeLockSafe(root, lock);
   if (removeFailure !== null) {
     return { ok: false, failure: removeFailure };
   }
@@ -481,9 +481,12 @@ export async function finishAiSession(
   };
 }
 
-async function removeLockSafe(root: string): Promise<CliFailure | null> {
+async function removeLockSafe(root: string, expected: LockInfo): Promise<CliFailure | null> {
   try {
-    await rm(lockFilePath(root), { force: true });
+    const released = await releaseLockIfMatches(root, expected);
+    if (!released) {
+      return lockedError(toLockSnapshot(expected));
+    }
     return null;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

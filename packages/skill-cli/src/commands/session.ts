@@ -23,6 +23,7 @@ import {
   lockFilePath,
   readLockInfo,
   readSchemaVersion,
+  releaseLockIfMatches,
   resolveWritePermission,
   type ExclusiveLockAcquireResult,
   type LockInfo,
@@ -250,9 +251,20 @@ async function runForceUnlock(ctx: CommandContext, input: SessionInput): Promise
   const parsed = await readLockInfo(root);
   const lock = parsed.ok && parsed.value !== null ? toLockSnapshot(parsed.value) : null;
 
-  const removeFailure = await removeLockFile(root);
-  if (removeFailure !== null) {
-    return failed(removeFailure);
+  if (parsed.ok && parsed.value !== null) {
+    try {
+      const released = await releaseLockIfMatches(root, parsed.value);
+      if (!released) {
+        return failed(lockedError(lock));
+      }
+    } catch (error) {
+      return failed(envFailureFor(error));
+    }
+  } else {
+    const removeFailure = await removeLockFile(root);
+    if (removeFailure !== null) {
+      return failed(removeFailure);
+    }
   }
 
   if (input.session.reason !== undefined) {

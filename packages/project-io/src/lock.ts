@@ -247,6 +247,28 @@ async function releaseOwnLock(root: string, expected: LockInfo): Promise<void> {
 }
 
 /**
+ * 仅当当前 `.lock` 的 pid、host、startedAt 与 sessionId 与预期完全一致时才删除，
+ * 避免解除锁检查与删除之间的并发窗口误删新持有者的锁。
+ */
+export async function releaseLockIfMatches(root: string, expected: LockInfo): Promise<boolean> {
+  const current = await readLockInfo(root);
+  if (!current.ok || current.value === null) {
+    return false;
+  }
+  const holder = current.value;
+  if (
+    holder.pid !== expected.pid ||
+    holder.host !== expected.host ||
+    holder.startedAt !== expected.startedAt ||
+    holder.sessionId !== expected.sessionId
+  ) {
+    return false;
+  }
+  await rm(lockFilePath(root), { force: true });
+  return true;
+}
+
+/**
  * 持锁执行一段写操作（packages.md §5.2 `withProjectLock`）。
  *
  * 与 §5.2 签名的差异：多一个 `context` 参数。内核在运行时拿不到自己的 `appVersion`

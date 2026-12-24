@@ -47,7 +47,10 @@ export const DEFAULT_PROJECT_GITIGNORE = [
   '.studio/',
   '.trash/',
   'dist/',
+  'exports/',
+  'checks/',
   'assets/originals/',
+  'assets/public/',
   '',
 ].join('\n');
 

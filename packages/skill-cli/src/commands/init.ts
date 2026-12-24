@@ -166,7 +166,10 @@ const GITIGNORE_TEXT = [
   '.studio/',
   '.trash/',
   'dist/',
+  'exports/',
+  'checks/',
   'assets/originals/',
+  'assets/public/',
   '',
 ].join('\n');
 

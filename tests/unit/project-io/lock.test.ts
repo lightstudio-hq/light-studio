@@ -436,3 +436,29 @@ describe('lockConflictDiagnostic', () => {
     });
   });
 });
+
+describe('releaseLockIfMatches', () => {
+  it('拒绝误删 startedAt 或 sessionId 已变化的新锁，仅在完全匹配时释放', async () => {
+    const { releaseLockIfMatches } = await import('../../../packages/project-io/src/lock.js');
+    const root = await makeTempDir('lock-release', created);
+    await writeSampleProject(root);
+    const original = {
+      pid: process.pid,
+      host: 'host-a',
+      startedAt: '2026-12-24T10:00:00.000Z',
+      appVersion: '0.1.0',
+      mode: 'session' as const,
+      sessionId: '01ARZ3NDEKTSV4RRFFQ69G5FA1',
+    };
+    const replacement = {
+      ...original,
+      startedAt: '2026-12-24T10:00:01.000Z',
+      sessionId: '01ARZ3NDEKTSV4RRFFQ69G5FA2',
+    };
+    await writeFile(lockFilePath(root), JSON.stringify(replacement), 'utf8');
+    expect(await releaseLockIfMatches(root, original)).toBe(false);
+    expect(await readLockInfo(root)).toMatchObject({ ok: true, value: replacement });
+    expect(await releaseLockIfMatches(root, replacement)).toBe(true);
+    expect(await readLockInfo(root)).toMatchObject({ ok: true, value: null });
+  });
+});
