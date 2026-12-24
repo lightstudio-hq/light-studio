@@ -6,7 +6,7 @@
  * - 按 `useRuntimeContext().runtimeMode` 自动裁剪桌面端与自托管端条目，并严格接入 `.lock` 只读保护
  */
 import '../styles/culling-protection.css';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 import {
   Checkbox,
@@ -918,6 +918,14 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       alive = false;
     };
   }, [props.client, props.restoreRevision]);
+
+  const refreshAssetsOnly = useCallback(async (): Promise<void> => {
+    if (props.client === undefined) return;
+    const res = await props.client.state().catch(() => null);
+    if (res !== null && res.ok) {
+      setLoadedAssets(res.value.assets ?? []);
+    }
+  }, [props.client]);
 
   const lastRestoreRevisionRef = useRef(props.restoreRevision);
   useEffect(() => {
@@ -2176,7 +2184,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               {props.client !== undefined ? (
                 <AssetTrashSection
                   readOnly={readOnly}
-                  {...(props.onRestored === undefined ? {} : { onChanged: props.onRestored })}
+                  onChanged={() => {
+                    void refreshAssetsOnly();
+                  }}
                   {...(props.restoreRevision === undefined
                     ? {}
                     : { refreshKey: props.restoreRevision })}

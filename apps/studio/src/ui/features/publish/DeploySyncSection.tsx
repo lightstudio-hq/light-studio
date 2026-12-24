@@ -67,6 +67,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
     'alibaba-oss',
   ];
 
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const busy =
     props.readOnly ||
     props.publishRunning ||
@@ -451,7 +452,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   className="btn btn-sm btn-with-icon"
                   data-testid="deploy-delete-secret"
                   disabled={props.readOnly}
-                  onClick={props.onDeleteSecret}
+                  onClick={() => setDeleteConfirmOpen(true)}
                   type="button"
                 >
                   <TrashIcon size={13} />
@@ -697,6 +698,19 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
           open={props.clearSnapshotsConfirmOpen === true}
           title={copy.clearSnapshotsDialog.title}
         />
+
+        <ConfirmDialog
+          cancelLabel={copy.vault.cancelEditBtn}
+          confirmLabel={copy.vault.removeSecretBtn}
+          message={copy.vault.removeSecretBtn}
+          onCancel={() => setDeleteConfirmOpen(false)}
+          onConfirm={() => {
+            setDeleteConfirmOpen(false);
+            props.onDeleteSecret();
+          }}
+          open={deleteConfirmOpen}
+          title={copy.vault.removeSecretBtn}
+        />
       </section>
     </div>
   );
@@ -755,6 +769,9 @@ export function DeploySyncSection(props: {
   const pollTimerRef = useRef<number | null>(null);
   const aliveRef = useRef(true);
   const planSeqRef = useRef(0);
+  const formDirtyRef = useRef(false);
+  const targetBusyRef = useRef(false);
+  const secretBusyRef = useRef(false);
 
   const preflight = preflightState?.epoch === currentEpoch ? preflightState.value : null;
   const plan = planState?.epoch === currentEpoch ? planState.value : null;
@@ -792,7 +809,9 @@ export function DeploySyncSection(props: {
       .then((res) => {
         if (res.ok && aliveRef.current) {
           setOverview(res.value);
-          setForm((prev) => applyOverviewTargetsToForm(res.value.targets.targets, prev));
+          if (!formDirtyRef.current) {
+            setForm((prev) => applyOverviewTargetsToForm(res.value.targets.targets, prev));
+          }
         }
       })
       .catch(() => undefined);
@@ -888,12 +907,15 @@ export function DeploySyncSection(props: {
   }
 
   const handleSaveTarget = (): void => {
+    if (targetBusyRef.current) return;
+    targetBusyRef.current = true;
     setActionError(null);
     setTargetSavedNotice(null);
     void props.client
       .saveDeployTarget(targetFromForm(platform, form))
       .then((res) => {
         if (res.ok) {
+          formDirtyRef.current = false;
           setOverview((prev) => (prev === null ? prev : { ...prev, targets: res.value.targets }));
           setTargetSavedNotice(copy.vault.targetSavedOk);
         } else {
@@ -902,11 +924,15 @@ export function DeploySyncSection(props: {
       })
       .catch(() => {
         setActionError(copy.vault.saveTargetFailed);
+      })
+      .finally(() => {
+        targetBusyRef.current = false;
       });
   };
 
   const handleSaveSecret = (): void => {
-    if (desktop?.deployVaultSave === undefined) return;
+    if (desktop?.deployVaultSave === undefined || secretBusyRef.current) return;
+    secretBusyRef.current = true;
     setVaultMessage(null);
     setActionError(null);
     const creds: Record<string, string> =
@@ -932,11 +958,15 @@ export function DeploySyncSection(props: {
       })
       .catch(() => {
         setVaultMessage(copy.vault.saveSecretErrors.fallback);
+      })
+      .finally(() => {
+        secretBusyRef.current = false;
       });
   };
 
   const handleDeleteSecret = (): void => {
-    if (desktop?.deployVaultDelete === undefined) return;
+    if (desktop?.deployVaultDelete === undefined || secretBusyRef.current) return;
+    secretBusyRef.current = true;
     void desktop
       .deployVaultDelete(profileKey)
       .then(() => {
@@ -947,7 +977,10 @@ export function DeploySyncSection(props: {
         setActionError(null);
         refreshVault();
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        secretBusyRef.current = false;
+      });
   };
 
   const runViaDesktopVault = async (
@@ -1169,6 +1202,9 @@ export function DeploySyncSection(props: {
       onCancelDiffConfirm={() => setDiffConfirmOpen(false)}
       onCancelRollback={() => setRollbackTarget(null)}
       onChangeForm={(patch) => {
+        planSeqRef.current += 1;
+        setPlanning(false);
+        formDirtyRef.current = true;
         setForm((prev) => ({ ...prev, ...patch }));
         setPlanState(null);
         setPreflightState(null);

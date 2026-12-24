@@ -146,8 +146,13 @@ export function PageCreateWizard(props: PageCreateWizardProps): ReactElement {
       return;
     }
     void client.savePage(id, { modules }).then(
-      () => {
-        finish();
+      (res) => {
+        if (res.ok) {
+          finish();
+        } else {
+          setBusy(false);
+          setRecipeFailure({ id });
+        }
       },
       () => {
         // 页面已在盘上，不重复创建：留在向导里给行内提示。

@@ -2062,6 +2062,7 @@ function MainArea(props: {
               works={data.works ?? []}
               lock={data.lock}
               readOnly={isAiTakeoverLocked}
+              schemaVersion={data.project.schemaVersion}
               onSaved={props.onWorkSaved}
             />
           </>

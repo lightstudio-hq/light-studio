@@ -160,6 +160,14 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   >({});
   const initialLoadedLayoutRef = useRef<unknown>(undefined);
   const initialDigestsLoadedRef = useRef(false);
+  const fallbackDigestSeqRef = useRef(0);
+  const pageAliveRef = useRef(true);
+  useEffect(() => {
+    pageAliveRef.current = true;
+    return () => {
+      pageAliveRef.current = false;
+    };
+  }, []);
   const [building, setBuilding] = useState<BuildViewState>(initialBuildView);
   // 自动构建任务的认领 id：发布任务走同一条事件流，只认领自己发起的构建。
   const previewRequest = useRef(0);
@@ -180,12 +188,13 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     compositions: CompositionsPayload;
   }>({ status: 'loading', blocks: { families: [] }, compositions: { families: [] } });
   const [projectMeta, setProjectMeta] = useState<{
+    readonly loaded: boolean;
     readonly lock: LockSnapshotView | null;
     readonly site?: SiteView;
     readonly navigation?: ProjectView['navigation'];
     readonly schemaVersion?: number;
     readonly addresses?: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  }>({ lock: null });
+  }>({ loaded: false, lock: null });
 
   const refreshProjectMeta = useCallback(() => {
     return client
@@ -196,6 +205,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
           setLoadedSiteTheme(result.value.project.site.theme);
         }
         setProjectMeta({
+          loaded: true,
           lock: result.value.lock,
           site: result.value.project.site,
           navigation: result.value.project.navigation,
@@ -427,13 +437,14 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       return;
     }
     let alive = true;
+    const seq = ++fallbackDigestSeqRef.current;
     void client
       .pageFallbackDigests(props.pageId, {
         layout: readyLayout,
         locale: props.sourceLocale,
       })
       .then((res) => {
-        if (alive && res.ok) {
+        if (alive && fallbackDigestSeqRef.current === seq && res.ok) {
           setFallbackDigests(res.value.digests);
         }
       })
@@ -810,10 +821,11 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       markPreviewStale();
       setPreview((current) => (current === undefined ? current : { ...current, stale: true }));
       if (draft.layout !== undefined) {
+        const seq = ++fallbackDigestSeqRef.current;
         void client
           .pageFallbackDigests(props.pageId, { locale: props.sourceLocale })
           .then((digestResult) => {
-            if (digestResult.ok) {
+            if (pageAliveRef.current && fallbackDigestSeqRef.current === seq && digestResult.ok) {
               setFallbackDigests(digestResult.value.digests);
             }
           })
@@ -933,8 +945,14 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
           if (res.ok) {
             await refreshProjectMeta();
             props.onSaved?.();
+            return true;
           }
-          return res.ok;
+          const detailParts: string[] = [];
+          if (res.precondition?.reason) detailParts.push(res.precondition.reason);
+          if (res.children && res.children.length > 0) {
+            detailParts.push(`(${res.children.join(', ')})`);
+          }
+          return detailParts.length > 0 ? detailParts.join(' ') : false;
         }}
         onSetHomePage={async (targetId) => {
           const res = await client.setHomePage(targetId);
@@ -942,10 +960,21 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
             markPreviewStale();
             await refreshProjectMeta();
             props.onSaved?.();
+            return true;
           }
-          return res.ok;
+          const detailParts: string[] = [];
+          if (res.precondition?.reason) detailParts.push(res.precondition.reason);
+          if (res.incompatible && res.incompatible.length > 0) {
+            detailParts.push(
+              `(${res.incompatible.map((entry) => `${entry.pageId}: ${entry.blocks.join(', ')}`).join('; ')})`,
+            );
+          }
+          return detailParts.length > 0 ? detailParts.join(' ') : false;
         }}
         onToggleNav={async (targetPage, putIn) => {
+          if (!projectMeta.loaded) {
+            return '项目信息仍在加载，请稍后再试。';
+          }
           const nextNav = buildToggledNavigation(
             projectMeta.navigation ?? [],
             targetPage,
@@ -961,7 +990,9 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
             markPreviewStale();
             await refreshProjectMeta();
             props.onSaved?.();
+            return undefined;
           }
+          return res.precondition?.reason ?? res.errorKind;
         }}
         onSiteFooterSave={async (nextFooter: Localized<string>) => {
           if (projectMeta.site === undefined) return false;

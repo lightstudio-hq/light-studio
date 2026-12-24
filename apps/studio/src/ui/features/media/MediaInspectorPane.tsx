@@ -1150,12 +1150,28 @@ function WorkQuickInspector(props: {
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const latestSaveRef = useRef<{
+    dirty: boolean;
+    ready: boolean;
+    flush: () => Promise<void>;
+  }>({
+    dirty: false,
+    ready: false,
+    flush: () => Promise.resolve(),
+  });
   const aliveRef = useRef(true);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      if (autoSaveTimerRef.current !== null) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+        if (latestSaveRef.current.dirty && latestSaveRef.current.ready) {
+          void latestSaveRef.current.flush();
+        }
+      }
     };
   }, []);
 
@@ -1188,8 +1204,10 @@ function WorkQuickInspector(props: {
     return patch;
   };
 
+  const workMetaReady = props.workMeta !== null && !props.workMetaLoading;
+
   const commitSave = async (overrides?: { readonly withdrawn?: boolean }): Promise<void> => {
-    if (props.readOnly || saving || titleOverLimit) {
+    if (props.readOnly || saving || titleOverLimit || !workMetaReady) {
       return;
     }
     const snapTitleDraft = titleDraft;
@@ -1229,6 +1247,11 @@ function WorkQuickInspector(props: {
 
   useEffect(() => {
     commitSaveRef.current = () => commitSave();
+    latestSaveRef.current = {
+      dirty: dirty && !props.readOnly && !titleOverLimit && savedNotice !== 'error',
+      ready: workMetaReady,
+      flush: () => commitSave(),
+    };
   });
 
   // 自动防抖保存（对齐原型 mi-autosave-hint 即时落盘手感，同时有显式撤销和保存按钮）
@@ -1242,7 +1265,7 @@ function WorkQuickInspector(props: {
       props.readOnly ||
       saving ||
       titleOverLimit ||
-      props.workMetaLoading ||
+      !workMetaReady ||
       savedNotice === 'error'
     ) {
       return;
@@ -1269,6 +1292,7 @@ function WorkQuickInspector(props: {
     titleLocDraft,
     titleOverLimit,
     withdrawnDraft,
+    workMetaReady,
   ]);
 
   const handleResetEdits = (): void => {
@@ -2084,8 +2108,9 @@ function WorkQuickInspector(props: {
                 checked={effectiveWithdrawn}
                 className="ui-switch-input"
                 data-psb="mi-withdrawn-switch"
-                disabled={props.readOnly}
+                disabled={props.readOnly || !workMetaReady || saving}
                 onChange={(event) => {
+                  if (!workMetaReady) return;
                   const next = event.target.checked;
                   setWithdrawnDraft(next);
                   setSavedNotice('idle');
@@ -2121,7 +2146,7 @@ function WorkQuickInspector(props: {
                 <button
                   className="btn btn-primary btn-sm"
                   data-psb="mi-save-work-btn"
-                  disabled={props.readOnly || saving || titleOverLimit}
+                  disabled={props.readOnly || !workMetaReady || saving || titleOverLimit}
                   onClick={() => void commitSave()}
                   type="button"
                 >

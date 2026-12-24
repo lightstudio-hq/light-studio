@@ -200,10 +200,10 @@ export interface BlockEditorViewProps {
   readonly navigation?: ProjectView['navigation'];
   readonly site?: SiteView;
   readonly readOnly?: boolean;
-  readonly onDeletePage?: (pageId: string) => Promise<boolean>;
+  readonly onDeletePage?: (pageId: string) => Promise<boolean | string>;
   readonly onDuplicatePage?: () => Promise<DuplicatePageResult>;
-  readonly onSetHomePage?: (pageId: string) => Promise<boolean>;
-  readonly onToggleNav?: (page: PageSummaryView, putInNav: boolean) => Promise<void>;
+  readonly onSetHomePage?: (pageId: string) => Promise<boolean | string>;
+  readonly onToggleNav?: (page: PageSummaryView, putInNav: boolean) => Promise<void | string>;
   readonly onSiteFooterSave?: (footer: Localized<string>) => Promise<boolean>;
   readonly onPagesUpdated?: () => void;
   readonly canUndo?: boolean;
@@ -1523,7 +1523,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         disabled={readOnly || pageTreeBusy}
                         onClick={() => {
                           setPageTreeBusy(true);
-                          void props.onToggleNav?.(p, false).finally(() => setPageTreeBusy(false));
+                          void props
+                            .onToggleNav?.(p, false)
+                            .then((res) => {
+                              if (typeof res === 'string') setPageTreeAlert(res);
+                            })
+                            .finally(() => setPageTreeBusy(false));
                         }}
                         title={bt.removeFromNav}
                         type="button"
@@ -1606,7 +1611,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         disabled={readOnly || pageTreeBusy}
                         onClick={() => {
                           setPageTreeBusy(true);
-                          void props.onToggleNav?.(p, true).finally(() => setPageTreeBusy(false));
+                          void props
+                            .onToggleNav?.(p, true)
+                            .then((res) => {
+                              if (typeof res === 'string') setPageTreeAlert(res);
+                            })
+                            .finally(() => setPageTreeBusy(false));
                         }}
                         title={bt.addToNav}
                         type="button"
@@ -2432,7 +2442,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               onCheckedChange={(checked) => {
                 if (readOnly || isHomePage || isDetailPreset) return;
                 setPageTreeBusy(true);
-                void props.onToggleNav?.(selfPage, checked).finally(() => setPageTreeBusy(false));
+                void props
+                  .onToggleNav?.(selfPage, checked)
+                  .then((res) => {
+                    if (typeof res === 'string') setPageTreeAlert(res);
+                  })
+                  .finally(() => setPageTreeBusy(false));
               }}
             />
             {isHomePage || isDetailPreset ? (
@@ -3505,9 +3520,10 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           if (target === null || props.onSetHomePage === undefined) return;
           setPageTreeBusy(true);
           setPageTreeAlert(null);
-          void props.onSetHomePage(target.id).then((ok) => {
+          void props.onSetHomePage(target.id).then((res) => {
             setPageTreeBusy(false);
-            if (!ok) setPageTreeAlert(pageMsg.setHomeFailed);
+            if (typeof res === 'string') setPageTreeAlert(res);
+            else if (!res) setPageTreeAlert(pageMsg.setHomeFailed);
           });
         }}
         open={confirmHomeTarget !== null}
@@ -3530,9 +3546,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           if (target === null || props.onDeletePage === undefined) return;
           setPageTreeBusy(true);
           setPageTreeAlert(null);
-          void props.onDeletePage(target.id).then((ok) => {
+          void props.onDeletePage(target.id).then((res) => {
             setPageTreeBusy(false);
-            if (!ok) {
+            if (typeof res === 'string') {
+              setPageTreeAlert(res);
+              return;
+            }
+            if (!res) {
               setPageTreeAlert(bt.deletePageFailed);
               return;
             }

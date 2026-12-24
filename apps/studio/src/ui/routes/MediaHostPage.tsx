@@ -1372,31 +1372,43 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     const newSeriesId = created.value.id;
     const title = seriesTitleDraft.trim();
     if (title.length > 0) {
-      await client.saveWork(newSeriesId, { title });
+      const titleRes = await client.saveWork(newSeriesId, { title });
+      if (!titleRes.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(titleRes) });
+      }
     }
 
     let blocked = 0;
     if (!keepSinglesDraft && singleWorkIdsInSeriesDraft.length > 0) {
-      const replaced = new Set(singleWorkIdsInSeriesDraft);
-      for (const col of collections) {
-        if (!col.workIds.some((id) => replaced.has(id))) {
-          continue;
-        }
-        const nextIds: string[] = [];
-        const seen = new Set<string>();
-        for (const id of col.workIds) {
-          const next = replaced.has(id) ? newSeriesId : id;
-          if (!seen.has(next)) {
-            seen.add(next);
-            nextIds.push(next);
+      const removableIds = singleWorkIdsInSeriesDraft.filter(
+        (singleId) => (pageTitleListByWork[singleId]?.length ?? 0) === 0,
+      );
+      blocked += singleWorkIdsInSeriesDraft.length - removableIds.length;
+      const replaced = new Set(removableIds);
+      if (replaced.size > 0) {
+        for (const col of collections) {
+          if (!col.workIds.some((id) => replaced.has(id))) {
+            continue;
+          }
+          const nextIds: string[] = [];
+          const seen = new Set<string>();
+          for (const id of col.workIds) {
+            const next = replaced.has(id) ? newSeriesId : id;
+            if (!seen.has(next)) {
+              seen.add(next);
+              nextIds.push(next);
+            }
+          }
+          const colRes = await client.saveCollection(col.id, { workIds: nextIds });
+          if (!colRes.ok) {
+            setNotice({ tone: 'error', text: explainStudioFailure(colRes) });
           }
         }
-        await client.saveCollection(col.id, { workIds: nextIds });
-      }
-      for (const singleId of singleWorkIdsInSeriesDraft) {
-        const delRes = await client.deleteWork(singleId);
-        if (!delRes.ok) {
-          blocked += 1;
+        for (const singleId of removableIds) {
+          const delRes = await client.deleteWork(singleId);
+          if (!delRes.ok) {
+            blocked += 1;
+          }
         }
       }
     }
@@ -2499,7 +2511,10 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
 
       {swapPhotoTarget !== null ? (
         <SwapSinglePhotoModal
-          assets={effectiveAssets}
+          assets={effectiveAssets.filter((asset) => {
+            const ownerSingleId = usageByAssetId[asset.id]?.singleWorkId ?? null;
+            return ownerSingleId === null || ownerSingleId === swapPhotoTarget.workId;
+          })}
           busy={busyAction}
           currentAssetId={swapPhotoTarget.currentAssetId}
           onClose={() => setSwapPhotoTarget(null)}

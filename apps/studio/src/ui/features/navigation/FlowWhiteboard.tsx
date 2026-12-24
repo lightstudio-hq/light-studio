@@ -354,9 +354,31 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
   const [cardSizes, setCardSizes] = useState<
     Readonly<Record<string, { readonly width: number; readonly height: number }>>
   >({});
-  const [boardPositions, setBoardPositions] = useState<Readonly<
-    Record<string, BoardNodePosition>
-  > | null>(() => readBoardPositions(siteStorageKey));
+  const [boardPositionsState, setBoardPositionsState] = useState<{
+    readonly key: string;
+    readonly value: Readonly<Record<string, BoardNodePosition>> | null;
+  }>(() => ({ key: siteStorageKey, value: readBoardPositions(siteStorageKey) }));
+  const boardPositions =
+    boardPositionsState.key === siteStorageKey
+      ? boardPositionsState.value
+      : readBoardPositions(siteStorageKey);
+  const setBoardPositions = useCallback(
+    (
+      next:
+        | Readonly<Record<string, BoardNodePosition>>
+        | null
+        | ((
+            prev: Readonly<Record<string, BoardNodePosition>> | null,
+          ) => Readonly<Record<string, BoardNodePosition>> | null),
+    ) => {
+      setBoardPositionsState((curr) => {
+        const prev = curr.key === siteStorageKey ? curr.value : readBoardPositions(siteStorageKey);
+        const resolved = typeof next === 'function' ? next(prev) : next;
+        return { key: siteStorageKey, value: resolved };
+      });
+    },
+    [siteStorageKey],
+  );
   const [cardDrag, setCardDrag] = useState<CardDragPending | null>(null);
   const [connecting, setConnecting] = useState<ConnectingState | null>(null);
   const [dotPointerStart, setDotPointerStart] = useState<{
@@ -881,6 +903,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     lang,
     ft.deletedPage,
     refreshAllContent,
+    setBoardPositions,
   ]);
 
   const handleTidyBoard = useCallback(() => {
@@ -892,7 +915,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
       tone: 'info',
       message: ft.boardTidied,
     });
-  }, [siteStorageKey, navPages, innerPages, cardSizes, ft.boardTidied]);
+  }, [siteStorageKey, navPages, innerPages, cardSizes, ft.boardTidied, setBoardPositions]);
 
   const handleFitViewport = useCallback(() => {
     const vp = viewportRef.current;
@@ -1025,6 +1048,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     siteStorageKey,
     zoom,
     completeConnectionTo,
+    setBoardPositions,
   ]);
 
   useEffect(() => {

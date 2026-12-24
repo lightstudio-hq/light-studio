@@ -47,7 +47,6 @@ import { BlockThumbImage } from './BlockThumbImage.js';
 import {
   blockCatalogKey,
   catalogBlockForInstance,
-  computeFallbackAckDigest,
   replaceBlock,
   resolveCollectionWorkIds,
   switchBindingToWorksFromCollection,
@@ -1661,28 +1660,23 @@ function BindingField(props: {
               {(() => {
                 const isConfirmed =
                   props.fallback?.mode === 'neutral-insufficient' &&
-                  (props.serverAckDigest === undefined ||
-                    props.fallback.acknowledgedDigest === props.serverAckDigest);
+                  props.serverAckDigest !== undefined &&
+                  props.fallback.acknowledgedDigest === props.serverAckDigest;
                 return (
                   <label>
                     <input
                       type="checkbox"
                       data-psb={`fallback-confirm-${input.name}`}
                       checked={isConfirmed}
+                      disabled={props.serverAckDigest === undefined}
                       onChange={(event) => {
                         if (event.target.checked) {
-                          const acknowledgedDigest =
-                            props.serverAckDigest ??
-                            computeFallbackAckDigest({
-                              block: props.block,
-                              manifest: props.manifest,
-                              inputName: input.name,
-                              binding,
-                              locale: options.locale,
-                            });
+                          if (props.serverAckDigest === undefined) {
+                            return;
+                          }
                           props.onFallbackChange({
                             mode: 'neutral-insufficient',
-                            acknowledgedDigest,
+                            acknowledgedDigest: props.serverAckDigest,
                           });
                         } else {
                           props.onFallbackChange(null);
