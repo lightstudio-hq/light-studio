@@ -1,12 +1,11 @@
 /**
  * 公开站视觉夹具准备（B2 S0）。
  *
- * 由 `tests/configs/playwright.visual.config.ts` 第三个 webServer 的命令链调用
+ * 由 `tests/configs/playwright.visual.config.ts` 的 `webServer` 命令链调用
  * （`node prepare-site.mjs && node serve-site.mjs`），不放在配置顶层：
- * Playwright 会再次求值配置模块，顶层删除会和正在运行的服务抢文件
- * （`prepare-project.mjs` 头注记的同一个坑）。
+ * Playwright 会再次求值配置模块，顶层删除会和正在运行的服务抢文件。
  *
- * 与 Studio 夹具（`prepare-project.mjs` → visual-studio）的三点差异：
+ * 与早期 Studio 夹具的三点差异：
  * 1. `site.preset` 改为内置 `editorial-black`：夹具自带 `templates/user-xx` 覆盖模板，
  *    原样构建截到的是 user-xx 而不是 B2 要重建的预设。只改 `tests/.tmp/visual-site`
  *    这份副本，夹具原文不动（`fixtures:verify` 读的是原文，不受影响）。
@@ -190,7 +189,7 @@ const COUNT_ENTRY_YAML = [
 ].join('\n');
 const COUNT_ENTRY_MD = `${COUNT_ENTRY_YAML}\n`;
 
-/** 固定提交时间（带时区偏移），与 `prepare-project.mjs` 同款，保证副本可复现。 */
+/** 固定提交时间（带时区偏移），保证夹具副本可复现。 */
 const FIXED_DATE = '2026-01-01T08:00:00+08:00';
 
 // Windows 上句柄释放有延迟，删目录要带重试（同 `tests/unit/skill-cli/helpers.ts`）。
