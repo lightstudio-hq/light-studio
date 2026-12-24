@@ -580,4 +580,41 @@ describe('psb deploy-check SSRF 防护与重定向逐跳复验', () => {
     expect(hugeVal.status).toBe('failed');
     expect(hugeVal.liveDeploy?.root.error).toContain('安全上限');
   });
+
+  it('命中 198.18.0.0/15（含 IPv4 映射 IPv6）时保持严格拦截，并给出 TUN Fake-IP 代理关闭提示', async () => {
+    const fetchCalls: string[] = [];
+    const mockFetch: typeof fetch = (input) => {
+      const target =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      fetchCalls.push(target);
+      return Promise.resolve(new Response('unexpected', { status: 200 }));
+    };
+
+    const dnsCases: ReadonlyArray<readonly [string, string]> = [
+      ['fakeip-v4.example', '198.18.0.18'],
+      ['fakeip-v6mapped.example', '::ffff:198.19.12.34'],
+    ];
+    for (const [host, fakeAddr] of dnsCases) {
+      const res = await runDeployCheck(
+        { cwd: process.cwd(), deps: makeDeps(process.cwd()).deps, json: true },
+        {
+          global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
+          deployCheck: { platform: 'generic', url: `https://${host}/`, timeoutMs: 2000 },
+        },
+        {
+          fetchImpl: mockFetch,
+          lookupAddresses: () => Promise.resolve([fakeAddr]),
+        },
+      );
+      const val = res.value as DeployCheckValue;
+      expect(val.status, host).toBe('failed');
+      const blockedItem = val.items.find((i) => i.code === 'live.ssrf_blocked');
+      expect(blockedItem, host).toBeDefined();
+      expect(blockedItem?.message).toContain('198.18.0.0/15');
+      expect(blockedItem?.message).toContain('Fake-IP');
+      expect(blockedItem?.action).toContain('全局代理');
+      expect(blockedItem?.action).toContain('直连');
+    }
+    expect(fetchCalls).toEqual([]);
+  });
 });

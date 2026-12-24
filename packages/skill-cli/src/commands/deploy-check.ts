@@ -172,6 +172,11 @@ function parseIpv4Octets(ip: string): readonly [number, number, number, number] 
   return [octets[0]!, octets[1]!, octets[2]!, octets[3]!];
 }
 
+function isFakeIpBenchmarkIpv4(octets: readonly [number, number, number, number]): boolean {
+  const [a, b] = octets;
+  return a === 198 && (b === 18 || b === 19); // 198.18.0.0/15 (benchmark / TUN Fake-IP)
+}
+
 function isBlockedPrivateIpv4(octets: readonly [number, number, number, number]): boolean {
   const [a, b, c] = octets;
   if (a === 0) return true; // 0.0.0.0/8
@@ -182,9 +187,26 @@ function isBlockedPrivateIpv4(octets: readonly [number, number, number, number])
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
   if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 (IETF protocol)
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
-  if (a === 198 && (b === 18 || b === 19)) return true; // 198.18.0.0/15 (benchmark)
+  if (isFakeIpBenchmarkIpv4(octets)) return true; // 198.18.0.0/15 (benchmark / TUN Fake-IP)
   if (a >= 224) return true; // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
   return false;
+}
+
+function isFakeIpBenchmarkAddress(rawIp: string): boolean {
+  const cleaned = stripIpv6BracketsAndZone(rawIp);
+  if (cleaned === '') return false;
+  const v4 = parseIpv4Octets(cleaned);
+  if (v4 !== null) {
+    return isFakeIpBenchmarkIpv4(v4);
+  }
+  if (isIP(cleaned) !== 6) return false;
+  const hextets = expandIpv6Hextets(cleaned);
+  if (hextets === null) return false;
+  const isIpv4Mapped = hextets.slice(0, 5).every((h) => h === 0) && hextets[5] === 0xffff;
+  if (!isIpv4Mapped) return false;
+  const h6 = hextets[6]!;
+  const h7 = hextets[7]!;
+  return isFakeIpBenchmarkIpv4([(h6 >> 8) & 0xff, h6 & 0xff, (h7 >> 8) & 0xff, h7 & 0xff]);
 }
 
 function expandIpv6Hextets(rawIpv6: string): readonly number[] | null {
@@ -349,7 +371,12 @@ async function validateProbeTargetUrl(
   guard: { readonly blockPrivateNetwork: boolean; readonly lookupAddresses: DnsLookupFn },
 ): Promise<
   | { readonly ok: true; readonly url: URL }
-  | { readonly ok: false; readonly blockedBySsrf: boolean; readonly error: string }
+  | {
+      readonly ok: false;
+      readonly blockedBySsrf: boolean;
+      readonly blockedByFakeIpProxy?: boolean;
+      readonly error: string;
+    }
 > {
   const parsed = validateHttpUrl(rawUrl);
   if (parsed === null) {
@@ -374,6 +401,14 @@ async function validateProbeTargetUrl(
 
   if (isIP(host) !== 0) {
     if (isBlockedPrivateAddress(host)) {
+      if (isFakeIpBenchmarkAddress(host)) {
+        return {
+          ok: false,
+          blockedBySsrf: true,
+          blockedByFakeIpProxy: true,
+          error: `已拦截保留测试网段地址（198.18.0.0/15，常见于本机代理虚拟网卡 TUN Fake-IP，${host}）`,
+        };
+      }
       return {
         ok: false,
         blockedBySsrf: true,
@@ -402,6 +437,14 @@ async function validateProbeTargetUrl(
   }
   for (const addr of resolvedAddresses) {
     if (isBlockedPrivateAddress(addr)) {
+      if (isFakeIpBenchmarkAddress(addr)) {
+        return {
+          ok: false,
+          blockedBySsrf: true,
+          blockedByFakeIpProxy: true,
+          error: `目标域名解析到保留网段（198.18.0.0/15，常见于本机代理虚拟网卡 TUN Fake-IP），已拦截（${host} -> ${addr}）`,
+        };
+      }
       return {
         ok: false,
         blockedBySsrf: true,
@@ -481,6 +524,7 @@ async function fetchResource(
   readonly result: LiveProbeResourceResult;
   readonly bodyText?: string;
   readonly blockedBySsrf?: boolean;
+  readonly blockedByFakeIpProxy?: boolean;
 }> {
   let currentUrl = targetUrl;
   let hops = 0;
@@ -490,6 +534,7 @@ async function fetchResource(
     if (!validated.ok) {
       return {
         blockedBySsrf: validated.blockedBySsrf,
+        ...(validated.blockedByFakeIpProxy === true ? { blockedByFakeIpProxy: true } : {}),
         result: {
           url: targetUrl,
           ...(currentUrl === targetUrl ? {} : { finalUrl: currentUrl }),
@@ -848,6 +893,9 @@ async function runPreDeployCheck(
   };
 }
 
+const FAKE_IP_SSRF_ACTION_HINT =
+  '检测到目标域名解析到了代理虚拟网卡常用的 198.18.0.0/15 保留网段（TUN Fake-IP）：请临时关闭全局代理或把目标域名加入直连规则后重试；若域名本身指向内网，请改填公网正式站点 http/https 网址。';
+
 async function runLiveProbe(
   url: string,
   args: DeployCheckArgs,
@@ -868,7 +916,10 @@ async function runLiveProbe(
         scope: 'live',
         target: rootResult.finalUrl ?? url,
         message: rootResult.error ?? '已拦截本机或内网保留地址。',
-        action: '请仅填入公开可访问的正式站点 http/https 网址。',
+        action:
+          rootFetch.blockedByFakeIpProxy === true
+            ? FAKE_IP_SSRF_ACTION_HINT
+            : '请仅填入公开可访问的正式站点 http/https 网址。',
       });
     } else {
       items.push({
@@ -972,7 +1023,10 @@ async function runLiveProbe(
             scope: 'live',
             target: localeEntry.finalUrl ?? resolvedLocaleUrl,
             message: localeEntry.error ?? '已拦截指向本机或内网的语言入口地址。',
-            action: '请检查首页跳转链接是否指向公开可访问的站点地址。',
+            action:
+              localeFetch.blockedByFakeIpProxy === true
+                ? FAKE_IP_SSRF_ACTION_HINT
+                : '请检查首页跳转链接是否指向公开可访问的站点地址。',
           });
         } else if (localeEntry.status !== 200) {
           items.push({
@@ -1022,7 +1076,10 @@ async function runLiveProbe(
           scope: 'live',
           target: sampleAsset.finalUrl ?? sampleAssetUrl,
           message: sampleAsset.error ?? '已拦截指向本机或内网的图片地址。',
-          action: '请检查页面图片引用是否指向公开可访问的站点地址。',
+          action:
+            assetFetch.blockedByFakeIpProxy === true
+              ? FAKE_IP_SSRF_ACTION_HINT
+              : '请检查页面图片引用是否指向公开可访问的站点地址。',
         });
       } else if (sampleAsset.status !== 200) {
         items.push({
