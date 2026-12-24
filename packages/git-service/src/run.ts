@@ -37,6 +37,8 @@ export interface RunGitOptions {
   env?: NodeJS.ProcessEnv;
   /** 写进子进程 stdin 的内容（`commit -F -` 用它传多行提交信息）。 */
   input?: string;
+  /** 仅限隔离候选提交（ADR-0089 / D-261）允许运行仓库本地钩子；默认关闭。 */
+  allowHooks?: boolean;
 }
 
 /** 应用私有 Git 的解析结果。`bundled` 只用于文案/诊断，不改变调用方式。 */
@@ -130,6 +132,9 @@ export async function runGit(
     'core.fsmonitor=false',
     '-c',
     'core.sshCommand=false',
+    ...(options.allowHooks === true ? [] : ['-c', 'core.hooksPath=']),
+    '-c',
+    'diff.external=',
   );
   for (const [key, value] of options.define ?? []) argv.push('-c', `${key}=${value}`);
   argv.push(...args);

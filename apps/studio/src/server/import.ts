@@ -25,6 +25,7 @@ import {
   type ParamItem,
 } from '@psb/core-schema';
 import {
+  MediaError,
   createWorkerPool,
   extractAmbientColors,
   extractImageExif,
@@ -515,10 +516,16 @@ async function applyInsideLock(
     }
     const variantsOutcome = await writePublicVariants(root, absPath, sha256, meta, protection);
     if (!variantsOutcome.ok) {
-      return variantsOutcome;
+      if (copyOutcome.value.created && variantsOutcome.removeOrphanOriginal) {
+        await rm(copyOutcome.value.path, { force: true }).catch(() => undefined);
+      }
+      return variantsOutcome.failure;
     }
     const parsed = AssetSchema.safeParse(asset);
     if (!parsed.success) {
+      if (copyOutcome.value.created) {
+        await rm(copyOutcome.value.path, { force: true }).catch(() => undefined);
+      }
       return schemaFailure(assetsRel, parsed.error);
     }
     assets.push(parsed.data);
@@ -998,7 +1005,10 @@ async function writePublicVariants(
   sha256: string,
   meta: ImageMeta,
   protection?: VariantProtectionConfig,
-): Promise<{ readonly ok: true } | StudioFailure> {
+): Promise<
+  | { readonly ok: true }
+  | { readonly ok: false; readonly failure: StudioFailure; readonly removeOrphanOriginal: boolean }
+> {
   try {
     await renderVariants(
       {
@@ -1013,7 +1023,10 @@ async function writePublicVariants(
     );
     return { ok: true };
   } catch (error) {
-    return ioFailure(error);
+    const removeOrphanOriginal =
+      error instanceof MediaError &&
+      (error.code === 'MEDIA_DECODE_FAILED' || error.code === 'MEDIA_UNSUPPORTED_FORMAT');
+    return { ok: false, failure: ioFailure(error), removeOrphanOriginal };
   }
 }
 
@@ -1046,10 +1059,53 @@ export async function completePublicVariants(
       ? await loadContentTolerant(root, { skipPages: true }).catch(() => null)
       : null;
 
+  const originalsDir = resolve(root, 'assets', 'originals');
+  const realOriginalsDir = await realpath(originalsDir).catch(() => null);
+
   for (const entry of imported) {
     try {
-      const absPath = join(root, entry.originalPath);
-      const meta = await readImageMeta(absPath);
+      const relPath = entry.originalPath;
+      if (
+        relPath.length === 0 ||
+        relPath.includes('\0') ||
+        relPath.includes('\\') ||
+        relPath.startsWith('/') ||
+        isAbsolute(relPath)
+      ) {
+        failed += 1;
+        continue;
+      }
+      const segments = relPath.split('/');
+      if (
+        segments.some((seg) => seg === '' || seg === '.' || seg === '..') ||
+        segments[0] !== 'assets' ||
+        segments[1] !== 'originals' ||
+        segments.length < 3
+      ) {
+        failed += 1;
+        continue;
+      }
+      const absPath = resolve(root, ...segments);
+      const relToOriginals = relative(originalsDir, absPath);
+      if (
+        relToOriginals.length === 0 ||
+        relToOriginals.startsWith('..') ||
+        isAbsolute(relToOriginals)
+      ) {
+        failed += 1;
+        continue;
+      }
+      if (realOriginalsDir === null) {
+        failed += 1;
+        continue;
+      }
+      const realAssetPath = await realpath(absPath);
+      const realRel = relative(realOriginalsDir, realAssetPath);
+      if (realRel.length === 0 || realRel.startsWith('..') || isAbsolute(realRel)) {
+        failed += 1;
+        continue;
+      }
+      const meta = await readImageMeta(realAssetPath);
       let protection: VariantProtectionConfig | undefined;
       let rotation: Asset['rotation'];
       if (doc !== null && doc.ok && content !== null) {

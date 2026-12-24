@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -254,5 +254,36 @@ describe('gitRestoreCommitForward', () => {
     if (!detached.ok) {
       expect(detached.detail).toContain('detached-head');
     }
+  });
+
+  it('ignores locally configured core.hooksPath and diff.external by default in runGit', async () => {
+    const root = await initRepo('hook-bypass');
+    const hooksDir = join(root, '..', `hooks-${Date.now()}`);
+    await mkdir(hooksDir, { recursive: true });
+    const marker = join(hooksDir, 'hook-ran.txt');
+    const hookFile = join(hooksDir, 'pre-commit');
+    await writeFile(hookFile, `#!/bin/sh\necho ran > "${marker.replaceAll('\\', '/')}"\nexit 1\n`, {
+      mode: 0o755,
+    });
+    const extDiffFile = join(hooksDir, 'ext-diff.sh');
+    const diffMarker = join(hooksDir, 'diff-ran.txt');
+    await writeFile(
+      extDiffFile,
+      `#!/bin/sh\necho diff > "${diffMarker.replaceAll('\\', '/')}"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    await runGit(root, ['config', '--local', 'core.hooksPath', hooksDir.replaceAll('\\', '/')]);
+    await runGit(root, ['config', '--local', 'diff.external', extDiffFile.replaceAll('\\', '/')]);
+
+    await writeFile(join(root, 'a.txt'), 'changed\n', 'utf8');
+    const diffRes = await runGit(root, ['diff', '--', 'a.txt']);
+    expect(diffRes.exitCode).toBe(0);
+    expect(await readFile(diffMarker, 'utf8').catch(() => null)).toBeNull();
+
+    await runGit(root, ['add', 'a.txt']);
+    const commitRes = await runGit(root, ['commit', '-m', 'should bypass hook']);
+    expect(commitRes.exitCode).toBe(0);
+    expect(await readFile(marker, 'utf8').catch(() => null)).toBeNull();
+    await rm(hooksDir, { recursive: true, force: true });
   });
 });

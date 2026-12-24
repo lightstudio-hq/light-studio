@@ -31,6 +31,17 @@ const EXIF_TYPE_FILTER_BYTES = [0x45, 0x78, 0x69, 0x66, 0x00] as const;
 const MAX_FTYP_SCAN_BYTES = 4096;
 
 let cachedLibheif: LibheifModule | undefined;
+/** 串行化 libheif WASM 解码，避免并发调用共用线性内存导致像素踩踏或释放竞态。 */
+let heicDecodeQueue: Promise<void> = Promise.resolve();
+
+function runHeicSerialized<T>(task: () => Promise<T>): Promise<T> {
+  const next = heicDecodeQueue.then(task, task);
+  heicDecodeQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 /**
  * 懒加载并缓存内嵌 WASM 的 `libheif` 实例，避免重复实例化开销。
@@ -253,6 +264,10 @@ function isDecodedImage(value: unknown): value is HeifDecodedImage {
  * 像素已在 `libheif` 内部按 `irot`/`imir` 旋正。
  */
 export async function decodeHeicToRgba(bytes: Buffer, absPath: string): Promise<DecodedHeicRgba> {
+  return runHeicSerialized(() => decodeHeicToRgbaSerial(bytes, absPath));
+}
+
+async function decodeHeicToRgbaSerial(bytes: Buffer, absPath: string): Promise<DecodedHeicRgba> {
   const { libheif, ctx, handle } = openPrimaryHandle(bytes, absPath);
   try {
     const decodedOrError = await libheif.heif_js_decode_image2(

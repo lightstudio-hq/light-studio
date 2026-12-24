@@ -449,4 +449,41 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
     expect(restoredConfig).not.toContain('PWNED');
     expect(restoredConfig).toContain('repositoryformatversion = 0');
   });
+
+  it('拒绝大小写/尾随点伪造的 .git 钩子、目录型 .git/config 与危险 Git 内部路径', async () => {
+    const work = await makeTempDir();
+    const evilPaths: ReadonlyArray<{ path: string; typeFlag?: string }> = [
+      { path: '.git/HOOKS/pre-commit' },
+      { path: '.git/hooks./post-checkout' },
+      { path: '.git/config/', typeFlag: '5' },
+      { path: '.git/Config' },
+      { path: '.git/config.worktree' },
+      { path: '.git/commondir' },
+      { path: '.git/gitdir' },
+      { path: '.git/objects/info/alternates' },
+    ];
+    for (const evil of evilPaths) {
+      const archivePath = join(work, `evil-${Math.random().toString(16).slice(2)}.tar.gz`);
+      await writeFile(
+        archivePath,
+        createTarGzBuffer([
+          { path: 'project.json', content: VALID_PROJECT_JSON },
+          { path: 'content/pages/home.md', content: '# ok\n' },
+          { path: evil.path, ...(evil.typeFlag ? { typeFlag: evil.typeFlag } : { content: 'x' }) },
+        ]),
+      );
+      const targetRoot = join(work, `target-${Math.random().toString(16).slice(2)}`);
+      const res = await restoreProjectArchive({
+        archivePath,
+        targetRoot,
+        packaged: false,
+        resourcesPath: '',
+      });
+      expect(res.ok, evil.path).toBe(false);
+      if (!res.ok) {
+        expect(res.code, evil.path).toBe('invalid-archive-entry');
+      }
+      expect(existsSync(targetRoot), evil.path).toBe(false);
+    }
+  });
 });

@@ -81,8 +81,6 @@ const ALLOWED_EXT_MIME = new Map<string, string>([
   ['.rw2', 'image/x-panasonic-rw2'],
 ]);
 
-const RAW_FORMAT_SET = new Set<string>(RAW_IMAGE_FORMATS);
-
 const ALLOWED_DECODED_FORMATS = new Set<ImageMeta['format']>([
   'jpeg',
   'png',
@@ -405,16 +403,18 @@ export class UploadManager {
     }
 
     const sessionDir = join(uploadsDirPath(root), uploadId);
-    const meta = await this.readSessionMeta(sessionDir);
-    if (meta === null) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'upload-not-found' },
-      });
-    }
-
+    // 在首个 await 前占坑，避免并发 commit 同时读到 meta 后重复入库与互相删目录。
     this.committing.add(uploadId);
+    let sessionExists = false;
     try {
+      const meta = await this.readSessionMeta(sessionDir);
+      if (meta === null) {
+        return failureOf({
+          errorKind: 'precondition',
+          precondition: { reason: 'upload-not-found' },
+        });
+      }
+      sessionExists = true;
       // 1. 核验分片齐全且总字节数一致
       const verifiedParts = await verifyChunkPartsComplete(sessionDir, meta, `upload:${uploadId}`);
       if (!verifiedParts.ok) {
@@ -450,12 +450,8 @@ export class UploadManager {
         });
       }
 
-      // 3.5. 非原生/容器复合格式额外实测可解码出缩略像素（防损坏 HEVC 码流或无预览 RAW 落盘）
-      if (
-        decodedMeta.format === 'heic' ||
-        decodedMeta.format === 'tiff' ||
-        RAW_FORMAT_SET.has(decodedMeta.format)
-      ) {
+      // 3.5. 全格式实测可解码出缩略像素（含损坏 JPEG/PNG/WebP/HEVC/TIFF 及无预览 RAW）
+      if (ALLOWED_DECODED_FORMATS.has(decodedMeta.format)) {
         let verifyDir: string | null = null;
         try {
           if (decodedMeta.width <= 0 || decodedMeta.height <= 0) {
@@ -565,8 +561,10 @@ export class UploadManager {
         precondition: { reason: 'invalid-image' },
       });
     } finally {
-      // 无论成功、解码失败还是写锁失败，立即清理临时分片目录。
-      await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);
+      // 无论成功、解码失败还是写锁失败，仅在会话真实存在时清理临时分片目录。
+      if (sessionExists) {
+        await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);
+      }
       this.committing.delete(uploadId);
     }
   }

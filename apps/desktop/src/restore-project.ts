@@ -54,7 +54,10 @@ const DEFAULT_PROJECT_GITIGNORE = [
   '.studio/',
   '.trash/',
   'dist/',
+  'exports/',
+  'checks/',
   'assets/originals/',
+  'assets/public/',
   '',
 ].join('\n');
 
@@ -111,24 +114,57 @@ const ALLOWED_EXACT_FILES = DESKTOP_RESTORE_ALLOWED_EXACT_FILES;
 const CLEAN_GIT_CONFIG =
   '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n';
 
+function normalizeGitPathForCheck(rel: string): string {
+  return rel
+    .split('/')
+    .map((segment) => segment.replace(/[. ]+$/u, '').toLowerCase())
+    .join('/');
+}
+
+function isExactSafeSampleHook(rel: string): boolean {
+  return (
+    rel.startsWith('.git/hooks/') &&
+    rel.endsWith('.sample') &&
+    !rel.slice('.git/hooks/'.length).includes('/')
+  );
+}
+
 function isSkippedGitArchiveEntry(rel: string, isDir: boolean): boolean {
   if (isDir) {
     return rel === '.git/hooks';
   }
-  return rel === '.git/config' || (rel.startsWith('.git/hooks/') && rel.endsWith('.sample'));
+  return rel === '.git/config' || isExactSafeSampleHook(rel);
 }
 
 function assertSafeGitArchiveEntry(rel: string, isDir: boolean, locale: DesktopLocale): void {
+  if (!rel.toLowerCase().startsWith('.git/')) {
+    return;
+  }
   const m = getDesktopMessages(locale).restoreProject;
+  const norm = normalizeGitPathForCheck(rel);
   if (
-    rel === '.git/modules' ||
-    rel.startsWith('.git/modules/') ||
-    rel === '.git/info/grafts' ||
-    rel === '.git/info/attributes'
+    (norm === '.git/config' && (isDir || rel !== '.git/config')) ||
+    norm === '.git/config.worktree' ||
+    norm.startsWith('.git/config.worktree/') ||
+    norm === '.git/modules' ||
+    norm.startsWith('.git/modules/') ||
+    norm === '.git/info/grafts' ||
+    norm.startsWith('.git/info/grafts/') ||
+    norm === '.git/info/attributes' ||
+    norm.startsWith('.git/info/attributes/') ||
+    norm === '.git/commondir' ||
+    norm.startsWith('.git/commondir/') ||
+    norm === '.git/gitdir' ||
+    norm.startsWith('.git/gitdir/') ||
+    norm === '.git/objects/info/alternates' ||
+    norm.startsWith('.git/objects/info/alternates/')
   ) {
     throw new RestoreArchiveError('invalid-archive-entry', m.illegalPath(rel));
   }
-  if (!isDir && rel.startsWith('.git/hooks/') && !rel.endsWith('.sample')) {
+  if (norm === '.git/hooks' && (!isDir || rel !== '.git/hooks')) {
+    throw new RestoreArchiveError('invalid-archive-entry', m.illegalPath(rel));
+  }
+  if (norm.startsWith('.git/hooks/') && (isDir || !isExactSafeSampleHook(rel))) {
     throw new RestoreArchiveError('invalid-archive-entry', m.nonWhitelistedFile(rel));
   }
 }

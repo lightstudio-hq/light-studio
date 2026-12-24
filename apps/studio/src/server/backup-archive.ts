@@ -105,14 +105,33 @@ async function collectBackupEntries(root: string, includeGit: boolean): Promise<
       }
       const childAbs = join(realDir, child.name);
       const childRel = `${archivePrefix}/${child.name}`;
-      if (
-        childRel === '.git/hooks' ||
-        childRel === '.git/config' ||
-        childRel === '.git/modules' ||
-        childRel === '.git/info/grafts' ||
-        childRel === '.git/info/attributes'
-      ) {
-        continue;
+      if (childRel.toLowerCase().startsWith('.git/')) {
+        const norm = childRel
+          .split('/')
+          .map((seg) => seg.replace(/[. ]+$/u, '').toLowerCase())
+          .join('/');
+        if (
+          norm === '.git/hooks' ||
+          norm.startsWith('.git/hooks/') ||
+          norm === '.git/config' ||
+          norm.startsWith('.git/config/') ||
+          norm === '.git/config.worktree' ||
+          norm.startsWith('.git/config.worktree/') ||
+          norm === '.git/modules' ||
+          norm.startsWith('.git/modules/') ||
+          norm === '.git/info/grafts' ||
+          norm.startsWith('.git/info/grafts/') ||
+          norm === '.git/info/attributes' ||
+          norm.startsWith('.git/info/attributes/') ||
+          norm === '.git/commondir' ||
+          norm.startsWith('.git/commondir/') ||
+          norm === '.git/gitdir' ||
+          norm.startsWith('.git/gitdir/') ||
+          norm === '.git/objects/info/alternates' ||
+          norm.startsWith('.git/objects/info/alternates/')
+        ) {
+          continue;
+        }
       }
       if (child.isDirectory()) {
         await walkDir(childRel, childAbs);

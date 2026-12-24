@@ -125,6 +125,14 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
     runtimeMode === 'server'
       ? new BackupRestoreManager({
           now,
+          onBeforeSwap: () => {
+            watcher.stop();
+          },
+          onAfterSwap: () => {
+            if (service.root !== null) {
+              watcher.start(service.root);
+            }
+          },
           ...(options.maxRestoreArchiveBytes === undefined
             ? {}
             : { maxRestoreArchiveBytes: options.maxRestoreArchiveBytes }),

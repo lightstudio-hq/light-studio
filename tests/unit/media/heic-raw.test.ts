@@ -893,4 +893,23 @@ describe('失败拦截：伪造后缀、截断 HEIC、坏 HEVC 负载、无预�
     await writeFile(rafPath, noPreviewRaf);
     await expectMediaError(readImageMeta(rafPath), MEDIA_ERROR_CODES.decodeFailed);
   });
+
+  it('并发 decodeHeicToRgba 串行执行且各自返回独立像素缓冲', async () => {
+    const heicBytes = await readFile(SYNTHETIC_HEIC_PATH);
+    const baseline = await heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH);
+    const results = await Promise.all([
+      heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH),
+      heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH),
+      heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH),
+    ]);
+    for (const item of results) {
+      expect(item.width).toBe(baseline.width);
+      expect(item.height).toBe(baseline.height);
+      expect(item.rgba.equals(baseline.rgba)).toBe(true);
+    }
+    const firstByte = results[0].rgba[0] ?? 0;
+    results[0].rgba[0] = (firstByte ^ 0xff) & 0xff;
+    expect(results[1].rgba.equals(baseline.rgba)).toBe(true);
+    expect(results[2].rgba.equals(baseline.rgba)).toBe(true);
+  });
 });

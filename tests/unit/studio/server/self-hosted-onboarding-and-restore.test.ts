@@ -711,6 +711,60 @@ describe('自托管第一批：空目录冷启动、网页向导建站与分片�
         expectedReason: 'invalid-archive-entry',
       },
       {
+        label: 'git-hooks-uppercase',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/HOOKS/pre-commit', type: 'file', data: '#!/bin/sh\necho pwn' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
+        label: 'git-hooks-trailing-dot',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/hooks./post-checkout', type: 'file', data: '#!/bin/sh\necho pwn' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
+        label: 'git-config-dir',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/config/', type: 'dir' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
+        label: 'git-commondir',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/commondir', type: 'file', data: '../../evil' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
+        label: 'git-config-worktree',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/config.worktree', type: 'file', data: '[core]' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
+        label: 'git-alternates',
+        tar: buildTarGz([
+          { name: 'project.json', type: 'file', data: validV2Json },
+          { name: 'content/', type: 'dir' },
+          { name: '.git/objects/info/alternates', type: 'file', data: '/tmp/evil' },
+        ]),
+        expectedReason: 'invalid-archive-entry',
+      },
+      {
         label: 'non-v2-project',
         tar: buildTarGz([
           { name: 'project.json', type: 'file', data: JSON.stringify({ schemaVersion: 1 }) },

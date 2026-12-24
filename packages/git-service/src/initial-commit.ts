@@ -918,6 +918,7 @@ async function attemptInitialCommit(
       return notCommitted('git-failed', '把本轮文件加入候选索引失败', added.stderr);
     }
     const committed = await candidate(['commit', '--quiet', '--file', '-'], {
+      allowHooks: true,
       define: [
         ['commit.gpgsign', 'false'],
         ['user.name', input.identity.name],

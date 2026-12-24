@@ -24,7 +24,11 @@ import type { StudioFailure } from './types.js';
 export type OriginalCopyResult =
   | {
       readonly ok: true;
-      readonly value: { readonly path: string; readonly bytes: number };
+      readonly value: {
+        readonly path: string;
+        readonly bytes: number;
+        readonly created: boolean;
+      };
     }
   | StudioFailure;
 
@@ -96,7 +100,7 @@ export async function ensureOriginal(
     if (landedHash !== input.sha256) {
       return preconditionFailure('invalid-state', input.relPath);
     }
-    return { ok: true, value: { path: target, bytes: landed.size } };
+    return { ok: true, value: { path: target, bytes: landed.size, created: true } };
   } catch (error) {
     return ioFailure(error);
   }
@@ -115,7 +119,7 @@ async function reuseExisting(
   if (actual !== sha256) {
     return preconditionFailure('invalid-state', relPath);
   }
-  return { ok: true, value: { path: target, bytes: info.size } };
+  return { ok: true, value: { path: target, bytes: info.size, created: false } };
 }
 
 async function statOrNull(target: string): Promise<Stats | null> {

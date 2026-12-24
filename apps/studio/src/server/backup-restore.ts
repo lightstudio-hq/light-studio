@@ -20,6 +20,7 @@ import type { IncomingMessage } from 'node:http';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import { createGunzip } from 'node:zlib';
 
+import { AssetSchema } from '@psb/core-schema';
 import { APP_GIT_IDENTITY, formatCommitMessage, gitCommit, gitInit } from '@psb/git-service';
 import {
   ensureProjectLayout,
@@ -101,6 +102,8 @@ export interface BackupRestoreManagerOptions {
   readonly maxRestoreExtractedBytes?: number;
   readonly getAvailableDiskBytes?: (dir: string) => Promise<number>;
   readonly orphanMaxAgeMs?: number;
+  readonly onBeforeSwap?: () => void;
+  readonly onAfterSwap?: (root: string) => void;
 }
 
 class RestoreValidationError extends Error {
@@ -238,24 +241,69 @@ const ALLOWED_EXACT_FILES = BACKUP_ALLOWED_EXACT_FILES;
 const CLEAN_GIT_CONFIG =
   '[core]\n\trepositoryformatversion = 0\n\tfilemode = false\n\tbare = false\n\tlogallrefupdates = true\n';
 
+function normalizeGitPathForCheck(rel: string): string {
+  return rel
+    .split('/')
+    .map((segment) => segment.replace(/[. ]+$/u, '').toLowerCase())
+    .join('/');
+}
+
+function isExactSafeSampleHook(rel: string): boolean {
+  return (
+    rel.startsWith('.git/hooks/') &&
+    rel.endsWith('.sample') &&
+    !rel.slice('.git/hooks/'.length).includes('/')
+  );
+}
+
 function isSkippedGitArchiveEntry(rel: string, isDir: boolean): boolean {
   if (isDir) {
     return rel === '.git/hooks';
   }
-  return rel === '.git/config' || (rel.startsWith('.git/hooks/') && rel.endsWith('.sample'));
+  return rel === '.git/config' || isExactSafeSampleHook(rel);
+}
+
+function isForbiddenGitPath(norm: string, isDir: boolean): boolean {
+  if (norm === '.git/config' && isDir) {
+    return true;
+  }
+  return (
+    norm === '.git/config.worktree' ||
+    norm.startsWith('.git/config.worktree/') ||
+    norm === '.git/modules' ||
+    norm.startsWith('.git/modules/') ||
+    norm === '.git/info/grafts' ||
+    norm.startsWith('.git/info/grafts/') ||
+    norm === '.git/info/attributes' ||
+    norm.startsWith('.git/info/attributes/') ||
+    norm === '.git/commondir' ||
+    norm.startsWith('.git/commondir/') ||
+    norm === '.git/gitdir' ||
+    norm.startsWith('.git/gitdir/') ||
+    norm === '.git/objects/info/alternates' ||
+    norm.startsWith('.git/objects/info/alternates/')
+  );
 }
 
 function assertSafeGitArchiveEntry(rel: string, isDir: boolean): void {
-  if (
-    rel === '.git/modules' ||
-    rel.startsWith('.git/modules/') ||
-    rel === '.git/info/grafts' ||
-    rel === '.git/info/attributes'
-  ) {
+  if (!rel.toLowerCase().startsWith('.git/')) {
+    return;
+  }
+  const norm = normalizeGitPathForCheck(rel);
+  if (isForbiddenGitPath(norm, isDir)) {
     throw new RestoreValidationError('invalid-archive-entry', `禁止的 Git 内部路径：${rel}`);
   }
-  if (!isDir && rel.startsWith('.git/hooks/') && !rel.endsWith('.sample')) {
-    throw new RestoreValidationError('invalid-archive-entry', `禁止的 Git 钩子文件：${rel}`);
+  // 拦截大小写或尾随点/空格伪造的 .git/config、.git/hooks（Windows 文件系统不区分大小写且裁剪尾随点/空格）。
+  if (norm === '.git/config' && rel !== '.git/config') {
+    throw new RestoreValidationError('invalid-archive-entry', `禁止的 Git 内部路径：${rel}`);
+  }
+  if (norm === '.git/hooks' && (!isDir || rel !== '.git/hooks')) {
+    throw new RestoreValidationError('invalid-archive-entry', `禁止的 Git 钩子路径：${rel}`);
+  }
+  if (norm.startsWith('.git/hooks/')) {
+    if (isDir || !isExactSafeSampleHook(rel)) {
+      throw new RestoreValidationError('invalid-archive-entry', `禁止的 Git 钩子文件：${rel}`);
+    }
   }
 }
 
@@ -575,6 +623,29 @@ function isInside(root: string, target: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+function isSafeOriginalRelativePath(root: string, relPath: string): boolean {
+  if (
+    relPath.length === 0 ||
+    relPath.includes('\0') ||
+    relPath.includes('\\') ||
+    relPath.startsWith('/') ||
+    isAbsolute(relPath)
+  ) {
+    return false;
+  }
+  const segments = relPath.split('/');
+  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
+    return false;
+  }
+  if (segments[0] !== 'assets' || segments[1] !== 'originals' || segments.length < 3) {
+    return false;
+  }
+  const originalsRoot = resolve(root, 'assets', 'originals');
+  const resolved = resolve(root, ...segments);
+  const rel = relative(originalsRoot, resolved);
+  return rel.length > 0 && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
 async function readImportedAssetsForDerivation(root: string): Promise<ImportedAsset[]> {
   try {
     const raw: unknown = JSON.parse(await readFile(join(root, 'content', 'assets.json'), 'utf8'));
@@ -583,22 +654,19 @@ async function readImportedAssetsForDerivation(root: string): Promise<ImportedAs
     }
     const items: ImportedAsset[] = [];
     for (const entry of raw) {
-      if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
+      const parsed = AssetSchema.safeParse(entry);
+      if (!parsed.success) {
         continue;
       }
-      const rec = entry as Record<string, unknown>;
-      if (
-        typeof rec['id'] === 'string' &&
-        typeof rec['sha256'] === 'string' &&
-        typeof rec['originalPath'] === 'string'
-      ) {
-        items.push({
-          assetId: rec['id'],
-          sha256: rec['sha256'],
-          originalPath: rec['originalPath'],
-          workId: null,
-        });
+      if (!isSafeOriginalRelativePath(root, parsed.data.originalPath)) {
+        continue;
       }
+      items.push({
+        assetId: parsed.data.id,
+        sha256: parsed.data.sha256,
+        originalPath: parsed.data.originalPath,
+        workId: null,
+      });
     }
     return items;
   } catch {
@@ -906,7 +974,8 @@ export class BackupRestoreManager {
         });
       }
       const siteName = stagedProj.value.value.site.name;
-      const prevDir = join(sessionDir, 'prev');
+      // 将旧目录暂存区置于 sessionDir 之外，确保恢复失败且回退也受阻时不会在 finally 里误删旧站点。
+      const prevDir = join(options.root, '.studio', `restore-prev-${options.restoreId}`);
 
       return await options.mutex.run(async () => {
         if (options.service.runningTaskKind !== null) {
@@ -922,142 +991,188 @@ export class BackupRestoreManager {
         }
 
         await mkdir(options.root, { recursive: true });
-        const lockOptions = hasExisting
-          ? ({ waitSeconds: 0, purpose: 'block-project' } as const)
-          : ({ waitSeconds: 0 } as const);
-        const locked = await withWriteLock(
-          options.root,
-          { appVersion: options.service.appVersion },
-          lockOptions,
-          async (): Promise<ServiceResult<BackupRestoreCommitPayload>> => {
-            await mkdir(prevDir, { recursive: true });
-            const movedToPrev: string[] = [];
+        this.options.onBeforeSwap?.();
+        try {
+          const lockOptions = hasExisting
+            ? ({ waitSeconds: 0, purpose: 'block-project' } as const)
+            : ({ waitSeconds: 0 } as const);
+          const locked = await withWriteLock(
+            options.root,
+            { appVersion: options.service.appVersion },
+            lockOptions,
+            async (): Promise<ServiceResult<BackupRestoreCommitPayload>> => {
+              await mkdir(prevDir, { recursive: true });
+              const movedToPrev: string[] = [];
+              const addedToRoot = new Set<string>();
+              let swapSucceeded = false;
 
-            const rollbackSwap = async (): Promise<void> => {
-              const currentRootEntries = await readdir(options.root).catch(() => []);
-              for (const name of currentRootEntries) {
-                if (name === '.studio' || name === '.lock') {
-                  continue;
-                }
-                await rm(join(options.root, name), { recursive: true, force: true }).catch(
-                  () => undefined,
-                );
-              }
-              for (const prevName of movedToPrev) {
-                await renameWithRetry(join(prevDir, prevName), join(options.root, prevName)).catch(
-                  () => undefined,
-                );
-              }
-            };
-
-            try {
-              const rootEntries = await readdir(options.root).catch(() => []);
-              for (const entry of rootEntries) {
-                if (entry === '.studio' || entry === '.lock') {
-                  continue;
-                }
-                await renameWithRetry(join(options.root, entry), join(prevDir, entry));
-                movedToPrev.push(entry);
-              }
-
-              const stagedEntries = (await readdir(stagedDir)).filter(
-                (name) => name !== '.studio' && name !== '.lock',
-              );
-              stagedEntries.sort((a, b) =>
-                a === '.git' ? 1 : b === '.git' ? -1 : a.localeCompare(b, 'en'),
-              );
-              for (const entry of stagedEntries) {
-                await renameWithRetry(join(stagedDir, entry), join(options.root, entry));
-              }
-
-              await ensureProjectLayout(options.root);
-
-              const gitignorePath = join(options.root, '.gitignore');
-              if ((await stat(gitignorePath).catch(() => null)) === null) {
-                await writeFile(gitignorePath, DEFAULT_PROJECT_GITIGNORE, 'utf8');
-              }
-              const gitattributesPath = join(options.root, '.gitattributes');
-              if ((await stat(gitattributesPath).catch(() => null)) === null) {
-                await writeFile(gitattributesPath, DEFAULT_PROJECT_GITATTRIBUTES, 'utf8');
-              }
-
-              const gitDirInfo = await stat(join(options.root, '.git')).catch(() => null);
-              let gitRestored = gitDirInfo !== null && gitDirInfo.isDirectory();
-              let initializedGit = false;
-
-              if (gitRestored) {
-                await writeFile(join(options.root, '.git', 'config'), CLEAN_GIT_CONFIG, 'utf8');
-              } else {
-                const initRes = await gitInit(options.root);
-                if (!initRes.ok) {
-                  throw new Error('git-init-failed');
-                }
-                const trackPaths: string[] = [];
-                for (const candidate of BACKUP_GIT_TRACK_PATHS) {
-                  if ((await stat(join(options.root, candidate)).catch(() => null)) !== null) {
-                    trackPaths.push(candidate);
+              const recordNewlyCreatedEntries = async (
+                before: ReadonlySet<string>,
+              ): Promise<void> => {
+                const after = await readdir(options.root).catch(() => []);
+                for (const name of after) {
+                  if (name !== '.studio' && name !== '.lock' && !before.has(name)) {
+                    addedToRoot.add(name);
                   }
                 }
-                if (trackPaths.length > 0) {
-                  const commitMsg = formatCommitMessage({
-                    command: 'restore',
-                    summary: `从备份归档重建历史（${siteName}）`,
-                    details: { files: restoredFiles },
-                  });
-                  const commitRes = await gitCommit(options.root, {
-                    message: commitMsg,
-                    paths: trackPaths,
-                    identity: APP_GIT_IDENTITY,
-                  });
-                  if (!commitRes.ok) {
-                    throw new Error('git-commit-failed');
-                  }
-                }
-                initializedGit = true;
-                gitRestored = false;
-              }
-
-              const opened = await options.service.open(options.root);
-              if (!opened.ok) {
-                await rollbackSwap();
-                return opened;
-              }
-
-              const restoredAt = options.service.kernelDeps.now().toISOString();
-              return {
-                ok: true,
-                value: {
-                  siteName,
-                  restoredFiles,
-                  gitRestored,
-                  initializedGit,
-                  restoredAt,
-                },
               };
-            } catch (error) {
-              await rollbackSwap();
-              return ioFailure(error);
-            }
-          },
-        );
 
-        if (!locked.ok) {
-          return failureOf(locked.failure);
-        }
-        const inner = locked.value;
-        if (!inner.ok) {
-          return inner;
-        }
+              const rollbackSwap = async (): Promise<readonly string[]> => {
+                for (const name of addedToRoot) {
+                  if (name === '.studio' || name === '.lock') {
+                    continue;
+                  }
+                  await rm(join(options.root, name), { recursive: true, force: true }).catch(
+                    () => undefined,
+                  );
+                }
+                const rollbackFailures: string[] = [];
+                for (const prevName of movedToPrev) {
+                  try {
+                    await renameWithRetry(join(prevDir, prevName), join(options.root, prevName));
+                  } catch (restoreError) {
+                    const detail =
+                      restoreError instanceof Error ? restoreError.message : String(restoreError);
+                    rollbackFailures.push(`${prevName}: ${detail}`);
+                  }
+                }
+                return rollbackFailures;
+              };
 
-        if (options.service.backgroundDerivation) {
-          const assets = await readImportedAssetsForDerivation(options.root);
-          if (assets.length > 0) {
-            scheduleVariantCompletion(options.root, assets);
+              const finishRollback = async (
+                originalError: ServiceResult<never>,
+              ): Promise<ServiceResult<never>> => {
+                const failures = await rollbackSwap();
+                if (failures.length === 0) {
+                  await rm(prevDir, { recursive: true, force: true }).catch(() => undefined);
+                  return originalError;
+                }
+                return ioFailure(
+                  new Error(
+                    `备份恢复失败，且部分旧文件暂存于 ${prevDir} 未能自动迁回：${failures.join('；')}`,
+                  ),
+                );
+              };
+
+              try {
+                const rootEntries = await readdir(options.root).catch(() => []);
+                for (const entry of rootEntries) {
+                  if (entry === '.studio' || entry === '.lock') {
+                    continue;
+                  }
+                  await renameWithRetry(join(options.root, entry), join(prevDir, entry));
+                  movedToPrev.push(entry);
+                }
+
+                const stagedEntries = (await readdir(stagedDir)).filter(
+                  (name) => name !== '.studio' && name !== '.lock',
+                );
+                stagedEntries.sort((a, b) =>
+                  a === '.git' ? 1 : b === '.git' ? -1 : a.localeCompare(b, 'en'),
+                );
+                for (const entry of stagedEntries) {
+                  await renameWithRetry(join(stagedDir, entry), join(options.root, entry));
+                  addedToRoot.add(entry);
+                }
+
+                const beforeLayout = new Set(await readdir(options.root).catch(() => []));
+                await ensureProjectLayout(options.root);
+
+                const gitignorePath = join(options.root, '.gitignore');
+                if ((await stat(gitignorePath).catch(() => null)) === null) {
+                  await writeFile(gitignorePath, DEFAULT_PROJECT_GITIGNORE, 'utf8');
+                }
+                const gitattributesPath = join(options.root, '.gitattributes');
+                if ((await stat(gitattributesPath).catch(() => null)) === null) {
+                  await writeFile(gitattributesPath, DEFAULT_PROJECT_GITATTRIBUTES, 'utf8');
+                }
+                await recordNewlyCreatedEntries(beforeLayout);
+
+                const gitDirInfo = await stat(join(options.root, '.git')).catch(() => null);
+                let gitRestored = gitDirInfo !== null && gitDirInfo.isDirectory();
+                let initializedGit = false;
+
+                if (gitRestored) {
+                  await writeFile(join(options.root, '.git', 'config'), CLEAN_GIT_CONFIG, 'utf8');
+                } else {
+                  const beforeGitInit = new Set(await readdir(options.root).catch(() => []));
+                  const initRes = await gitInit(options.root);
+                  await recordNewlyCreatedEntries(beforeGitInit);
+                  if (!initRes.ok) {
+                    throw new Error('git-init-failed');
+                  }
+                  const trackPaths: string[] = [];
+                  for (const candidate of BACKUP_GIT_TRACK_PATHS) {
+                    if ((await stat(join(options.root, candidate)).catch(() => null)) !== null) {
+                      trackPaths.push(candidate);
+                    }
+                  }
+                  if (trackPaths.length > 0) {
+                    const commitMsg = formatCommitMessage({
+                      command: 'restore',
+                      summary: `从备份归档重建历史（${siteName}）`,
+                      details: { files: restoredFiles },
+                    });
+                    const commitRes = await gitCommit(options.root, {
+                      message: commitMsg,
+                      paths: trackPaths,
+                      identity: APP_GIT_IDENTITY,
+                    });
+                    if (!commitRes.ok) {
+                      throw new Error('git-commit-failed');
+                    }
+                  }
+                  initializedGit = true;
+                  gitRestored = false;
+                }
+
+                const opened = await options.service.open(options.root);
+                if (!opened.ok) {
+                  return await finishRollback(opened);
+                }
+
+                swapSucceeded = true;
+                await rm(prevDir, { recursive: true, force: true }).catch(() => undefined);
+                const restoredAt = options.service.kernelDeps.now().toISOString();
+                return {
+                  ok: true,
+                  value: {
+                    siteName,
+                    restoredFiles,
+                    gitRestored,
+                    initializedGit,
+                    restoredAt,
+                  },
+                };
+              } catch (error) {
+                if (swapSucceeded) {
+                  return ioFailure(error);
+                }
+                return await finishRollback(ioFailure(error));
+              }
+            },
+          );
+
+          if (!locked.ok) {
+            return failureOf(locked.failure);
           }
+          const inner = locked.value;
+          if (!inner.ok) {
+            return inner;
+          }
+
+          if (options.service.backgroundDerivation) {
+            const assets = await readImportedAssetsForDerivation(options.root);
+            if (assets.length > 0) {
+              scheduleVariantCompletion(options.root, assets);
+            }
+          }
+          options.service.bumpRevision();
+          options.hub.broadcast({ type: 'file.changed', path: 'project.json' });
+          return inner;
+        } finally {
+          this.options.onAfterSwap?.(options.root);
         }
-        options.service.bumpRevision();
-        options.hub.broadcast({ type: 'file.changed', path: 'project.json' });
-        return inner;
       });
     } finally {
       await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);

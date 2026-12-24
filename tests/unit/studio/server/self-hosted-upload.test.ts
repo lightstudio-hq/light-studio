@@ -660,4 +660,98 @@ describe('自托管模式 ②：3 步断点分片上传、四重 CSRF 与配额�
     const putRes = await putPromise;
     expect(putRes.kind).toBe('ok');
   });
+
+  it('并发双次 commit 互斥拦截且损坏 PNG 不滞留原件', async () => {
+    const { PassThrough } = await import('node:stream');
+    const { UploadManager } = await import('../../../../apps/studio/src/server/upload.js');
+    const root = await createV2Site('double-commit-and-corrupt-png');
+    initGitRepo(root);
+    const manager = new UploadManager({ now: () => FIXED_NOW });
+
+    // 1. 合法头但坏像素数据的 PNG：拒绝且 assets/originals 为空
+    const badPng = makePng(24, 24, 128);
+    // 破坏 IDAT 中部字节，保留 IHDR 以便 metadata() 通过但像素解码失败
+    const idatIdx = badPng.indexOf('IDAT');
+    expect(idatIdx).toBeGreaterThan(0);
+    badPng[idatIdx + 10] = (badPng[idatIdx + 10]! ^ 0xff) & 0xff;
+    badPng[idatIdx + 11] = (badPng[idatIdx + 11]! ^ 0xff) & 0xff;
+
+    const initBad = await manager.initUpload(root, {
+      fileName: 'corrupt.png',
+      bytes: badPng.length,
+      mime: 'image/png',
+      totalChunks: 1,
+      chunkSize: badPng.length,
+    });
+    expect(initBad.ok).toBe(true);
+    if (!initBad.ok || !('uploadId' in initBad.value)) return;
+    const badStream = new PassThrough();
+    (badStream as unknown as { headers: Record<string, string> }).headers = {
+      'content-length': String(badPng.length),
+    };
+    const badPut = manager.writeChunk(root, initBad.value.uploadId, '0', badStream as never);
+    badStream.end(badPng);
+    expect((await badPut).kind).toBe('ok');
+
+    const badCommit = await manager.commitUpload(
+      root,
+      initBad.value.uploadId,
+      {},
+      {
+        appVersion: '0.0.0-test',
+        now: () => FIXED_NOW,
+        newId: () => '01ARZ3NDEKTSV4RRFFQ69G5FA2',
+        onFilesWritten: () => {},
+      },
+      false,
+    );
+    expect(badCommit.ok).toBe(false);
+    if (!badCommit.ok) {
+      expect((badCommit as { precondition?: { reason: string } }).precondition?.reason).toBe(
+        'invalid-image',
+      );
+    }
+    const originals = await readdir(join(root, 'assets', 'originals')).catch(() => []);
+    expect(originals).toEqual([]);
+
+    // 2. 并发两次 commit：第二次在首个 await 前被 upload-commit-in-progress 拦下
+    const goodPng = makePng(16, 16, 80);
+    const initGood = await manager.initUpload(root, {
+      fileName: 'double.png',
+      bytes: goodPng.length,
+      mime: 'image/png',
+      totalChunks: 1,
+      chunkSize: goodPng.length,
+    });
+    expect(initGood.ok).toBe(true);
+    if (!initGood.ok || !('uploadId' in initGood.value)) return;
+    const goodStream = new PassThrough();
+    (goodStream as unknown as { headers: Record<string, string> }).headers = {
+      'content-length': String(goodPng.length),
+    };
+    const goodPut = manager.writeChunk(root, initGood.value.uploadId, '0', goodStream as never);
+    goodStream.end(goodPng);
+    expect((await goodPut).kind).toBe('ok');
+
+    const deps = {
+      appVersion: '0.0.0-test',
+      now: () => FIXED_NOW,
+      newId: () => '01ARZ3NDEKTSV4RRFFQ69G5FA3',
+      onFilesWritten: () => {},
+    };
+    const [c1, c2] = await Promise.all([
+      manager.commitUpload(root, initGood.value.uploadId, {}, deps, false),
+      manager.commitUpload(root, initGood.value.uploadId, {}, deps, false),
+    ]);
+    const results = [c1, c2];
+    expect(results.some((r) => r.ok)).toBe(true);
+    expect(
+      results.some(
+        (r) =>
+          !r.ok &&
+          (r as { precondition?: { reason: string } }).precondition?.reason ===
+            'upload-commit-in-progress',
+      ),
+    ).toBe(true);
+  });
 });
