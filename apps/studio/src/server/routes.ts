@@ -616,6 +616,8 @@ export async function handleRequest(
         'content-type': result.contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "frame-ancestors 'self'; object-src 'none'; connect-src 'none'",
       });
       res.end(bytes);
     });
@@ -664,6 +666,8 @@ export async function handleRequest(
         'content-type': result.contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "frame-ancestors 'self'; object-src 'none'; connect-src 'none'",
       });
       res.end(bytes);
     });
@@ -706,6 +710,8 @@ export async function handleRequest(
         'content-type': result.contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "frame-ancestors 'self'; object-src 'none'; connect-src 'none'",
       });
       res.end(bytes);
     });

@@ -538,6 +538,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 id="pub-canvas-frame"
                 onLoad={syncFrameHeight}
                 ref={frameRef}
+                sandbox="allow-scripts allow-same-origin"
                 src={src}
                 style={frameHeight === null ? undefined : { height: `${String(frameHeight)}px` }}
                 title={copy.iframeTitle}

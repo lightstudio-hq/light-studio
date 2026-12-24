@@ -769,6 +769,7 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
                     data-psb="preview-frame"
                     id="site-canvas-frame"
                     ref={frameRef}
+                    sandbox="allow-scripts allow-same-origin"
                     src={src}
                     style={props.previewMode ? undefined : { height: `${contentHeightPx}px` }}
                     title={ct.liveCanvasTitle}

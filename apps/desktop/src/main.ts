@@ -17,7 +17,7 @@
  * 显示窗口 / 打开最近项目 / 退出；构建任务成功完成且窗口不可见时发系统通知，
  * 点击唤回窗口。托盘与通知的失败一律只记日志，不阻断主流程。
  */
-import { existsSync } from 'node:fs';
+import { constants as fsConstants, existsSync, realpathSync } from 'node:fs';
 import {
   appendFile,
   copyFile,
@@ -47,6 +47,7 @@ import {
   session as electronSession,
   shell,
   Tray,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
   type OpenDialogOptions,
@@ -263,14 +264,56 @@ function applyLocaleToShell(locale: DesktopLocale): void {
   }
 }
 
+function isTrustedIpcEvent(
+  event: IpcMainEvent | IpcMainInvokeEvent,
+  options: { readonly allowLauncher?: boolean } = {},
+): boolean {
+  const frame = event.senderFrame;
+  if (frame === null || frame !== event.sender.mainFrame) {
+    return false;
+  }
+  const frameUrl = frame.url;
+  if (
+    options.allowLauncher === true &&
+    launcherWindow !== null &&
+    !launcherWindow.isDestroyed() &&
+    event.sender === launcherWindow.webContents &&
+    frameUrl.startsWith('file://')
+  ) {
+    return true;
+  }
+  if (session === null) {
+    return false;
+  }
+  try {
+    const allowed = new URL(session.uiUrl);
+    const actual = new URL(frameUrl);
+    return actual.origin === allowed.origin && actual.pathname.startsWith(allowed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function assertTrustedIpc(
+  event: IpcMainInvokeEvent,
+  options: { readonly allowLauncher?: boolean } = {},
+): void {
+  if (!isTrustedIpcEvent(event, options)) {
+    throw new Error('Untrusted IPC sender');
+  }
+}
+
 // D-147：preload 在窗口加载时 sendSync 一次，处理器必须先于第一个窗口注册。
 ipcMain.on('psb:session:sync', (event) => {
-  event.returnValue = session;
+  event.returnValue = isTrustedIpcEvent(event, { allowLauncher: false }) ? session : null;
 });
 ipcMain.on('psb:ui-lang:sync', (event) => {
-  event.returnValue = getActiveLocale();
+  event.returnValue = isTrustedIpcEvent(event, { allowLauncher: true })
+    ? getActiveLocale()
+    : DEFAULT_DESKTOP_LOCALE;
 });
-ipcMain.handle('psb:ui-lang:set', async (_event, rawLang: unknown) => {
+ipcMain.handle('psb:ui-lang:set', async (event, rawLang: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
   const current = getActiveLocale();
   const next = resolveDesktopLocale(typeof rawLang === 'string' ? rawLang : undefined, current);
   activeLocale = next;
@@ -279,44 +322,95 @@ ipcMain.handle('psb:ui-lang:set', async (_event, rawLang: unknown) => {
   applyLocaleToShell(next);
   return next;
 });
-ipcMain.handle('psb:project:pick', () => pickProjectRoot(1));
+ipcMain.handle('psb:project:pick', (event) => {
+  assertTrustedIpc(event);
+  return pickProjectRoot(1);
+});
 // 导入页的照片来源目录：任意本机文件夹（校验与扫描由内核导入链路负责）。
-ipcMain.handle('psb:directory:pick', (event) =>
-  pickDirectory(
+ipcMain.handle('psb:directory:pick', (event) => {
+  assertTrustedIpc(event);
+  return pickDirectory(
     BrowserWindow.fromWebContents(event.sender) ?? undefined,
     getDesktopMessages(getActiveLocale()).dialogs.pickPhotosTitle,
-  ),
-);
-ipcMain.handle('psb:project:open', (_event, root: unknown) => openProject(root));
+  );
+});
+ipcMain.handle('psb:project:open', (event, root: unknown) => {
+  assertTrustedIpc(event);
+  return openProject(root);
+});
 // 阶段 3-1 顶栏与启动页最近站点管理：严格白名单具名通道。
-ipcMain.handle('psb:project:recent', () => getRecentProjectsForUi());
-ipcMain.handle('psb:project:recent-remove', (_event, root: unknown) => removeRecentProject(root));
-ipcMain.handle('psb:project:recent-pin', (_event, root: unknown) => togglePinRecentProject(root));
-ipcMain.handle('psb:logs:open', () => openLogsFolder());
-ipcMain.handle('psb:project:switch', (event, root: unknown) => switchProject(event, root));
-ipcMain.handle('psb:site:new-from-app', () => {
+ipcMain.handle('psb:project:recent', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return getRecentProjectsForUi();
+});
+ipcMain.handle('psb:project:recent-remove', (event, root: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return removeRecentProject(root);
+});
+ipcMain.handle('psb:project:recent-pin', (event, root: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return togglePinRecentProject(root);
+});
+ipcMain.handle('psb:logs:open', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return openLogsFolder();
+});
+ipcMain.handle('psb:project:switch', (event, root: unknown) => {
+  assertTrustedIpc(event);
+  return switchProject(event, root);
+});
+ipcMain.handle('psb:site:new-from-app', (event) => {
+  assertTrustedIpc(event);
   showLauncher();
   return { ok: true };
 });
 // 首启启动页（W16 F1-03 / ADR-0088 D-245 / 阶段 U2）：新建、目录预检、照片预选、备份恢复与打开。
-ipcMain.handle('psb:site:create', (event, payload: unknown) =>
-  createSiteFromLauncher(event, payload),
-);
-ipcMain.handle('psb:site:open', (event, dirPath: unknown) => openSiteFromLauncher(event, dirPath));
-ipcMain.handle('psb:site:pick-new-dir', (event) => pickNewSiteDirectoryForLauncher(event));
-ipcMain.handle('psb:site:inspect-dir', (_event, dirPath: unknown) =>
-  inspectDirectoryForLauncher(dirPath),
-);
-ipcMain.handle('psb:site:pick-seed-files', (event) => pickSeedFilesForLauncher(event));
-ipcMain.handle('psb:site:pick-seed-dir', (event) => pickSeedDirectoryForLauncher(event));
-ipcMain.handle('psb:site:pick-backup', (event) => pickBackupArchiveForLauncher(event));
-ipcMain.handle('psb:site:restore', (event, payload: unknown) =>
-  restoreSiteFromLauncher(event, payload),
-);
-ipcMain.handle('psb:reveal', (_event, target: unknown) => revealInFolder(target));
-ipcMain.handle('psb:import:paths', (_event, paths: unknown) => resolveImportPathsForSession(paths));
-ipcMain.handle('psb:notify:build-done', () => notifyBuildDone());
+ipcMain.handle('psb:site:create', (event, payload: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return createSiteFromLauncher(event, payload);
+});
+ipcMain.handle('psb:site:open', (event, dirPath: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return openSiteFromLauncher(event, dirPath);
+});
+ipcMain.handle('psb:site:pick-new-dir', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickNewSiteDirectoryForLauncher(event);
+});
+ipcMain.handle('psb:site:inspect-dir', (event, dirPath: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return inspectDirectoryForLauncher(dirPath);
+});
+ipcMain.handle('psb:site:pick-seed-files', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickSeedFilesForLauncher(event);
+});
+ipcMain.handle('psb:site:pick-seed-dir', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickSeedDirectoryForLauncher(event);
+});
+ipcMain.handle('psb:site:pick-backup', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickBackupArchiveForLauncher(event);
+});
+ipcMain.handle('psb:site:restore', (event, payload: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return restoreSiteFromLauncher(event, payload);
+});
+ipcMain.handle('psb:reveal', (event, target: unknown) => {
+  assertTrustedIpc(event);
+  return revealInFolder(target);
+});
+ipcMain.handle('psb:import:paths', (event, paths: unknown) => {
+  assertTrustedIpc(event);
+  return resolveImportPathsForSession(paths);
+});
+ipcMain.handle('psb:notify:build-done', (event) => {
+  assertTrustedIpc(event);
+  return notifyBuildDone();
+});
 ipcMain.handle('psb:window:theme', (event, rawTheme: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
   const theme = rawTheme === 'light' ? 'light' : 'dark';
   const overlay = titlebarOverlayForTheme(theme);
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -334,31 +428,42 @@ ipcMain.handle('psb:window:theme', (event, rawTheme: unknown) => {
 });
 // 检查更新·手动提示（ADR-0060）：只读清单 + 比版本，不下载不执行；失败收敛成
 // 固定形态枚举。开下载页是第二个具名通道，协议在主进程再校验一道。
-ipcMain.handle('psb:update:check', (_event, url: unknown) =>
-  checkUpdateFrom(url, app.getVersion(), fetch),
-);
-ipcMain.handle('psb:update:open-page', (_event, url: unknown) => openUpdatePage(url));
+ipcMain.handle('psb:update:check', (event, url: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return checkUpdateFrom(url, app.getVersion(), fetch);
+});
+ipcMain.handle('psb:update:open-page', (event, url: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return openUpdatePage(url);
+});
 // AI 协作说明（ADR-0089）：本机生成，含当前站点绝对目录、正式命令与冲突处置。
 // 返回空串表示还没有打开的站点（设置页据此不渲染卡片）。
-ipcMain.handle('psb:ai:instructions', () => buildAiInstructions());
+ipcMain.handle('psb:ai:instructions', (event) => {
+  assertTrustedIpc(event);
+  return buildAiInstructions();
+});
 // 第 2 期一键同步上线凭证保险箱与主进程安全中继（ADR-0106）：只回传脱敏摘要，永不向渲染层泄露明文密钥。
-ipcMain.handle('psb:deploy-vault:status', () =>
-  listVaultStatus(app.getPath('userData'), safeStorage),
-);
-ipcMain.handle('psb:deploy-vault:save', (_event, payload: unknown) =>
-  saveVaultSecret(app.getPath('userData'), safeStorage, payload),
-);
-ipcMain.handle('psb:deploy-vault:delete', (_event, profileKey: unknown) =>
-  deleteVaultSecret(app.getPath('userData'), profileKey),
-);
-ipcMain.handle('psb:deploy:run', (_event, rawRequest: unknown) =>
-  runStudioDeployWithVault({
+ipcMain.handle('psb:deploy-vault:status', (event) => {
+  assertTrustedIpc(event);
+  return listVaultStatus(app.getPath('userData'), safeStorage);
+});
+ipcMain.handle('psb:deploy-vault:save', (event, payload: unknown) => {
+  assertTrustedIpc(event);
+  return saveVaultSecret(app.getPath('userData'), safeStorage, payload);
+});
+ipcMain.handle('psb:deploy-vault:delete', (event, profileKey: unknown) => {
+  assertTrustedIpc(event);
+  return deleteVaultSecret(app.getPath('userData'), profileKey);
+});
+ipcMain.handle('psb:deploy:run', (event, rawRequest: unknown) => {
+  assertTrustedIpc(event);
+  return runStudioDeployWithVault({
     userDataDir: app.getPath('userData'),
     adapter: safeStorage,
     session,
     rawRequest,
-  }),
-);
+  });
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -387,8 +492,9 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 // 托盘可用时关窗只隐藏；托盘不可用（或正在退出）才走到这里，此时关窗即退出。
+let restartingSession = false;
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && !booting && !restartingSession) {
     app.quit();
   }
 });
@@ -698,28 +804,31 @@ async function openProject(root: unknown): Promise<{ ok: boolean }> {
 }
 
 async function restartSession(projectRoot: string): Promise<void> {
-  stopRunning();
-  session = null;
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win !== launcherWindow && !win.isDestroyed()) {
-      if (!win.isMinimized()) {
-        const maximized = win.isMaximized();
-        const rect = maximized ? win.getNormalBounds() : win.getBounds();
-        void writeWindowBounds(app.getPath('userData'), {
-          x: rect.x,
-          y: rect.y,
-          width: rect.width,
-          height: rect.height,
-          maximized,
-        }).catch(() => undefined);
-      }
-      win.destroy();
-    }
-  }
+  restartingSession = true;
   try {
+    stopRunning();
+    session = null;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win !== launcherWindow && !win.isDestroyed()) {
+        if (!win.isMinimized()) {
+          const maximized = win.isMaximized();
+          const rect = maximized ? win.getNormalBounds() : win.getBounds();
+          void writeWindowBounds(app.getPath('userData'), {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            maximized,
+          }).catch(() => undefined);
+        }
+        win.destroy();
+      }
+    }
     await startSession(projectRoot);
   } catch (error: unknown) {
     failStartup(error);
+  } finally {
+    restartingSession = false;
   }
 }
 
@@ -1159,16 +1268,19 @@ async function stageSeedFilesToTempDir(filePaths: readonly string[]): Promise<st
   const usedNames = new Set<string>();
   for (let i = 0; i < validFiles.length; i += 1) {
     const src = validFiles[i]!;
-    let fileName = basename(src);
-    if (usedNames.has(fileName.toLowerCase())) {
-      fileName = `${String(i + 1)}-${fileName}`;
+    const baseName = basename(src);
+    let fileName = baseName;
+    let suffix = 1;
+    while (usedNames.has(fileName.toLowerCase())) {
+      suffix += 1;
+      fileName = `${String(suffix)}-${baseName}`;
     }
     usedNames.add(fileName.toLowerCase());
     const dest = join(stageDir, fileName);
     try {
       await link(src, dest);
     } catch {
-      await copyFile(src, dest);
+      await copyFile(src, dest, fsConstants.COPYFILE_EXCL);
     }
   }
   return stageDir;
@@ -1721,8 +1833,17 @@ function revealInFolder(target: unknown): boolean {
   if (!isInside(session.root, abs) || !existsSync(abs)) {
     return false;
   }
-  shell.showItemInFolder(abs);
-  return true;
+  try {
+    const realRoot = realpathSync(session.root);
+    const realAbs = realpathSync(abs);
+    if (!isInside(realRoot, realAbs)) {
+      return false;
+    }
+    shell.showItemInFolder(realAbs);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
