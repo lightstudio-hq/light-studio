@@ -2,7 +2,7 @@
 title: 路线图（唯一状态入口）
 summary: 这个项目现在在哪、还缺什么、下一步做什么；供任何 AI 会话在五分钟内接手
 status: living
-updated: 2026-12-19
+updated: 2026-12-24
 sources:
   - docs/ARCHITECTURE.md
   - docs/specs/README.md
@@ -26,6 +26,8 @@ sources:
 **判断文件是否可信**：`docs/specs/*.md` 的 frontmatter 里 `status: frozen` 表示已冻结（改它必须开 ADR）；`status: draft` 表示还在写。
 
 ## 2. 现在在哪
+
+**2026-12-24 「腾讯云三条部署路线真机指南合流（PR #42）、部署配置兼容性加固与排查提示优化」**：① **PR #42（`0531d367`）已合入 `main`**：新增 [`docs/dev/deployment/tencent-cos-edgeone.md`](dev/deployment/tencent-cos-edgeone.md)（COS 静态网站 + EdgeOne Pages 免费版）与 [`docs/dev/deployment/tencent-lighthouse-docker.md`](dev/deployment/tencent-lighthouse-docker.md)（轻量应用服务器 Docker + 宿主机 Nginx 并存自托管），同步更新双语 `psb-deploy` 技能与 `skills.generated.ts` 并附 `@psb/skill-cli` patch changeset，同步勾选议题 `#2` 已完成的 5 份平台指南，并为 `pnpm demo:prepare` 未预生成派生图单开追踪议题 `#43`；② **部署资产与巡检体验加固**：更新 `deploy/nginx.conf`（补齐 Nginx `1.24.0` `http2` 兼容注释、为含花括号正则加双引号、单独声明 `.mjs` MIME 类型、去除重复 `expires 365d;`），并在 `psb deploy-check` 保持严格拦截 `198.18.0.0/15` 的前提下为本机代理 TUN Fake-IP 场景补充直连排查提示。
 
 **2026-12-19 「`v0.1.0` 公开首发已完成合流、升版、主干门禁验证、打标签与推送（阶段 R4）」**：`feat/r3-v010-closeout`（`dcdf4119`）已通过 `--no-ff` 合入 `main`（`c4df2a93`）；消费 `.changeset/first-shells.md`（由 `patch` 调为 `minor`）生成 13 份 `CHANGELOG.md` 并将全部 17 份工作区 `package.json` 统一升至 `0.1.0`（发版提交 `chore: 发布 v0.1.0` = `7ae34368`）；在 `main` 复跑板块摘要（0 偏差）、`docs:check`（10/10）、`docs:bilingual:check`（2+19+9）、`skills:check`（19）、`commands:check`（19/96）、`tsc`（0 错误）、`eslint`（0 错误 / 0 警告）、`depcruise`（0 违规）、`prettier` 全绿，且 `vitest` 完整复跑 372/372 文件（4,522 通过 / 4 跳过）；随后推送 `main` 与带附注标签 `v0.1.0`（`8000a9e9`）至 `origin`，触发桌面打包（生成 Draft GitHub Release）、Docker 多架构镜像与 Pages 样板展示站流水线。完整锚点、已知问题与验证详情见 [`docs/records/2026-12-19-发布-v0.1.0.md`](records/2026-12-19-发布-v0.1.0.md)。
 
