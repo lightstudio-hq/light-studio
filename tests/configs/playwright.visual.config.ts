@@ -13,9 +13,9 @@
  * - B2 S0 起公开站基线：`tests/fixtures/typical` → `tests/.tmp/visual-site-<preset>`，
  *   经 `runBuild` 产出 `dist/<locale>/` 后由 `tests/visual/serve-site.mjs` 静态伺服。
  *   B2 T1 起按预设参数化（tests/visual/site-presets.ts 的 SITE_PRESETS 单一真相）：
- *   每预设一组「prepare（--preset <id>）+ serve + Playwright 项目」，端口随所在
- *   检出的端口段同段取值——主检出沿用历史台账 4326-4333（editorial-black 4326
- *   起 8 套顺延），链接工作树取派生段 +4…+11，台账口径见 site-presets.ts 头注。
+ *   每预设一组「prepare（--preset <id>）+ serve + Playwright 项目」；ADR-0101（D-302）后
+ *   SITE_PRESETS 仅保留 editorial-black（主检出端口 4326），链接工作树仍沿用 `tests/ports.ts`
+ *   派生段 `+4…+11` 槽位（其余专项配置共用），台账口径见 site-presets.ts 头注。
  *   公开站无登录态，不需要令牌注入；对应 spec 只在 `site*` 项目里跑。
  * - 只认 Windows 基线；跨机器字体 / 滚动条差异先查字体栈与视口，不抬阈值掩盖。
  */

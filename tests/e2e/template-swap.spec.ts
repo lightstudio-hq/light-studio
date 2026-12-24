@@ -1,22 +1,14 @@
 /**
  * 换模板 → 构建 → 产物断言（B2 S5；任务书 §3 S5 的 e2e 新增条）。
  *
- * 与 `studio-smoke.spec.ts` 里 Wave 5 的换版用例分工：那边断的是 Studio 界面
- * （选预设 → 四块变更预览 → 确认 → 提示重建），这边断的是**换版之后的构建产物**：
- * full-frame ↔ editorial-black 互换各构建一次，产物包含五版式页面（home /
- * gallery / about / custom / detail-preset）且关键 `data-slot` 钩子在。
- * B2 T2 起新增预设（editorial-ivory / editorial-mono / B2 U2 的
- * editorial-archival / B2 柱廊批 U1 的 editorial-colonnade / B2 格窗批 U2 的
- * editorial-lattice）各构建一次，由末尾的轻量断言覆盖：五版式页齐全 + 两套令牌锚点互斥。
- *
- * cimaise 迁移 M6（迁移任务书 §5-S6 换模板与内容保留）：夹具链加入
- * full-frame → cimaise-portfolio → full-frame（换回）的来回，并在夹具副本上补
- * 迁址样本（DP008，两阶段地址触发 moved-alias）与撤下样本（DP004），逐条断言：
- * ① 画轨产物五版式页齐全、head 是画轨样式（`var(--gold-dim)` 锚点，全仓七套
- *   模板唯画轨消费，M3 §5-4 预登记）；② 同一份夹具换到画轨再换回，页面清单、
- *   manifest 页面表、地址、导航链接与输入计数逐项一致，alias / 撤下页产物与
- *   模板无关（跨预设逐字节相等）；③ 换回 full-frame 的产物与首版逐字节一致
- *   （除迁址样本按设计变化），preset / presetDigest 符合预期。
+ * 与 `studio-smoke.spec.ts` 分工：那边断 Studio 界面，这边断**换版之后的构建产物**：
+ * full-frame → editorial-black → full-frame（换回）共三次构建，产物包含五版式页面
+ * （home / gallery / about / custom / detail-preset）且关键 `data-slot` 钩子在，并补
+ * 迁址样本（DP008，两阶段地址触发 moved-alias）与撤下样本（DP004）：
+ * ① 同一份夹具换到 editorial-black 再换回，页面清单、manifest 页面表、地址、
+ *   导航链接与输入计数逐项一致，alias / 撤下页产物与模板无关（跨预设逐字节相等）；
+ * ② 换回 full-frame 的产物与首版逐字节一致（除迁址样本按设计变化），preset /
+ *   presetDigest 符合预期。
  *
  * 夹具由 `prepare-swap-site.mjs` 在 beforeAll 里准备（不挂 webServer 命令链：
  * 本夹具不与 Studio 服务共享目录，也不抢 `.studio/session.json`）。换版动作
@@ -24,28 +16,12 @@
  * 头注三条边界之 2），构建走 `prepare-site.entry.ts` 的 `runBuild`（Studio
  * 构建同款函数）。断言全部读盘上的产物 HTML，不起浏览器页面。
  *
- * 模板样式的锚点：模板 CSS 的令牌消费互斥——full-frame 只消费 `--media`，
- * editorial-black 只消费 `--gold`（各自 styles 文件 grep 实证），head 里的
- * `<style>` 内联了模板全文，用它能钉住「产物用的是哪套模板」。T2 的两个新预设
- * 同法：editorial-ivory 消费 `--gold` 不消费 `--media`，editorial-mono 去金
- * （全套 CSS 零 `var(--gold)`）、以 `--media` 作图片底板（template-contract.md
- * §7.1 该令牌的批准用途）——两两互斥。cimaise-portfolio 的锚点取
- * `var(--gold-dim)`：七套模板中唯画轨消费（styles grep 实证），画轨另消费
- * `--gold` / `--media` / `--radius` / `--raised`，不能反向他套取斥。
- * B2 柱廊批 U1：editorial-colonnade 的锚点取 `var(--hover)`（悬停态表面，消费点 =
- * 导航方形角标与条目卡脚悬停底带；全仓 7 套 14 份 CSS 对 var(--hover) 零消费，
- * tests/.tmp/u1-colonnade-verify.mjs grep 矩阵实查），他套取 `var(--surface)`
- * （柱廊两份 CSS 全文含注释零该字面串——<style> 原样内联进 head，注释一并参与
- * includes 判定，头注按 cascade 头注 ② 同款纪律规避自伤）。
- * B2 格窗批 U2：editorial-lattice 的锚点取 `var(--surface)`（卡片面，消费点 = 首页
- * 斑马纹键值格奇数行面层与详情装裱展台衬底，全仓 8 套 16 份 CSS 对该串零消费，
- * tests/.tmp/u2-lattice-verify.mjs grep 矩阵实查），他套取 `var(--hover)`（悬停态
- * 表面，柱廊的锚点——格窗两份 CSS 全文含注释零该字面串，同款纪律规避自伤）。
+ * 模板样式的锚点：两套模板 CSS 的令牌消费互斥——full-frame 只消费 `--media`，
+ * editorial-black 只消费 `--gold`，head 里的 `<style>` 内联了模板全文，用它能
+ * 钉住「产物用的是哪套模板」。
  *
- * 时长（testing.md §10 预算口径）：beforeAll 九次构建（U2 起，M6 时为七次；
- * 单 Vite 会话内九次 buildSite）加纯读文件断言；E2E-02 单条预算 120s、冒烟
- * 三条 ≤300s（testing.md §3 / §10.1），加一次构建仍在预算内（本次未实测全程
- * 秒数，由门禁代跑回传）。
+ * 时长（testing.md §10 预算口径）：beforeAll 三次构建（单 Vite 会话内三次
+ * buildSite）加纯读文件断言；E2E-02 单条预算 120s、冒烟三条 ≤300s（testing.md §3 / §10.1）。
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
