@@ -49,7 +49,11 @@ version: 4
 - 引导用户开启静态网站子目录首页（`SupportSubDir: true`），避免语言目录 404。绑定自定义域名并配置 CNAME，避免默认桶域名返回 `Content-Disposition: attachment` 导致下载。
 - 使用 ossutil 2.4.0。确认仅同步专用发布目录且已备份，覆盖时用 `aliyun ossutil sync` 加 `--delete` 清理废弃图片。每次同步后用 `aliyun ossutil set-props` 分别设置 `*.html` 为 `no-cache`、`*/assets/*` 为 `public, max-age=31536000, immutable`。回退时用保留的旧包重复同步和缓存设置。
 
-**腾讯云 COS（`tencent-cos`）** 暂未完成真机指南实测，只做通用体检与公网复检，不编造专属命令。
+**腾讯云 COS（`tencent-cos`）与 EdgeOne Pages**
+- COS 静态网站：在 `~/.cos.yaml` 的 `buckets` 下显式填写 `endpoint`（如 `cos.ap-shanghai.myqcloud.com`），否则 `coscli sync` 报 `endpoint is missing`。绑定自有域名（`Type=WEBSITE`）并挂载免费 SSL 证书（子账号申请证书需手动添加 `_dnsauth.<子域>` TXT 校验，域名与证书绑定存在 3–30 分钟生效延迟），通过 `put_bucket_website` 的 `RedirectAllRequestsTo: {Protocol: https}` 开启 HTTP→HTTPS `301`。
+- 同步与响应头：用 `coscli sync <导出目录> cos://<桶名>/ -r --delete --routines 8 --disable-log`（注意 `--delete` 会交互确认 `Y/N`）。因 `coscli sync` 默认把 `.avif`/`.mjs` 标成 `application/octet-stream` 且不写 `Cache-Control`，每次同步/回退后用 `cos-python-sdk-v5` 的 `copy_object(..., CopyStatus="Replaced")` 修正 `.avif`（`image/avif`）、`.mjs`（`text/javascript; charset=utf-8`）并将 `*.html` 设为 `no-cache`、`*/assets/*` 设为 `public, max-age=31536000, immutable`。
+- EdgeOne Pages（Makers）：在仓库外临时目录放置 `edgeone.json`（覆盖 `/*.mjs`、`/*.avif`、`/*.webp`、`/*.css` 的正确 `Content-Type` 与 `public, max-age=31536000, immutable`，以及 `/*.html` 的 `no-cache`），经 `edgeone validate` 通过后执行 `edgeone makers deploy <导出目录> -n <项目名> -e production -a chinese-mainland`（或 `global`）。CLI 临时域名（`*.edgeone.cool`）带 `eo_token` 且会注入 `unified.js` 触发 CSP 提示；在控制台绑定自有域名（自动写入 `edgeonereclaim.<子域>` TXT 与 `CNAME`）并部署免费 SSL 证书后即可无口令 HTTPS 直连、彻底消除 `unified.js` 注入并通过 `psb deploy-check --platform generic` 巡检。CLI 回退通过重推保留的旧包完成。
+- 若本机开启全局/TUN Fake-IP 代理（解析出 `198.18.0.x`），`psb deploy-check` 会安全拦截（`live.ssrf_blocked`），请对中国大陆域名设为直连或在无代理网络复检。
 
 ### 4. 等公网生效，再验收记档
 - 先确认平台部署任务完成。实测刷新约需 12–53 秒，按正式网址无缓存复检，仍是旧版就等待后重试。用本次新增或撤下的作品确认版本，不凭上传成功或 HTTP 200 宣告上线。

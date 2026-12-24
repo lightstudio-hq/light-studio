@@ -173,6 +173,8 @@ status: living
 - [用阿里云 OSS 发布四语摄影站](dev/deployment/alibaba-oss.md) —— 用 aliyun 与 ossutil 2.4 上传四语导出目录、关闭阻止公共访问、绑定自定义域名并配置静态网站与长缓存
 - [用 Cloudflare Pages 发布四语摄影站](dev/deployment/cloudflare-pages.md) —— 用 Wrangler 上传完整导出目录，核对四语深链和图片缓存，在同一生产项目更新与回退
 - [用 GitHub Pages 发布四语摄影站](dev/deployment/github-pages.md) —— 从公开仓库根目录发布四语导出包，在项目子路径核对资源与深链，用 Git 提交更新和回退
+- [用腾讯云 COS 与 EdgeOne Pages 发布四语摄影站](dev/deployment/tencent-cos-edgeone.md) —— 在腾讯云 COS（静态网站）与 EdgeOne Pages（Makers 免费版）部署四语导出包的完整命令、缓存与 MIME 修复、HTTPS 配置与排障
+- [用腾讯云轻量应用服务器（Docker + 宿主机 Nginx）自托管在线后台](dev/deployment/tencent-lighthouse-docker.md) —— 在 2C 4GB Ubuntu 24.04 腾讯云轻量服务器上使用内网镜像构建、单容器绑定 127.0.0.1:4318 与宿主机 Nginx 并存部署的完整步骤与 6 项验收记录
 - [托管出口指引（四类出口）](dev/hosting-exits.md) —— 面向站长的部署出口指南——zip 手动上传、对象存储、托管平台、自托管四条路各写「前置条件 → 步骤 → 常见坑」，全部从 build-output.md 的产物事实出发，不发明未实现的开关
 - [夜间推进简报（Wave 3）](dev/overnight-brief.md)
 - [并行工作树](dev/parallel-worktrees.md) —— 什么时候值得拆工作树、目录与分支怎么命名、每个树的硬边界、一轮结束必须写什么、主会话怎么汇流并删树
