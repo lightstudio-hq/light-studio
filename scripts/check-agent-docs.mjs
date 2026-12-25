@@ -20,7 +20,7 @@
  * 退出码：0 全绿；1 有违规；2 用法错误。
  */
 import { existsSync } from 'node:fs';
-import { readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { lstat, readdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -682,17 +682,17 @@ async function checkNoSymlinks(root) {
         continue;
       }
       const full = path.join(dir, entry.name);
-      const info = await stat(full).catch(() => null);
+      const info = await lstat(full).catch(() => null);
       if (info === null) {
         continue;
       }
-      if (info.isSymbolicLink() || (await isReparsePoint(full))) {
+      if (entry.isSymbolicLink() || info.isSymbolicLink()) {
         failures.push(
           `${relative(root, full)} 是符号链接；Windows 上会检出成 0 字节，改用真实文件。`,
         );
         continue;
       }
-      if (entry.isDirectory()) {
+      if (info.isDirectory()) {
         await walk(full);
       }
     }
@@ -700,16 +700,6 @@ async function checkNoSymlinks(root) {
 
   await walk(root);
   return failures;
-}
-
-/** Windows 的 junction 在 lstat 里不一定报 symlink，用 realpath 兜一层。 */
-async function isReparsePoint(full) {
-  try {
-    const info = await import('node:fs/promises').then(({ lstat }) => lstat(full));
-    return info.isSymbolicLink();
-  } catch {
-    return false;
-  }
 }
 
 /** 规则 8：AGENTS.md 里的 pnpm 脚本存在，版本说法与配置一致。 */

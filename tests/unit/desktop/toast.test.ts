@@ -18,4 +18,11 @@ describe('buildToastXml', () => {
     const xml = buildToastXml('a<b>&c', 'x');
     expect(xml).toContain('<text>a&lt;b&gt;&amp;c</text>');
   });
+
+  it('useProtocolActivation=false 时省略协议激活属性（便携版安全回退）', () => {
+    const xml = buildToastXml('构建完成', '已完成。', { useProtocolActivation: false });
+    expect(xml.startsWith('<toast><visual>')).toBe(true);
+    expect(xml).not.toContain('activationType="protocol"');
+    expect(xml).not.toContain('launch=');
+  });
 });

@@ -26,6 +26,7 @@ asar: true
 asarUnpack:
   - '**/*.node'
 npmRebuild: false
+afterPack: scripts/after-pack.mjs
 extraResources:
   # 从 dist 整体拷、只留 kernel 与 package.json：electron-builder 的复制过滤器
   # 会无条件丢掉「源目录根部的 node_modules」（fileMatcher.js createFilter），

@@ -275,6 +275,8 @@ export async function startApi(
     ...process.env,
     ELECTRON_RUN_AS_NODE: '1',
     INIT_CWD: projectRoot,
+    PSB_DESKTOP_PARENT_PID: String(process.pid),
+    PSB_DESKTOP_PARENT_STDIN_WATCH: '1',
     ...(captureBridge === undefined
       ? {}
       : {
@@ -285,10 +287,11 @@ export async function startApi(
   const child = spawn(process.execPath, [SERVE_SCRIPT, '--project', projectRoot], {
     cwd: REPO_ROOT,
     env,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['pipe', 'pipe', 'pipe'],
     detached: process.platform !== 'win32',
     windowsHide: true,
   });
+  child.stdin?.on('error', () => undefined);
   const started = await awaitWithSession(child, projectRoot, timeoutMs, locale);
   await updateDesktopUserPointer(projectRoot, started.child.pid).catch(() => undefined);
   return started;
@@ -317,6 +320,8 @@ export async function startPackagedApi(
     INIT_CWD: projectRoot,
     PSB_PRODUCTION_STYLE_FAMILIES: layout.styleFamiliesDir,
     PSB_RUNTIME_VENDORS: layout.runtimeVendorsDir,
+    PSB_DESKTOP_PARENT_PID: String(process.pid),
+    PSB_DESKTOP_PARENT_STDIN_WATCH: '1',
     ...(captureBridge === undefined
       ? {}
       : {
@@ -336,11 +341,12 @@ export async function startPackagedApi(
     {
       cwd: projectRoot,
       env,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       detached: process.platform !== 'win32',
       windowsHide: true,
     },
   );
+  child.stdin?.on('error', () => undefined);
   const started = await awaitWithSession(child, projectRoot, timeoutMs, locale);
   await updateDesktopUserPointer(projectRoot, started.child.pid).catch(() => undefined);
   return started;
@@ -697,11 +703,21 @@ export async function waitForUi(
 /** 杀整棵进程树（Windows taskkill /T；POSIX 平台先尝试 -pid 整组 SIGTERM，超时补发 SIGKILL）。 */
 export function killTree(pid: number): void {
   if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
+    const res = spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], {
       stdio: 'ignore',
       windowsHide: true,
       timeout: 3000,
     });
+    if (res.error !== undefined || (res.status !== 0 && res.status !== 128)) {
+      console.warn(
+        `[psb-desktop] taskkill failed for pid ${String(pid)} (status=${String(res.status)}, error=${res.error?.message ?? 'none'}); falling back to SIGKILL`,
+      );
+      try {
+        process.kill(pid, 'SIGKILL');
+      } catch {
+        // 已退出。
+      }
+    }
     return;
   }
   let targetPid: number | null = null;
@@ -1360,13 +1376,32 @@ export async function launchSupervisedInit(
         return { kind: 'not-running', detail: describeEvents(events, locale) };
       }
       if (Date.now() >= deadline) {
-        // 迟迟不报告：结束守护进程。没有 `started`，内核就不在运行（见函数说明）。
+        // 迟迟不报告：先尝试发终止信号再结束守护进程；若未能确认退出或晚到 started，抛出隔离异常避免双 init。
+        try {
+          child.stdin?.end('terminate\n');
+        } catch {
+          // ignore
+        }
         child.kill();
-        await closed.wait(5_000);
+        const exited = await closed.wait(5_000);
         events = readReport(reportPath);
+        const lateStarted = events.find((event) => event.state === 'started');
+        const confirmedEmpty =
+          events.some((event) => event.state === 'final' && event.jobEmpty) &&
+          !events.some((event) => event.state === 'failed');
+        const detail = m.supervisorStartTimeout(Math.round(startTimeoutMs / 1000));
+        if (!exited) {
+          if (child.pid !== undefined) {
+            killTree(child.pid);
+          }
+          throw new InitIsolationError(detail);
+        }
+        if (lateStarted !== undefined && !confirmedEmpty) {
+          throw new InitIsolationError(detail);
+        }
         return {
           kind: 'not-running',
-          detail: m.supervisorStartTimeout(Math.round(startTimeoutMs / 1000)),
+          detail,
         };
       }
       await sleepFn(pollMs);

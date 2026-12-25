@@ -134,7 +134,7 @@ describe('scripts/check-bilingual-docs.mjs', () => {
 
     const commandsCheck = await runNodeScript(commandsDocsScriptPath, ['--root', repoRoot]);
     expect(commandsCheck.code, commandsCheck.output).toBe(0);
-    expect(commandsCheck.output).toContain('19 份说明书');
+    expect(commandsCheck.output).toContain('38 份说明书');
   });
 
   it('干净的临时样本目录必须通过', async () => {

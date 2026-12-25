@@ -680,6 +680,10 @@ async function runDesktopGitCommand(
         'core.sshCommand=false',
         '-c',
         'diff.external=',
+        '-c',
+        'commit.gpgsign=false',
+        '-c',
+        'tag.gpgsign=false',
         ...args,
       ],
       {

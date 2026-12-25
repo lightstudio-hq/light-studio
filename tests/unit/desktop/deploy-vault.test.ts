@@ -150,11 +150,119 @@ describe('apps/desktop deploy-vault（safeStorage 凭证保险箱与安全中继
       rawRequest: {
         action: 'plan',
         profileKey: 'site1:alibaba-oss',
-        payload: {},
+        payload: {
+          target: { platform: 'alibaba-oss', region: 'cn-hongkong', bucket: 'my-bucket' },
+        },
       },
       fetchImpl: mockFailFetch,
     });
     expect(JSON.stringify(errorRes)).not.toContain(secret);
     expect(JSON.stringify(errorRes)).toContain('[REDACTED]');
+  });
+
+  it('拦截平台不匹配、缺失 target、原型键、并发写入丢键，并对正常 JSON 响应与超时做脱敏保护', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'psb-vault-hardening-'));
+    tempDirs.push(dir);
+    const adapter = createFakeSafeStorage(true);
+    const secret = 'oss_secret_must_redact_9988';
+
+    // 1. 原型键拒绝
+    for (const badKey of ['__proto__', 'constructor', 'prototype']) {
+      const badSave = await saveVaultSecret(dir, adapter, {
+        profileKey: badKey,
+        platform: 'github-pages',
+        credentials: { token: 'ghp_123456789' },
+      });
+      expect(badSave).toEqual({ ok: false, reason: 'bad-input' });
+    }
+
+    // 2. 并发写入不丢键
+    await Promise.all([
+      saveVaultSecret(dir, adapter, {
+        profileKey: 'site1:alibaba-oss',
+        platform: 'alibaba-oss',
+        credentials: { accessKeyId: 'LTAI_1234', accessKeySecret: secret },
+      }),
+      saveVaultSecret(dir, adapter, {
+        profileKey: 'site1:github-pages',
+        platform: 'github-pages',
+        credentials: { token: 'ghp_concurrent_123456' },
+      }),
+    ]);
+    const status = await listVaultStatus(dir, adapter);
+    expect(Object.keys(status.profiles).sort()).toEqual([
+      'site1:alibaba-oss',
+      'site1:github-pages',
+    ]);
+
+    // 3. 平台不匹配或缺少 target 被拦截
+    let fetchCalled = false;
+    const guardFetch: typeof fetch = () => {
+      fetchCalled = true;
+      return Promise.resolve(new Response('{}', { status: 200 }));
+    };
+    const missingTarget = await runStudioDeployWithVault({
+      userDataDir: dir,
+      adapter,
+      session: { apiPort: 45123, token: 'studio-tok-secret' },
+      rawRequest: { action: 'plan', profileKey: 'site1:alibaba-oss', payload: {} },
+      fetchImpl: guardFetch,
+    });
+    expect(missingTarget).toMatchObject({
+      ok: false,
+      errorKind: 'usage',
+      usage: { reason: 'platform-mismatch' },
+    });
+    const wrongPlatform = await runStudioDeployWithVault({
+      userDataDir: dir,
+      adapter,
+      session: { apiPort: 45123, token: 'studio-tok-secret' },
+      rawRequest: {
+        action: 'plan',
+        profileKey: 'site1:alibaba-oss',
+        payload: { target: { platform: 'github-pages' } },
+      },
+      fetchImpl: guardFetch,
+    });
+    expect(wrongPlatform).toMatchObject({
+      ok: false,
+      errorKind: 'usage',
+      usage: { reason: 'platform-mismatch' },
+    });
+    expect(fetchCalled).toBe(false);
+
+    // 4. 正常 JSON 响应递归脱敏密钥与会话令牌，且携带 AbortSignal
+    let sawSignal = false;
+    const leakyJsonFetch: typeof fetch = (_url, init) => {
+      sawSignal = init?.signal instanceof AbortSignal;
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: `upstream echoed ${secret} and studio-tok-secret`,
+            nested: [`Bearer super_secret_token_value`],
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      );
+    };
+    const scrubbed = await runStudioDeployWithVault({
+      userDataDir: dir,
+      adapter,
+      session: { apiPort: 45123, token: 'studio-tok-secret' },
+      rawRequest: {
+        action: 'plan',
+        profileKey: 'site1:alibaba-oss',
+        payload: { target: { platform: 'alibaba-oss' } },
+      },
+      fetchImpl: leakyJsonFetch,
+      timeoutMs: 5000,
+    });
+    expect(sawSignal).toBe(true);
+    const serialized = JSON.stringify(scrubbed);
+    expect(serialized).not.toContain(secret);
+    expect(serialized).not.toContain('studio-tok-secret');
+    expect(serialized).not.toContain('super_secret_token_value');
+    expect(serialized).toContain('[REDACTED]');
   });
 });

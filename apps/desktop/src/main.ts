@@ -168,21 +168,40 @@ if (process.platform === 'win32') {
  * electron#49002），协议由壳运行时注册。测试/冒烟隔离模式下跳过——注册写
  * HKCU，是机器级共享状态，不随自动化测试产生。
  */
-if (
-  process.platform === 'win32' &&
-  userDataOverride === undefined &&
-  !process.env['PORTABLE_EXECUTABLE_FILE']
-) {
+const isPortableRuntime = Boolean(process.env['PORTABLE_EXECUTABLE_FILE']);
+let protocolRegistered = false;
+
+if (process.platform === 'win32' && userDataOverride === undefined && !isPortableRuntime) {
   const registered =
     process.defaultApp && process.argv[1] !== undefined
       ? app.setAsDefaultProtocolClient(BUILD_DONE_PROTOCOL, process.execPath, [
           resolve(process.argv[1]),
         ])
       : app.setAsDefaultProtocolClient(BUILD_DONE_PROTOCOL);
+  protocolRegistered = registered;
   if (!registered) {
     console.warn(
       `[psb-desktop] Failed to register protocol ${BUILD_DONE_PROTOCOL}; notification clicks cannot restore the window`,
     );
+  }
+}
+
+let openDialogInFlight = false;
+
+async function showSingleOpenDialog(
+  win: BrowserWindow | undefined,
+  options: OpenDialogOptions,
+): Promise<Electron.OpenDialogReturnValue> {
+  if (openDialogInFlight) {
+    return { canceled: true, filePaths: [] };
+  }
+  openDialogInFlight = true;
+  try {
+    return await (win === undefined
+      ? dialog.showOpenDialog(options)
+      : dialog.showOpenDialog(win, options));
+  } finally {
+    openDialogInFlight = false;
   }
 }
 
@@ -1139,9 +1158,7 @@ async function pickSeedFilesForLauncher(event: IpcMainInvokeEvent): Promise<{
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: dialogs.photoFilesFilterName, extensions: PHOTO_DIALOG_EXTENSIONS }],
     };
-    const res = await (parent === undefined
-      ? dialog.showOpenDialog(options)
-      : dialog.showOpenDialog(parent, options));
+    const res = await showSingleOpenDialog(parent, options);
     if (res.canceled || res.filePaths.length === 0) {
       return { canceled: true, files: [] };
     }
@@ -1186,9 +1203,7 @@ async function pickSeedDirectoryForLauncher(
       buttonLabel: dialogs.selectFolderButton,
       properties: ['openDirectory'],
     };
-    const res = await (parent === undefined
-      ? dialog.showOpenDialog(options)
-      : dialog.showOpenDialog(parent, options));
+    const res = await showSingleOpenDialog(parent, options);
     const first = res.filePaths[0];
     picked = res.canceled || first === undefined ? null : first;
   }
@@ -1229,9 +1244,7 @@ async function pickBackupArchiveForLauncher(event: IpcMainInvokeEvent): Promise<
       properties: ['openFile'],
       filters: [{ name: dialogs.backupArchiveFilterName, extensions: ['tar.gz', 'tgz', 'gz'] }],
     };
-    const res = await (parent === undefined
-      ? dialog.showOpenDialog(options)
-      : dialog.showOpenDialog(parent, options));
+    const res = await showSingleOpenDialog(parent, options);
     const first = res.filePaths[0];
     candidate = res.canceled || first === undefined ? null : first;
   }
@@ -1592,16 +1605,23 @@ function buildAiInstructions(): string {
   }
   const packaged = isPackagedRuntime();
   const isWin = process.platform === 'win32';
-  const command = packaged
-    ? `"${join(process.resourcesPath, 'bin', isWin ? 'psb.cmd' : 'psb')}"`
-    : `node "${join(REPO_ROOT, 'scripts', 'psb.mjs')}"`;
-  const git =
-    packaged && isWin ? `"${join(process.resourcesPath, 'git', 'cmd', 'git.exe')}"` : 'git';
+  const portable = packaged && isWin && isPortableRuntime;
+  const command = portable
+    ? 'psb'
+    : packaged
+      ? `"${join(process.resourcesPath, 'bin', isWin ? 'psb.cmd' : 'psb')}"`
+      : `node "${join(REPO_ROOT, 'scripts', 'psb.mjs')}"`;
+  const git = portable
+    ? 'git'
+    : packaged && isWin
+      ? `"${join(process.resourcesPath, 'git', 'cmd', 'git.exe')}"`
+      : 'git';
   return getDesktopMessages(getActiveLocale()).aiInstructions.format({
     root,
     command,
     git,
     packaged,
+    portable,
   });
 }
 
@@ -1795,14 +1815,15 @@ function notifyBuildDone(): boolean {
       console.warn('[psb-desktop] OS notifications unavailable; skipping build-done notification');
       return false;
     }
-    const { title, body, xml } = buildBuildDoneToast(getActiveLocale());
+    const { title, body, xml } = buildBuildDoneToast(getActiveLocale(), {
+      useProtocolActivation: protocolRegistered,
+    });
     const notification = new Notification({
       title,
       body,
-      // D-166 / D-322：Windows 用协议激活的 toast XML——通知中心里 Electron 的 click
-      // 不触发（electron#49002），点击经 light-studio:// 第二次启动转发回壳；
-      // 弹出期点击与 macOS 仍走下面的 click 回调，两条路径都收敛到 showMainWindow。
-      ...(process.platform === 'win32' ? { toastXml: xml } : {}),
+      // D-166 / D-322：Windows 用协议激活的 toast XML——仅当协议成功注册时启用，
+      // 便携版/未注册时退回普通通知，由 click 回调唤回窗口。
+      ...(process.platform === 'win32' && protocolRegistered ? { toastXml: xml } : {}),
     });
     lastNotification = notification;
     notification.on('click', () => {
@@ -1923,9 +1944,7 @@ async function pickDirectory(
     buttonLabel: dialogs.selectFolderButton,
     properties: ['openDirectory'],
   };
-  const result = await (win === undefined
-    ? dialog.showOpenDialog(options)
-    : dialog.showOpenDialog(win, options));
+  const result = await showSingleOpenDialog(win, options);
   const first = result.filePaths[0];
   return result.canceled || first === undefined ? null : first;
 }

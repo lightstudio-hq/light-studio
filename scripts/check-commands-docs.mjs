@@ -272,7 +272,7 @@ export function checkCommandTokens(tokens, table) {
     }
     pathLabel = `content ${action}`;
     let optionKey = action;
-    if (table.contentEntityActions.includes(action)) {
+    if (action === 'work' || action === 'collection') {
       const after = rest.slice(rest.indexOf(action) + 1);
       const entityAction = after.find((token) => !startsWithOption(token));
       if (entityAction === undefined) {
@@ -345,7 +345,7 @@ async function listSkillFiles(dir) {
     const absolute = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       found.push(...(await listSkillFiles(absolute)));
-    } else if (entry.isFile() && entry.name === 'SKILL.md') {
+    } else if (entry.isFile() && (entry.name === 'SKILL.md' || entry.name === 'SKILL.en.md')) {
       found.push(absolute);
     }
   }
@@ -378,7 +378,8 @@ function checkSkillFile(relativeName, content, table, skillsDir, root) {
   }
 
   // 3. 卡名：提到的 `psb-xxx` 必须是真实存在的卡（有 SKILL.md 的目录）。
-  for (const match of content.matchAll(/psb-[a-z][a-z0-9-]*/gu)) {
+  // 使用反向否定后行排除 CSS 变量（--psb-bg）和隐藏文件（.psb-digest）等非卡名 token。
+  for (const match of content.matchAll(/(?<![A-Za-z0-9_.-])psb-[a-z][a-z0-9-]*/gu)) {
     const name = match[0];
     if (!existsSync(path.join(skillsDir, name, 'SKILL.md'))) {
       failures.push(`${at(match.index)}：提到的卡「${name}」在 .agents/skills/ 下不存在。`);

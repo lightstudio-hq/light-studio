@@ -1036,6 +1036,18 @@
     if (restoreOpenBtn) {
       restoreOpenBtn.disabled = nextBusy;
     }
+    if (restoreCloseBtn) {
+      restoreCloseBtn.disabled = nextBusy;
+    }
+    if (restoreCancelBtn) {
+      restoreCancelBtn.disabled = nextBusy;
+    }
+    if (restorePickArchiveBtn) {
+      restorePickArchiveBtn.disabled = nextBusy;
+    }
+    if (restorePickDirBtn) {
+      restorePickDirBtn.disabled = nextBusy;
+    }
     if (pickDirBtn) {
       pickDirBtn.disabled = nextBusy;
     }
@@ -1292,7 +1304,7 @@
   }
 
   function closeRestoreDialog() {
-    if (!restoreDialog) {
+    if (!restoreDialog || busy) {
       return;
     }
     if (typeof restoreDialog.close === 'function' && restoreDialog.open) {
@@ -1970,6 +1982,13 @@
   if (restoreCancelBtn) {
     restoreCancelBtn.addEventListener('click', closeRestoreDialog);
   }
+  if (restoreDialog) {
+    restoreDialog.addEventListener('cancel', function (e) {
+      if (busy) {
+        e.preventDefault();
+      }
+    });
+  }
 
   if (restorePickArchiveBtn) {
     restorePickArchiveBtn.addEventListener('click', async function () {
@@ -2037,15 +2056,23 @@
           targetRoot: restoreState.targetRoot || undefined,
         });
         if (res && !res.ok && !res.canceled) {
+          var errMsg = res.message || m.restoreFailedFallback;
           if (restoreErrorEl) {
             restoreErrorEl.hidden = false;
-            restoreErrorEl.textContent = res.message || m.restoreFailedFallback;
+            restoreErrorEl.textContent = errMsg;
+          }
+          if (restoreDialog && !restoreDialog.open) {
+            showStatus(errMsg, 'error');
           }
         }
       } catch (error) {
+        var catchMsg = error && error.message ? error.message : String(error);
         if (restoreErrorEl) {
           restoreErrorEl.hidden = false;
-          restoreErrorEl.textContent = error && error.message ? error.message : String(error);
+          restoreErrorEl.textContent = catchMsg;
+        }
+        if (restoreDialog && !restoreDialog.open) {
+          showStatus(catchMsg, 'error');
         }
       } finally {
         setBusy(false, '');

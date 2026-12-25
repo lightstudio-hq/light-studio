@@ -239,6 +239,7 @@ export interface DesktopMessages {
       readonly command: string;
       readonly git: string;
       readonly packaged: boolean;
+      readonly portable?: boolean;
     }) => string;
   };
   readonly createProject: {
@@ -445,11 +446,19 @@ const ZH_CN_MESSAGES: DesktopMessages = {
       `站点已就绪（${root}），但编辑器启动失败：${detail}\n站点文件与首笔历史已保留，请用「打开站点」重新打开这个目录。`,
   },
   aiInstructions: {
-    format: ({ root, command, git, packaged }) => {
-      const mode = packaged ? '安装版' : '开发态（源码仓库）';
+    format: ({ root, command, git, packaged, portable }) => {
+      const mode = portable ? '便携版' : packaged ? '安装版' : '开发态（源码仓库）';
+      const portableNote = portable
+        ? [
+            '',
+            '便携版提示：Windows 单文件便携版会在退出时删除临时解包目录，因此不提供固定的临时命令行或 Git 路径。',
+            '如需外部 AI 长期调用命令行，请改用安装版（NSIS），或使用系统已安装的 git 做只读查看。',
+          ]
+        : [];
       return [
         `你是我的摄影建站助手。这是一个由「Light Studio（光影工坊）」创建的站点（${mode}）。`,
         '请只在下面的站点目录里工作，并使用下面给出的正式命令；不要另建项目或另造历史。',
+        ...portableNote,
         '',
         `站点目录：${root}`,
         '',
@@ -704,11 +713,19 @@ const ZH_TW_MESSAGES: DesktopMessages = {
       `網站已就緒（${root}），但編輯器啟動失敗：${detail}\n網站檔案與首筆歷史已保留，請用「開啟網站」重新開啟此目錄。`,
   },
   aiInstructions: {
-    format: ({ root, command, git, packaged }) => {
-      const mode = packaged ? '安裝版' : '開發態（原始碼倉庫）';
+    format: ({ root, command, git, packaged, portable }) => {
+      const mode = portable ? '可攜版' : packaged ? '安裝版' : '開發態（原始碼倉庫）';
+      const portableNote = portable
+        ? [
+            '',
+            '可攜版提示：Windows 單檔可攜版會在結束時刪除暫存解壓縮目錄，因此不提供固定的暫存命令列或 Git 路徑。',
+            '如需外部 AI 長期呼叫命令列，請改用安裝版，或使用系統已安裝的 git 進行唯讀檢視。',
+          ]
+        : [];
       return [
         `你是我的攝影建站助手。這是一個由「Light Studio（光影工坊）」建立的網站（${mode}）。`,
         '請只在下面的網站目錄內工作，並使用下方提供的正式命令；不要另建專案或另造歷史。',
+        ...portableNote,
         '',
         `網站目錄：${root}`,
         '',
@@ -967,11 +984,23 @@ const EN_MESSAGES: DesktopMessages = {
       `The site is ready (${root}), but the workbench failed to start: ${detail}\nYour site files and initial commit are preserved. Use "Open Site" to reopen this folder.`,
   },
   aiInstructions: {
-    format: ({ root, command, git, packaged }) => {
-      const mode = packaged ? 'Packaged build' : 'Development workspace';
+    format: ({ root, command, git, packaged, portable }) => {
+      const mode = portable
+        ? 'Portable build'
+        : packaged
+          ? 'Packaged build'
+          : 'Development workspace';
+      const portableNote = portable
+        ? [
+            '',
+            'Portable build note: Windows single-file portable unpacks CLI/Git into a temporary directory deleted on exit, so no ephemeral path is listed here.',
+            'For persistent external AI CLI workflows, use the installer build or system git for read-only inspection.',
+          ]
+        : [];
       return [
         `You are my photography site assistant. This site was created with Light Studio (${mode}).`,
         'Work only inside the site directory below and use the official commands listed here; do not re-create the project or rewrite history.',
+        ...portableNote,
         '',
         `Site directory: ${root}`,
         '',
@@ -1252,11 +1281,23 @@ const JA_MESSAGES: DesktopMessages = {
       `サイトは準備できましたが（${root}）、ワークベンチの起動に失敗しました：${detail}\nサイトファイルと初回コミットは保持されています。「サイトを開く」からこのフォルダーを開き直してください。`,
   },
   aiInstructions: {
-    format: ({ root, command, git, packaged }) => {
-      const mode = packaged ? 'インストール版' : '開発モード（ソースリポジトリ）';
+    format: ({ root, command, git, packaged, portable }) => {
+      const mode = portable
+        ? 'ポータブル版'
+        : packaged
+          ? 'インストール版'
+          : '開発モード（ソースリポジトリ）';
+      const portableNote = portable
+        ? [
+            '',
+            'ポータブル版の注意：Windows 単一ファイル版は終了時に一時展開ディレクトリを削除するため、一時パスはここに記載していません。',
+            '外部 AI から継続的に CLI を利用する場合は、インストール版またはシステムにインストールされた git の読み取り専用操作をご利用ください。',
+          ]
+        : [];
       return [
         `あなたは私の写真サイト制作アシスタントです。これは「Light Studio」で作成されたサイトです（${mode}）。`,
         '以下のサイトディレクトリ内のみで作業し、指定された公式コマンドのみを使用してください。別のプロジェクトや履歴を作らないでください。',
+        ...portableNote,
         '',
         `サイトディレクトリ：${root}`,
         '',

@@ -28,4 +28,14 @@ export ELECTRON_RUN_AS_NODE=1
 export PSB_PRODUCTION_STYLE_FAMILIES="$PSB_RESOURCES/style-families"
 export PSB_RUNTIME_VENDORS="$PSB_RESOURCES/runtime-vendors"
 
+if [ -z "${PSB_GIT_EXECUTABLE:-}" ]; then
+  if [ -x "/opt/homebrew/bin/git" ]; then
+    export PSB_GIT_EXECUTABLE="/opt/homebrew/bin/git"
+  elif [ -x "/usr/local/bin/git" ]; then
+    export PSB_GIT_EXECUTABLE="/usr/local/bin/git"
+  elif [ -x "/usr/bin/git" ] && [ -x "/usr/bin/xcode-select" ] && /usr/bin/xcode-select -p >/dev/null 2>&1; then
+    export PSB_GIT_EXECUTABLE="/usr/bin/git"
+  fi
+fi
+
 exec "$PSB_APP" "$PSB_RESOURCES/kernel/server.mjs" --cli-mode "$@"

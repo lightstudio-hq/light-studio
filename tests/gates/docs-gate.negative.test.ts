@@ -5,7 +5,7 @@
  * 跟着每次 pnpm test / CI 跑，不靠人记得手动验。
  */
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -395,5 +395,19 @@ describe('pnpm docs:check 的负例自测', () => {
     expect(rejected.code, rejected.output).toBe(1);
     expect(rejected.output).toContain('规则 1');
     expect(rejected.output).toContain('规则 3');
+  });
+
+  it('悬空符号链接/junction 必须被规则 7 的 lstat 拦截', async () => {
+    const dir = await fixture({});
+    const targetDir = path.join(dir, 'temp-target');
+    const linkDir = path.join(dir, 'dangling-link');
+    await mkdir(targetDir, { recursive: true });
+    await symlink(targetDir, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+    await rm(targetDir, { recursive: true, force: true });
+
+    const result = await runDocsGate(dir);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain('dangling-link');
+    expect(result.output).toContain('符号链接');
   });
 });
