@@ -129,19 +129,41 @@ export async function loadProductionFamilyCatalog(
   const blocks: ProductionBlockListing[] = [];
   const manifests = new Map<string, BlockManifest>();
   const seenBlocks = new Set<string>();
-  const entries = [...family.value.blocks].sort((left, right) =>
+  const uniqueEntries: Array<(typeof family.value.blocks)[number] & { readonly blockKey: string }> =
+    [];
+  const sortedEntries = [...family.value.blocks].sort((left, right) =>
     left.id !== right.id ? (left.id < right.id ? -1 : 1) : left.version < right.version ? -1 : 1,
   );
-  for (const entry of entries) {
+  for (const entry of sortedEntries) {
     const blockKey = `${entry.id}@${entry.version}`;
     if (seenBlocks.has(blockKey)) {
       continue;
     }
-    const loaded = await loadBlockVariants(
-      source,
-      { blockId: entry.id, version: entry.version },
-      { approvedOnly: true },
-    );
+    seenBlocks.add(blockKey);
+    uniqueEntries.push({ ...entry, blockKey });
+  }
+  const rootPath = await source.rootPath();
+  const CONCURRENCY = 16;
+  const results = new Array<Awaited<ReturnType<typeof loadBlockVariants>>>(uniqueEntries.length);
+  let nextIndex = 0;
+  const workerCount = Math.min(CONCURRENCY, uniqueEntries.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (nextIndex < uniqueEntries.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const entry = uniqueEntries[index]!;
+        results[index] = await loadBlockVariants(
+          source,
+          { blockId: entry.id, version: entry.version },
+          { approvedOnly: true, preloadedFamily: family.value, preloadedRootPath: rootPath },
+        );
+      }
+    }),
+  );
+  for (let index = 0; index < uniqueEntries.length; index += 1) {
+    const entry = uniqueEntries[index]!;
+    const loaded = results[index]!;
     if (!loaded.ok) {
       return loaded;
     }
@@ -149,12 +171,13 @@ export async function loadProductionFamilyCatalog(
     if (manifest === undefined) {
       continue;
     }
-    seenBlocks.add(blockKey);
-    manifests.set(blockKey, manifest);
+    manifests.set(entry.blockKey, manifest);
     blocks.push({ blockId: entry.id, version: entry.version, digest: entry.digest, manifest });
   }
 
-  const compositionResult = await listCompositionRecipes(source);
+  const compositionResult = await listCompositionRecipes(source, {
+    preloadedFamily: family.value,
+  });
   if (!compositionResult.ok) {
     return compositionResult;
   }

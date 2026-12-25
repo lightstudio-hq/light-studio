@@ -437,6 +437,27 @@ export async function gitRestoreCommitForward(
     };
   }
 
+  // 两树合并对 parentHead 与 restoredCommitId 同哈希的已跟踪文件不做覆写；
+  // 若此类受跟踪文件在工作区已被删除（例如被排除快照目录内已入库的历史原片），
+  // 仅按索引补齐磁盘缺失项，绝不覆写已存在或被忽略的文件。
+  const missingTracked = await runGit(root, ['ls-files', '--deleted', '-z'], {
+    env: { GIT_OPTIONAL_LOCKS: '0' },
+  });
+  if (missingTracked.exitCode === 0 && missingTracked.stdout.length > 0) {
+    const checkoutMissing = await runGit(root, ['checkout-index', '--stdin', '-z', '--'], {
+      input: missingTracked.stdout,
+    });
+    if (checkoutMissing.exitCode !== 0) {
+      await runGit(root, ['update-ref', 'HEAD', parentHead, restoredCommitId]);
+      return {
+        ok: false,
+        reason: 'git-failed',
+        detail: checkoutMissing.stderr.trim(),
+        ...(snapshotCommitId === null ? {} : { snapshotCommitId }),
+      };
+    }
+  }
+
   return {
     ok: true,
     restoredCommitId,

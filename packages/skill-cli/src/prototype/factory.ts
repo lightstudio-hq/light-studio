@@ -214,11 +214,11 @@ const STARTER_STYLE_CSS = `.psb-proto-card {
 const STARTER_SCRIPT_MJS = `export function init({ root, reducedMotion, signal }) {
   if (!root || reducedMotion) {
     if (root) {
-      root.dataset.motion = 'static';
+      root.dataset.motionState = 'static';
     }
     return;
   }
-  root.dataset.motion = 'interactive';
+  root.dataset.motionState = 'interactive';
   const cardItems = root.querySelectorAll('.psb-proto-frame');
   for (const cardItem of cardItems) {
     cardItem.addEventListener(

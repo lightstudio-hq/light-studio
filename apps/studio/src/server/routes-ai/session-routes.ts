@@ -157,12 +157,22 @@ async function handleCollabStatus(ctx: AiRouteContext): Promise<boolean> {
     }
     const descResult = await describeLockState(root);
     const rawDescription = descResult.ok ? descResult.value : unparsableDescribeResult();
-    const description = isRemoteHttpSessionLock(rawDescription)
+    const effectiveRawDescription = ctx.deps.service.isOwnTransientSaveLock(rawDescription.lock)
       ? {
-          ...rawDescription,
-          safeToForceUnlock: !getRemoteMcpSessionStore(ctx.deps.service).hasInFlightWrites(),
+          kind: 'none' as const,
+          pidAlive: false,
+          safeToUnlock: false,
+          safeToForceUnlock: false,
+          lock: null,
+          readable: true,
         }
       : rawDescription;
+    const description = isRemoteHttpSessionLock(effectiveRawDescription)
+      ? {
+          ...effectiveRawDescription,
+          safeToForceUnlock: !getRemoteMcpSessionStore(ctx.deps.service).hasInFlightWrites(),
+        }
+      : effectiveRawDescription;
     const focus = await readAiFocus(root);
     const focusStale = isAiFocusStale(focus, ctx.deps.service.importDeps.now().getTime());
     sendEnvelope(ctx.res, {

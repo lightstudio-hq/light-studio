@@ -660,7 +660,7 @@ if (root) {
 </style>
 </head>
 <body>
-  <main id="psb-proto-root" class="psb-block-scope" data-proto-id="${escapeHtml(protoId)}" data-tone="${tone}" data-motion="${motion}" data-inputs="${escapeHtml(JSON.stringify(parsedData.text))}" data-params="${escapeHtml(JSON.stringify(parsedData.params))}">
+  <main id="psb-proto-root" class="psb-block-scope" data-proto-id="${escapeHtml(protoId)}" data-tone="${tone}" data-motion="${motion}" data-photo-seed="${String(photoSeed)}" data-inputs="${escapeHtml(JSON.stringify(parsedData.text))}" data-params="${escapeHtml(JSON.stringify(parsedData.params))}">
     ${renderedFragment}
   </main>
   ${runnerTag}

@@ -287,6 +287,9 @@ export class StudioService {
   private activeRoot: string | null = null;
   private revision = 0;
   private rollbackInFlight = false;
+  private saveQueue: Promise<void> = Promise.resolve();
+  private inProcessSaveDepth = 0;
+  private activeBuildPromise: Promise<void> | null = null;
   private readonly deps: KernelDeps;
 
   constructor(private readonly options: StudioServiceOptions) {
@@ -516,31 +519,50 @@ export class StudioService {
    * 某个键」静默吞掉，宁可让界面发整个对象。
    */
   async save(input: SaveInput): Promise<ServiceResult<SaveValue>> {
-    const root = this.activeRoot;
-    if (root === null) {
-      return preconditionFailure('not-a-project');
+    const previous = this.saveQueue;
+    let releaseQueue: (() => void) | undefined;
+    this.saveQueue = new Promise<void>((resolveQueue) => {
+      releaseQueue = resolveQueue;
+    });
+    await previous;
+    try {
+      const root = this.activeRoot;
+      if (root === null) {
+        return preconditionFailure('not-a-project');
+      }
+      while (this.activeBuildPromise !== null) {
+        await this.activeBuildPromise;
+      }
+      const document = await readProjectDocument(root);
+      this.inProcessSaveDepth += 1;
+      let outcome: Awaited<ReturnType<typeof withWriteLock<ServiceResult<SaveValue>>>>;
+      try {
+        outcome = await withWriteLock(
+          root,
+          { appVersion: this.options.appVersion },
+          {
+            waitSeconds: 0,
+            ...(document.ok && document.value.kind === 'v2'
+              ? { purpose: 'block-project' as const }
+              : {}),
+          },
+          async () => this.applyPatch(root, input),
+        );
+      } finally {
+        this.inProcessSaveDepth -= 1;
+      }
+      if (!outcome.ok) {
+        return failureOf(outcome.failure);
+      }
+      // 锁的返回值里还包着一层业务结果：锁内失败（schema/env）也是信封的一部分。
+      const inner = outcome.value;
+      if (!inner.ok) {
+        return inner;
+      }
+      return { ok: true, value: inner.value };
+    } finally {
+      releaseQueue?.();
     }
-    const document = await readProjectDocument(root);
-    const outcome = await withWriteLock(
-      root,
-      { appVersion: this.options.appVersion },
-      {
-        waitSeconds: 0,
-        ...(document.ok && document.value.kind === 'v2'
-          ? { purpose: 'block-project' as const }
-          : {}),
-      },
-      async () => this.applyPatch(root, input),
-    );
-    if (!outcome.ok) {
-      return failureOf(outcome.failure);
-    }
-    // 锁的返回值里还包着一层业务结果：锁内失败（schema/env）也是信封的一部分。
-    const inner = outcome.value;
-    if (!inner.ok) {
-      return inner;
-    }
-    return { ok: true, value: inner.value };
   }
 
   /** —— POST /api/check：同一份判定（`runCheck`），值形状同 CLI 信封的 `value` —— */
@@ -637,24 +659,41 @@ export class StudioService {
     if (this.rollbackInFlight) {
       return failureOf({ errorKind: 'locked', lock: null, lockReadable: false });
     }
+    let resolveBuild: (() => void) | undefined;
+    const buildDone = new Promise<void>((resolve) => {
+      resolveBuild = resolve;
+    });
+    const previousBuildPromise = this.activeBuildPromise;
+    this.activeBuildPromise = buildDone;
     const accepted = this.options.runner.submit(taskId, total, 'build', async () => {
-      const outcome = await runBuild(this.commandContext(), {
-        global: { root, waitSeconds: 0, noCommit: true, quiet: true },
-        build: { locales: [], preview: true, allowPartial },
-      });
-      const value = outcome.value;
-      if (isBuildValue(value)) {
-        return {
-          ok: true,
-          buildId: value.buildId,
-          locales: value.locales,
-          artifacts: value.artifacts.map((artifact) => artifact.dir),
-        };
+      try {
+        const outcome = await runBuild(this.commandContext(), {
+          global: { root, waitSeconds: 0, noCommit: true, quiet: true },
+          build: { locales: [], preview: true, allowPartial },
+        });
+        const value = outcome.value;
+        if (isBuildValue(value)) {
+          return {
+            ok: true,
+            buildId: value.buildId,
+            locales: value.locales,
+            artifacts: value.artifacts.map((artifact) => artifact.dir),
+          };
+        }
+        return { ok: false, errorKind: outcome.failure?.errorKind ?? 'internal' };
+      } finally {
+        if (this.activeBuildPromise === buildDone) {
+          this.activeBuildPromise = null;
+        }
+        resolveBuild?.();
       }
-      return { ok: false, errorKind: outcome.failure?.errorKind ?? 'internal' };
     });
     // 队列忙：不排队、不抢占（G2-12 的口径），让调用方稍后重试。
     if (!accepted) {
+      if (this.activeBuildPromise === buildDone) {
+        this.activeBuildPromise = previousBuildPromise;
+      }
+      resolveBuild?.();
       return failureOf({ errorKind: 'locked', lock: null, lockReadable: false });
     }
     return { ok: true, value: { taskId } };
@@ -749,10 +788,22 @@ export class StudioService {
     return { cwd: process.cwd(), deps: this.deps, json: true };
   }
 
+  isOwnTransientSaveLock(lock: { readonly pid: number; readonly mode?: string } | null): boolean {
+    return (
+      lock !== null &&
+      this.inProcessSaveDepth > 0 &&
+      lock.pid === process.pid &&
+      (lock.mode ?? 'process') === 'process'
+    );
+  }
+
   /** 锁快照只读：读不出来就是 `null`，不伪造 pid/host（ADR-0019 / D-098）。 */
   private async lockSnapshot(root: string): Promise<unknown> {
     const read = await readLockInfo(root);
     if (!read.ok || read.value === null) {
+      return null;
+    }
+    if (this.isOwnTransientSaveLock(read.value)) {
       return null;
     }
     return toLockSnapshot(read.value);

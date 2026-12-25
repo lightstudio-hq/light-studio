@@ -190,6 +190,42 @@ describe('gitRestoreCommitForward', () => {
     }
   });
 
+  it('re-materializes tracked files deleted on disk under excluded prefixes while keeping untracked excluded files out of snapshots', async () => {
+    const root = await initRepo('missing-tracked-original');
+    await mkdir(join(root, 'assets', 'originals'), { recursive: true });
+    const trackedOrig = join(root, 'assets', 'originals', 'tracked.png');
+    await writeFile(trackedOrig, 'TRACKED-ORIGINAL-BYTES', 'utf8');
+    await writeFile(join(root, 'page.md'), 'v1\n', 'utf8');
+    const commit1 = await rawCommit(root, 'feat: v1 with tracked original');
+
+    await writeFile(join(root, 'page.md'), 'v2\n', 'utf8');
+    await rawCommit(root, 'feat: v2');
+
+    // Delete the tracked original on disk and add an untracked file under assets/originals/.
+    await rm(trackedOrig, { force: true });
+    const untrackedOrig = join(root, 'assets', 'originals', 'untracked.png');
+    await writeFile(untrackedOrig, 'UNTRACKED-BYTES', 'utf8');
+    await writeFile(join(root, 'page.md'), 'dirty v3\n', 'utf8');
+
+    const outcome = await gitRestoreCommitForward(root, commit1, APP_GIT_IDENTITY);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.snapshotCommitId).not.toBeNull();
+    // Untracked original must remain excluded from the auto-snapshot and untouched on disk.
+    const snapShow = await runGit(root, [
+      'cat-file',
+      '-e',
+      `${outcome.snapshotCommitId}:assets/originals/untracked.png`,
+    ]);
+    expect(snapShow.exitCode).not.toBe(0);
+    expect(await readFile(untrackedOrig, 'utf8')).toBe('UNTRACKED-BYTES');
+
+    // Tracked original missing on disk must be re-materialized from the index.
+    expect(await readFile(trackedOrig, 'utf8')).toBe('TRACKED-ORIGINAL-BYTES');
+    expect(await readFile(join(root, 'page.md'), 'utf8')).toBe('v1\n');
+  });
+
   it('rejects invalid hashes, nonexistent commits, and active index.lock', async () => {
     const root = await initRepo('guards');
     await writeFile(join(root, 'a.txt'), 'v1\n', 'utf8');
