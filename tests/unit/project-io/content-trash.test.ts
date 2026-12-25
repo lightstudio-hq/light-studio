@@ -548,4 +548,38 @@ describe('unified content trash primitives (ADR-0121)', () => {
       reason: 'invalid-id',
     });
   });
+
+  it('blocks restoring a single work when another live (even withdrawn) single work already uses the same assetId', async () => {
+    const root = await makeTempDir('content-trash-single-conflict', dirs);
+    await seedV2Site(root);
+
+    // 软删除 WORK_1（使用 ASSET_1）
+    expect(
+      (await moveWorkToTrash(root, { id: WORK_1, deletedAt: '2026-12-21T10:00:00.000Z' })).ok,
+    ).toBe(true);
+
+    // 新建一个 withdrawn: true 且同样引用 ASSET_1 的单图作品
+    const conflictId = '01J9Z6Q8V3XK2M4N5P7R9T1W2Z';
+    await writeFile(
+      join(worksDirPath(root), `${conflictId}.md`),
+      writeFrontMatter(
+        {
+          id: conflictId,
+          kind: 'single',
+          assetId: ASSET_1,
+          title: '同原片撤回稿',
+          withdrawn: true,
+        },
+        '',
+      ),
+      'utf8',
+    );
+
+    const outcome = await restoreWorkFromTrash(root, WORK_1);
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'single-asset-conflict',
+      conflictingWorkId: conflictId,
+    });
+  });
 });

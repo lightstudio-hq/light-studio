@@ -135,15 +135,24 @@ function broadcastStateChanged(
 }
 
 interface DiskBackup {
-  readonly files: ReadonlyArray<{ readonly absPath: string; readonly content: string | null }>;
+  readonly files: ReadonlyArray<{
+    readonly absPath: string;
+    readonly existed: boolean;
+    readonly content: string | null;
+  }>;
   readonly createdTargetAbs: string | null;
 }
 
-async function readOptionalUtf8(absPath: string): Promise<string | null> {
+async function readOptionalUtf8(
+  absPath: string,
+): Promise<{ readonly existed: boolean; readonly content: string | null }> {
   try {
-    return await readFile(absPath, 'utf8');
-  } catch {
-    return null;
+    return { existed: true, content: await readFile(absPath, 'utf8') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { existed: false, content: null };
+    }
+    throw error;
   }
 }
 
@@ -173,22 +182,40 @@ async function capturePreRestoreBackup(
   const files = await Promise.all(
     watchedPaths.map(async (absPath) => ({
       absPath,
-      content: await readOptionalUtf8(absPath),
+      ...(await readOptionalUtf8(absPath)),
     })),
   );
   return { files, createdTargetAbs };
 }
 
-async function rollbackDiskBackup(backup: DiskBackup): Promise<void> {
+async function rollbackDiskBackup(backup: DiskBackup): Promise<string[]> {
+  const errors: string[] = [];
   if (backup.createdTargetAbs !== null) {
-    await unlink(backup.createdTargetAbs).catch(() => undefined);
+    await unlink(backup.createdTargetAbs).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+        errors.push(
+          `${backup.createdTargetAbs}: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    });
   }
   for (const file of backup.files) {
-    if (file.content !== null) {
-      await mkdir(dirname(file.absPath), { recursive: true }).catch(() => undefined);
-      await writeTextAtomic(file.absPath, file.content).catch(() => undefined);
+    try {
+      if (file.existed && file.content !== null) {
+        await mkdir(dirname(file.absPath), { recursive: true });
+        await writeTextAtomic(file.absPath, file.content);
+      } else if (!file.existed) {
+        await unlink(file.absPath).catch((error) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw error;
+          }
+        });
+      }
+    } catch (error) {
+      errors.push(`${file.absPath}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  return errors;
 }
 
 async function commitContentTrashRestore(
@@ -341,6 +368,13 @@ export async function handleContentTrashRoutes(ctx: AiRouteContext): Promise<boo
                       missingAssetIds: restored.missingAssetIds ?? [],
                     }),
                   };
+                case 'single-asset-conflict':
+                  return {
+                    ok: false,
+                    failure: customPrecondition('single-asset-conflict', primaryLivePath, {
+                      conflictingWorkId: restored.conflictingWorkId,
+                    }),
+                  };
                 case 'path-escape':
                   return {
                     ok: false,
@@ -463,7 +497,16 @@ export async function handleContentTrashRoutes(ctx: AiRouteContext): Promise<boo
             );
           } catch (error) {
             if (!(error instanceof GitIsolatedCommitError && error.headUpdated)) {
-              await rollbackDiskBackup(backup);
+              const rollbackErrors = await rollbackDiskBackup(backup);
+              if (rollbackErrors.length > 0) {
+                const baseMessage = error instanceof Error ? error.message : String(error);
+                return {
+                  ok: false,
+                  failure: ioFailure(
+                    new Error(`${baseMessage} (rollback errors: ${rollbackErrors.join('; ')})`),
+                  ),
+                };
+              }
             }
             return { ok: false, failure: ioFailure(error) };
           }

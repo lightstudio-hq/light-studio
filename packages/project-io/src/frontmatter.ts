@@ -18,7 +18,7 @@ import { parse, stringify } from 'yaml';
  * `writeFrontMatter` 正是这么写的，读回时不能凭空多一个换行。
  */
 const FRONTMATTER =
-  /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n(?:[ \t]*\r?\n)?)?/u;
+  /^\uFEFF?---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n(?:[ \t]*\r?\n)?|$)/u;
 
 /**
  * 取 frontmatter 里的对象。

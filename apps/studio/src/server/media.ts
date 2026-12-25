@@ -11,19 +11,27 @@
  * 鉴权与来路门在路由分发之前（auth.ts），本文件不重复判定。
  */
 
-import { mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { join } from 'node:path';
 
 import { AssetSchema, effectiveAssetDimensions, type Asset } from '@psb/core-schema';
 import {
   VARIANT_ENCODER_VERSION,
+  planVariants,
   readImageMeta,
   renderVariants,
   sha256Hex,
   type VariantPlan,
+  type VariantProtectionConfig,
 } from '@psb/media';
-import { assetsIndexFilePath, publicDirPath } from '@psb/project-io';
+import {
+  assetsIndexFilePath,
+  publicDirPath,
+  readProjectDocument,
+  resolveSafeOriginalPath,
+} from '@psb/project-io';
+import { loadContentTolerant, resolveProjectAssetProtection } from '@psb/skill-cli';
 
 import { failureOf, ioFailure } from './state.js';
 import type { StudioFailure } from './types.js';
@@ -119,6 +127,63 @@ export class MediaSession {
   }
 }
 
+async function resolveAssetProtection(
+  root: string,
+  asset: Asset,
+): Promise<VariantProtectionConfig | undefined> {
+  try {
+    const doc = await readProjectDocument(root);
+    if (!doc.ok || doc.value.kind !== 'v2') {
+      return undefined;
+    }
+    const mp = doc.value.value.settings.mediaProtection;
+    if (mp?.watermark?.enabled !== true && mp?.exifFrame?.enabled !== true) {
+      return undefined;
+    }
+    const content = await loadContentTolerant(root, { skipPages: true }).catch(() => null);
+    return await resolveProjectAssetProtection(
+      root,
+      doc.value.value,
+      asset,
+      content?.value.assets ?? [asset],
+      content?.value.works ?? [],
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+function isDegradedVariantWidth(
+  asset: Asset,
+  rotation: 0 | 90 | 180 | 270,
+  requested: ImageWidth,
+  actual: number,
+): boolean {
+  if (asset.width <= 0 || asset.height <= 0) {
+    return false;
+  }
+  const effective = effectiveAssetDimensions({
+    width: asset.width,
+    height: asset.height,
+    rotation,
+  });
+  const planned = planVariants({
+    absPath: asset.originalPath,
+    format: 'webp',
+    width: effective.width,
+    height: effective.height,
+    storageWidth: effective.width,
+    storageHeight: effective.height,
+    orientation: 1,
+    hasAlpha: false,
+    space: 'srgb',
+    hasExif: false,
+    bytes: asset.bytes,
+  });
+  const expectedWidth = planned.widths.filter((w) => w <= requested).at(-1);
+  return expectedWidth !== undefined && actual < expectedWidth;
+}
+
 /** `GET /api/asset/:id/image?width=`。 */
 export async function readAssetImage(
   root: string,
@@ -131,10 +196,17 @@ export async function readAssetImage(
   }
 
   const rotation = asset.rotation ?? 0;
+  const protection = await resolveAssetProtection(root, asset);
+  const protectionActive = protection !== undefined;
   const variant = await findVariant(root, asset.sha256, width);
-  // 若存在旋转（rotation !== 0），派生目录必须含 .psb-digest 才代表已完成旋正重绘；
-  // 防止外部直接改写 assets.json 的 rotation 但尚未重绘时误吐出未旋转旧档位。
-  if (variant !== null && (rotation === 0 || variant.hasProtection)) {
+  // 若存在旋转或无损保护，派生目录必须含 .psb-digest 才代表已完成重绘；
+  // 防止外部修改 settings/rotation 但尚未重绘时误吐出未旋转或无水印旧档位。
+  if (
+    variant !== null &&
+    (rotation === 0 || variant.hasProtection) &&
+    (!protectionActive || variant.hasProtection)
+  ) {
+    const degraded = isDegradedVariantWidth(asset, rotation, width, variant.width);
     if (variant.hasProtection || rotation !== 0) {
       const contentTag = sha256Hex(variant.bytes).slice(0, 12);
       return {
@@ -152,20 +224,20 @@ export async function readAssetImage(
       value: {
         bytes: variant.bytes,
         contentType: 'image/webp',
-        cacheControl: IMAGE_CACHE_CONTROL,
+        cacheControl: degraded ? PROTECTED_IMAGE_CACHE_CONTROL : IMAGE_CACHE_CONTROL,
         etag: `"${asset.sha256}-${String(variant.width)}"`,
       },
     };
   }
 
-  if (rotation !== 0 || isNonBrowserRenderableMime(asset.mime)) {
-    const renderedFallback = await renderAssetWebpFallback(root, asset, width);
+  if (rotation !== 0 || protectionActive || isNonBrowserRenderableMime(asset.mime)) {
+    const renderedFallback = await renderAssetWebpFallback(root, asset, width, protection);
     if (renderedFallback !== null) {
       return renderedFallback;
     }
-    if (rotation !== 0) {
-      // rotation 非 0 时严禁将未旋转的 assets/originals 原片字节直接原样吐给前端！
-      return ioFailure(new Error(`无法实时渲染旋正预览图：${asset.originalPath}`));
+    if (rotation !== 0 || protectionActive) {
+      // rotation 非 0 或保护开启时严禁将未旋转/未加保护的原片字节直接原样吐给前端！
+      return ioFailure(new Error(`无法实时渲染受保护预览图：${asset.originalPath}`));
     }
   }
 
@@ -178,7 +250,7 @@ export async function readAssetImage(
     value: {
       bytes: original.value,
       contentType: asset.mime,
-      cacheControl: IMAGE_CACHE_CONTROL,
+      cacheControl: PROTECTED_IMAGE_CACHE_CONTROL,
       etag: `"${asset.sha256}-original"`,
     },
   };
@@ -286,27 +358,24 @@ async function findVariant(
 }
 
 async function readOriginal(root: string, asset: Asset): Promise<MediaResult<Buffer>> {
-  const target = resolveOriginalPath(root, asset);
-  if (target === null) {
+  const resolved = await resolveSafeOriginalPath(root, asset.originalPath);
+  if (!resolved.ok) {
+    if (resolved.reason === 'missing') {
+      return notFound(asset.originalPath);
+    }
+    if (resolved.reason === 'unreadable') {
+      return ioFailure(new Error(resolved.detail ?? 'original unreadable'));
+    }
     return notFound('content/assets.json');
   }
   try {
-    return { ok: true, value: await readFile(target) };
+    return { ok: true, value: await readFile(resolved.realPath) };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
       return notFound(asset.originalPath);
     }
     return ioFailure(error);
   }
-}
-
-function resolveOriginalPath(root: string, asset: Asset): string | null {
-  const base = resolve(root);
-  const target = resolve(base, asset.originalPath);
-  if (target !== base && !target.startsWith(base + sep)) {
-    return null;
-  }
-  return target;
 }
 
 function isNonBrowserRenderableMime(mime: string): boolean {
@@ -314,29 +383,26 @@ function isNonBrowserRenderableMime(mime: string): boolean {
 }
 
 /**
- * 浏览器不可直渲格式（HEIC / TIFF / 相机 RAW）在缺少派生图时按需临时生成单档 WebP 回退。
- * 原件不存在先返回 `not-found`；编码/解码失败时返回 `null` 由外层回退 `readOriginal`。
+ * 浏览器不可直渲格式（HEIC / TIFF / 相机 RAW）或开启旋转/保护时在缺少派生图时按需临时生成单档 WebP 回退。
+ * 原件不存在先返回 `not-found`；编码/解码失败时返回 `null` 由外层决定是否报错或回退原件。
  */
 async function renderAssetWebpFallback(
   root: string,
   asset: Asset,
   width: ImageWidth,
+  protection?: VariantProtectionConfig,
 ): Promise<MediaResult<BinaryPayload> | null> {
-  const target = resolveOriginalPath(root, asset);
-  if (target === null) {
+  const resolved = await resolveSafeOriginalPath(root, asset.originalPath);
+  if (!resolved.ok) {
+    if (resolved.reason === 'missing') {
+      return notFound(asset.originalPath);
+    }
+    if (resolved.reason === 'unreadable') {
+      return ioFailure(new Error(resolved.detail ?? 'original unreadable'));
+    }
     return notFound('content/assets.json');
   }
-  try {
-    const info = await stat(target);
-    if (!info.isFile()) {
-      return notFound(asset.originalPath);
-    }
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-      return notFound(asset.originalPath);
-    }
-    return ioFailure(error);
-  }
+  const target = resolved.realPath;
 
   let dir: string | null = null;
   try {
@@ -363,6 +429,7 @@ async function renderAssetWebpFallback(
         sha256: asset.sha256,
         outDir: dir,
         naming: 'public',
+        ...(protection === undefined ? {} : { protection }),
         ...(rotation === 0 ? {} : { rotation }),
       },
       plan,
@@ -372,7 +439,7 @@ async function renderAssetWebpFallback(
       return null;
     }
     const bytes = await readFile(variant.path);
-    if (rotation !== 0) {
+    if (rotation !== 0 || protection !== undefined) {
       const contentTag = sha256Hex(bytes).slice(0, 12);
       return {
         ok: true,
@@ -389,7 +456,7 @@ async function renderAssetWebpFallback(
       value: {
         bytes,
         contentType: 'image/webp',
-        cacheControl: IMAGE_CACHE_CONTROL,
+        cacheControl: PROTECTED_IMAGE_CACHE_CONTROL,
         etag: `"${asset.sha256}-${String(width)}-fallback"`,
       },
     };

@@ -4,7 +4,7 @@
 
 import { existsSync } from 'node:fs';
 import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { basename, extname, join, relative, resolve, sep } from 'node:path';
 
 import {
   AssetSchema,
@@ -40,6 +40,7 @@ import {
   publicDirPath,
   readAiPolicy,
   renameWithRetry,
+  resolveSafeOriginalPath,
   writeAssetsIndex,
 } from '@psb/project-io';
 
@@ -1077,16 +1078,11 @@ async function handleImportAndRescan(
         continue;
       }
       scanned += 1;
-      const absOriginal = resolve(root, ...asset.originalPath.split('/'));
-      const relOriginal = relative(resolve(root), absOriginal);
-      if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
+      const resolvedOriginal = await resolveSafeOriginalPath(root, asset.originalPath);
+      if (!resolvedOriginal.ok) {
         continue;
       }
-      const origStat = await stat(absOriginal).catch(() => null);
-      if (origStat === null || !origStat.isFile()) {
-        continue;
-      }
-      const extracted = await extractImageExif(absOriginal);
+      const extracted = await extractImageExif(resolvedOriginal.realPath);
       const manualParams = asset.params.filter((p) => p.source === 'manual');
       const manualKeys = new Set(manualParams.map((p) => p.key));
       const nextExifParams: ParamItem[] = extracted.params
@@ -1320,16 +1316,11 @@ async function handleImportAndRescan(
             continue;
           }
           scanned += 1;
-          const absOriginal = resolve(root, ...asset.originalPath.split('/'));
-          const relOriginal = relative(resolve(root), absOriginal);
-          if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
+          const resolvedOriginal = await resolveSafeOriginalPath(root, asset.originalPath);
+          if (!resolvedOriginal.ok) {
             continue;
           }
-          const origStat = await stat(absOriginal).catch(() => null);
-          if (origStat === null || !origStat.isFile()) {
-            continue;
-          }
-          const extracted = await extractImageExif(absOriginal);
+          const extracted = await extractImageExif(resolvedOriginal.realPath);
           const manualParams = asset.params.filter((p) => p.source === 'manual');
           const manualKeys = new Set(manualParams.map((p) => p.key));
           const nextExifParams: ParamItem[] = extracted.params

@@ -355,4 +355,54 @@ describe('asset trash double-insurance primitives (ADR-0118)', () => {
     expect((await purgeTrashedAsset(root, ASSET_ID_2)).ok).toBe(true);
     expect(existsSync(derivedDir)).toBe(false);
   });
+
+  it('copies shared originals into trash and supports legacy empty trashPath restore when SHA-256 matches', async () => {
+    const { createHash } = await import('node:crypto');
+    const root = await makeTempDir('asset-trash-shared-copy', dirs);
+    const bytes = Buffer.from('shared-original-payload', 'utf8');
+    const sharedSha = createHash('sha256').update(bytes).digest('hex');
+    const assetA = { ...sampleAsset(ASSET_ID_1, 'assets/originals/shared.jpg'), sha256: sharedSha };
+    const assetB = { ...sampleAsset(ASSET_ID_2, 'assets/originals/shared.jpg'), sha256: sharedSha };
+    await seedProjectWithAssets(root, [assetA, assetB]);
+    await writeFile(join(root, 'assets', 'originals', 'shared.jpg'), bytes);
+
+    const movedA = await moveAssetToTrash(root, ASSET_ID_1, { deletedAt: DELETED_AT });
+    expect(movedA.ok).toBe(true);
+    if (movedA.ok) {
+      expect(movedA.record.trashPath).toBe(`.trash/assets/${ASSET_ID_1}/shared.jpg`);
+      expect(existsSync(join(root, movedA.record.trashPath))).toBe(true);
+      expect(existsSync(join(root, 'assets', 'originals', 'shared.jpg'))).toBe(true);
+    }
+
+    // Legacy manifest entry with empty trashPath should still restore if live original SHA matches
+    await writeFile(assetsIndexFilePath(root), canonicalJson([]), 'utf8');
+    await writeFile(
+      trashManifestPath(root),
+      canonicalJson([
+        {
+          deletedAt: DELETED_AT,
+          command: 'content asset delete',
+          commit: '',
+          kind: 'asset',
+          id: ASSET_ID_1,
+          title: assetA.title,
+          originalPath: assetA.originalPath,
+          trashPath: '',
+          detached: [],
+          references: {
+            collectionIds: [],
+            pageIds: [],
+            workIds: [],
+            childCollectionIds: [],
+            childPageIds: [],
+            navigationSlots: [],
+          },
+          assetSnapshot: assetA,
+        },
+      ]),
+      'utf8',
+    );
+    const restoredLegacy = await restoreAssetFromTrash(root, ASSET_ID_1);
+    expect(restoredLegacy.ok).toBe(true);
+  });
 });

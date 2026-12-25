@@ -20,7 +20,7 @@ import {
   type MediaWorkerPool,
   type VariantProtectionConfig,
 } from '@psb/media';
-import { publicDirPath, writeAssetsIndex } from '@psb/project-io';
+import { publicDirPath, resolveSafeOriginalPath, writeAssetsIndex } from '@psb/project-io';
 
 export interface ReapplyProtectionSummary {
   readonly total: number;
@@ -39,9 +39,9 @@ async function resolveSafeLogoPath(
   if (typeof logoAssetId === 'string' && logoAssetId.length > 0) {
     const matched = assets.find((entry) => entry.id === logoAssetId);
     if (matched !== undefined) {
-      const candidate = join(root, matched.originalPath);
-      if (existsSync(candidate)) {
-        return { absPath: candidate, sha256: matched.sha256 };
+      const resolved = await resolveSafeOriginalPath(root, matched.originalPath);
+      if (resolved.ok) {
+        return { absPath: resolved.realPath, sha256: matched.sha256 };
       }
     }
   }
@@ -181,14 +181,11 @@ export async function renderSingleAssetPublicVariants(
   works: readonly Work[],
   pool?: MediaWorkerPool,
 ): Promise<{ readonly cached: boolean; readonly skipped: boolean }> {
-  const absOriginal = resolve(root, asset.originalPath);
-  const relOriginal = relative(resolve(root), absOriginal);
-  if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
+  const resolvedOriginal = await resolveSafeOriginalPath(root, asset.originalPath);
+  if (!resolvedOriginal.ok) {
     return { cached: false, skipped: true };
   }
-  if (!existsSync(absOriginal)) {
-    return { cached: false, skipped: true };
-  }
+  const absOriginal = resolvedOriginal.realPath;
 
   const outDir = join(publicDirPath(root), asset.sha256);
   const rotation = asset.rotation ?? 0;
@@ -261,16 +258,11 @@ export async function ensureProjectProtectedVariants(
     if (!globalProtectionEnabled && !hasRotation && !hasSidecar && options?.force !== true) {
       continue;
     }
-    const absOriginal = resolve(root, asset.originalPath);
-    const relOriginal = relative(resolve(root), absOriginal);
-    if (
-      relOriginal === '' ||
-      relOriginal.startsWith('..') ||
-      isAbsolute(relOriginal) ||
-      !existsSync(absOriginal)
-    ) {
+    const resolvedOriginal = await resolveSafeOriginalPath(root, asset.originalPath);
+    if (!resolvedOriginal.ok) {
       continue;
     }
+    const absOriginal = resolvedOriginal.realPath;
     total += 1;
     try {
       const rendered = await renderSingleAssetPublicVariants(

@@ -11,13 +11,25 @@
  *    绝不使用递归强删，也绝不触碰 `assets/originals/` 或父目录。
  */
 
-import { lstat, mkdir, readdir, readFile, realpath, rmdir, unlink } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rmdir,
+  unlink,
+} from 'node:fs/promises';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { AssetSchema, type Asset } from '@psb/core-schema';
 
 import { errorMessage, renameWithRetry, writeTextAtomic } from './atomic.js';
 import { canonicalJson } from './canonical.js';
 import { readFrontMatter } from './frontmatter.js';
+import { normalizeOriginalRelativePath, resolveSafeOriginalPath } from './original-path.js';
 import {
   GITIGNORE_FILE_NAME,
   assetsIndexFilePath,
@@ -148,23 +160,14 @@ function isStrictlyWithin(parent: string, candidate: string): boolean {
   return isPathWithinRoot(parent, candidate) && !samePath(parent, candidate);
 }
 
-/** 校验并归一化相对路径（用于 `Asset.originalPath`），要求严格落在 `assets/originals/` 内。 */
-function normalizeOriginalRelativePath(rawPath: string): string | null {
-  if (typeof rawPath !== 'string' || rawPath.trim() === '') {
-    return null;
-  }
-  const posix = rawPath.replace(/\\/gu, '/');
-  if (posix.startsWith('/') || isAbsolute(rawPath) || /^[A-Za-z]:/u.test(posix)) {
-    return null;
-  }
-  const segments = posix.split('/');
-  if (segments.some((seg) => seg === '' || seg === '.' || seg === '..')) {
-    return null;
-  }
-  if (segments.length < 3 || segments[0] !== 'assets' || segments[1] !== 'originals') {
-    return null;
-  }
-  return segments.join('/');
+function sha256FileStream(absPath: string): Promise<string> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(absPath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolvePromise(hash.digest('hex')));
+    stream.on('error', rejectPromise);
+  });
 }
 
 async function assertNoSymlinkChain(root: string, segments: readonly string[]): Promise<boolean> {
@@ -406,11 +409,42 @@ export async function moveAssetToTrash(
     return { ok: false, reason: 'referenced', references };
   }
 
-  const normalizedOriginal = normalizeOriginalRelativePath(asset.originalPath);
-  if (normalizedOriginal === null) {
-    return { ok: false, reason: 'path-escape', detail: 'invalid originalPath' };
+  const resolvedOriginal = await resolveSafeOriginalPath(root, asset.originalPath);
+  let normalizedOriginal: string;
+  let sourceAbs: string;
+  let sourceReal: string | null = null;
+  let fileMissing = false;
+  if (!resolvedOriginal.ok) {
+    if (resolvedOriginal.reason === 'missing') {
+      const checked = normalizeOriginalRelativePath(asset.originalPath);
+      if (checked === null) {
+        return { ok: false, reason: 'path-escape', detail: 'invalid originalPath' };
+      }
+      normalizedOriginal = checked;
+      sourceAbs = join(root, ...normalizedOriginal.split('/'));
+      fileMissing = true;
+    } else if (
+      resolvedOriginal.reason === 'invalid-path' ||
+      resolvedOriginal.reason === 'path-escape'
+    ) {
+      return {
+        ok: false,
+        reason: 'path-escape',
+        detail: resolvedOriginal.detail ?? 'invalid originalPath',
+      };
+    } else {
+      return {
+        ok: false,
+        reason: 'unreadable',
+        detail: resolvedOriginal.detail ?? 'original path is unreadable',
+      };
+    }
+  } else {
+    normalizedOriginal = resolvedOriginal.normalized;
+    sourceAbs = resolvedOriginal.absPath;
+    sourceReal = resolvedOriginal.realPath;
   }
-  const originalSegments = normalizedOriginal.split('/');
+
   const fileName = basename(normalizedOriginal);
   if (fileName === '' || fileName === '.' || fileName === '..') {
     return { ok: false, reason: 'path-escape', detail: 'invalid original file name' };
@@ -421,41 +455,6 @@ export async function moveAssetToTrash(
     projectReal = await realpath(root);
   } catch (error) {
     return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
-  }
-
-  const originalsAbs = originalsDirPath(root);
-  const sourceAbs = join(root, ...originalSegments);
-  if (!isStrictlyWithin(originalsAbs, sourceAbs)) {
-    return { ok: false, reason: 'path-escape', detail: 'originalPath escapes assets/originals' };
-  }
-  if (!(await assertNoSymlinkChain(root, originalSegments))) {
-    return { ok: false, reason: 'path-escape', detail: 'symlink in originalPath chain' };
-  }
-
-  let fileMissing = false;
-  try {
-    const info = await lstat(sourceAbs);
-    if (info.isSymbolicLink()) {
-      return { ok: false, reason: 'path-escape', detail: 'original file is a symlink' };
-    }
-    if (!info.isFile()) {
-      return { ok: false, reason: 'unreadable', detail: 'original path is not a regular file' };
-    }
-    const sourceReal = await realpath(sourceAbs);
-    const originalsReal = await realpath(originalsAbs);
-    if (!isStrictlyWithin(originalsReal, sourceReal)) {
-      return {
-        ok: false,
-        reason: 'path-escape',
-        detail: 'resolved original escapes originals dir',
-      };
-    }
-  } catch (error) {
-    if (isAbsentError(error)) {
-      fileMissing = true;
-    } else {
-      return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
-    }
   }
 
   const existingManifest = await readTrashManifest(root);
@@ -491,10 +490,22 @@ export async function moveAssetToTrash(
 
   const trashAssetDir = join(trashAssetsDirPath(root), assetId);
   const trashFileAbs = join(trashAssetDir, fileName);
+  const shouldCopyFile = !fileMissing && sharedOriginal;
   const shouldMoveFile = !fileMissing && !sharedOriginal;
-  const trashRelative = shouldMoveFile ? toPosix(relative(root, trashFileAbs)) : '';
+  const trashRelative =
+    shouldCopyFile || shouldMoveFile ? toPosix(relative(root, trashFileAbs)) : '';
 
-  if (shouldMoveFile) {
+  const undoTrashFile = async (): Promise<void> => {
+    if (shouldCopyFile) {
+      await unlink(trashFileAbs).catch(() => undefined);
+      await rmdir(trashAssetDir).catch(() => undefined);
+    } else if (shouldMoveFile) {
+      await renameWithRetry(trashFileAbs, sourceAbs).catch(() => undefined);
+      await rmdir(trashAssetDir).catch(() => undefined);
+    }
+  };
+
+  if (shouldCopyFile || shouldMoveFile) {
     try {
       await mkdir(trashAssetDir, { recursive: true });
       const trashAssetsReal = await realpath(trashAssetsDirPath(root));
@@ -505,7 +516,11 @@ export async function moveAssetToTrash(
       ) {
         return { ok: false, reason: 'path-escape', detail: 'trash directory escapes project root' };
       }
-      await renameWithRetry(sourceAbs, trashFileAbs);
+      if (shouldCopyFile) {
+        await copyFile(sourceReal ?? sourceAbs, trashFileAbs);
+      } else {
+        await renameWithRetry(sourceAbs, trashFileAbs);
+      }
     } catch (error) {
       return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
     }
@@ -515,9 +530,7 @@ export async function moveAssetToTrash(
   try {
     await writeTextAtomic(assetsIndexFilePath(root), canonicalJson(remaining));
   } catch (error) {
-    if (shouldMoveFile) {
-      await renameWithRetry(trashFileAbs, sourceAbs).catch(() => undefined);
-    }
+    await undoTrashFile();
     return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
   }
   changedPaths.push(assetsRel);
@@ -546,9 +559,7 @@ export async function moveAssetToTrash(
     await writeTextAtomic(assetsIndexFilePath(root), canonicalJson(rawAssetsResult.items)).catch(
       () => undefined,
     );
-    if (shouldMoveFile) {
-      await renameWithRetry(trashFileAbs, sourceAbs).catch(() => undefined);
-    }
+    await undoTrashFile();
     return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
   }
 
@@ -661,8 +672,66 @@ export async function restoreAssetFromTrash(
     return { ok: false, reason: 'path-escape', detail: 'invalid originalPath in manifest' };
   }
 
-  if (entry.fileMissing === true || entry.trashPath.trim() === '') {
+  if (entry.fileMissing === true) {
     return { ok: false, reason: 'file-missing' };
+  }
+
+  // 兼容旧版共享原片移入回收站留下的空 trashPath 条目：仅当活原片仍在安全位置且 SHA-256 匹配时恢复索引。
+  if (entry.trashPath.trim() === '') {
+    const resolvedLive = await resolveSafeOriginalPath(root, normalizedOriginal);
+    if (!resolvedLive.ok) {
+      if (resolvedLive.reason === 'missing') {
+        return { ok: false, reason: 'file-missing' };
+      }
+      if (resolvedLive.reason === 'invalid-path' || resolvedLive.reason === 'path-escape') {
+        return {
+          ok: false,
+          reason: 'path-escape',
+          detail: resolvedLive.detail ?? 'invalid originalPath',
+        };
+      }
+      return {
+        ok: false,
+        reason: 'unreadable',
+        detail: resolvedLive.detail ?? 'original file unreadable',
+      };
+    }
+    let liveSha: string;
+    try {
+      liveSha = await sha256FileStream(resolvedLive.realPath);
+    } catch (error) {
+      return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
+    }
+    if (liveSha !== asset.sha256) {
+      return { ok: false, reason: 'file-missing' };
+    }
+    const assetsRel = toPosix(relative(root, assetsIndexFilePath(root)));
+    try {
+      await writeTextAtomic(
+        assetsIndexFilePath(root),
+        canonicalJson([...rawAssetsResult.items, asset]),
+      );
+    } catch (error) {
+      return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
+    }
+    const nextManifest = manifest.map((item, idx) =>
+      idx === entryIndex
+        ? {
+            ...item,
+            restored: true,
+            ...(options.restoredAt === undefined ? {} : { restoredAt: options.restoredAt }),
+          }
+        : item,
+    );
+    try {
+      await writeTextAtomic(trashManifestPath(root), canonicalJson(nextManifest));
+    } catch (error) {
+      await writeTextAtomic(assetsIndexFilePath(root), canonicalJson(rawAssetsResult.items)).catch(
+        () => undefined,
+      );
+      return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
+    }
+    return { ok: true, asset, changedPaths: [assetsRel] };
   }
 
   const trashSegments = entry.trashPath.replace(/\\/gu, '/').split('/');

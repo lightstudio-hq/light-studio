@@ -15,7 +15,7 @@
  */
 
 import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import type { Dirent } from 'node:fs';
 
 import {
@@ -47,6 +47,7 @@ import {
   originalsDirPath,
   publicDirPath,
   readProjectDocument,
+  resolveSafeOriginalPath,
   writeTextAtomic,
 } from '@psb/project-io';
 import {
@@ -151,6 +152,23 @@ const FORMAT_MIME: Readonly<Record<ImageMeta['format'], Asset['mime']>> = {
   raf: 'image/x-fuji-raf',
   orf: 'image/x-olympus-orf',
   rw2: 'image/x-panasonic-rw2',
+};
+
+/** 允许落盘的规范扩展名（首项为伪造扩展名纠偏后的标准扩展名，同时保留合法别名）。 */
+const FORMAT_ALLOWED_EXTENSIONS: Readonly<Record<ImageMeta['format'], readonly string[]>> = {
+  jpeg: ['.jpg', '.jpeg'],
+  png: ['.png'],
+  webp: ['.webp'],
+  tiff: ['.tiff', '.tif'],
+  heic: ['.heic', '.heif'],
+  dng: ['.dng'],
+  cr2: ['.cr2'],
+  cr3: ['.cr3'],
+  nef: ['.nef'],
+  arw: ['.arw'],
+  raf: ['.raf'],
+  orf: ['.orf'],
+  rw2: ['.rw2'],
 };
 
 /** 扫描目录：默认只看直接子文件；`recursive: true` 时安全递归子目录（跳过符号链接与循环）。 */
@@ -275,13 +293,19 @@ async function verifyIndexedOriginal(
   root: string,
   asset: Asset,
 ): Promise<ImportResult<never> | null> {
-  const absolute = join(root, ...asset.originalPath.split('/'));
+  const resolved = await resolveSafeOriginalPath(root, asset.originalPath);
+  if (!resolved.ok) {
+    if (resolved.reason === 'unreadable') {
+      return ioFailure(new Error(resolved.detail ?? 'original unreadable'));
+    }
+    return preconditionFailure('invalid-state', asset.originalPath);
+  }
   try {
-    const info = await stat(absolute);
+    const info = await stat(resolved.realPath);
     if (!info.isFile() || info.size !== asset.bytes) {
       return preconditionFailure('invalid-state', asset.originalPath);
     }
-    if ((await sha256File(absolute)) !== asset.sha256) {
+    if ((await sha256File(resolved.realPath)) !== asset.sha256) {
       return preconditionFailure('invalid-state', asset.originalPath);
     }
     return null;
@@ -470,11 +494,15 @@ async function applyInsideLock(
       continue;
     }
 
-    const originalRel = toPosix(relative(root, join(originalsDir, `${sha256}${extension}`)));
+    const allowedExtensions = FORMAT_ALLOWED_EXTENSIONS[meta.format];
+    const storedExtension = allowedExtensions.includes(extension)
+      ? extension
+      : (allowedExtensions[0] ?? extension);
+    const originalRel = toPosix(relative(root, join(originalsDir, `${sha256}${storedExtension}`)));
     const copyOutcome = await ensureOriginal({
       originalsDir,
       sha256,
-      extension,
+      extension: storedExtension,
       sourcePath: absPath,
       relPath: originalRel,
     });
@@ -514,7 +542,13 @@ async function applyInsideLock(
     } catch {
       protection = undefined;
     }
-    const variantsOutcome = await writePublicVariants(root, absPath, sha256, meta, protection);
+    const variantsOutcome = await writePublicVariants(
+      root,
+      copyOutcome.value.path,
+      sha256,
+      meta,
+      protection,
+    );
     if (!variantsOutcome.ok) {
       if (copyOutcome.value.created && variantsOutcome.removeOrphanOriginal) {
         await rm(copyOutcome.value.path, { force: true }).catch(() => undefined);
@@ -660,28 +694,14 @@ async function rescanExifInsideLock(
     }
 
     scanned += 1;
-    const absOriginal = resolve(root, ...asset.originalPath.split('/'));
-    const relOriginal = relative(root, absOriginal);
-    if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
+    const resolvedOriginal = await resolveSafeOriginalPath(root, asset.originalPath);
+    if (!resolvedOriginal.ok) {
       failed += 1;
       nextAssets.push(asset);
       continue;
     }
 
-    let originalExists: boolean;
-    try {
-      const info = await stat(absOriginal);
-      originalExists = info.isFile();
-    } catch {
-      originalExists = false;
-    }
-    if (!originalExists) {
-      failed += 1;
-      nextAssets.push(asset);
-      continue;
-    }
-
-    const extracted = await extractImageExif(absOriginal);
+    const extracted = await extractImageExif(resolvedOriginal.realPath);
     const manualParams = asset.params.filter((item) => item.source === 'manual');
     const manualKeys = new Set(manualParams.map((item) => item.key));
     const newExifParams: ParamItem[] = extracted.params
@@ -1059,52 +1079,14 @@ export async function completePublicVariants(
       ? await loadContentTolerant(root, { skipPages: true }).catch(() => null)
       : null;
 
-  const originalsDir = resolve(root, 'assets', 'originals');
-  const realOriginalsDir = await realpath(originalsDir).catch(() => null);
-
   for (const entry of imported) {
     try {
-      const relPath = entry.originalPath;
-      if (
-        relPath.length === 0 ||
-        relPath.includes('\0') ||
-        relPath.includes('\\') ||
-        relPath.startsWith('/') ||
-        isAbsolute(relPath)
-      ) {
+      const resolvedOriginal = await resolveSafeOriginalPath(root, entry.originalPath);
+      if (!resolvedOriginal.ok) {
         failed += 1;
         continue;
       }
-      const segments = relPath.split('/');
-      if (
-        segments.some((seg) => seg === '' || seg === '.' || seg === '..') ||
-        segments[0] !== 'assets' ||
-        segments[1] !== 'originals' ||
-        segments.length < 3
-      ) {
-        failed += 1;
-        continue;
-      }
-      const absPath = resolve(root, ...segments);
-      const relToOriginals = relative(originalsDir, absPath);
-      if (
-        relToOriginals.length === 0 ||
-        relToOriginals.startsWith('..') ||
-        isAbsolute(relToOriginals)
-      ) {
-        failed += 1;
-        continue;
-      }
-      if (realOriginalsDir === null) {
-        failed += 1;
-        continue;
-      }
-      const realAssetPath = await realpath(absPath);
-      const realRel = relative(realOriginalsDir, realAssetPath);
-      if (realRel.length === 0 || realRel.startsWith('..') || isAbsolute(realRel)) {
-        failed += 1;
-        continue;
-      }
+      const realAssetPath = resolvedOriginal.realPath;
       const meta = await readImageMeta(realAssetPath);
       let protection: VariantProtectionConfig | undefined;
       let rotation: Asset['rotation'];
@@ -1128,7 +1110,7 @@ export async function completePublicVariants(
       });
       await renderVariants(
         {
-          absPath,
+          absPath: realAssetPath,
           sha256: entry.sha256,
           outDir: join(publicDirPath(root), entry.sha256),
           naming: 'public',

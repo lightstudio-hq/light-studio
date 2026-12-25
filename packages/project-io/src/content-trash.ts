@@ -13,6 +13,8 @@
  * `lstat`/`realpath` 双向围栏，永久清理只对单一文件执行 `unlink`，严禁递归删除。
  */
 
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, unlink } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 
@@ -46,6 +48,7 @@ import {
 } from './paths.js';
 import { ID_PATTERN } from './project.js';
 import { isPathWithinRoot } from './project-blocks.js';
+import { resolveSafeOriginalPath } from './original-path.js';
 import { readProjectDocument, writeProject, writeProjectV2 } from './project-file.js';
 import {
   isActiveTrashEntry,
@@ -99,6 +102,7 @@ export type RestoreWorkFailureReason =
   | 'already-exists'
   | 'file-missing'
   | 'missing-asset'
+  | 'single-asset-conflict'
   | 'path-escape'
   | 'unreadable';
 
@@ -117,6 +121,7 @@ export type RestoreWorkOutcome =
       readonly ok: false;
       readonly reason: RestoreWorkFailureReason;
       readonly missingAssetIds?: readonly string[];
+      readonly conflictingWorkId?: string;
       readonly detail?: string;
     };
 
@@ -332,8 +337,36 @@ async function verifyTrashContentFile(
   }
 }
 
+function sha256FileStream(absPath: string): Promise<string> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(absPath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolvePromise(hash.digest('hex')));
+    stream.on('error', rejectPromise);
+  });
+}
+
 async function probeEntryFileMissing(root: string, entry: TrashManifestEntry): Promise<boolean> {
-  if (entry.fileMissing === true || entry.trashPath.trim() === '') {
+  if (entry.fileMissing === true) {
+    return true;
+  }
+  if (entry.kind === 'asset' && entry.trashPath.trim() === '') {
+    const expectedSha = entry.assetSnapshot?.sha256;
+    if (typeof expectedSha !== 'string' || !/^[0-9a-f]{64}$/u.test(expectedSha)) {
+      return true;
+    }
+    const resolvedLive = await resolveSafeOriginalPath(root, entry.originalPath);
+    if (!resolvedLive.ok) {
+      return true;
+    }
+    try {
+      return (await sha256FileStream(resolvedLive.realPath)) !== expectedSha;
+    } catch {
+      return true;
+    }
+  }
+  if (entry.trashPath.trim() === '') {
     return true;
   }
   const normalized = entry.trashPath.replace(/\\/gu, '/');
@@ -705,6 +738,32 @@ export async function restoreWorkFromTrash(
   const missingAssetIds = requiredAssetIds.filter((assetId) => !liveAssetIds.has(assetId));
   if (missingAssetIds.length > 0) {
     return { ok: false, reason: 'missing-asset', missingAssetIds };
+  }
+
+  // 单图作品唯一性守卫（含 withdrawn: true 现存作品）：防止恢复后同一原片出现两件单图作品。
+  if (work.kind === 'single') {
+    const worksDir = worksDirPath(root);
+    for (const file of await listMarkdownFiles(worksDir)) {
+      let otherText: string;
+      try {
+        otherText = await readFile(join(worksDir, file), 'utf8');
+      } catch {
+        continue;
+      }
+      const otherFront = readFrontMatter(otherText);
+      if (!isRecord(otherFront)) {
+        continue;
+      }
+      const otherId =
+        typeof otherFront['id'] === 'string' ? otherFront['id'] : file.slice(0, -'.md'.length);
+      if (
+        otherId !== workId &&
+        otherFront['kind'] === 'single' &&
+        otherFront['assetId'] === work.assetId
+      ) {
+        return { ok: false, reason: 'single-asset-conflict', conflictingWorkId: otherId };
+      }
+    }
   }
 
   // 读取 project.json 核验地址池。

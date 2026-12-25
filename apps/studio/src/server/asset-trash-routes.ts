@@ -10,8 +10,8 @@
  */
 
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { mkdir, readFile, rm, unlink } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import {
   formatCommitMessage,
@@ -19,13 +19,19 @@ import {
   GitIsolatedCommitError,
 } from '@psb/git-service';
 import {
+  GITIGNORE_FILE_NAME,
   ID_PATTERN,
+  assetsIndexFilePath,
   findAssetReferences,
   listTrashedAssets,
   moveAssetToTrash,
   purgeTrashedAsset,
   readProjectDocument,
+  renameWithRetry,
+  resolveSafeOriginalPath,
   restoreAssetFromTrash,
+  trashManifestPath,
+  writeTextAtomic,
 } from '@psb/project-io';
 import { withWriteLock } from '@psb/skill-cli';
 
@@ -87,6 +93,107 @@ function broadcastStateChanged(
     path,
   });
   ctx.deps.hub.broadcast({ type: 'file.changed', path });
+}
+
+interface FileSnapshot {
+  readonly absPath: string;
+  readonly existed: boolean;
+  readonly content: string | null;
+}
+
+async function readFileSnapshot(absPath: string): Promise<FileSnapshot> {
+  try {
+    return { absPath, existed: true, content: await readFile(absPath, 'utf8') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { absPath, existed: false, content: null };
+    }
+    throw error;
+  }
+}
+
+async function restoreFileSnapshots(snapshots: readonly FileSnapshot[]): Promise<string[]> {
+  const errors: string[] = [];
+  for (const snap of snapshots) {
+    try {
+      if (snap.existed && snap.content !== null) {
+        await mkdir(dirname(snap.absPath), { recursive: true });
+        await writeTextAtomic(snap.absPath, snap.content);
+      } else if (!snap.existed) {
+        await unlink(snap.absPath).catch((error) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw error;
+          }
+        });
+      }
+    } catch (error) {
+      errors.push(`${snap.absPath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  return errors;
+}
+
+async function rollbackAssetMoveToTrash(
+  root: string,
+  originalRelPath: string,
+  trashRelPath: string,
+  snapshots: readonly FileSnapshot[],
+): Promise<string[]> {
+  const errors: string[] = [];
+  if (trashRelPath.trim() !== '') {
+    const trashAbs = join(root, ...trashRelPath.split('/'));
+    const origAbs = join(root, ...originalRelPath.split('/'));
+    try {
+      const origExists = existsSync(origAbs);
+      if (origExists) {
+        // 共享原片当时走的是复制分支：活原片仍在，只需删掉回收区副本。
+        await unlink(trashAbs).catch((error) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw error;
+          }
+        });
+      } else if (existsSync(trashAbs)) {
+        await mkdir(dirname(origAbs), { recursive: true });
+        await renameWithRetry(trashAbs, origAbs);
+      }
+    } catch (error) {
+      errors.push(`asset-file: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  errors.push(...(await restoreFileSnapshots(snapshots)));
+  return errors;
+}
+
+async function rollbackAssetRestore(
+  root: string,
+  originalRelPath: string,
+  trashRelPath: string,
+  existedAtOriginal: boolean,
+  snapshots: readonly FileSnapshot[],
+): Promise<string[]> {
+  const errors: string[] = [];
+  if (!existedAtOriginal && trashRelPath.trim() !== '') {
+    const trashAbs = join(root, ...trashRelPath.split('/'));
+    const origAbs = join(root, ...originalRelPath.split('/'));
+    try {
+      if (existsSync(origAbs) && !existsSync(trashAbs)) {
+        await mkdir(dirname(trashAbs), { recursive: true });
+        await renameWithRetry(origAbs, trashAbs);
+      }
+    } catch (error) {
+      errors.push(`asset-file: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  errors.push(...(await restoreFileSnapshots(snapshots)));
+  return errors;
+}
+
+function formatCommitAndRollbackError(error: unknown, rollbackErrors: readonly string[]): Error {
+  const baseMessage = error instanceof Error ? error.message : String(error);
+  if (rollbackErrors.length === 0) {
+    return error instanceof Error ? error : new Error(baseMessage);
+  }
+  return new Error(`${baseMessage} (rollback errors: ${rollbackErrors.join('; ')})`);
 }
 
 async function commitAssetTrashHistory(
@@ -216,6 +323,11 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
           if (gate !== null) {
             return { ok: false, failure: gate };
           }
+          const snapshots = await Promise.all([
+            readFileSnapshot(join(root, GITIGNORE_FILE_NAME)),
+            readFileSnapshot(assetsIndexFilePath(root)),
+            readFileSnapshot(trashManifestPath(root)),
+          ]);
           const moved = await moveAssetToTrash(root, id, {
             deletedAt: ctx.deps.service.importDeps.now().toISOString(),
           });
@@ -259,7 +371,16 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
             );
           } catch (error) {
             if (!(error instanceof GitIsolatedCommitError && error.headUpdated)) {
-              await restoreAssetFromTrash(root, id).catch(() => undefined);
+              const rollbackErrors = await rollbackAssetMoveToTrash(
+                root,
+                moved.record.originalPath,
+                moved.record.trashPath,
+                snapshots,
+              );
+              return {
+                ok: false,
+                failure: ioFailure(formatCommitAndRollbackError(error, rollbackErrors)),
+              };
             }
             return { ok: false, failure: ioFailure(error) };
           }
@@ -365,6 +486,15 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
           if (gate !== null) {
             return { ok: false, failure: gate };
           }
+          const trashedBefore = (await listTrashedAssets(root)).find((entry) => entry.id === id);
+          const existedAtOriginal =
+            trashedBefore !== undefined
+              ? (await resolveSafeOriginalPath(root, trashedBefore.originalPath)).ok
+              : false;
+          const snapshots = await Promise.all([
+            readFileSnapshot(assetsIndexFilePath(root)),
+            readFileSnapshot(trashManifestPath(root)),
+          ]);
           const restored = await restoreAssetFromTrash(root, id, {
             restoredAt: ctx.deps.service.importDeps.now().toISOString(),
           });
@@ -413,9 +543,20 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
             );
           } catch (error) {
             if (!(error instanceof GitIsolatedCommitError && error.headUpdated)) {
-              await moveAssetToTrash(root, id, {
-                deletedAt: ctx.deps.service.importDeps.now().toISOString(),
-              }).catch(() => undefined);
+              const rollbackErrors =
+                trashedBefore !== undefined
+                  ? await rollbackAssetRestore(
+                      root,
+                      trashedBefore.originalPath,
+                      trashedBefore.trashPath,
+                      existedAtOriginal,
+                      snapshots,
+                    )
+                  : await restoreFileSnapshots(snapshots);
+              return {
+                ok: false,
+                failure: ioFailure(formatCommitAndRollbackError(error, rollbackErrors)),
+              };
             }
             return { ok: false, failure: ioFailure(error) };
           }

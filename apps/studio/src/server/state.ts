@@ -12,7 +12,7 @@
 
 import { existsSync } from 'node:fs';
 import { readFile, readdir, rm } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 import {
   AssetSchema,
@@ -58,6 +58,7 @@ import {
   readLockInfo,
   readProject,
   readProjectDocument,
+  resolveSafeOriginalPath,
   worksDirPath,
   writeFrontMatter,
   writeProjectV2,
@@ -1511,14 +1512,9 @@ export class StudioService {
     const rotationChanged = 'rotation' in patch && nextRotation !== prevRotation;
 
     if (rotationChanged) {
-      const absOriginal = resolve(root, nextAsset.originalPath);
-      const relOriginal = relative(resolve(root), absOriginal);
-      const safeOriginal =
-        relOriginal !== '' && !relOriginal.startsWith('..') && !isAbsolute(relOriginal)
-          ? absOriginal
-          : null;
-      if (safeOriginal !== null) {
-        const refreshedAmbient = await extractAmbientColors(safeOriginal, {
+      const resolvedOriginal = await resolveSafeOriginalPath(root, nextAsset.originalPath);
+      if (resolvedOriginal.ok) {
+        const refreshedAmbient = await extractAmbientColors(resolvedOriginal.realPath, {
           rotation: nextRotation,
         }).catch(() => undefined);
         if (refreshedAmbient !== undefined) {
