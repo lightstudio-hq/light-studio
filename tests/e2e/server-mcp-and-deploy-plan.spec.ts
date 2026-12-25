@@ -605,6 +605,9 @@ test.describe('Track 2C 真实自托管服务器远程 MCP 与部署规划 E2E',
     await expect(recoverBtn).toBeVisible();
     await expect(recoverBtn).toBeEnabled();
     await recoverBtn.click();
+    const confirmDialog = page.locator('[data-psb="confirm-dialog"]');
+    await expect(confirmDialog).toBeVisible({ timeout: 5_000 });
+    await confirmDialog.locator('[data-psb="confirm-dialog-confirm"]').click();
     await expect(pill).toHaveCount(0, { timeout: 5_000 });
     await expect(page.locator('[data-psb="collab-banner"]')).toHaveCount(0);
 

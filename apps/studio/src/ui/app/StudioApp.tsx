@@ -1246,7 +1246,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
 
     if (!tryFocus()) {
       bindFrameListeners();
-      const deadline = Date.now() + 3000;
+      const deadline = Date.now() + 15_000;
       pollTimer = setInterval(() => {
         bindFrameListeners();
         if (tryFocus() || Date.now() >= deadline) {

@@ -111,6 +111,9 @@ function normalizeActiveKind(tab: MediaTab): UnifiedMediaKind {
   if (tab === 'single' || tab === 'series' || tab === 'raw') {
     return tab;
   }
+  if (tab === 'library') {
+    return 'raw';
+  }
   return 'all';
 }
 
@@ -743,44 +746,56 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       setLoadedLocales(stateRes.value.project.site.locales ?? [nextSource]);
     }
 
-    if (typeof client.getPageContent === 'function' && nextPages.length > 0) {
-      const pageContents = await Promise.all(nextPages.map((p) => client.getPageContent(p.id)));
-      if (!aliveRef.current || seq !== refreshSeqRef.current) {
-        return;
-      }
-      const colMap = new Map<string, readonly string[]>(nextCols.map((c) => [c.id, c.workIds]));
-      const titleMap: Record<string, string[]> = {};
-      pageContents.forEach((res, idx) => {
-        const page = nextPages[idx];
-        if (!res.ok || page === undefined) {
-          return;
-        }
-        for (const workId of collectPageReferencedWorks(res.value.frontmatter, colMap)) {
-          const list = titleMap[workId] ?? [];
-          if (!list.includes(page.title)) {
-            list.push(page.title);
-          }
-          titleMap[workId] = list;
-        }
-      });
-      setPageTitleListByWork(titleMap);
-    }
+    const pageTask =
+      typeof client.getPageContent === 'function' && nextPages.length > 0
+        ? Promise.all(nextPages.map((p) => client.getPageContent(p.id))).then((pageContents) => {
+            if (!aliveRef.current || seq !== refreshSeqRef.current) {
+              return;
+            }
+            const colMap = new Map<string, readonly string[]>(
+              nextCols.map((c) => [c.id, c.workIds]),
+            );
+            const titleMap: Record<string, string[]> = {};
+            pageContents.forEach((res, idx) => {
+              const page = nextPages[idx];
+              if (!res.ok || page === undefined) {
+                return;
+              }
+              for (const workId of collectPageReferencedWorks(res.value.frontmatter, colMap)) {
+                const list = titleMap[workId] ?? [];
+                if (!list.includes(page.title)) {
+                  list.push(page.title);
+                }
+                titleMap[workId] = list;
+              }
+            });
+            setPageTitleListByWork(titleMap);
+          })
+        : Promise.resolve();
 
-    if (typeof client.getWorkContent === 'function' && nextWorks.length > 0) {
-      const workContents = await Promise.all(nextWorks.map((w) => client.getWorkContent(w.id)));
-      if (!aliveRef.current || seq !== refreshSeqRef.current) {
-        return;
-      }
-      const metaMap: Record<string, WorkMetaCacheEntry> = {};
-      workContents.forEach((res, idx) => {
-        const work = nextWorks[idx];
-        if (!res.ok || work === undefined) {
-          return;
-        }
-        metaMap[work.id] = parseWorkContentToMeta(work.id, res.value.frontmatter, res.value.body);
-      });
-      setWorkMetaById((prev) => ({ ...prev, ...metaMap }));
-    }
+    const workTask =
+      typeof client.getWorkContent === 'function' && nextWorks.length > 0
+        ? Promise.all(nextWorks.map((w) => client.getWorkContent(w.id))).then((workContents) => {
+            if (!aliveRef.current || seq !== refreshSeqRef.current) {
+              return;
+            }
+            const metaMap: Record<string, WorkMetaCacheEntry> = {};
+            workContents.forEach((res, idx) => {
+              const work = nextWorks[idx];
+              if (!res.ok || work === undefined) {
+                return;
+              }
+              metaMap[work.id] = parseWorkContentToMeta(
+                work.id,
+                res.value.frontmatter,
+                res.value.body,
+              );
+            });
+            setWorkMetaById((prev) => ({ ...prev, ...metaMap }));
+          })
+        : Promise.resolve();
+
+    await Promise.all([pageTask, workTask]);
   }, [client]);
 
   const handleOpenRawTrash = async (assetId: string, title: string): Promise<void> => {
@@ -859,8 +874,19 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     void Promise.resolve()
       .then(() => (alive ? refreshData().catch(() => undefined) : undefined))
       .catch(() => undefined);
+    const onStateChanged = (): void => {
+      if (alive) {
+        void refreshData().catch(() => undefined);
+      }
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('psb:state-changed', onStateChanged);
+    }
     return () => {
       alive = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('psb:state-changed', onStateChanged);
+      }
     };
   }, [refreshData]);
 

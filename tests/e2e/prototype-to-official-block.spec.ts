@@ -183,7 +183,9 @@ test.describe('Track 2B 原型工坊 -> 正式板块全链路 E2E', () => {
     });
 
     await page.addInitScript((tok: string) => {
-      window.sessionStorage.setItem('psb.studio.token', tok);
+      if (window === window.top) {
+        window.sessionStorage.setItem('psb.studio.token', tok);
+      }
     }, studioToken);
 
     await page.goto('/#/project');
@@ -313,7 +315,11 @@ test.describe('Track 2B 原型工坊 -> 正式板块全链路 E2E', () => {
 
     await page.locator('[data-psb="proto-swap-photo"]').click();
     await expect(iframeEl).toHaveAttribute('src', /photoSeed=1/u);
-    await expect(frame.locator('#psb-proto-root img').first()).toHaveAttribute('src', /seed=1/u);
+    await expect(frame.locator('#psb-proto-root')).toHaveAttribute('data-photo-seed', '1');
+    await expect(frame.locator('#psb-proto-root img').first()).toHaveAttribute(
+      'src',
+      /^data:image\//u,
+    );
 
     // 6. 先切到 fix-demo 验证黄灯 -> 自动修复 -> 绿灯
     await page.locator('[data-psb="proto-draft-fix-demo"]').click();

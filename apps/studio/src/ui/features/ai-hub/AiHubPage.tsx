@@ -564,7 +564,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   const handleRevokeToken = useCallback(
     async (tokenId: string): Promise<void> => {
-      if (readOnly || revokingTokenId !== null) {
+      if (revokingTokenId !== null) {
         return;
       }
       setRevokingTokenId(tokenId);
@@ -587,7 +587,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         };
       });
     },
-    [copy.tokenRevokeError, onboardingClient, readOnly, revokingTokenId],
+    [copy.tokenRevokeError, onboardingClient, revokingTokenId],
   );
 
   const handleProbe = useCallback(async (): Promise<void> => {
@@ -1118,7 +1118,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                         <button
                           className="btn btn-sm btn-secondary"
                           data-psb={`ai-revoke-token-${item.tokenId}`}
-                          disabled={readOnly || revokingTokenId === item.tokenId}
+                          disabled={revokingTokenId === item.tokenId}
                           onClick={() => {
                             void handleRevokeToken(item.tokenId);
                           }}

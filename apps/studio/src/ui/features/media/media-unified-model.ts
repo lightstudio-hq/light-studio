@@ -276,7 +276,7 @@ export function buildUnifiedMediaItems(params: {
     const cols = collectionsByWork.get(w.id) ?? [];
     const colLabel =
       cols.length > 0 ? cols.map((c) => c.name).join(' · ') : pickText(UNCATEGORIZED_LABELS, lang);
-    const title = meta?.title !== undefined && meta.title.length > 0 ? meta.title : w.title;
+    const title = w.title.length > 0 ? w.title : (meta?.title ?? '');
     const story = meta !== undefined ? pickLocalizedText(meta.text, sourceLocale) : '';
     const dimFallback =
       coverAsset !== null && coverAsset.width > 0 && coverAsset.height > 0

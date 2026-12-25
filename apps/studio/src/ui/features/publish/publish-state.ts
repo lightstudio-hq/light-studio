@@ -188,7 +188,7 @@ export function targetHash(kind: string, id: string): string | null {
     case 'collection':
       return '#/collections';
     case 'asset':
-      return '#/library';
+      return '#/media';
     default:
       return null;
   }

@@ -463,7 +463,7 @@ describe('S5 纯状态机', () => {
     expect(targetHash('page', 'P1')).toBe('#/pages/P1');
     expect(targetHash('module', 'P1#2')).toBe('#/pages/P1');
     expect(targetHash('collection', 'C1')).toBe('#/collections');
-    expect(targetHash('asset', 'A1')).toBe('#/library');
+    expect(targetHash('asset', 'A1')).toBe('#/media');
     expect(targetHash('project', 'project.json')).toBeNull();
     expect(targetHash('artifact', 'dist/x.html')).toBeNull();
   });
