@@ -33,6 +33,7 @@ import {
 } from '@psb/project-io';
 import { renderBlockPage, type BlockOutputFile, type BlockRenderBundle } from '@psb/site-runtime';
 import {
+  MAX_CUSTOM_BLOCK_SCRIPT_BYTES,
   blockResourceView,
   buildThemeTokensCss,
   buildThemeTokensSnapshot,
@@ -327,8 +328,20 @@ async function handleCustomBlockStudio(
 
   const inlineCss = typeof args['css'] === 'string' ? args['css'] : undefined;
   const inlineScript = typeof args['script'] === 'string' ? args['script'] : undefined;
+  const maxInlineCssBytes = 128 * 1024;
 
   if (action === 'audit' && (inlineCss !== undefined || inlineScript !== undefined)) {
+    if (inlineCss !== undefined && Buffer.byteLength(inlineCss, 'utf8') > maxInlineCssBytes) {
+      return errorResult(`内联 css 大小超过上限（${String(maxInlineCssBytes)} 字节）`);
+    }
+    if (
+      inlineScript !== undefined &&
+      Buffer.byteLength(inlineScript, 'utf8') > MAX_CUSTOM_BLOCK_SCRIPT_BYTES
+    ) {
+      return errorResult(
+        `内联 script 大小超过上限（${String(MAX_CUSTOM_BLOCK_SCRIPT_BYTES)} 字节）`,
+      );
+    }
     const cssAudit =
       inlineCss === undefined ? null : inspectCssScope(inlineCss, { allowFontFace: false });
     const scriptAudit = inlineScript === undefined ? null : validateCustomBlockScript(inlineScript);
@@ -1638,8 +1651,14 @@ export const BLOCKS_TOOL_ENTRIES: readonly McpToolEntry[] = [
           blockId: { type: 'string' },
           version: { type: 'string' },
           variantId: { type: 'string' },
-          css: { type: 'string', description: 'audit 模式可直接传入待检查 CSS 文本。' },
-          script: { type: 'string', description: 'audit 模式可直接传入待检查 script.mjs 文本。' },
+          css: {
+            type: 'string',
+            description: 'audit 模式可直接传入待检查 CSS 文本（上限 128 KiB）。',
+          },
+          script: {
+            type: 'string',
+            description: 'audit 模式可直接传入待检查 script.mjs 文本（上限 32 KiB）。',
+          },
         },
         additionalProperties: false,
       },

@@ -590,4 +590,47 @@ describe('Studio /api/mcp/* 配置生成与安全写入', () => {
       errorKind: 'env',
     });
   });
+
+  it('Codex TOML 清理根级点号键与 [mcp_servers] 内联多行键，并拒绝未闭合多行字符串', async () => {
+    const { server, fakeCodexHome } = await setupServerWithFakeHome('mcp-codex-dotted-multiline');
+    const tomlPath = join(fakeCodexHome, 'config.toml');
+    const dottedToml = [
+      'mcp_servers.light-studio.command = "legacy-root"',
+      '[mcp_servers]',
+      '"light-studio" = {',
+      '  command = "legacy-inline",',
+      '  args = ["old"],',
+      '}',
+      'other = { command = "keep-other" }',
+      '',
+    ].join('\n');
+    await writeFile(tomlPath, dottedToml, 'utf8');
+
+    const okRes = await fetch(`${server.url}/api/mcp/apply`, {
+      method: 'POST',
+      headers: { 'x-psb-token': server.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ clientId: 'codex' }),
+    });
+    expect(okRes.status).toBe(200);
+    expect(await okRes.json()).toMatchObject({ ok: true });
+    const updated = await readFile(tomlPath, 'utf8');
+    expect(updated).not.toContain('legacy-root');
+    expect(updated).not.toContain('legacy-inline');
+    expect(updated).toContain('keep-other');
+
+    const unclosedToml = 'desc = """unterminated\n';
+    await writeFile(tomlPath, unclosedToml, 'utf8');
+    const badRes = await fetch(`${server.url}/api/mcp/apply`, {
+      method: 'POST',
+      headers: { 'x-psb-token': server.token, 'content-type': 'application/json' },
+      body: JSON.stringify({ clientId: 'codex' }),
+    });
+    expect(badRes.status).toBe(200);
+    expect(await badRes.json()).toMatchObject({
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'invalid-config-toml' },
+    });
+    expect(await readFile(tomlPath, 'utf8')).toBe(unclosedToml);
+  });
 });

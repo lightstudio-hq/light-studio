@@ -10,7 +10,7 @@
 
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -603,5 +603,33 @@ describe('POST /api/mcp 与人工提案箱端到端集成守卫', () => {
     expect(badScope.ok).toBe(false);
     expect(badScope.errorKind).toBe('usage');
     expect(badScope.usage?.arg).toBe('scope');
+  });
+
+  it('损坏的 mcp-tokens.json 返回 503 fail-closed 且不触发 429 锁定、不覆写原文件', async () => {
+    const { server, root, cookie } = await startServerSite();
+    const tokensPath = join(root, '.studio', 'mcp-tokens.json');
+    await mkdir(join(root, '.studio'), { recursive: true });
+    await writeFile(tokensPath, '{broken json', 'utf8');
+
+    for (let i = 0; i < 6; i += 1) {
+      const res = await fetch(`${server.url}/api/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-real-ip': '198.51.100.88',
+          authorization: `Bearer psb_mcp_${'a'.repeat(32)}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'ping' }),
+      });
+      expect(res.status).toBe(503);
+    }
+
+    const issueRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ label: 'should-fail' }),
+    });
+    expect(issueRes.status).toBe(503);
+    expect(await readFile(tokensPath, 'utf8')).toBe('{broken json');
   });
 });

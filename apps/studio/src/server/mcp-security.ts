@@ -26,6 +26,11 @@ export const HEAVY_MCP_TOOLS: ReadonlySet<string> = new Set([
   'psb_preview_and_audit',
   'psb_publish_and_deploy',
   'psb_deploy_check',
+  'psb_query_library',
+  'psb_prototype_check',
+  'psb_prototype_promote',
+  'psb_import_and_rescan',
+  'psb_custom_block_studio',
 ]);
 
 export const MCP_AUDIT_FILE_NAME = 'mcp-audit.jsonl';
@@ -180,6 +185,9 @@ export class McpSecurityGuard {
   private readonly authFailures = new Map<string, AuthFailureState>();
   private readonly rpcHits = new Map<string, number[]>();
   private readonly heavyToolHits = new Map<string, number[]>();
+  private readonly lockoutAuditByIp = new Map<string, number>();
+  private lockoutAuditWindowStart = 0;
+  private lockoutAuditWindowCount = 0;
 
   constructor(options: McpSecurityGuardOptions = {}) {
     this.authFailWindowMs = options.authFailWindowMs ?? MCP_AUTH_FAIL_WINDOW_MS;
@@ -188,6 +196,24 @@ export class McpSecurityGuard {
     this.rpcWindowMs = options.rpcWindowMs ?? MCP_RPC_RATE_WINDOW_MS;
     this.rpcMax = options.rpcMax ?? MCP_RPC_RATE_LIMIT_MAX;
     this.heavyToolMax = options.heavyToolMax ?? MCP_HEAVY_TOOL_RATE_LIMIT_MAX;
+  }
+
+  shouldLogAuthLockout(ip: string, nowMs: number): boolean {
+    if (nowMs - this.lockoutAuditWindowStart >= 60_000) {
+      this.lockoutAuditWindowStart = nowMs;
+      this.lockoutAuditWindowCount = 0;
+    }
+    const lastForIp = this.lockoutAuditByIp.get(ip);
+    if (lastForIp !== undefined && nowMs - lastForIp < 60_000) {
+      return false;
+    }
+    if (this.lockoutAuditWindowCount >= 20) {
+      return false;
+    }
+    this.lockoutAuditByIp.set(ip, nowMs);
+    pruneMapIfLarge(this.lockoutAuditByIp, (ts) => nowMs - ts >= 60_000);
+    this.lockoutAuditWindowCount += 1;
+    return true;
   }
 
   checkAuthLockout(ip: string, nowMs: number): RateLimitDecision {
@@ -538,6 +564,9 @@ export async function appendMcpAuditEvent(
         currentSize = 0;
       }
       if (currentSize > 0 && currentSize + lineBytes > maxBytes) {
+        if (sanitized.outcome === 'auth-locked' || sanitized.outcome.startsWith('auth-locked-')) {
+          return;
+        }
         await rm(rotatedPath, { force: true }).catch(() => undefined);
         await renameWithRetry(filePath, rotatedPath);
       }

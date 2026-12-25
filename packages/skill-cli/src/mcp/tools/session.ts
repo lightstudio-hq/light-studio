@@ -17,9 +17,11 @@ import {
 
 import { beginAiSession, finishAiSession } from '../../session-lifecycle.js';
 import {
+  assertRemoteSessionOwnership,
   errorResult,
   isServerMode,
   okResult,
+  redactLockForScope,
   targetRootOf,
   type McpRuntimeContext,
   type McpToolCallResult,
@@ -95,10 +97,14 @@ async function handleSessionControl(
             readable: false,
           };
       const focus = await readAiFocus(root);
+      const redactedLock =
+        description.lock !== null ? redactLockForScope(description.lock, ctx) : null;
+      const redactedDescription =
+        description.lock !== null ? { ...description, lock: redactedLock } : description;
       return okResult({
         root,
-        description,
-        lock: description.lock,
+        description: redactedDescription,
+        lock: redactedLock,
         readable: description.readable,
         pidAlive: description.pidAlive,
         safeToForceUnlock: description.safeToForceUnlock,
@@ -124,12 +130,23 @@ async function handleSessionControl(
       }
       ctx.sessionId = begun.value.sessionId;
       ctx.sessionRoot = resolve(root);
+      if (
+        isServerMode(ctx) &&
+        ctx.sessionOwnership !== undefined &&
+        ctx.ownerTokenId !== undefined
+      ) {
+        ctx.sessionOwnership.bind(begun.value.sessionId, ctx.ownerTokenId);
+      }
       return okResult(begun.value);
     }
 
     case 'end': {
-      const sessionId =
-        optionalNonEmptyString(args['sessionId']) ?? boundSessionIdForRoot(ctx, root);
+      const explicitSessionId = optionalNonEmptyString(args['sessionId']);
+      const ownershipError = assertRemoteSessionOwnership(ctx, explicitSessionId);
+      if (ownershipError !== null) {
+        return ownershipError;
+      }
+      const sessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
       if (sessionId === undefined) {
         return errorResult('结束会话必须提供 sessionId');
       }
@@ -142,6 +159,7 @@ async function handleSessionControl(
       if (!ended.ok) {
         return errorResult('结束 AI 协作会话失败', ended.failure);
       }
+      ctx.sessionOwnership?.release(sessionId);
       if (ctx.sessionId === sessionId) {
         delete ctx.sessionId;
         delete ctx.sessionRoot;

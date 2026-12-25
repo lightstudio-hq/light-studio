@@ -25,6 +25,7 @@ export interface RemoteMcpSessionEntry {
 export class RemoteMcpSessionStore {
   private readonly sessions = new Map<string, RemoteMcpSessionEntry>();
   private readonly defaultSessionIdByToken = new Map<string, string>();
+  private readonly sessionOwnership = new Map<string, string>();
   private writeActive = false;
   private readonly writeWaiters: Array<() => void> = [];
   private unlockGate: { readonly promise: Promise<void>; readonly resolve: () => void } | null =
@@ -93,7 +94,21 @@ export class RemoteMcpSessionStore {
     };
   }
 
+  bindCollabSession(collabSessionId: string, tokenId: string): void {
+    this.sessionOwnership.set(collabSessionId, tokenId);
+  }
+
+  ownsCollabSession(collabSessionId: string, tokenId: string): boolean {
+    const owner = this.sessionOwnership.get(collabSessionId);
+    return owner === undefined ? false : owner === tokenId;
+  }
+
+  releaseCollabSession(collabSessionId: string): void {
+    this.sessionOwnership.delete(collabSessionId);
+  }
+
   invalidateCollabSession(collabSessionId: string): number {
+    this.sessionOwnership.delete(collabSessionId);
     let removed = 0;
     for (const [id, entry] of [...this.sessions.entries()]) {
       if (entry.server.getBoundSessionId() === collabSessionId) {
@@ -178,11 +193,17 @@ export class RemoteMcpSessionStore {
       }
     }
     this.defaultSessionIdByToken.delete(tokenId);
+    for (const [collabId, owner] of [...this.sessionOwnership.entries()]) {
+      if (owner === tokenId) {
+        this.sessionOwnership.delete(collabId);
+      }
+    }
   }
 
   clear(): void {
     this.sessions.clear();
     this.defaultSessionIdByToken.clear();
+    this.sessionOwnership.clear();
     this.writeActive = false;
     this.writeWaiters.length = 0;
     if (this.unlockGate !== null) {

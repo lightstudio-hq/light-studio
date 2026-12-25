@@ -842,4 +842,18 @@ describe('psb mcp 真实流与子进程 stdio 端到端', () => {
     });
     expect(badPage.isError).toBe(true);
   }, 60_000);
+
+  it('JsonRpcFrameParser 拦截超限 NDJSON 行、超限 Content-Length 头与超限载荷', async () => {
+    const { JsonRpcFrameParser } = await import('../../../packages/skill-cli/src/mcp/protocol.js');
+    const lineParser = new JsonRpcFrameParser({ maxLineBytes: 32, maxBufferBytes: 128 });
+    expect(() => lineParser.push('x'.repeat(40) + '\n')).toThrow(/NDJSON line exceeded/u);
+
+    const headerParser = new JsonRpcFrameParser({ maxHeaderBytes: 32, maxBufferBytes: 128 });
+    expect(() => headerParser.push('Content-Length: 10\r\nX-Pad: ' + 'a'.repeat(40))).toThrow(
+      /header exceeded/u,
+    );
+
+    const bodyParser = new JsonRpcFrameParser({ maxContentLengthBytes: 32, maxBufferBytes: 128 });
+    expect(() => bodyParser.push('Content-Length: 64\r\n\r\n')).toThrow(/payload exceeded/u);
+  });
 });

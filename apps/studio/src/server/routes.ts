@@ -309,10 +309,18 @@ export async function handleRequest(
           sendEnvelope(res, notOpen());
           return;
         }
-        sendEnvelope(res, {
-          ok: true,
-          value: { tokens: await tokenManager.listTokens(deps.service.root) },
-        });
+        try {
+          sendEnvelope(res, {
+            ok: true,
+            value: { tokens: await tokenManager.listTokens(deps.service.root) },
+          });
+        } catch {
+          sendRawJson(res, 503, {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'mcp-token-store-corrupt' },
+          });
+        }
       });
       return;
     }
@@ -339,6 +347,14 @@ export async function handleRequest(
         ...(Object.hasOwn(body, 'expiresAt') ? { expiresAt: body['expiresAt'] } : {}),
       });
       if (!issued.ok) {
+        if (issued.code === 'store-corrupt') {
+          sendRawJson(res, 503, {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'mcp-token-store-corrupt' },
+          });
+          return;
+        }
         if (issued.code === 'token-limit') {
           sendEnvelope(res, {
             ok: false,
@@ -394,6 +410,14 @@ export async function handleRequest(
       });
       const revoked = await tokenManager.revokeToken(deps.service.root, tokenId);
       if (!revoked.ok) {
+        if (revoked.reason === 'store-corrupt') {
+          sendRawJson(res, 503, {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'mcp-token-store-corrupt' },
+          });
+          return;
+        }
         sendEnvelope(res, {
           ok: false,
           errorKind: 'precondition',
@@ -3089,13 +3113,15 @@ async function handleRemoteMcpRoute(
   const lockout = guard.checkAuthLockout(clientIp, nowMs);
   if (!lockout.allowed) {
     const retryAfterSec = lockout.retryAfterSec ?? 60;
-    await writeAudit({
-      tokenId: null,
-      label: null,
-      method: 'auth',
-      outcome: 'auth-locked',
-      status: 429,
-    });
+    if (guard.shouldLogAuthLockout(clientIp, nowMs)) {
+      await writeAudit({
+        tokenId: null,
+        label: null,
+        method: 'auth',
+        outcome: 'auth-locked',
+        status: 429,
+      });
+    }
     sendTransportFailure(res, {
       status: 429,
       body: {
@@ -3118,6 +3144,22 @@ async function handleRemoteMcpRoute(
       ? { ok: false as const, reason: 'missing' as const }
       : await tokenManager.verifyBearerHeader(tokenRoot, req.headers['authorization']);
   if (!verified.ok) {
+    if (verified.reason === 'store-corrupt') {
+      await writeAudit({
+        tokenId: null,
+        label: null,
+        method: 'auth',
+        outcome: 'token-store-corrupt',
+        status: 503,
+      });
+      sendRawJson(res, 503, {
+        ok: false,
+        errorKind: 'precondition',
+        reason: 'mcp-token-store-corrupt',
+        precondition: { reason: 'mcp-token-store-corrupt' },
+      });
+      return;
+    }
     const failureState = guard.recordAuthFailure(clientIp, nowMs);
     if (failureState.locked) {
       const retryAfterSec = failureState.retryAfterSec ?? 60;
@@ -3449,6 +3491,15 @@ async function handleRemoteMcpRoute(
       root: activeProjectRoot,
       quiet: true,
       serverMode: true,
+      tokenScope,
+      ownerTokenId: tokenMeta.tokenId,
+      sessionOwnership: {
+        bind: (collabSessionId, ownerTokenId) =>
+          sessionStore.bindCollabSession(collabSessionId, ownerTokenId),
+        owns: (collabSessionId, ownerTokenId) =>
+          sessionStore.ownsCollabSession(collabSessionId, ownerTokenId),
+        release: (collabSessionId) => sessionStore.releaseCollabSession(collabSessionId),
+      },
       deps: deps.service.kernelDeps,
     });
 

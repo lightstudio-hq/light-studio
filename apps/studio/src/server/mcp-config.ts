@@ -605,38 +605,253 @@ function classifyFsErrorReason(error: unknown): 'io-permission' | 'io-error' {
     : 'io-error';
 }
 
+function parseTomlKeySegments(rawKey: string): string[] | null {
+  const segments: string[] = [];
+  let i = 0;
+  const len = rawKey.length;
+  while (i < len) {
+    while (i < len && (rawKey[i] === ' ' || rawKey[i] === '\t')) i += 1;
+    if (i >= len) break;
+    const ch = rawKey[i]!;
+    if (ch === '"') {
+      let value = '';
+      i += 1;
+      while (i < len && rawKey[i] !== '"') {
+        if (rawKey[i] === '\\' && i + 1 < len) {
+          value += rawKey[i + 1]!;
+          i += 2;
+        } else {
+          value += rawKey[i]!;
+          i += 1;
+        }
+      }
+      if (i >= len) return null;
+      i += 1;
+      segments.push(value);
+    } else if (ch === "'") {
+      const end = rawKey.indexOf("'", i + 1);
+      if (end < 0) return null;
+      segments.push(rawKey.slice(i + 1, end));
+      i = end + 1;
+    } else {
+      let value = '';
+      while (i < len && rawKey[i] !== '.' && rawKey[i] !== ' ' && rawKey[i] !== '\t') {
+        value += rawKey[i]!;
+        i += 1;
+      }
+      if (value.length === 0) return null;
+      segments.push(value);
+    }
+    while (i < len && (rawKey[i] === ' ' || rawKey[i] === '\t')) i += 1;
+    if (i < len) {
+      if (rawKey[i] !== '.') return null;
+      i += 1;
+    }
+  }
+  return segments.length > 0 ? segments : null;
+}
+
+function splitTomlStatements(text: string): readonly string[] | null {
+  const statements: string[] = [];
+  let start = 0;
+  let quote: '"""' | "'''" | '"' | "'" | null = null;
+  let inComment = false;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inComment) {
+      if (ch === '\n') {
+        inComment = false;
+        if (quote === null && bracketDepth === 0 && braceDepth === 0) {
+          statements.push(text.slice(start, i));
+          start = i + 1;
+        }
+      }
+      continue;
+    }
+    if (quote !== null) {
+      if (quote === '"' || quote === '"""') {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\') {
+          escaped = true;
+          continue;
+        }
+      }
+      if (quote === '"""' && text.startsWith('"""', i)) {
+        quote = null;
+        i += 2;
+        continue;
+      }
+      if (quote === "'''" && text.startsWith("'''", i)) {
+        quote = null;
+        i += 2;
+        continue;
+      }
+      if (quote === '"' && ch === '"') {
+        quote = null;
+        continue;
+      }
+      if (quote === "'" && ch === "'") {
+        quote = null;
+        continue;
+      }
+      if ((quote === '"' || quote === "'") && ch === '\n') {
+        return null;
+      }
+      continue;
+    }
+    if (ch === '#') {
+      inComment = true;
+      continue;
+    }
+    if (text.startsWith('"""', i)) {
+      quote = '"""';
+      i += 2;
+      continue;
+    }
+    if (text.startsWith("'''", i)) {
+      quote = "'''";
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth += 1;
+      continue;
+    }
+    if (ch === ']') {
+      bracketDepth -= 1;
+      if (bracketDepth < 0) return null;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth -= 1;
+      if (braceDepth < 0) return null;
+      continue;
+    }
+    if (ch === '\n' && bracketDepth === 0 && braceDepth === 0) {
+      statements.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+
+  if (quote !== null || bracketDepth !== 0 || braceDepth !== 0) {
+    return null;
+  }
+  if (start <= text.length) {
+    statements.push(text.slice(start));
+  }
+  return statements;
+}
+
+function findTopLevelEquals(statement: string): number {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let i = 0; i < statement.length; i += 1) {
+    const ch = statement[i]!;
+    if (quote !== null) {
+      if (quote === '"' && escaped) {
+        escaped = false;
+        continue;
+      }
+      if (quote === '"' && ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '#') return -1;
+    if (ch === '=') return i;
+  }
+  return -1;
+}
+
 function mergeCodexToml(
   existing: string,
   snippet: string,
 ): { readonly ok: true; readonly text: string } | { readonly ok: false } {
-  const normalizedExisting = existing.replace(/^\uFEFF/u, '');
+  const normalizedExisting = existing
+    .replace(/^\uFEFF/u, '')
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n');
   if (normalizedExisting.includes('\0')) {
     return { ok: false };
   }
-  const lines = normalizedExisting.split(/\r?\n/u);
-  const kept: string[] = [];
-  let skipping = false;
+  const statements = splitTomlStatements(normalizedExisting);
+  if (statements === null) {
+    return { ok: false };
+  }
 
-  for (const line of lines) {
-    const trimmed = line.trim();
+  const kept: string[] = [];
+  let section: 'root' | 'mcp-servers' | 'skip-target' | 'other' = 'root';
+
+  for (const statement of statements) {
+    const trimmed = statement.trim();
     if (trimmed.startsWith('[')) {
-      const headerName = parseTomlTableHeader(trimmed);
+      const headerLine = trimmed.split('\n', 1)[0] ?? trimmed;
+      const headerName = parseTomlTableHeader(headerLine.trim());
       if (headerName === null) {
         return { ok: false };
       }
-      const normalizedHeader = headerName.replaceAll('"', '').replaceAll("'", '');
-      if (
-        normalizedHeader === `mcp_servers.${MCP_SERVER_NAME}` ||
-        normalizedHeader.startsWith(`mcp_servers.${MCP_SERVER_NAME}.`)
-      ) {
-        skipping = true;
+      const headerSegs = parseTomlKeySegments(headerName);
+      if (headerSegs === null) {
+        return { ok: false };
+      }
+      if (headerSegs[0] === 'mcp_servers' && headerSegs[1] === MCP_SERVER_NAME) {
+        section = 'skip-target';
         continue;
       }
-      skipping = false;
+      if (headerSegs.length === 1 && headerSegs[0] === 'mcp_servers') {
+        section = 'mcp-servers';
+        kept.push(statement);
+        continue;
+      }
+      section = 'other';
+      kept.push(statement);
+      continue;
     }
-    if (!skipping) {
-      kept.push(line);
+
+    if (section === 'skip-target') {
+      continue;
     }
+
+    if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+      const eqIndex = findTopLevelEquals(statement);
+      if (eqIndex > 0) {
+        const keySegs = parseTomlKeySegments(statement.slice(0, eqIndex).trim());
+        if (
+          section === 'root' &&
+          keySegs !== null &&
+          keySegs[0] === 'mcp_servers' &&
+          keySegs[1] === MCP_SERVER_NAME
+        ) {
+          continue;
+        }
+        if (section === 'mcp-servers' && keySegs !== null && keySegs[0] === MCP_SERVER_NAME) {
+          continue;
+        }
+      }
+    }
+
+    kept.push(statement);
   }
 
   while (kept.length > 0 && kept[kept.length - 1]?.trim() === '') {

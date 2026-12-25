@@ -3,7 +3,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { copyFile, mkdir, readdir, rm, stat } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, realpath, rm, stat } from 'node:fs/promises';
 import { basename, extname, join, relative, resolve, sep } from 'node:path';
 
 import {
@@ -36,6 +36,7 @@ import {
 import {
   ID_PATTERN,
   canonicalJson,
+  isPathWithinRoot,
   originalsDirPath,
   publicDirPath,
   readAiPolicy,
@@ -773,6 +774,10 @@ async function handleCurateMedia(
 
   return redactToolResult(
     await runWithV2WriteLock(ctx, root, async () => {
+      const innerRev = await checkExpectedRevision(root, expectedRevision);
+      if (!innerRev.ok) {
+        return { ok: false, failure: innerRev.failure };
+      }
       const loaded = await loadBlockContent(root, { includePages: false });
       if (!loaded.ok) {
         return { ok: false, failure: loaded.failure };
@@ -834,6 +839,7 @@ async function handleCurateMedia(
         }
       }
 
+      const variantFailures: Array<{ readonly assetId: string; readonly reason: string }> = [];
       if (updatedIds.length > 0) {
         try {
           await writeAssetsIndex(root, nextAssets);
@@ -842,13 +848,20 @@ async function handleCurateMedia(
         }
         for (const id of rotatedIds) {
           const asset = nextAssets[indexById.get(id)!]!;
-          await renderSingleAssetPublicVariants(
-            root,
-            loaded.value.project,
-            asset,
-            nextAssets,
-            loaded.value.works,
-          ).catch(() => undefined);
+          try {
+            await renderSingleAssetPublicVariants(
+              root,
+              loaded.value.project,
+              asset,
+              nextAssets,
+              loaded.value.works,
+            );
+          } catch (error) {
+            variantFailures.push({
+              assetId: id,
+              reason: error instanceof Error ? error.message : String(error),
+            });
+          }
         }
       }
 
@@ -879,6 +892,7 @@ async function handleCurateMedia(
               focalPoint: asset.focalPoint ?? { x: 0.5, y: 0.5 },
             };
           }),
+          ...(variantFailures.length === 0 ? {} : { variantFailures }),
           ...(committed.commitId === null ? {} : { commit: committed.commitId }),
         },
       };
@@ -1035,6 +1049,9 @@ async function handleImportAndRescan(
     ? args['files'].filter((item): item is string => typeof item === 'string')
     : undefined;
 
+  if (explicitFiles !== undefined && directory === undefined) {
+    return errorResult('传入 files 时必须同时指定 directory 导入目录');
+  }
   if (directory === undefined && !rescanExif && !ensurePublicVariants) {
     return errorResult(
       '请传入 directory 导入目录，或设置 rescanExif: true 补扫相机 EXIF，或设置 ensurePublicVariants: true 补齐公开派生图',
@@ -1196,7 +1213,32 @@ async function handleImportAndRescan(
       if (directory !== undefined) {
         let candidatePaths: string[];
         if (explicitFiles !== undefined) {
-          candidatePaths = explicitFiles.map((f) => resolve(directory, f));
+          let realDirectory: string;
+          try {
+            realDirectory = await realpath(directory);
+          } catch (error) {
+            return { ok: false, failure: ioFailureOf(error) };
+          }
+          candidatePaths = [];
+          for (const entry of explicitFiles) {
+            const candidate = resolve(directory, entry);
+            if (!isPathWithinRoot(directory, candidate)) {
+              skipped.push({ path: entry, reason: 'outside-directory' });
+              continue;
+            }
+            let realCandidate: string;
+            try {
+              realCandidate = await realpath(candidate);
+            } catch {
+              skipped.push({ path: entry, reason: 'missing' });
+              continue;
+            }
+            if (!isPathWithinRoot(realDirectory, realCandidate)) {
+              skipped.push({ path: entry, reason: 'outside-directory' });
+              continue;
+            }
+            candidatePaths.push(realCandidate);
+          }
         } else {
           let entries;
           try {

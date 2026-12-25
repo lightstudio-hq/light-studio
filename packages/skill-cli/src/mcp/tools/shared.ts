@@ -74,14 +74,58 @@ export interface McpToolCallResult {
   readonly structuredContent?: unknown;
 }
 
+export interface McpSessionOwnershipRegistry {
+  bind(collabSessionId: string, ownerTokenId: string): void;
+  owns(collabSessionId: string, ownerTokenId: string): boolean;
+  release(collabSessionId: string): void;
+}
+
 export interface McpRuntimeContext {
   readonly root: string;
   readonly quiet: boolean;
   readonly deps: KernelDeps;
   readonly supportsElicitation?: boolean;
   readonly serverMode?: boolean;
+  readonly tokenScope?: 'read-only' | 'read-write';
+  readonly ownerTokenId?: string;
+  readonly sessionOwnership?: McpSessionOwnershipRegistry;
   sessionId?: string;
   sessionRoot?: string;
+}
+
+export function redactLockForScope<T extends { readonly sessionId?: string }>(
+  lock: T | null,
+  ctx: McpRuntimeContext,
+): T | Omit<T, 'sessionId'> | null {
+  if (lock === null) {
+    return null;
+  }
+  if (isServerMode(ctx) && ctx.tokenScope === 'read-only' && 'sessionId' in lock) {
+    const { sessionId: _omitted, ...rest } = lock;
+    return rest;
+  }
+  return lock;
+}
+
+export function assertRemoteSessionOwnership(
+  ctx: McpRuntimeContext,
+  explicitSessionId: string | undefined,
+): McpToolCallResult | null {
+  if (
+    !isServerMode(ctx) ||
+    explicitSessionId === undefined ||
+    ctx.sessionOwnership === undefined ||
+    ctx.ownerTokenId === undefined
+  ) {
+    return null;
+  }
+  if (!ctx.sessionOwnership.owns(explicitSessionId, ctx.ownerTokenId)) {
+    return errorResult('无权操作其他令牌或未知归属的协作会话', {
+      errorKind: 'precondition',
+      precondition: { reason: 'session-ownership' },
+    });
+  }
+  return null;
 }
 
 export type McpToolHandler = (
@@ -627,6 +671,11 @@ export async function runWithV2WriteLock<T>(
     typeof rawSessionId === 'string' && rawSessionId.trim() !== ''
       ? rawSessionId.trim()
       : undefined;
+  const ownershipError =
+    sessionIdOverride !== undefined ? assertRemoteSessionOwnership(ctx, effectiveSessionId) : null;
+  if (ownershipError !== null) {
+    return ownershipError;
+  }
   const locked = await withWriteLock(
     root,
     {
