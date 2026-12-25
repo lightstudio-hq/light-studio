@@ -70,16 +70,42 @@ export interface AiHubTierMeta {
   readonly sub: string;
 }
 
+export interface AiHubQuickStep {
+  readonly num: string;
+  readonly title: string;
+  readonly desc: string;
+}
+
+export interface AiHubTabGuide {
+  readonly badge: string;
+  readonly when: string;
+  readonly how: string;
+}
+
 export interface AiHubCopy {
   readonly navLabel: string;
   readonly pageTitle: string;
+  readonly pageSubtitle: string;
+  readonly pageSubtitleServer: string;
+  readonly quickStepsDesktop: readonly AiHubQuickStep[];
+  readonly quickStepsServer: readonly AiHubQuickStep[];
   readonly goPagesBtn: string;
   readonly siteStatsTemplate: string;
   readonly safetyTitle: string;
+  readonly safetyDesc: string;
+  readonly tierRecommendedBadge: string;
   readonly safetySavedBadge: string;
   readonly tierSaveError: string;
   readonly tiers: readonly AiHubTierMeta[];
   readonly wizardTitle: string;
+  readonly wizardDesc: string;
+  readonly wizardDescServer: string;
+  readonly whenLabel: string;
+  readonly howLabel: string;
+  readonly tabGuides: Readonly<Record<AiHubWizardTabId, AiHubTabGuide>>;
+  readonly promptServerWhen: string;
+  readonly promptServerHow: string;
+  readonly desktopManualHow: string;
   readonly tabs: Readonly<Record<AiHubWizardTabId, string>>;
   readonly promptGuide: string;
   readonly promptGuideServer: string;
@@ -173,6 +199,7 @@ export interface AiHubCopy {
   readonly bundleDownloaded: string;
   readonly bundleFailed: string;
   readonly tasteTitle: string;
+  readonly tasteDesc: string;
   readonly tasteStatusLocal: string;
   readonly tasteStatusDirty: string;
   readonly tasteStatusSaving: string;
@@ -204,17 +231,113 @@ export interface AiHubCopy {
 const ZH_CN: AiHubCopy = {
   navLabel: 'AI 助手',
   pageTitle: 'AI 助手',
+  pageSubtitle:
+    '把你电脑里常用的本地 AI 助手接到当前工作台，直接用自然语言帮你整理照片、挑选模板与编排页面。',
+  pageSubtitleServer:
+    '签发独立访问令牌，让远程 AI 客户端通过安全接口帮你整理照片、挑选模板与编排当前站点。',
+  quickStepsDesktop: [
+    {
+      num: '01',
+      title: '先选安全把关方式',
+      desc: '决定 AI 改动网站时是直接生效，还是先进入提案箱由你逐条确认。',
+    },
+    {
+      num: '02',
+      title: '按常用软件任选一种接入',
+      desc: '已在和 AI 聊天优先选 AI 指令；装了桌面 AI 软件可切到桌面端一键写入。',
+    },
+    {
+      num: '03',
+      title: '点检测连通即可开始对话',
+      desc: '确认本机连接就绪后，回到你的 AI 软件直接说出建站需求即可。',
+    },
+  ],
+  quickStepsServer: [
+    {
+      num: '01',
+      title: '先选安全把关方式',
+      desc: '决定远程 AI 改动网站时是直接生效，还是先进入提案箱等待审核。',
+    },
+    {
+      num: '02',
+      title: '签发一枚独立访问令牌',
+      desc: '切到访问令牌页签创建专属令牌并保存，随时可按需吊销。',
+    },
+    {
+      num: '03',
+      title: '把接入指令或远程配置交给 AI',
+      desc: '复制 AI 指令或远程接口配置，粘贴到外部客户端即可连接当前站点。',
+    },
+  ],
   goPagesBtn: '去页面',
   siteStatsTemplate: '{siteName} · {assets} 张照片 · {works} 件作品 · {pages} 个页面',
   safetyTitle: '安全把关',
+  safetyDesc: '先定好 AI 动手改站时的审核尺度，随时可以切换，不影响现有页面。',
+  tierRecommendedBadge: '推荐',
   safetySavedBadge: '已生效',
   tierSaveError: '切换安全把关级别失败，已恢复原设置',
   tiers: [
-    { id: 'auto', title: '直接生效', sub: '自动入档' },
-    { id: 'tiered', title: '分级把关', sub: '大改入箱' },
-    { id: 'staging', title: '全部暂存', sub: '先看后定' },
+    {
+      id: 'auto',
+      title: '直接生效',
+      sub: 'AI 改完直接写入当前站点。适合快速试错、希望一步看到结果，且熟悉手动撤销的场景。',
+    },
+    {
+      id: 'tiered',
+      title: '分级把关',
+      sub: '改文字、换图等日常微调直接生效；换整站风格、删页面等大改动先放进提案箱，等你点头再应用。',
+    },
+    {
+      id: 'staging',
+      title: '全部暂存',
+      sub: 'AI 的每一次改动都先放进提案箱，不直接改动当前站点，由你逐条查看并批准后才生效，最稳妥。',
+    },
   ],
   wizardTitle: '接入向导',
+  wizardDesc:
+    '根据你平时使用本地 AI 的习惯，在下面 4 种方式里任选一种完成接入即可，不需要全部配置。',
+  wizardDescServer:
+    '当前为远程服务端模式，先签发访问令牌，再把 AI 指令或远程配置交给外部客户端即可。',
+  whenLabel: '什么时候选这个',
+  howLabel: '怎么操作',
+  tabGuides: {
+    prompt: {
+      badge: '新手首选 · 最省事',
+      when: '你平时已经在用 Claude、Cursor、Codex、Antigravity 等 AI 对话框，不想自己找配置文件路径。',
+      how: '点击下方“复制接入指令”，把整段话直接发给你的 AI，它会自动备份原配置并完成连接。',
+    },
+    desktop: {
+      badge: '一键写入软件配置',
+      when: '电脑上已安装 Claude Desktop、Cursor、Windsurf、VS Code 等桌面 AI 软件，希望直接写好配置。',
+      how: '在下方选中你用的软件，点击“写入配置”自动备份并写入，然后重启该 AI 软件即可生效。',
+    },
+    cli: {
+      badge: '终端与多站点常用',
+      when: '你习惯在命令行里使用 Claude Code、Codex CLI 等终端 AI 工具，或经常在多个站点目录间切换。',
+      how: '打开终端进入当前站点文件夹，直接运行下方命令即可按当前目录接入，挪动文件夹也不会失效。',
+    },
+    bundle: {
+      badge: '安装包导入',
+      when: '你使用的桌面 AI 客户端支持导入 .mcpb 扩展包，想用安装插件的方式一步接入。',
+      how: '点击下方“下载扩展包”保存到电脑，再拖入或导入到支持该格式的 AI 客户端即可。',
+    },
+    remote: {
+      badge: '外部客户端直连',
+      when: '你想把远程运行的 AI 客户端直接连到这台服务器上的摄影站点。',
+      how: '先在访问令牌页签签发令牌，再选中对应客户端复制下方配置，把令牌占位符替换为刚签发的令牌。',
+    },
+    tokens: {
+      badge: '远程连接凭证管理',
+      when: '需要为不同设备或 AI 客户端签发独立访问权限，或收回不再使用的旧连接。',
+      how: '选择只读或可写权限与有效期，输入用途名称后点击“签发令牌”；明文仅展示一次，请立即保存。',
+    },
+  },
+  promptServerWhen:
+    '你正在和远程 AI 客户端对话，希望直接发一段话让它按远程地址和访问令牌完成接入。',
+  promptServerHow:
+    '先在访问令牌页签签发一枚令牌，再复制下方指令并把令牌一并交给你的 AI 客户端即可。',
+  desktopManualHow:
+    '该软件暂不支持自动写入配置文件。点击下方“复制配置”，打开该软件的扩展工具设置页粘贴保存即可。',
   tabs: {
     prompt: 'AI 指令',
     desktop: '桌面端',
@@ -231,7 +354,7 @@ const ZH_CN: AiHubCopy = {
   bundleGuide: '下载扩展包并导入支持安装包的客户端',
   remoteGuide: '复制下方远程配置，将令牌替换为你签发的独立访问令牌',
   tokensGuide: '访问令牌仅在签发当次展示完整明文，失效后请直接吊销',
-  bundleSummary: '桌面一键扩展包（.mcpb）',
+  bundleSummary: '桌面一键扩展包 · light-studio.mcpb',
   copyPromptBtn: '复制接入指令',
   writeConfigBtn: '写入配置',
   writingConfigBtn: '正在写入',
@@ -317,6 +440,8 @@ const ZH_CN: AiHubCopy = {
   bundleDownloaded: '扩展包已开始下载。',
   bundleFailed: '扩展包下载失败，请稍后重试。',
   tasteTitle: '摄影品味档案',
+  tasteDesc:
+    '提前告诉 AI 你偏爱的留白节奏、暗房色调、文案语气与水印习惯，后续生成的排版都会遵循这套标准。',
   tasteStatusLocal: '已存本地',
   tasteStatusDirty: '待保存',
   tasteStatusSaving: '正在保存',
@@ -401,17 +526,113 @@ const ZH_CN: AiHubCopy = {
 const ZH_TW: AiHubCopy = {
   navLabel: 'AI 助手',
   pageTitle: 'AI 助手',
+  pageSubtitle:
+    '把你電腦裡常用的本機 AI 助手接到目前工作台，直接用自然語言幫你整理照片、挑選範本與編排頁面。',
+  pageSubtitleServer:
+    '簽發獨立存取權杖，讓遠端 AI 用戶端透過安全介面幫你整理照片、挑選範本與編排目前站點。',
+  quickStepsDesktop: [
+    {
+      num: '01',
+      title: '先選安全把關方式',
+      desc: '決定 AI 修改網站時是直接生效，還是先進入提案箱由你逐條確認。',
+    },
+    {
+      num: '02',
+      title: '依常用軟體任選一種接入',
+      desc: '已在和 AI 對話優先選 AI 指令；裝了桌面 AI 軟體可切到桌面端一鍵寫入。',
+    },
+    {
+      num: '03',
+      title: '點檢測連通即可開始對話',
+      desc: '確認本機連線就緒後，回到你的 AI 軟體直接說出建站需求即可。',
+    },
+  ],
+  quickStepsServer: [
+    {
+      num: '01',
+      title: '先選安全把關方式',
+      desc: '決定遠端 AI 修改網站時是直接生效，還是先進入提案箱等待審核。',
+    },
+    {
+      num: '02',
+      title: '簽發一枚獨立存取權杖',
+      desc: '切到存取權杖頁籤建立專屬權杖並保存，隨時可依需求撤銷。',
+    },
+    {
+      num: '03',
+      title: '把接入指令或遠端設定交給 AI',
+      desc: '複製 AI 指令或遠端介面設定，貼到外部用戶端即可連線目前站點。',
+    },
+  ],
   goPagesBtn: '去頁面',
   siteStatsTemplate: '{siteName} · {assets} 張照片 · {works} 件作品 · {pages} 個頁面',
   safetyTitle: '安全把關',
+  safetyDesc: '先決定 AI 動手改站時的審核尺度，隨時都能切換，不影響既有頁面。',
+  tierRecommendedBadge: '推薦',
   safetySavedBadge: '已生效',
   tierSaveError: '切換安全把關級別失敗，已恢復原設定',
   tiers: [
-    { id: 'auto', title: '直接生效', sub: '自動入檔' },
-    { id: 'tiered', title: '分級把關', sub: '大改入箱' },
-    { id: 'staging', title: '全部暫存', sub: '先看後定' },
+    {
+      id: 'auto',
+      title: '直接生效',
+      sub: 'AI 改完直接寫入目前網站。適合快速試錯、希望立即看到結果，且熟悉手動復原的情境。',
+    },
+    {
+      id: 'tiered',
+      title: '分級把關',
+      sub: '改文字、換圖等日常微調直接生效；換整站風格、刪頁面等大改動先放進提案箱，等你確認再套用。',
+    },
+    {
+      id: 'staging',
+      title: '全部暫存',
+      sub: 'AI 的每一次改動都先放進提案箱，不直接改動目前網站，由你逐條查看並核准後才生效，最穩妥。',
+    },
   ],
   wizardTitle: '接入精靈',
+  wizardDesc:
+    '依照你平時使用本機 AI 的習慣，在下面 4 種方式中任選一種完成接入即可，不需要全部設定。',
+  wizardDescServer:
+    '目前為遠端伺服器模式，先簽發存取權杖，再把 AI 指令或遠端設定交給外部用戶端即可。',
+  whenLabel: '什麼時候選這個',
+  howLabel: '怎麼操作',
+  tabGuides: {
+    prompt: {
+      badge: '新手首選 · 最省事',
+      when: '你平時已經在用 Claude、Cursor、Codex、Antigravity 等 AI 對話視窗，不想自己找設定檔位置。',
+      how: '點擊下方「複製接入指令」，把整段話直接發給你的 AI，它會自動備份原設定並完成連線。',
+    },
+    desktop: {
+      badge: '一鍵寫入軟體設定',
+      when: '電腦已安裝 Claude Desktop、Cursor、Windsurf、VS Code 等桌面 AI 軟體，想直接寫好設定。',
+      how: '在下方選取你用的軟體，點擊「寫入設定」自動備份並寫入，再重啟該 AI 軟體即可生效。',
+    },
+    cli: {
+      badge: '終端與多站點常用',
+      when: '你習慣在命令列使用 Claude Code、Codex CLI 等終端 AI 工具，或常在多個站點目錄間切換。',
+      how: '開啟終端進入目前站點資料夾，執行下方指令即可依目前目錄接入，搬移資料夾也不會失效。',
+    },
+    bundle: {
+      badge: '安裝包匯入',
+      when: '你使用的桌面 AI 用戶端支援匯入 .mcpb 擴充包，想用安裝外掛的方式一步接入。',
+      how: '點擊下方「下載擴充包」存到電腦，再拖入或匯入到支援該格式的 AI 用戶端即可。',
+    },
+    remote: {
+      badge: '外部用戶端直連',
+      when: '你想把遠端執行的 AI 用戶端直接連到這台伺服器上的攝影網站。',
+      how: '先在存取權杖頁籤簽發權杖，再選取對應客戶端複製下方設定，將權杖佔位符換成剛簽發的權杖。',
+    },
+    tokens: {
+      badge: '遠端連線憑證管理',
+      when: '需要為不同裝置或 AI 用戶端簽發獨立存取權限，或收回不再使用的舊連線。',
+      how: '選擇唯讀或可寫權限與有效期，填入用途名稱後點擊「簽發權杖」；明文僅顯示一次，請立即保存。',
+    },
+  },
+  promptServerWhen:
+    '你正在和遠端 AI 用戶端對話，希望直接發一段話讓它依遠端位址與存取權杖完成接入。',
+  promptServerHow:
+    '先在存取權杖頁籤簽發一枚權杖，再複製下方指令並把權杖一併交給你的 AI 用戶端即可。',
+  desktopManualHow:
+    '此軟體暫不支援自動寫入設定檔。點擊下方「複製設定」，開啟該軟體的擴充工具設定頁貼上儲存即可。',
   tabs: {
     prompt: 'AI 指令',
     desktop: '桌面端',
@@ -428,7 +649,7 @@ const ZH_TW: AiHubCopy = {
   bundleGuide: '下載擴充包並匯入支援安裝包的用戶端',
   remoteGuide: '複製下方遠端設定，將權杖替換為你簽發的獨立存取權杖',
   tokensGuide: '存取權杖僅在簽發當次顯示完整明文，失效後請直接撤銷',
-  bundleSummary: '桌面一鍵擴充包（.mcpb）',
+  bundleSummary: '桌面一鍵擴充包 · light-studio.mcpb',
   copyPromptBtn: '複製接入指令',
   writeConfigBtn: '寫入設定',
   writingConfigBtn: '正在寫入',
@@ -514,6 +735,8 @@ const ZH_TW: AiHubCopy = {
   bundleDownloaded: '擴充包已開始下載。',
   bundleFailed: '擴充包下載失敗，請稍後重試。',
   tasteTitle: '攝影品味檔案',
+  tasteDesc:
+    '提前告訴 AI 你偏愛的留白節奏、暗房色調、文字語氣與浮水印習慣，後續產生的版面都會遵循這套標準。',
   tasteStatusLocal: '已存本機',
   tasteStatusDirty: '待儲存',
   tasteStatusSaving: '正在儲存',
@@ -598,17 +821,113 @@ const ZH_TW: AiHubCopy = {
 const EN: AiHubCopy = {
   navLabel: 'AI Assistant',
   pageTitle: 'AI Assistant',
+  pageSubtitle:
+    'Connect your local AI assistant such as Claude, Cursor, Codex, or Antigravity so it can sort photos, pick layouts, and refine pages directly.',
+  pageSubtitleServer:
+    'Issue a dedicated token so remote AI clients can organize photos, choose layouts, and update this site securely.',
+  quickStepsDesktop: [
+    {
+      num: '01',
+      title: 'Pick your safety level',
+      desc: 'Decide whether AI edits apply right away or pause in Proposals for your review.',
+    },
+    {
+      num: '02',
+      title: 'Choose one setup method',
+      desc: 'Use AI Prompt for the fastest chat setup, or Desktop to write a client config in one click.',
+    },
+    {
+      num: '03',
+      title: 'Test link and start chatting',
+      desc: 'Run Test Link to verify tools are ready, then ask your AI app to work on your site.',
+    },
+  ],
+  quickStepsServer: [
+    {
+      num: '01',
+      title: 'Pick your safety level',
+      desc: 'Choose whether remote AI changes apply immediately or wait in Proposals for approval.',
+    },
+    {
+      num: '02',
+      title: 'Issue an access token',
+      desc: 'Create a scoped token in the Tokens tab and save it right away; revoke anytime.',
+    },
+    {
+      num: '03',
+      title: 'Send prompt or remote config',
+      desc: 'Share the AI Prompt or paste the Remote API config into your external AI client.',
+    },
+  ],
   goPagesBtn: 'Pages',
   siteStatsTemplate: '{siteName} · {assets} photos · {works} works · {pages} pages',
   safetyTitle: 'Safety Gate',
+  safetyDesc: 'Choose how closely you want to review AI edits before they touch your live site.',
+  tierRecommendedBadge: 'Recommended',
   safetySavedBadge: 'Active',
   tierSaveError: 'Failed to update safety tier. Reverted to previous setting.',
   tiers: [
-    { id: 'auto', title: 'Direct', sub: 'Save right away' },
-    { id: 'tiered', title: 'Tiered', sub: 'Stage major edits' },
-    { id: 'staging', title: 'Staging', sub: 'Review all edits' },
+    {
+      id: 'auto',
+      title: 'Direct',
+      sub: 'Writes AI changes straight to your site. Best for fast iteration when you are comfortable undoing edits manually.',
+    },
+    {
+      id: 'tiered',
+      title: 'Tiered',
+      sub: 'Applies copy and photo tweaks right away, while major shifts like style swaps or page deletions pause in Proposals for approval.',
+    },
+    {
+      id: 'staging',
+      title: 'Staging',
+      sub: 'Holds every single AI edit inside Proposals without modifying your site until you inspect and approve each item.',
+    },
   ],
   wizardTitle: 'Setup Wizard',
+  wizardDesc:
+    'Pick just one method below that matches how you use your local AI tool. You do not need to set up all four.',
+  wizardDescServer:
+    'Running in remote mode. Issue an access token first, then connect via AI Prompt or Remote API.',
+  whenLabel: 'When to choose this',
+  howLabel: 'How to set up',
+  tabGuides: {
+    prompt: {
+      badge: 'Easiest · Best for beginners',
+      when: 'You already chat with Claude, Cursor, Codex, or Antigravity and prefer not to locate config files yourself.',
+      how: 'Click Copy Prompt below and send the full message to your AI. It backs up your existing config and wires the connection automatically.',
+    },
+    desktop: {
+      badge: 'One-click desktop config',
+      when: 'You use a desktop AI app like Claude Desktop, Cursor, Windsurf, or VS Code and want the config written directly.',
+      how: 'Select your app below, click Write Config to back up and save safely, then restart that AI app.',
+    },
+    cli: {
+      badge: 'Terminal & multi-site workflow',
+      when: 'You work in terminal agents such as Claude Code or Codex CLI, or switch between multiple site folders.',
+      how: 'Open your terminal inside this site folder and run the command below. Moving the folder will not break the link.',
+    },
+    bundle: {
+      badge: 'Package import',
+      when: 'Your desktop AI client supports importing .mcpb extension bundles like a plugin.',
+      how: 'Click Get Bundle to save the file locally, then drag or import it into your compatible AI client.',
+    },
+    remote: {
+      badge: 'Direct remote client setup',
+      when: 'You want an external AI app to connect directly to this hosted Light Studio instance.',
+      how: 'Issue a token in the Tokens tab first, pick your client below, copy the config, and replace the token placeholder.',
+    },
+    tokens: {
+      badge: 'Access credential manager',
+      when: 'You need separate tokens for different AI clients or want to revoke an old connection.',
+      how: 'Choose permission scope and expiry, enter a clear label, and click Issue Token. Copy the plaintext token immediately.',
+    },
+  },
+  promptServerWhen:
+    'You are chatting with a remote AI client and want it to configure the remote endpoint and token automatically.',
+  promptServerHow:
+    'Issue a token in the Tokens tab first, then copy the prompt below and send it together with your token.',
+  desktopManualHow:
+    'This client requires manual setup. Click Copy Config below and paste it into the client tool settings screen.',
   tabs: {
     prompt: 'AI Prompt',
     desktop: 'Desktop',
@@ -711,6 +1030,8 @@ const EN: AiHubCopy = {
   bundleDownloaded: 'Bundle download started.',
   bundleFailed: 'Bundle download failed. Try again.',
   tasteTitle: 'Taste Profile',
+  tasteDesc:
+    'Share your preferred gallery spacing, darkroom tone, writing voice, and watermark habits so AI keeps every layout true to your eye.',
   tasteStatusLocal: 'Saved',
   tasteStatusDirty: 'Unsaved',
   tasteStatusSaving: 'Saving',
@@ -796,17 +1117,113 @@ const EN: AiHubCopy = {
 const JA: AiHubCopy = {
   navLabel: 'AI アシスタント',
   pageTitle: 'AI アシスタント',
+  pageSubtitle:
+    'お使いのローカル AI アシスタントをこのワークベンチへ接続し、写真整理・テンプレート選定・ページ構成を対話で進められます。',
+  pageSubtitleServer:
+    '専用の接続トークンを発行し、外部 AI クライアントから安全に写真整理やページ編集を行えます。',
+  quickStepsDesktop: [
+    {
+      num: '01',
+      title: '安全ゲートを選ぶ',
+      desc: 'AI の変更をすぐ反映するか、提案箱で確認してから適用するかを決めます。',
+    },
+    {
+      num: '02',
+      title: '使い方に合う接続方法を 1 つ選ぶ',
+      desc: 'チャット中なら AI 指示、デスクトップアプリならデスクトップタブが手軽です。',
+    },
+    {
+      num: '03',
+      title: '疎通確認して対話を開始',
+      desc: 'ツールの準備完了を確認したら、AI アプリ側でサイト制作の依頼を始められます。',
+    },
+  ],
+  quickStepsServer: [
+    {
+      num: '01',
+      title: '安全ゲートを選ぶ',
+      desc: 'リモート AI の変更を即時反映するか、提案箱で承認待ちにするかを決めます。',
+    },
+    {
+      num: '02',
+      title: '接続トークンを発行する',
+      desc: 'トークンタブで用途別のトークンを発行して保管し、不要時はすぐ失効できます。',
+    },
+    {
+      num: '03',
+      title: '指示またはリモート設定を適用',
+      desc: 'AI 指示やリモート API 設定を外部クライアントへ渡して接続します。',
+    },
+  ],
   goPagesBtn: 'ページへ',
   siteStatsTemplate: '{siteName} · 写真 {assets} 枚 · 作品 {works} 点 · ページ {pages} 件',
   safetyTitle: '安全ゲート',
+  safetyDesc: 'AI がサイトを変更する際の確認レベルを選びます。いつでも切り替え可能です。',
+  tierRecommendedBadge: 'おすすめ',
   safetySavedBadge: '有効',
   tierSaveError: '安全レベルの切り替えに失敗したため、元の設定に戻しました',
   tiers: [
-    { id: 'auto', title: '即時反映', sub: '自動で保存' },
-    { id: 'tiered', title: '段階審査', sub: '大改修は保留' },
-    { id: 'staging', title: 'すべて保留', sub: '確認後に反映' },
+    {
+      id: 'auto',
+      title: '即時反映',
+      sub: 'AI の変更をすぐサイトへ反映します。素早く試したいときや手動で元に戻せる場合に適しています。',
+    },
+    {
+      id: 'tiered',
+      title: '段階審査',
+      sub: '文章や写真の小さな調整は即時反映し、全体テーマ変更やページ削除など大きな変更は提案箱で承認待ちにします。',
+    },
+    {
+      id: 'staging',
+      title: 'すべて保留',
+      sub: 'AI のすべての変更を一度提案箱へ保留し、1 件ずつ内容を確認・承認するまでサイトを変更しません。',
+    },
   ],
   wizardTitle: '接続ウィザード',
+  wizardDesc:
+    'お使いのローカル AI のスタイルに合わせて、下の 4 つから 1 つだけ選んで設定してください。',
+  wizardDescServer:
+    'サーバーモードです。先にトークンを発行し、AI 指示またはリモート API から接続してください。',
+  whenLabel: 'こんなときに選択',
+  howLabel: '手順',
+  tabGuides: {
+    prompt: {
+      badge: '初心者向け · いちばん簡単',
+      when: 'すでに Claude、Cursor、Codex、Antigravity などでチャットしており、設定ファイルを手動で探したくないとき。',
+      how: '下の「指示をコピー」を押して AI へそのまま送信すると、既存設定をバックアップしたうえで自動接続します。',
+    },
+    desktop: {
+      badge: '設定をワンクリック書込',
+      when: 'Claude Desktop、Cursor、Windsurf、VS Code などのデスクトップ AI アプリへ直接設定を書き込みたいとき。',
+      how: '下からアプリを選んで「設定書込」を押し、完了後にその AI アプリを再起動すると有効になります。',
+    },
+    cli: {
+      badge: 'ターミナル・複数サイト向け',
+      when: 'Claude Code や Codex CLI などコマンドライン型 AI を使う場合や、複数サイトを行き来するとき。',
+      how: '対象サイトのフォルダーでターミナルを開き、下のコマンドを実行すればフォルダー移動時も壊れず接続できます。',
+    },
+    bundle: {
+      badge: '拡張パックで導入',
+      when: 'お使いのクライアントが .mcpb 拡張パックのインポートに対応しているとき。',
+      how: '「パック取得」で保存したファイルを対応クライアントへドラッグまたは読み込みます。',
+    },
+    remote: {
+      badge: '外部クライアント直結',
+      when: '外部で動く AI クライアントをこのサーバー上のサイトへ直接接続したいとき。',
+      how: '先にトークンタブでトークンを発行し、下からクライアントを選んで設定内のトークン部分を差し替えてください。',
+    },
+    tokens: {
+      badge: '接続トークン管理',
+      when: '端末やクライアントごとに個別のアクセス権を発行・失効管理したいとき。',
+      how: '権限と有効期限・用途を入力して「トークン発行」を押します。平文は一度だけ表示されます。',
+    },
+  },
+  promptServerWhen:
+    'リモート AI クライアントとチャットしており、接続先とトークン設定をまとめて任せたいとき。',
+  promptServerHow:
+    '先にトークンタブでトークンを発行し、下の指示をコピーしてトークンと一緒に送信してください。',
+  desktopManualHow:
+    'このクライアントは手動設定が必要です。「設定コピー」を押してクライアントのツール設定画面へ貼り付けてください。',
   tabs: {
     prompt: 'AI 指示',
     desktop: 'デスクトップ',
@@ -909,6 +1326,8 @@ const JA: AiHubCopy = {
   bundleDownloaded: '拡張パックのダウンロードを開始しました。',
   bundleFailed: 'ダウンロードに失敗しました。再試行してください。',
   tasteTitle: '写真テイスト設定',
+  tasteDesc:
+    '好みの余白感・暗室トーン・文章スタイル・透かし方針を伝えておくと、AI の提案や構成があなたの美意識に揃います。',
   tasteStatusLocal: '保存済',
   tasteStatusDirty: '未保存',
   tasteStatusSaving: '保存中',

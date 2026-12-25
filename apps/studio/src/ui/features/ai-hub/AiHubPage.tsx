@@ -170,28 +170,28 @@ function buildFallbackPrompt(
 
 function TierIcon(props: { readonly tier: SafetyTierView }): ReactElement {
   if (props.tier === 'auto') {
-    return <WandIcon size={15} />;
+    return <WandIcon size={20} />;
   }
   if (props.tier === 'tiered') {
-    return <GaugeIcon size={15} />;
+    return <GaugeIcon size={20} />;
   }
-  return <ClipboardCheckIcon size={15} />;
+  return <ClipboardCheckIcon size={20} />;
 }
 
 function WizardTabIcon(props: { readonly tab: AiHubWizardTabId }): ReactElement {
   switch (props.tab) {
     case 'prompt':
-      return <SparklesIcon size={16} />;
+      return <SparklesIcon size={18} />;
     case 'desktop':
-      return <DesktopIcon size={16} />;
+      return <DesktopIcon size={18} />;
     case 'cli':
-      return <TerminalIcon size={16} />;
+      return <TerminalIcon size={18} />;
     case 'bundle':
-      return <PackageIcon size={16} />;
+      return <PackageIcon size={18} />;
     case 'remote':
-      return <PlugIcon size={16} />;
+      return <PlugIcon size={18} />;
     case 'tokens':
-      return <KeyIcon size={16} />;
+      return <KeyIcon size={18} />;
   }
 }
 
@@ -794,6 +794,18 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 ? copy.desktopGuide
                 : copy.desktopManualGuide;
 
+  const activeTabGuide = copy.tabGuides[effectiveTab];
+  const guideWhenText =
+    effectiveTab === 'prompt' && isServerMode ? copy.promptServerWhen : activeTabGuide.when;
+  const guideHowText =
+    effectiveTab === 'prompt' && isServerMode
+      ? copy.promptServerHow
+      : effectiveTab === 'desktop' && !activeClientCanAutoApply
+        ? copy.desktopManualHow
+        : activeTabGuide.how;
+
+  const quickSteps = isServerMode ? copy.quickStepsServer : copy.quickStepsDesktop;
+
   const statsText = interpolate(copy.siteStatsTemplate, {
     siteName: props.siteContext.siteName,
     assets: props.siteContext.assetCount,
@@ -804,26 +816,47 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   return (
     <div className="psb-ai-hub" data-psb="ai-hub-page">
       <header className="psb-ai-header">
-        <div className="psb-ai-header-main">
-          <h1 className="psb-ai-title">{copy.pageTitle}</h1>
-          <div className="psb-ai-site-pill" data-psb="ai-hub-site-stats">
-            <span aria-hidden="true" className="status-dot" />
-            <span>{statsText}</span>
+        <div className="psb-ai-header-top">
+          <div className="psb-ai-header-main">
+            <h1 className="psb-ai-title">{copy.pageTitle}</h1>
+            <div className="psb-ai-site-pill" data-psb="ai-hub-site-stats">
+              <span aria-hidden="true" className="status-dot" />
+              <span>{statsText}</span>
+            </div>
           </div>
+          <a
+            className="btn btn-sm btn-secondary"
+            data-psb="ai-jump-pages"
+            href={routeToHash('pages')}
+          >
+            <ArrowUpRightIcon size={16} />
+            <span>{copy.goPagesBtn}</span>
+          </a>
         </div>
-        <a
-          className="btn btn-sm btn-secondary"
-          data-psb="ai-jump-pages"
-          href={routeToHash('pages')}
-        >
-          <ArrowUpRightIcon size={14} />
-          <span>{copy.goPagesBtn}</span>
-        </a>
+        <p className="psb-ai-lead" data-psb="ai-hub-lead">
+          {isServerMode ? copy.pageSubtitleServer : copy.pageSubtitle}
+        </p>
+        <ol className="psb-ai-steps" data-psb="ai-hub-steps">
+          {quickSteps.map((step) => (
+            <li className="psb-ai-step" key={step.num}>
+              <span aria-hidden="true" className="psb-ai-step-num">
+                {step.num}
+              </span>
+              <div className="psb-ai-step-body">
+                <strong className="psb-ai-step-title">{step.title}</strong>
+                <p className="psb-ai-step-desc">{step.desc}</p>
+              </div>
+            </li>
+          ))}
+        </ol>
       </header>
 
       <section aria-label={copy.safetyTitle} className="psb-ai-panel" data-psb="ai-hub-safety">
         <div className="psb-ai-panel-head">
-          <h2 className="psb-ai-section-title">{copy.safetyTitle}</h2>
+          <div className="psb-ai-panel-heading">
+            <h2 className="psb-ai-section-title">{copy.safetyTitle}</h2>
+            <p className="psb-ai-section-desc">{copy.safetyDesc}</p>
+          </div>
         </div>
 
         <div className="psb-ai-tier-grid" role="radiogroup" aria-label={copy.safetyTitle}>
@@ -847,7 +880,12 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                   <TierIcon tier={tier.id} />
                 </span>
                 <span className="psb-ai-tier-body">
-                  <span className="psb-ai-tier-title">{tier.title}</span>
+                  <span className="psb-ai-tier-title-row">
+                    <span className="psb-ai-tier-title">{tier.title}</span>
+                    {tier.id === 'tiered' ? (
+                      <span className="psb-ai-tier-tag">{copy.tierRecommendedBadge}</span>
+                    ) : null}
+                  </span>
                   <span className="psb-ai-tier-sub">{tier.sub}</span>
                 </span>
               </button>
@@ -863,7 +901,12 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
       <section aria-label={copy.wizardTitle} className="psb-ai-panel" data-psb="ai-hub-connect">
         <div className="psb-ai-panel-head">
-          <h2 className="psb-ai-section-title">{copy.wizardTitle}</h2>
+          <div className="psb-ai-panel-heading">
+            <h2 className="psb-ai-section-title">{copy.wizardTitle}</h2>
+            <p className="psb-ai-section-desc">
+              {isServerMode ? copy.wizardDescServer : copy.wizardDesc}
+            </p>
+          </div>
           <div aria-label={copy.wizardTitle} className="psb-ai-seg-group" role="tablist">
             {visibleTabs.map((tabId) => {
               const selected = effectiveTab === tabId;
@@ -884,6 +927,23 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        <div className="psb-ai-method-card" data-psb="ai-wizard-guide">
+          <div className="psb-ai-method-head">
+            <span className="psb-ai-method-badge">{activeTabGuide.badge}</span>
+            <span className="psb-ai-method-summary">{wizardGuideLine}</span>
+          </div>
+          <div className="psb-ai-method-rows">
+            <div className="psb-ai-method-row">
+              <span className="psb-ai-method-key">{copy.whenLabel}</span>
+              <p className="psb-ai-method-val">{guideWhenText}</p>
+            </div>
+            <div className="psb-ai-method-row">
+              <span className="psb-ai-method-key">{copy.howLabel}</span>
+              <p className="psb-ai-method-val">{guideHowText}</p>
+            </div>
           </div>
         </div>
 
@@ -912,10 +972,6 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             })}
           </div>
         ) : null}
-
-        <p className="psb-ai-guide-line" data-psb="ai-wizard-guide">
-          {wizardGuideLine}
-        </p>
 
         {effectiveTab === 'desktop' &&
         !isServerMode &&
@@ -1430,7 +1486,10 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       <div className="psb-ai-section" data-psb="ai-hub-taste-slot">
         <section aria-label={copy.tasteTitle} className="psb-ai-panel" data-psb="ai-hub-taste">
           <div className="psb-ai-panel-head">
-            <h2 className="psb-ai-section-title">{copy.tasteTitle}</h2>
+            <div className="psb-ai-panel-heading">
+              <h2 className="psb-ai-section-title">{copy.tasteTitle}</h2>
+              <p className="psb-ai-section-desc">{copy.tasteDesc}</p>
+            </div>
             {tasteStatus === 'local' ? null : (
               <span
                 className={

@@ -399,28 +399,36 @@ function ContactSheetTile(props: {
   const isVideo = props.asset.mime.startsWith('video/');
   const url = useSafeAssetImageUrl(isVideo ? null : props.asset.id, 480);
   const title = photoTitle(props.asset, copy.untitledPhoto);
+  const aspectRatio =
+    !isVideo && props.asset.width > 0 && props.asset.height > 0
+      ? `${props.asset.width} / ${props.asset.height}`
+      : '4 / 3';
 
   return (
-    <button
-      aria-label={`${copy.previewPhotoPrefix}${title}`}
-      className="sheet-tile"
-      data-psb="overview-sheet-tile"
-      onClick={props.onOpen}
-      title={title}
-      type="button"
-    >
-      {isVideo ? (
-        <span aria-hidden="true" className="sheet-tile-placeholder">
-          <PlayIcon filled size={12} />
+    <div className="sheet-masonry-item">
+      <button
+        aria-label={`${copy.previewPhotoPrefix}${title}`}
+        className="sheet-tile"
+        data-psb="overview-sheet-tile"
+        onClick={props.onOpen}
+        title={title}
+        type="button"
+      >
+        <span className="sheet-tile-media" style={{ aspectRatio }}>
+          {isVideo ? (
+            <span aria-hidden="true" className="sheet-tile-placeholder">
+              <PlayIcon filled size={14} />
+            </span>
+          ) : url === null ? (
+            <span aria-hidden="true" className="sheet-tile-placeholder">
+              <CameraIcon size={20} />
+            </span>
+          ) : (
+            <img alt={title} loading="lazy" src={url} />
+          )}
         </span>
-      ) : url === null ? (
-        <span aria-hidden="true" className="sheet-tile-placeholder">
-          <CameraIcon size={20} />
-        </span>
-      ) : (
-        <img alt={title} loading="lazy" src={url} />
-      )}
-    </button>
+      </button>
+    </div>
   );
 }
 

@@ -1,4 +1,4 @@
-import { realpath } from 'node:fs/promises';
+import { realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Diagnostic } from '@psb/core-schema';
@@ -194,15 +194,39 @@ export async function readProductionFamily(
   return { ok: true, value: null };
 }
 
+async function statFingerprint(targetPath: string): Promise<string> {
+  try {
+    const info = await stat(targetPath);
+    return `${String(info.mtimeMs)}:${String(info.size)}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+export async function computeFamilyRootsFingerprint(roots: readonly string[]): Promise<string> {
+  const parts = await Promise.all(
+    roots.map(async (root) => {
+      const [familyStat, blocksStat] = await Promise.all([
+        statFingerprint(join(root, 'family.json')),
+        statFingerprint(join(root, 'blocks')),
+      ]);
+      return `${root}|${familyStat}|${blocksStat}`;
+    }),
+  );
+  return parts.join('\n');
+}
+
 export async function withProjectBlocks(
   root: string | null,
   officialFamilyRoots: readonly string[],
   catalog: StudioCatalogValue,
+  precomputedOfficialBlockIds?: ReadonlySet<string>,
 ): Promise<StudioCatalogValue> {
   if (root === null) {
     return catalog;
   }
-  const officialBlockIds = await collectOfficialBlockIds(officialFamilyRoots);
+  const officialBlockIds =
+    precomputedOfficialBlockIds ?? (await collectOfficialBlockIds(officialFamilyRoots));
   const projectCatalog = await loadProjectBlocksCatalog(createProjectBlocksReader(root), {
     officialBlockIds,
   });

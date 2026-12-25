@@ -1,13 +1,52 @@
 /*
- * 项目概览页补充样式（配合 prototype-theme.css 的 .overview-* / .stat-strip / .photo-contact-sheet / .timeline-* / .lightbox-dialog）：
- * 仅提供原型样式表之外的语义辅助类（链接去下划线、空态、占位图标、灯箱浅色主题文字保护与窄屏单列降级），
- * 绝不覆写 .overview-wrap 的贴边全高网格或增加外边距/卡片边框。
+ * 项目概览页 V3：Apple 纯文本/纯图标直觉交互（彻底拆除顶栏灰圆、KPI 灰框与胶囊「查看全部」）× 4389 Soft-Arc 柔弧瀑布流与暗房 Liquid Glass 灯箱
+ * 通过 `.overview-wrap` 作用域与高优先级选择器洁净覆写 prototype-theme.css 旧规则（仅无障碍退化使用 !important）。
  */
+
+.overview-wrap {
+  grid-template-columns: minmax(0, 1fr) 312px;
+  background: var(--psb-bg, var(--surface-high));
+}
+
+@media (max-width: 1240px) {
+  .overview-wrap {
+    grid-template-columns: minmax(0, 1fr) 288px;
+  }
+}
+
+.overview-wrap[data-right-collapsed='true'] {
+  grid-template-columns: minmax(0, 1fr);
+}
 
 .overview-wrap a.icon-btn,
 .overview-wrap a.btn,
 .overview-wrap a.stat-cell {
   text-decoration: none;
+}
+
+.overview-wrap .overview-left {
+  container-type: inline-size;
+  padding: 36px 40px 56px;
+}
+
+.overview-wrap .overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 20px;
+  border-bottom: 0;
+}
+
+.overview-wrap .overview-title {
+  margin: 0;
+  font-family: var(--psb-font-sans, var(--font-sans));
+  font-size: 34px;
+  font-weight: var(--psb-weight-semibold, 600);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  color: var(--psb-text, var(--text));
 }
 
 .overview-head-actions {
@@ -17,81 +56,514 @@
   flex-shrink: 0;
 }
 
-.overview-readonly-banner {
-  margin-bottom: 16px;
-  padding: 9px 12px;
-  border-radius: var(--r-md);
-  border: 1px solid var(--gold-line);
-  background: var(--gold-dim);
-  color: var(--text);
-  font-size: 13px;
-  line-height: 1.5;
+/* 顶部纯图标开放交互控件（静默态零灰圆、零边框；仅悬停显轻柔晕染） */
+.overview-wrap .overview-head-actions a.icon-btn,
+.overview-wrap .overview-head-actions button.pane-fold-btn,
+#root .overview-wrap .overview-head-actions a.icon-btn,
+#root .overview-wrap .overview-head-actions button.pane-fold-btn,
+:root[data-theme='light'] .overview-wrap .overview-head-actions a.icon-btn,
+:root[data-theme='light'] .overview-wrap .overview-head-actions button.pane-fold-btn,
+:root[data-theme='light'] #root .overview-wrap .overview-head-actions a.icon-btn,
+:root[data-theme='light'] #root .overview-wrap .overview-head-actions button.pane-fold-btn {
+  inline-size: 36px;
+  block-size: 36px;
+  min-inline-size: 36px;
+  min-block-size: 36px;
+  padding: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  border: 0;
+  background: var(--psb-action-bg, transparent);
+  color: var(--psb-text, var(--text));
+  box-shadow: none;
+  transition-property: background-color, color, transform, box-shadow;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-.overview-viewall-link {
+.overview-wrap .overview-head-actions a.icon-btn svg,
+.overview-wrap .overview-head-actions button.pane-fold-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .overview-wrap .overview-head-actions a.icon-btn:hover,
+  .overview-wrap .overview-head-actions button.pane-fold-btn:hover,
+  #root .overview-wrap .overview-head-actions a.icon-btn:hover,
+  #root .overview-wrap .overview-head-actions button.pane-fold-btn:hover {
+    background: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
+    border-color: transparent;
+    color: var(--psb-text, var(--text));
+  }
+
+  :root[data-theme='light'] .overview-wrap .overview-head-actions a.icon-btn:hover,
+  :root[data-theme='light'] .overview-wrap .overview-head-actions button.pane-fold-btn:hover,
+  :root[data-theme='light'] #root .overview-wrap .overview-head-actions a.icon-btn:hover,
+  :root[data-theme='light'] #root .overview-wrap .overview-head-actions button.pane-fold-btn:hover {
+    background: var(--psb-action-hover-bg, rgb(15 23 42 / 5.5%));
+    border-color: transparent;
+    color: var(--psb-text, #111827);
+  }
+}
+
+.overview-wrap .overview-head-actions a.icon-btn:active,
+.overview-wrap .overview-head-actions button.pane-fold-btn:active {
+  background: var(--psb-action-active-bg, rgb(255 255 255 / 12%));
+  transform: scale(0.97);
+  transition-duration: var(--psb-motion-press, 100ms);
+}
+
+:root[data-theme='light'] .overview-wrap .overview-head-actions a.icon-btn:active,
+:root[data-theme='light'] .overview-wrap .overview-head-actions button.pane-fold-btn:active {
+  background: var(--psb-action-active-bg, rgb(15 23 42 / 9.5%));
+}
+
+.overview-wrap .overview-head-actions a.icon-btn:focus-visible,
+.overview-wrap .overview-head-actions button.pane-fold-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+/* 唯一实心 Apple Blue 主 CTA 胶囊（「编辑页面」与空态主按钮） */
+.overview-wrap .overview-head-actions a.btn.btn-primary,
+.overview-left .empty-state a.btn.btn-primary {
+  min-block-size: 40px;
+  padding: 0 22px;
+  border-radius: var(--psb-radius-pill, 9999px);
+  border: 1px solid transparent;
+  background: var(--psb-accent-solid, var(--accent-solid));
+  color: var(--psb-accent-ink, #ffffff);
+  font-size: 14.5px;
+  font-weight: var(--psb-weight-semibold, 600);
+  letter-spacing: -0.005em;
+  box-shadow: 0 2px 10px rgb(37 99 235 / 22%);
+  transition-property: background-color, transform, box-shadow;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .overview-wrap .overview-head-actions a.btn.btn-primary:hover,
+  .overview-left .empty-state a.btn.btn-primary:hover {
+    background: var(--psb-accent-solid-hover, var(--accent-solid-hover));
+    border-color: transparent;
+    box-shadow: 0 4px 16px rgb(37 99 235 / 32%);
+  }
+}
+
+.overview-wrap .overview-head-actions a.btn.btn-primary:active,
+.overview-left .empty-state a.btn.btn-primary:active {
+  transform: scale(0.97);
+  transition-duration: var(--psb-motion-press, 100ms);
+}
+
+.overview-wrap .overview-head-actions a.btn.btn-primary:focus-visible,
+.overview-left .empty-state a.btn.btn-primary:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+.overview-readonly-banner {
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-radius: var(--psb-radius-md, 12px);
+  border: 0;
+  background: var(--psb-accent-dim, var(--gold-dim));
+  color: var(--psb-text, var(--text));
+  font-size: var(--psb-text-control, 14px);
+  line-height: 1.55;
+}
+
+/* 彻底拆除 KPI 灰底矩形框：四列雕塑感数字直接呼吸在纯净画布上，底部仅一条极轻发丝基线 */
+.overview-wrap .stat-strip,
+:root[data-theme='light'] .overview-wrap .stat-strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 12px 0 24px;
+  gap: 12px;
+  border-bottom: 1px solid var(--psb-line-soft, var(--line));
+}
+
+.overview-wrap .stat-strip .stat-cell,
+.overview-wrap .stat-strip .stat-cell:first-child,
+.overview-wrap .stat-strip .stat-cell:not(:first-child),
+.overview-wrap .stat-strip .stat-cell:last-child,
+:root[data-theme='light'] .overview-wrap .stat-strip .stat-cell,
+:root[data-theme='light'] .overview-wrap .stat-strip .stat-cell:first-child,
+:root[data-theme='light'] .overview-wrap .stat-strip .stat-cell:not(:first-child),
+:root[data-theme='light'] .overview-wrap .stat-strip .stat-cell:last-child {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 0;
+  border-radius: 12px;
+  background-color: var(--psb-action-bg, transparent);
+  color: var(--psb-text, var(--text));
+  transition-property: background-color, color, transform, box-shadow;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.overview-wrap .stat-strip .stat-cell:first-child,
+:root[data-theme='light'] .overview-wrap .stat-strip .stat-cell:first-child {
+  margin-left: -14px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .overview-wrap .stat-strip .stat-cell:hover {
+    background-color: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
+    transform: translateY(-1px);
+  }
+
+  :root[data-theme='light'] .overview-wrap .stat-strip .stat-cell:hover {
+    background-color: var(--psb-action-hover-bg, rgb(15 23 42 / 5.5%));
+    transform: translateY(-1px);
+  }
+
+  .overview-wrap .stat-strip .stat-cell:hover .stat-label {
+    color: var(--psb-text, var(--text));
+  }
+
+  .overview-wrap .stat-strip .stat-cell:hover .stat-num {
+    color: var(--psb-accent, var(--accent));
+  }
+}
+
+.overview-wrap .stat-strip .stat-cell:active {
+  transform: scale(0.98);
+  transition-duration: var(--psb-motion-press, 100ms);
+}
+
+.overview-wrap .stat-strip .stat-cell:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+.overview-wrap .stat-strip .stat-label {
+  font-size: var(--psb-text-note, 13px);
+  font-weight: var(--psb-weight-medium, 500);
+  line-height: 1.4;
+  letter-spacing: var(--psb-tracking-note, 0.01em);
+  color: var(--psb-text-muted, var(--text-muted));
+  transition-property: color;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.overview-wrap .stat-strip .stat-num {
+  font-family: 'Plus Jakarta Sans', var(--psb-font-sans, var(--font-sans));
+  font-size: 34px;
+  font-weight: var(--psb-weight-medium, 500);
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  color: var(--psb-text, var(--text));
+  transition-property: color;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+/* 区块标题条与 Apple 标志性纯蓝文字交互链接「查看全部 ›」（零灰胶囊） */
+.overview-wrap .section-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 30px 0 18px;
+}
+
+.overview-wrap .section-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: var(--psb-weight-semibold, 600);
+  letter-spacing: -0.01em;
+  color: var(--psb-text, var(--text));
+}
+
+.overview-wrap .overview-viewall-link,
+:root[data-theme='light'] .overview-wrap .overview-viewall-link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  font-size: 12px;
-  color: var(--text-muted);
+  gap: 4px;
+  min-block-size: 32px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background: var(--psb-action-bg, transparent);
+  font-size: 14px;
+  font-weight: var(--psb-weight-medium, 500);
+  line-height: 1.35;
+  color: var(--psb-accent, var(--accent));
   text-decoration: none;
-  transition: color 120ms ease;
+  transition-property: background-color, color, transform;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-.overview-viewall-link:hover {
-  color: var(--accent);
+@media (hover: hover) and (pointer: fine) {
+  .overview-wrap .overview-viewall-link:hover {
+    background: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
+    color: var(--psb-accent-hover, var(--accent-hover));
+  }
+
+  :root[data-theme='light'] .overview-wrap .overview-viewall-link:hover {
+    background: var(--psb-action-hover-bg, rgb(15 23 42 / 5.5%));
+    color: var(--psb-accent-hover, var(--accent-hover));
+  }
 }
 
-.sheet-tile-placeholder {
+.overview-wrap .overview-viewall-link:active {
+  transform: scale(0.97);
+  transition-duration: var(--psb-motion-press, 100ms);
+}
+
+.overview-wrap .overview-viewall-link:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+/* ===== 4389 Soft-Arc 14px 柔弧瀑布流展示墙（零裁切、零外框卡片、纯中性 1px 内描边） ===== */
+
+.overview-wrap .photo-contact-sheet {
+  display: block;
+  columns: 3;
+  column-gap: 20px;
+}
+
+.overview-wrap .sheet-masonry-item {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  margin-bottom: 22px;
+}
+
+.overview-wrap .sheet-tile {
+  position: static;
+  aspect-ratio: auto;
+  overflow: visible;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+  cursor: zoom-in;
+  transition-property: opacity, transform;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.overview-wrap .sheet-tile-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: 14px;
+  background: var(--psb-surface, var(--surface));
+  outline: 1px solid var(--psb-img-outline, oklch(1 0 0 / 0.1));
+  outline-offset: -1px;
+  transition-property: outline-color, box-shadow;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.overview-wrap .sheet-tile .sheet-tile-media img {
+  position: static;
+  inset: auto;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: none;
+  transition-property: opacity;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.overview-wrap .sheet-tile-placeholder {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--text-dim);
+  color: var(--psb-text-subtle, var(--text-dim));
 }
 
+.overview-wrap .sheet-tile:active {
+  transform: scale(0.985);
+  transition-duration: var(--psb-motion-press, 100ms);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .overview-wrap .sheet-tile:hover {
+    border-color: transparent;
+  }
+
+  .overview-wrap .sheet-tile:hover .sheet-tile-media {
+    outline-color: var(--psb-accent-line, var(--gold-line));
+    box-shadow: var(--psb-shadow-card, none);
+  }
+
+  .overview-wrap .sheet-tile:hover .sheet-tile-media img {
+    opacity: 0.94;
+    transform: none;
+  }
+}
+
+.overview-wrap .sheet-tile:focus-visible {
+  outline: none;
+}
+
+.overview-wrap .sheet-tile:focus-visible .sheet-tile-media {
+  outline: 2px solid var(--psb-accent, var(--accent));
+  outline-offset: 2px;
+}
+
+@container (min-width: 1180px) {
+  .overview-wrap .photo-contact-sheet {
+    columns: 4;
+    column-gap: 22px;
+  }
+
+  .overview-wrap .sheet-masonry-item {
+    margin-bottom: 22px;
+  }
+}
+
+/* 1180x800 窄桌面主区（>=540px）保持均衡 3 列自然比例瀑布流，仅在 <=539px 时降为 2 列 */
+@container (max-width: 539px) {
+  .overview-wrap .photo-contact-sheet {
+    columns: 2;
+    column-gap: 16px;
+  }
+
+  .overview-wrap .sheet-masonry-item {
+    margin-bottom: 18px;
+  }
+}
+
+@container (max-width: 399px) {
+  .overview-wrap .photo-contact-sheet {
+    columns: 1;
+  }
+}
+
+@media (max-width: 1240px) {
+  .overview-wrap .overview-left {
+    padding: 24px 24px 44px;
+  }
+
+  .overview-wrap .photo-contact-sheet {
+    column-gap: 16px;
+  }
+
+  .overview-wrap .sheet-masonry-item {
+    margin-bottom: 18px;
+  }
+}
+
+/* 空态：无框柔和留白 */
 .overview-left .empty-state {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 8px;
-  padding: 36px 24px;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--r-md);
-  background: transparent;
+  gap: 10px;
+  padding: 40px 32px;
+  border: 0;
+  border-radius: var(--psb-radius-lg, 18px);
+  background: var(--psb-surface, var(--surface));
 }
 
 .overview-left .empty-state-title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text);
+  font-size: var(--psb-text-card-title, 17px);
+  font-weight: var(--psb-weight-semibold, 600);
+  color: var(--psb-text, var(--text));
 }
 
 .overview-left .empty-state-desc {
-  margin: 0 0 6px;
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.5;
+  margin: 0 0 8px;
+  font-size: var(--psb-text-body, 15px);
+  color: var(--psb-text-muted, var(--text-muted));
+  line-height: var(--psb-leading-body, 1.6);
+  text-wrap: pretty;
 }
 
-.overview-right .timeline-title {
+/* ===== 右侧「最近改动」静态实底侧栏（纯色阶分离，零硬分隔线，绝不加毛玻璃） ===== */
+
+.overview-wrap .overview-right {
+  background: var(--psb-surface, var(--surface));
+  border-left: 0;
+  padding: 32px 24px;
+}
+
+.overview-wrap .overview-right .section-name {
+  font-size: 15px;
+  font-weight: var(--psb-weight-semibold, 600);
+  letter-spacing: -0.01em;
+  color: var(--psb-text, var(--text));
+}
+
+.overview-wrap .overview-right .timeline-list {
+  margin-top: 14px;
+}
+
+.overview-wrap .overview-right .timeline-item {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--psb-line-soft, var(--line));
+}
+
+.overview-wrap .overview-right .timeline-item:last-child {
+  border-bottom: 0;
+}
+
+.overview-wrap .overview-right .timeline-title {
+  font-size: var(--psb-text-control, 14px);
+  font-weight: var(--psb-weight-regular, 400);
+  line-height: 1.55;
+  color: var(--psb-text, var(--text));
   overflow-wrap: anywhere;
 }
 
-.overview-timeline-state {
-  margin: 14px 0 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--text-muted);
+.overview-wrap .overview-right .timeline-time {
+  margin-top: 5px;
+  font-size: var(--psb-text-note, 13px);
+  font-variant-numeric: tabular-nums;
+  color: var(--psb-text-subtle, var(--text-dim));
 }
 
-/* 灯箱保持暗房黑底高对比文字，避免浅色模式下被页面前景色覆盖 */
+.overview-timeline-state {
+  margin: 16px 0 0;
+  font-size: var(--psb-text-control, 14px);
+  line-height: var(--psb-leading-body, 1.6);
+  color: var(--psb-text-muted, var(--text-muted));
+  text-wrap: pretty;
+}
+
+/* ===== 全屏看片灯箱（暗房 Liquid Glass 顶栏/箭头 + 照片 0px 严守画幅边界） ===== */
+
+dialog.lightbox-dialog {
+  background: var(--psb-lb-fallback-bg, #12151c);
+}
+
+dialog.lightbox-dialog::backdrop {
+  background: var(--psb-lightbox-backdrop, rgb(9 10 13 / 90%));
+}
+
 dialog.lightbox-dialog .lb-bar {
   flex-shrink: 0;
-  color: #e2e8f0;
-  border-bottom-color: rgba(255, 255, 255, 0.1);
+  min-height: 54px;
+  padding: 0 20px;
+  border: 0;
+  background-color: var(--psb-lb-fallback-bg, #12151c);
+  color: var(--psb-lb-text, #f1f5f9);
 }
 
 dialog.lightbox-dialog .lb-info {
@@ -99,41 +571,138 @@ dialog.lightbox-dialog .lb-info {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  color: rgba(226, 232, 240, 0.78);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--psb-lb-text-muted, rgb(226 232 240 / 82%));
 }
 
 dialog.lightbox-dialog .lb-close-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-inline-size: 28px;
-  min-block-size: 28px;
+  inline-size: 36px;
+  block-size: 36px;
+  min-inline-size: 36px;
+  min-block-size: 36px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: var(--r-sm);
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
   background: transparent;
-  color: rgba(248, 250, 252, 0.84);
+  color: var(--psb-lb-text, #f1f5f9);
   font-family: inherit;
   font-size: 14px;
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
-  transition:
-    background-color 120ms ease,
-    color 120ms ease;
+  transition-property: background-color, color, transform;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-dialog.lightbox-dialog .lb-close-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
+@media (hover: hover) and (pointer: fine) {
+  dialog.lightbox-dialog .lb-close-btn:hover {
+    background: rgb(255 255 255 / 14%);
+    color: #ffffff;
+  }
+}
+
+dialog.lightbox-dialog .lb-close-btn:active {
+  transform: scale(0.97);
+  transition-duration: var(--psb-motion-press, 100ms);
+}
+
+dialog.lightbox-dialog .lb-close-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+dialog.lightbox-dialog .lb-stage img {
+  border-radius: var(--psb-radius-0, 0px);
+  outline: 1px solid oklch(1 0 0 / 0.1);
+  outline-offset: -1px;
+}
+
+:root dialog.lightbox-dialog .lb-arrow,
+:root[data-theme='light'] dialog.lightbox-dialog .lb-arrow {
+  inline-size: 42px;
+  block-size: 42px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background-color: var(--psb-lb-fallback-bg, #12151c);
+  color: var(--psb-lb-text, #f1f5f9);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 40%);
+  transition-property: background-color, color, transform, box-shadow;
+  transition-duration: var(--psb-motion-fast, 160ms);
+  transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  dialog.lightbox-dialog .lb-bar {
+    background-color: var(--psb-lb-glass-bg, rgb(18 21 28 / 72%));
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    box-shadow:
+      var(--psb-lb-glass-highlight, inset 0 1px 0 rgb(255 255 255 / 16%)),
+      inset 0 -1px 0 rgb(255 255 255 / 8%);
+  }
+
+  :root dialog.lightbox-dialog .lb-arrow,
+  :root[data-theme='light'] dialog.lightbox-dialog .lb-arrow {
+    background-color: var(--psb-lb-glass-bg, rgb(18 21 28 / 72%));
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    box-shadow:
+      var(--psb-lb-glass-highlight, inset 0 1px 0 rgb(255 255 255 / 18%)),
+      inset 0 0 0 1px rgb(255 255 255 / 10%),
+      0 10px 28px rgb(0 0 0 / 42%);
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root dialog.lightbox-dialog .lb-arrow:hover:not(:disabled),
+  :root[data-theme='light'] dialog.lightbox-dialog .lb-arrow:hover:not(:disabled) {
+    background-color: var(--psb-lb-glass-bg-hover, rgb(28 32 42 / 88%));
+    color: #ffffff;
+  }
+}
+
+:root dialog.lightbox-dialog .lb-arrow:active:not(:disabled),
+:root[data-theme='light'] dialog.lightbox-dialog .lb-arrow:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: var(--psb-motion-press, 100ms);
 }
 
 dialog.lightbox-dialog .lb-fallback {
   margin: 0;
-  font-size: 13px;
-  color: rgba(226, 232, 240, 0.72);
+  font-size: var(--psb-text-control, 14px);
+  color: var(--psb-lb-text-muted, rgb(226 232 240 / 80%));
   text-align: center;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  dialog.lightbox-dialog .lb-bar,
+  :root dialog.lightbox-dialog .lb-arrow,
+  :root[data-theme='light'] dialog.lightbox-dialog .lb-arrow {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  dialog.lightbox-dialog .lb-bar,
+  :root dialog.lightbox-dialog .lb-arrow,
+  :root[data-theme='light'] dialog.lightbox-dialog .lb-arrow {
+    background-color: var(--psb-lb-fallback-bg, #12151c) !important;
+  }
+}
+
+@media (prefers-contrast: more) {
+  dialog.lightbox-dialog .lb-bar,
+  :root dialog.lightbox-dialog .lb-arrow,
+  :root[data-theme='light'] dialog.lightbox-dialog .lb-arrow {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background-color: var(--psb-lb-fallback-bg, #12151c);
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 34%);
+  }
 }
 
 @media (max-width: 860px) {
@@ -142,22 +711,25 @@ dialog.lightbox-dialog .lb-fallback {
     overflow-y: auto;
   }
 
-  .overview-left {
+  .overview-wrap .overview-left {
     overflow-y: visible;
-    padding: 20px;
+    padding: 20px 20px 36px;
   }
 
-  .overview-right {
+  .overview-wrap .overview-right {
     border-left: 0;
-    border-top: 1px solid var(--line-pane);
+    border-top: 0;
+    padding: 24px 20px 36px;
     overflow-y: visible;
   }
 
-  .stat-strip {
+  .overview-wrap .stat-strip,
+  :root[data-theme='light'] .overview-wrap .stat-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .photo-contact-sheet {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .overview-wrap .stat-strip .stat-cell:nth-child(odd),
+  :root[data-theme='light'] .overview-wrap .stat-strip .stat-cell:nth-child(odd) {
+    margin-left: -14px;
   }
 }

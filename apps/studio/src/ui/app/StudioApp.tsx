@@ -96,6 +96,7 @@ import { AiHubPage } from '../features/ai-hub/AiHubPage.js';
 import { getAiHubCopy } from '../features/ai-hub/ai-hub-copy.js';
 import { ImportPage } from '../features/import/ImportPage.js';
 import { PageEditorPage } from '../features/page-editor/PageEditorPage.js';
+import { loadEditorCatalog } from '../features/page-editor/editor-catalog-cache.js';
 import { ProposalsDrawer } from '../features/proposals/ProposalsDrawer.js';
 import { PrototypeLabPage } from '../features/prototype-lab/PrototypeLabPage.js';
 import { getPrototypeLabCopy } from '../features/prototype-lab/prototype-lab-copy.js';
@@ -997,6 +998,36 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const previewLocale =
     snapshot.status === 'ready' ? snapshot.data.project.site.sourceLocale : DEFAULT_PREVIEW_LOCALE;
 
+  const isV2ProjectReady =
+    canAccessWorkspace && snapshot.status === 'ready' && snapshot.data.project.schemaVersion === 2;
+
+  useEffect(() => {
+    if (!isV2ProjectReady || typeof window === 'undefined') {
+      return;
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(
+        () => {
+          void loadEditorCatalog(client);
+        },
+        { timeout: 1200 },
+      );
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      void loadEditorCatalog(client);
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [client, isV2ProjectReady]);
+
   const refreshPreview = useCallback((): void => {
     void client.probePreview(previewLocale).then(setPreview);
   }, [client, previewLocale]);
@@ -1261,6 +1292,17 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       cleanupHighlight?.();
     };
   }, [canAccessWorkspace, route, snapshot, collabStatus.focusBlockId]);
+
+  // 切换主路由时将文档型页面的滚动画布复位到顶部，避免跨页残留滚距。
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const pageEl = document.querySelector<HTMLElement>('.psb-page');
+    if (pageEl !== null && pageEl.scrollTop > 0) {
+      pageEl.scrollTop = 0;
+    }
+  }, [route.page]);
 
   // 最近编辑页的标题从快照投影派生（快照刷新自动跟新）。
   const lastPageView = useMemo(() => {
@@ -2149,7 +2191,14 @@ function MainArea(props: {
   const [creatingStarterPage, setCreatingStarterPage] = useState(false);
   const [starterPageError, setStarterPageError] = useState<string | null>(null);
   if (props.snapshot.status === 'loading') {
-    return <p>{messages.app.loading}</p>;
+    return (
+      <div className="psb-editor-page psb-editor-page--loading">
+        <div className="psb-editor-loading" role="status" aria-live="polite">
+          <progress className="psb-editor-loading-spinner" aria-label={messages.app.loading} />
+          <p className="psb-editor-loading-text">{messages.app.loading}</p>
+        </div>
+      </div>
+    );
   }
   if (props.snapshot.status === 'error') {
     return (
@@ -2532,6 +2581,13 @@ function MainArea(props: {
               {...(data.project.site.styleFamily == null
                 ? {}
                 : { styleFamily: data.project.site.styleFamily })}
+              site={data.project.site}
+              {...(data.project.site.theme === undefined
+                ? {}
+                : { siteTheme: data.project.site.theme })}
+              navigation={data.project.navigation}
+              schemaVersion={data.project.schemaVersion}
+              lock={data.lock}
               sourceLocale={data.project.site.sourceLocale}
               locales={data.project.site.locales}
               addresses={data.project.addresses}
