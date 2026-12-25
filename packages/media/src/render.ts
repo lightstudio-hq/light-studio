@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rm, stat } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import sharp, { type Metadata, type OutputInfo, type Sharp } from 'sharp';
@@ -195,23 +195,92 @@ type PreparedSource =
       readonly width: number;
       readonly height: number;
       readonly rgba: Buffer;
+      readonly iccProfile?: Buffer;
     }
   | {
       readonly kind: 'raw-preview';
       readonly jpeg: Buffer;
       readonly previewOrientation: Orientation;
+      readonly previewOrientationExplicit: boolean;
       readonly containerOrientation: Orientation;
     }
   | {
       readonly kind: 'sharp-buffer';
       readonly bytes: Buffer;
-      readonly orientation?: Orientation;
+      readonly orientation: Orientation;
     };
 
-async function prepareSource(
-  absPath: string,
-  readBufferOrientation = false,
-): Promise<PreparedSource> {
+/**
+ * 将已按 ICC 色彩空间解码的 RGBA 像素包装为无压缩 TIFF（含 Tag 34675 ICCProfile），
+ * 使 sharp 在不重复转换色域（避免 Display P3 双重变换）的前提下保留原始 ICC 文件。
+ */
+function wrapRgbaAsTiffWithIcc(
+  rgba: Buffer,
+  width: number,
+  height: number,
+  iccProfile: Buffer,
+): Buffer {
+  const entryCount = 11;
+  const ifdOffset = 8;
+  const ifdSize = 2 + entryCount * 12 + 4;
+  const bpsOffset = ifdOffset + ifdSize;
+  const iccOffset = bpsOffset + 8;
+  const iccPaddedLen = iccProfile.byteLength + (iccProfile.byteLength % 2);
+  const pixelOffset = iccOffset + iccPaddedLen;
+  const buf = Buffer.allocUnsafe(pixelOffset + rgba.byteLength);
+
+  buf.write('II', 0, 'ascii');
+  buf.writeUInt16LE(42, 2);
+  buf.writeUInt32LE(ifdOffset, 4);
+  buf.writeUInt16LE(entryCount, ifdOffset);
+
+  const writeEntry = (
+    idx: number,
+    tag: number,
+    type: number,
+    count: number,
+    valueOrOffset: number,
+  ): void => {
+    const pos = ifdOffset + 2 + idx * 12;
+    buf.writeUInt16LE(tag, pos);
+    buf.writeUInt16LE(type, pos + 2);
+    buf.writeUInt32LE(count, pos + 4);
+    if (type === 3 && count === 1) {
+      buf.writeUInt16LE(valueOrOffset, pos + 8);
+      buf.writeUInt16LE(0, pos + 10);
+    } else {
+      buf.writeUInt32LE(valueOrOffset, pos + 8);
+    }
+  };
+
+  // 标签必须严格按 tag 升序排列。
+  writeEntry(0, 256, 4, 1, width); // ImageWidth
+  writeEntry(1, 257, 4, 1, height); // ImageLength
+  writeEntry(2, 258, 3, 4, bpsOffset); // BitsPerSample
+  writeEntry(3, 259, 3, 1, 1); // Compression = None
+  writeEntry(4, 262, 3, 1, 2); // PhotometricInterpretation = RGB
+  writeEntry(5, 273, 4, 1, pixelOffset); // StripOffsets
+  writeEntry(6, 277, 3, 1, 4); // SamplesPerPixel = 4 (RGBA)
+  writeEntry(7, 278, 4, 1, height); // RowsPerStrip
+  writeEntry(8, 279, 4, 1, rgba.byteLength); // StripByteCounts
+  writeEntry(9, 338, 3, 1, 2); // ExtraSamples = Unassociated alpha
+  writeEntry(10, 34675, 7, iccProfile.byteLength, iccOffset); // ICCProfile
+  buf.writeUInt32LE(0, ifdOffset + 2 + entryCount * 12);
+
+  buf.writeUInt16LE(8, bpsOffset);
+  buf.writeUInt16LE(8, bpsOffset + 2);
+  buf.writeUInt16LE(8, bpsOffset + 4);
+  buf.writeUInt16LE(8, bpsOffset + 6);
+
+  iccProfile.copy(buf, iccOffset);
+  if (iccPaddedLen > iccProfile.byteLength) {
+    buf[iccOffset + iccProfile.byteLength] = 0;
+  }
+  rgba.copy(buf, pixelOffset);
+  return buf;
+}
+
+async function prepareSource(absPath: string): Promise<PreparedSource> {
   let bytes: Buffer;
   try {
     bytes = await readFile(absPath);
@@ -236,6 +305,7 @@ async function prepareSource(
       width: decoded.width,
       height: decoded.height,
       rgba: decoded.rgba,
+      ...(decoded.iccProfile === undefined ? {} : { iccProfile: decoded.iccProfile }),
     };
   }
 
@@ -246,24 +316,49 @@ async function prepareSource(
       kind: 'raw-preview',
       jpeg: preview.jpeg,
       previewOrientation: preview.previewOrientation,
+      previewOrientationExplicit: preview.previewOrientationExplicit,
       containerOrientation: preview.containerOrientation,
     };
   }
 
-  if (readBufferOrientation) {
-    const metadata = await sharp(bytes)
-      .metadata()
-      .catch(() => null);
-    if (metadata !== null) {
-      return {
-        kind: 'sharp-buffer',
-        bytes,
-        orientation: toSafeOrientation(metadata.orientation),
-      };
+  let metadata: Metadata;
+  try {
+    metadata = await sharp(bytes).metadata();
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (msg.includes('unsupported image format') || msg.includes('Input Buffer is empty')) {
+      throw new MediaError(MEDIA_ERROR_CODES.unsupportedFormat, `不支持的图片格式（${absPath}）`, {
+        cause: error,
+        path: absPath,
+      });
     }
+    throw asMediaError(
+      error,
+      MEDIA_ERROR_CODES.decodeFailed,
+      `无法解码图片（${absPath}）`,
+      absPath,
+    );
+  }
+  const fmt = metadata.format;
+  const isAllowed =
+    fmt === 'jpeg' ||
+    fmt === 'png' ||
+    fmt === 'webp' ||
+    fmt === 'tiff' ||
+    (fmt === 'heif' && metadata.compression === 'hevc');
+  if (!isAllowed) {
+    throw new MediaError(
+      MEDIA_ERROR_CODES.unsupportedFormat,
+      `不支持的图片格式：${fmt ?? 'unknown'}（${absPath}）`,
+      { path: absPath },
+    );
   }
 
-  return { kind: 'sharp-buffer', bytes };
+  return {
+    kind: 'sharp-buffer',
+    bytes,
+    orientation: toSafeOrientation(metadata.orientation),
+  };
 }
 
 /**
@@ -306,21 +401,27 @@ function createOrientedPipeline(source: PreparedSource, rotation: VariantRotatio
   switch (source.kind) {
     case 'raw-rgba': {
       // libheif 已应用 irot/imir，不能再次调用无参 rotate()；仅按用户顺时针角度旋转。
-      const base = sharp(source.rgba, {
-        raw: {
-          width: source.width,
-          height: source.height,
-          channels: 4,
-        },
-      });
+      const base =
+        source.iccProfile !== undefined
+          ? sharp(
+              wrapRgbaAsTiffWithIcc(source.rgba, source.width, source.height, source.iccProfile),
+            )
+          : sharp(source.rgba, {
+              raw: {
+                width: source.width,
+                height: source.height,
+                channels: 4,
+              },
+            });
       return rotation === 0 ? base : base.rotate(rotation);
     }
     case 'raw-preview': {
-      if (rotation === 0 && source.previewOrientation !== 1) {
+      if (rotation === 0 && source.previewOrientationExplicit) {
         return sharp(source.jpeg).rotate();
       }
-      const effectiveOrientation =
-        source.previewOrientation !== 1 ? source.previewOrientation : source.containerOrientation;
+      const effectiveOrientation = source.previewOrientationExplicit
+        ? source.previewOrientation
+        : source.containerOrientation;
       return applyOrientationAndRotation(sharp(source.jpeg), effectiveOrientation, rotation);
     }
     case 'sharp-buffer': {
@@ -329,7 +430,7 @@ function createOrientedPipeline(source: PreparedSource, rotation: VariantRotatio
       if (rotation === 0) {
         return sharp(source.bytes).rotate();
       }
-      return applyOrientationAndRotation(sharp(source.bytes), source.orientation ?? 1, rotation);
+      return applyOrientationAndRotation(sharp(source.bytes), source.orientation, rotation);
     }
   }
 }
@@ -400,14 +501,38 @@ async function readSidecarDigest(sidecarPath: string): Promise<string | null> {
   }
 }
 
+function isRetryableRenameError(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const code = (error as { code?: unknown }).code;
+  return code === 'EPERM' || code === 'EBUSY' || code === 'EACCES';
+}
+
 async function writeSidecarDigestAtomic(sidecarPath: string, digest: string): Promise<void> {
   const tmpPath = `${sidecarPath}.${randomUUID()}.tmp`;
   try {
-    const { writeFile } = await import('node:fs/promises');
     await writeFile(tmpPath, `${digest}\n`, 'utf8');
-    await rename(tmpPath, sidecarPath);
-  } catch {
+    const maxAttempts = 5;
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      try {
+        await rename(tmpPath, sidecarPath);
+        return;
+      } catch (error) {
+        if (!isRetryableRenameError(error) || attempt === maxAttempts - 1) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 25 * (attempt + 1)));
+      }
+    }
+  } catch (error) {
     await rm(tmpPath, { force: true }).catch(() => undefined);
+    throw asMediaError(
+      error,
+      MEDIA_ERROR_CODES.ioFailed,
+      `写入派生摘要文件失败（${sidecarPath}）`,
+      sidecarPath,
+    );
   }
 }
 
@@ -558,7 +683,7 @@ export async function renderVariants(
   let preparedPromise: Promise<PreparedSource> | undefined;
   const getPreparedSource = (): Promise<PreparedSource> => {
     if (preparedPromise === undefined) {
-      preparedPromise = prepareSource(input.absPath, rotation !== 0);
+      preparedPromise = prepareSource(input.absPath);
     }
     return preparedPromise;
   };
@@ -586,7 +711,18 @@ export async function renderVariants(
       await writeSidecarDigestAtomic(sidecarPath, currentSidecarDigest);
     }
   } else if (storedSidecarDigest !== null) {
-    await rm(sidecarPath, { force: true }).catch(() => undefined);
+    try {
+      await rm(sidecarPath, { force: true });
+    } catch (error) {
+      if (!isEnoent(error)) {
+        throw asMediaError(
+          error,
+          MEDIA_ERROR_CODES.ioFailed,
+          `清理旧派生摘要文件失败（${sidecarPath}）`,
+          sidecarPath,
+        );
+      }
+    }
   }
 
   return {
@@ -672,45 +808,7 @@ export async function extractAmbientColors(
     throw new MediaError(MEDIA_ERROR_CODES.invalidInput, 'absPath 不能为空');
   }
   const rotation = normalizeVariantRotation(options?.rotation);
-  const source = await prepareSource(absPath, true);
-  if (source.kind === 'sharp-buffer') {
-    let metadata: Metadata;
-    try {
-      metadata = await sharp(source.bytes).metadata();
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      if (msg.includes('unsupported image format') || msg.includes('Input Buffer is empty')) {
-        throw new MediaError(
-          MEDIA_ERROR_CODES.unsupportedFormat,
-          `不支持的图片格式（${absPath}）`,
-          {
-            cause: error,
-            path: absPath,
-          },
-        );
-      }
-      throw asMediaError(
-        error,
-        MEDIA_ERROR_CODES.decodeFailed,
-        `无法解码图片（${absPath}）`,
-        absPath,
-      );
-    }
-    const fmt = metadata.format;
-    const isAllowed =
-      fmt === 'jpeg' ||
-      fmt === 'png' ||
-      fmt === 'webp' ||
-      fmt === 'tiff' ||
-      (fmt === 'heif' && metadata.compression === 'hevc');
-    if (!isAllowed) {
-      throw new MediaError(
-        MEDIA_ERROR_CODES.unsupportedFormat,
-        `不支持的图片格式：${fmt ?? 'unknown'}（${absPath}）`,
-        { path: absPath },
-      );
-    }
-  }
+  const source = await prepareSource(absPath);
 
   const gridSize = 16;
   const halfRows = gridSize / 2;

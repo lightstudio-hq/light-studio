@@ -150,8 +150,9 @@ export async function readImageMeta(absPath: string): Promise<ImageMeta> {
   const rawFormat = detectRawFormat(fileBytes, absPath);
   if (rawFormat !== null) {
     const preview = await extractRawPreview(fileBytes, rawFormat, absPath);
-    const orientation: Orientation =
-      preview.previewOrientation !== 1 ? preview.previewOrientation : preview.containerOrientation;
+    const orientation: Orientation = preview.previewOrientationExplicit
+      ? preview.previewOrientation
+      : preview.containerOrientation;
     const width = orientation >= 5 ? preview.previewHeight : preview.previewWidth;
     const height = orientation >= 5 ? preview.previewWidth : preview.previewHeight;
     return {

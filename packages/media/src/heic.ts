@@ -21,18 +21,71 @@ export interface DecodedHeicRgba {
   readonly width: number;
   readonly height: number;
   readonly rgba: Buffer;
+  readonly iccProfile?: Buffer;
 }
 
 const HEIC_CODEC_BRANDS: ReadonlySet<string> = new Set(['heic', 'heix', 'hevc', 'hevx']);
 const HEIF_CONTAINER_BRANDS: ReadonlySet<string> = new Set(['mif1', 'msf1']);
 const AVIF_BRANDS: ReadonlySet<string> = new Set(['avif', 'avis']);
+const ALLOWED_HEIC_ITEM_TYPES: ReadonlySet<string> = new Set(['hvc1', 'grid', 'iden', 'iovl']);
 const EXIF_HEADER = Buffer.from('Exif\0\0', 'ascii');
 const EXIF_TYPE_FILTER_BYTES = [0x45, 0x78, 0x69, 0x66, 0x00] as const;
 const MAX_FTYP_SCAN_BYTES = 4096;
+const MAX_HEIC_DIMENSION = 32_768;
+const MAX_HEIC_PIXELS = 134_217_728;
+const MAX_HEIC_ICC_BYTES = 16 * 1024 * 1024;
+const MIN_HEIC_ICC_BYTES = 128;
 
 let cachedLibheif: LibheifModule | undefined;
 /** 串行化 libheif WASM 解码，避免并发调用共用线性内存导致像素踩踏或释放竞态。 */
 let heicDecodeQueue: Promise<void> = Promise.resolve();
+
+function resetLibheif(): void {
+  cachedLibheif = undefined;
+}
+
+function isWasmTrapError(error: unknown): boolean {
+  if (error instanceof WebAssembly.RuntimeError) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /runtimeerror|memory access out of bounds|unreachable|wasm|abort/iu.test(message);
+}
+
+function safeRelease(fn: () => void): void {
+  try {
+    fn();
+  } catch {
+    resetLibheif();
+  }
+}
+
+function fourccFromU32(value: number): string {
+  return String.fromCharCode(
+    (value >>> 24) & 0xff,
+    (value >>> 16) & 0xff,
+    (value >>> 8) & 0xff,
+    value & 0xff,
+  );
+}
+
+function assertHeicDimensions(width: number, height: number, absPath: string): void {
+  if (
+    !Number.isInteger(width) ||
+    width <= 0 ||
+    !Number.isInteger(height) ||
+    height <= 0 ||
+    width > MAX_HEIC_DIMENSION ||
+    height > MAX_HEIC_DIMENSION ||
+    width * height > MAX_HEIC_PIXELS
+  ) {
+    throw new MediaError(
+      MEDIA_ERROR_CODES.decodeFailed,
+      `HEIC 主图像尺寸超限或非法（${width}x${height}，${absPath}）`,
+      { path: absPath },
+    );
+  }
+}
 
 function runHeicSerialized<T>(task: () => Promise<T>): Promise<T> {
   const next = heicDecodeQueue.then(task, task);
@@ -97,14 +150,17 @@ export function inspectIsobmffBrand(header: Buffer): IsobmffBrand | null {
     return null;
   }
 
-  const brands = new Set<string>();
-  brands.add(header.subarray(majorStart, majorStart + 4).toString('ascii'));
+  const majorBrand = header.subarray(majorStart, majorStart + 4).toString('ascii');
+  const brands = new Set<string>([majorBrand]);
   for (let offset = compatStart; offset + 4 <= boxEnd; offset += 4) {
     brands.add(header.subarray(offset, offset + 4).toString('ascii'));
   }
 
   if (brands.has('crx ')) {
     return 'cr3';
+  }
+  if (AVIF_BRANDS.has(majorBrand)) {
+    return 'avif';
   }
 
   let hasHeicCodecBrand = false;
@@ -122,7 +178,7 @@ export function inspectIsobmffBrand(header: Buffer): IsobmffBrand | null {
     }
   }
 
-  if (hasAvifBrand && !hasHeicCodecBrand) {
+  if (hasAvifBrand && !HEIC_CODEC_BRANDS.has(majorBrand)) {
     return 'avif';
   }
   if (hasHeicCodecBrand || (hasHeifContainerBrand && !hasAvifBrand)) {
@@ -183,6 +239,126 @@ function detectHeicExif(libheif: LibheifModule, handle: HeifImageHandle, bytes: 
   return bytes.includes(EXIF_HEADER);
 }
 
+function verifyPrimaryItemCodec(libheif: LibheifModule, ctx: HeifContext, absPath: string): void {
+  const ctxPtr = ctx.$$?.ptr;
+  const getPrimaryId = libheif._heif_context_get_primary_image_ID;
+  const getItemType = libheif._heif_item_get_item_type;
+  if (
+    typeof ctxPtr !== 'number' ||
+    !Number.isInteger(ctxPtr) ||
+    ctxPtr <= 0 ||
+    typeof getPrimaryId !== 'function' ||
+    typeof getItemType !== 'function' ||
+    typeof libheif._malloc !== 'function' ||
+    typeof libheif._free !== 'function' ||
+    !(libheif.HEAP32 instanceof Int32Array)
+  ) {
+    return;
+  }
+
+  const sretPtr = libheif._malloc(16);
+  const outIdPtr = libheif._malloc(4);
+  if (sretPtr === 0 || outIdPtr === 0) {
+    if (sretPtr !== 0) libheif._free(sretPtr);
+    if (outIdPtr !== 0) libheif._free(outIdPtr);
+    return;
+  }
+
+  let itemType: string | undefined;
+  try {
+    getPrimaryId(sretPtr, ctxPtr, outIdPtr);
+    const errCode = libheif.HEAP32[sretPtr >> 2];
+    if (errCode !== 0) {
+      return;
+    }
+    const itemId = libheif.HEAP32[outIdPtr >> 2];
+    if (itemId === undefined) {
+      return;
+    }
+    const rawType = getItemType(ctxPtr, itemId);
+    if (rawType !== 0) {
+      itemType = fourccFromU32(rawType);
+    }
+  } finally {
+    libheif._free(outIdPtr);
+    libheif._free(sretPtr);
+  }
+
+  if (itemType !== undefined && !ALLOWED_HEIC_ITEM_TYPES.has(itemType)) {
+    throw new MediaError(
+      MEDIA_ERROR_CODES.unsupportedFormat,
+      `不支持的 HEIF 主图像编码类型：${itemType}（${absPath}）`,
+      { path: absPath },
+    );
+  }
+}
+
+function extractHeicIccProfile(
+  libheif: LibheifModule,
+  handle: HeifImageHandle,
+): Buffer | undefined {
+  const handlePtr = handle.$$?.ptr;
+  const getType = libheif._heif_image_handle_get_color_profile_type;
+  const getSize = libheif._heif_image_handle_get_raw_color_profile_size;
+  const getRaw = libheif._heif_image_handle_get_raw_color_profile;
+  if (
+    typeof handlePtr !== 'number' ||
+    !Number.isInteger(handlePtr) ||
+    handlePtr <= 0 ||
+    typeof getSize !== 'function' ||
+    typeof getRaw !== 'function' ||
+    typeof libheif._malloc !== 'function' ||
+    typeof libheif._free !== 'function' ||
+    !(libheif.HEAPU8 instanceof Uint8Array) ||
+    !(libheif.HEAP32 instanceof Int32Array)
+  ) {
+    return undefined;
+  }
+
+  if (typeof getType === 'function') {
+    const profileType = fourccFromU32(getType(handlePtr));
+    if (profileType !== 'rICC' && profileType !== 'prof') {
+      return undefined;
+    }
+  }
+
+  const profSize = getSize(handlePtr);
+  if (
+    !Number.isInteger(profSize) ||
+    profSize < MIN_HEIC_ICC_BYTES ||
+    profSize > MAX_HEIC_ICC_BYTES
+  ) {
+    return undefined;
+  }
+
+  const sretPtr = libheif._malloc(16);
+  const outPtr = libheif._malloc(profSize);
+  if (sretPtr === 0 || outPtr === 0) {
+    if (sretPtr !== 0) libheif._free(sretPtr);
+    if (outPtr !== 0) libheif._free(outPtr);
+    return undefined;
+  }
+
+  try {
+    getRaw(sretPtr, handlePtr, outPtr);
+    const errCode = libheif.HEAP32[sretPtr >> 2];
+    if (errCode !== 0) {
+      return undefined;
+    }
+    const copy = Buffer.allocUnsafe(profSize);
+    copy.set(libheif.HEAPU8.subarray(outPtr, outPtr + profSize));
+    return copy;
+  } catch (error) {
+    if (isWasmTrapError(error)) {
+      resetLibheif();
+    }
+    return undefined;
+  } finally {
+    libheif._free(outPtr);
+    libheif._free(sretPtr);
+  }
+}
+
 interface OpenedHeicHandle {
   readonly libheif: LibheifModule;
   readonly ctx: HeifContext;
@@ -208,6 +384,8 @@ function openPrimaryHandle(bytes: Buffer, absPath: string): OpenedHeicHandle {
       );
     }
 
+    verifyPrimaryItemCodec(libheif, ctx, absPath);
+
     const handleOrError = libheif.heif_js_context_get_primary_image_handle(ctx);
     if (isHeifError(handleOrError)) {
       throw new MediaError(
@@ -219,7 +397,10 @@ function openPrimaryHandle(bytes: Buffer, absPath: string): OpenedHeicHandle {
 
     return { libheif, ctx, handle: handleOrError };
   } catch (error) {
-    libheif.heif_context_free(ctx);
+    if (isWasmTrapError(error)) {
+      resetLibheif();
+    }
+    safeRelease(() => libheif.heif_context_free(ctx));
     throw error;
   }
 }
@@ -233,19 +414,18 @@ export function readHeicMeta(bytes: Buffer, absPath: string): HeicMeta {
   try {
     const width = libheif.heif_image_handle_get_width(handle);
     const height = libheif.heif_image_handle_get_height(handle);
-    if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
-      throw new MediaError(
-        MEDIA_ERROR_CODES.decodeFailed,
-        `HEIC 主图像尺寸非法（${width}x${height}，${absPath}）`,
-        { path: absPath },
-      );
-    }
+    assertHeicDimensions(width, height, absPath);
     const hasAlpha = libheif.heif_image_handle_has_alpha_channel(handle) !== 0;
     const hasExif = detectHeicExif(libheif, handle, bytes);
     return { width, height, hasAlpha, hasExif };
+  } catch (error) {
+    if (isWasmTrapError(error)) {
+      resetLibheif();
+    }
+    throw error;
   } finally {
-    libheif.heif_image_handle_release(handle);
-    libheif.heif_context_free(ctx);
+    safeRelease(() => libheif.heif_image_handle_release(handle));
+    safeRelease(() => libheif.heif_context_free(ctx));
   }
 }
 
@@ -270,6 +450,11 @@ export async function decodeHeicToRgba(bytes: Buffer, absPath: string): Promise<
 async function decodeHeicToRgbaSerial(bytes: Buffer, absPath: string): Promise<DecodedHeicRgba> {
   const { libheif, ctx, handle } = openPrimaryHandle(bytes, absPath);
   try {
+    const declaredWidth = libheif.heif_image_handle_get_width(handle);
+    const declaredHeight = libheif.heif_image_handle_get_height(handle);
+    assertHeicDimensions(declaredWidth, declaredHeight, absPath);
+    const iccProfile = extractHeicIccProfile(libheif, handle);
+
     const decodedOrError = await libheif.heif_js_decode_image2(
       handle,
       libheif.heif_colorspace.heif_colorspace_RGB,
@@ -302,13 +487,7 @@ async function decodeHeicToRgbaSerial(bytes: Buffer, absPath: string): Promise<D
       }
 
       const { width, height, stride, data } = channel;
-      if (!Number.isInteger(width) || width <= 0 || !Number.isInteger(height) || height <= 0) {
-        throw new MediaError(
-          MEDIA_ERROR_CODES.decodeFailed,
-          `HEIC 解码平面尺寸非法（${width}x${height}，${absPath}）`,
-          { path: absPath },
-        );
-      }
+      assertHeicDimensions(width, height, absPath);
 
       const rowBytes = width * 4;
       if (!Number.isInteger(stride) || stride < rowBytes) {
@@ -339,12 +518,19 @@ async function decodeHeicToRgbaSerial(bytes: Buffer, absPath: string): Promise<D
         }
       }
 
-      return { width, height, rgba };
+      return iccProfile === undefined
+        ? { width, height, rgba }
+        : { width, height, rgba, iccProfile };
     } finally {
-      libheif.heif_image_release(decodedOrError.image);
+      safeRelease(() => libheif.heif_image_release(decodedOrError.image));
     }
+  } catch (error) {
+    if (isWasmTrapError(error)) {
+      resetLibheif();
+    }
+    throw error;
   } finally {
-    libheif.heif_image_handle_release(handle);
-    libheif.heif_context_free(ctx);
+    safeRelease(() => libheif.heif_image_handle_release(handle));
+    safeRelease(() => libheif.heif_context_free(ctx));
   }
 }

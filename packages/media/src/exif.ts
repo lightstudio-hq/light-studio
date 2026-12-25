@@ -40,7 +40,7 @@ const EXIFR_PARSE_OPTIONS = {
   ifd0: {
     translateKeys: true,
     translateValues: true,
-    reviveValues: true,
+    reviveValues: false,
   },
   ifd1: false,
   exif: true,
@@ -55,7 +55,7 @@ const EXIFR_PARSE_OPTIONS = {
   userComment: false,
   translateKeys: true,
   translateValues: true,
-  reviveValues: true,
+  reviveValues: false,
   sanitize: true,
   mergeOutput: true,
 } as const;
@@ -188,28 +188,82 @@ function normalizeDateString(raw: string): string | null {
     /^(\d{4})[:-](\d{2})[:-](\d{2})(?:[T ](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|[+-]\d{2}:?\d{2})?)?$/u.exec(
       trimmed,
     );
-  let candidate: Date;
-  if (exifMatch !== null) {
-    const [, year, month, day, hour = '00', minute = '00', second = '00', subsec, zone] = exifMatch;
-    const ms = subsec === undefined ? '' : `.${subsec.slice(0, 3).padEnd(3, '0')}`;
-    const tz =
-      zone === undefined
-        ? 'Z'
-        : zone === 'Z' || zone.includes(':')
-          ? zone
-          : `${zone.slice(0, 3)}:${zone.slice(3)}`;
-    candidate = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}${ms}${tz}`);
-  } else {
-    candidate = new Date(trimmed);
+  if (exifMatch === null) {
+    return null;
   }
-  return Number.isNaN(candidate.getTime()) ? null : candidate.toISOString();
+  const [
+    ,
+    yearStr,
+    monthStr,
+    dayStr,
+    hourStr = '00',
+    minuteStr = '00',
+    secondStr = '00',
+    subsec,
+    zone,
+  ] = exifMatch;
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const hour = Number(hourStr);
+  const minute = Number(minuteStr);
+  const second = Number(secondStr);
+  if (
+    year < 1 ||
+    year > 9999 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    return null;
+  }
+  // 使用 UTC 往返校验公历日期合法性，拒绝 2026:02:31 等自动进位脏值。
+  const calendarCheck = new Date(Date.UTC(2000, month - 1, day));
+  calendarCheck.setUTCFullYear(year);
+  if (
+    calendarCheck.getUTCFullYear() !== year ||
+    calendarCheck.getUTCMonth() !== month - 1 ||
+    calendarCheck.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  let tz = 'Z';
+  if (zone !== undefined && zone !== 'Z') {
+    const normalizedZone = zone.includes(':') ? zone : `${zone.slice(0, 3)}:${zone.slice(3)}`;
+    const tzHours = Number(normalizedZone.slice(1, 3));
+    const tzMinutes = Number(normalizedZone.slice(4, 6));
+    if (tzHours < 0 || tzHours > 23 || tzMinutes < 0 || tzMinutes > 59) {
+      return null;
+    }
+    tz = normalizedZone;
+  }
+  const ms = subsec === undefined ? '' : `.${subsec.slice(0, 3).padEnd(3, '0')}`;
+  const candidate = new Date(
+    `${yearStr}-${monthStr}-${dayStr}T${hourStr}:${minuteStr}:${secondStr}${ms}${tz}`,
+  );
+  if (Number.isNaN(candidate.getTime())) {
+    return null;
+  }
+  const utcYear = candidate.getUTCFullYear();
+  if (utcYear < 1 || utcYear > 9999) {
+    return null;
+  }
+  return candidate.toISOString();
 }
 
 function formatCapturedAt(tags: Record<string, unknown>): string | null {
   for (const key of ['DateTimeOriginal', 'CreateDate', 'ModifyDate'] as const) {
     const raw = tags[key];
     if (raw instanceof Date) {
-      if (!Number.isNaN(raw.getTime())) {
+      const utcYear = raw.getUTCFullYear();
+      if (!Number.isNaN(raw.getTime()) && utcYear >= 1 && utcYear <= 9999) {
         return raw.toISOString();
       }
       continue;
@@ -316,10 +370,18 @@ async function parseRawExifTags(absPath: string): Promise<Record<string, unknown
     return Object.keys(merged).length > 0 ? merged : null;
   }
 
-  const rawFormat = detectRawFormat(bytes, absPath);
+  let rawFormat: ReturnType<typeof detectRawFormat>;
+  let rawBuffers: readonly Buffer[] = [];
+  try {
+    rawFormat = detectRawFormat(bytes, absPath);
+    if (rawFormat !== null) {
+      rawBuffers = extractRawExifBuffers(bytes, rawFormat);
+    }
+  } catch {
+    return Object.keys(merged).length > 0 ? merged : null;
+  }
   if (rawFormat !== null) {
-    const buffers = extractRawExifBuffers(bytes, rawFormat);
-    for (const buf of buffers) {
+    for (const buf of rawBuffers) {
       try {
         const parsed: unknown = await exifr.parse(buf, EXIFR_PARSE_OPTIONS);
         if (isPlainRecord(parsed)) {
