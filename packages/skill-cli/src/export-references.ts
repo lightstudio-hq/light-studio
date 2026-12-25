@@ -184,8 +184,12 @@ export function scanHtmlReferences(
           });
           continue;
         }
-        if (options.basePath !== '' && relative.startsWith(options.basePath + '/')) {
-          relative = relative.slice(options.basePath.length + 1);
+        const trimmedBase = options.basePath.replace(/\/+$/u, '');
+        if (
+          trimmedBase !== '' &&
+          (relative === trimmedBase || relative.startsWith(trimmedBase + '/'))
+        ) {
+          relative = relative === trimmedBase ? '' : relative.slice(trimmedBase.length + 1);
           const resolvedLocal = normalizePosix(`${options.locale}/${relative}`);
           const resolvedCross = normalizePosix(relative);
           const targetLocal = directoryIndex(resolvedLocal);

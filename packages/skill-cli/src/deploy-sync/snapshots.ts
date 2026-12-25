@@ -1,9 +1,10 @@
+import { randomBytes } from 'node:crypto';
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { writeTextAtomic } from '@psb/project-io';
+import { renameWithRetry, writeTextAtomic } from '@psb/project-io';
 
-import { sha256HexBytes } from './manifest.js';
+import { isSafeRemoteRelativePath, sha256HexBytes } from './manifest.js';
 import {
   isSyncPlatform,
   type DeployBundleFile,
@@ -67,6 +68,7 @@ async function readStoredRecord(filePath: string): Promise<StoredSnapshotRecord 
       const f = entry as Record<string, unknown>;
       if (
         typeof f['path'] !== 'string' ||
+        !isSafeRemoteRelativePath(f['path']) ||
         typeof f['sha256'] !== 'string' ||
         !/^[a-f0-9]{64}$/u.test(f['sha256']) ||
         typeof f['contentType'] !== 'string' ||
@@ -108,10 +110,12 @@ async function gcUnreferencedBlobs(root: string): Promise<void> {
     for (const name of releaseFiles) {
       if (!name.endsWith('.json')) continue;
       const rec = await readStoredRecord(join(releasesDir, name));
-      if (rec !== null) {
-        for (const f of rec.files) {
-          keepShas.add(f.sha256);
-        }
+      if (rec === null) {
+        // fail-closed: 若存在损坏/不可读的发布记录，放弃清理任何 blob，避免误删有效快照数据
+        return;
+      }
+      for (const f of rec.files) {
+        keepShas.add(f.sha256);
       }
     }
   } catch {
@@ -154,11 +158,26 @@ export async function saveDeploySnapshot(
   let totalBytes = 0;
 
   for (const file of input.files) {
+    if (!isSafeRemoteRelativePath(file.path)) {
+      throw new Error(`非法的快照文件路径：${file.path}`);
+    }
     const blobPath = join(blobsDir, file.sha256);
+    let blobValid: boolean;
     try {
-      await stat(blobPath);
+      const existing = new Uint8Array(await readFile(blobPath));
+      blobValid = sha256HexBytes(existing) === file.sha256;
     } catch {
-      await writeFile(blobPath, file.bytes);
+      blobValid = false;
+    }
+    if (!blobValid) {
+      const tmpPath = `${blobPath}.${String(process.pid)}.${randomBytes(4).toString('hex')}.tmp`;
+      await writeFile(tmpPath, file.bytes);
+      try {
+        await renameWithRetry(tmpPath, blobPath);
+      } catch (error) {
+        await rm(tmpPath, { force: true }).catch(() => undefined);
+        throw error;
+      }
     }
     totalBytes += file.bytes.byteLength;
     fileMetas.push({
@@ -186,16 +205,30 @@ export async function saveDeploySnapshot(
     `${JSON.stringify(record, null, 2)}\n`,
   );
 
-  // Prune to MAX_DEPLOY_SNAPSHOTS (newest first).
+  // Prune to MAX_DEPLOY_SNAPSHOTS per (platform, targetKey) group (newest first, snapshotId tie-break).
   const allNames = (await readdir(releasesDir)).filter((n) => n.endsWith('.json'));
-  const loaded: StoredSnapshotRecord[] = [];
+  const groups = new Map<string, StoredSnapshotRecord[]>();
   for (const name of allNames) {
     const rec = await readStoredRecord(join(releasesDir, name));
-    if (rec !== null) loaded.push(rec);
+    if (rec === null) continue;
+    const key = `${rec.platform}\0${rec.targetKey}`;
+    const list = groups.get(key);
+    if (list === undefined) {
+      groups.set(key, [rec]);
+    } else {
+      list.push(rec);
+    }
   }
-  loaded.sort((a, b) => (a.createdAt > b.createdAt ? -1 : a.createdAt < b.createdAt ? 1 : 0));
-  for (const extra of loaded.slice(MAX_DEPLOY_SNAPSHOTS)) {
-    await rm(join(releasesDir, `${extra.snapshotId}.json`), { force: true });
+  for (const group of groups.values()) {
+    group.sort((a, b) => {
+      if (a.createdAt !== b.createdAt) {
+        return a.createdAt > b.createdAt ? -1 : 1;
+      }
+      return a.snapshotId > b.snapshotId ? -1 : a.snapshotId < b.snapshotId ? 1 : 0;
+    });
+    for (const extra of group.slice(MAX_DEPLOY_SNAPSHOTS)) {
+      await rm(join(releasesDir, `${extra.snapshotId}.json`), { force: true });
+    }
   }
   await gcUnreferencedBlobs(root);
 

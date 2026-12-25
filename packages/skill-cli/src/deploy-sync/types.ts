@@ -128,6 +128,7 @@ export interface DeploySyncResult {
   readonly remoteDeploymentId?: string;
   readonly commitSha?: string;
   readonly snapshotId?: string;
+  readonly snapshotWarning?: string;
   readonly verify?: DeployCheckValue;
   readonly entry?: DeployLedgerEntry;
   readonly ledger?: DeployLedger;

@@ -882,7 +882,8 @@ function checkAddressValidity(input: CheckInput): Diagnostic[] {
       continue;
     }
     const owner = use.pageId === null ? undefined : pagesById.get(use.pageId);
-    if (reserved.has(use.slug) && owner?.kind !== 'home') {
+    const lowerSlug = use.slug.toLowerCase();
+    if (reserved.has(lowerSlug) && !(owner?.kind === 'home' && lowerSlug === 'index')) {
       diagnostics.push(
         emit('address.reserved_word', { slug: use.slug, reserved: use.slug }, target),
       );

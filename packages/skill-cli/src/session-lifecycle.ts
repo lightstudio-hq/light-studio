@@ -78,6 +78,7 @@ export interface FinishAiSessionOptions {
   readonly sessionId: string;
   readonly deps?: KernelDeps;
   readonly allowSkipChecks?: boolean;
+  readonly noCommit?: boolean;
   readonly summary?: string;
 }
 
@@ -443,7 +444,7 @@ export async function finishAiSession(
   let commitId: string | null = null;
   let committedPaths: readonly string[] = [];
 
-  if (existsSync(gitDirPath(root))) {
+  if (options.noCommit !== true && existsSync(gitDirPath(root))) {
     if (existsSync(gitIndexLockPath(root))) {
       return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
     }

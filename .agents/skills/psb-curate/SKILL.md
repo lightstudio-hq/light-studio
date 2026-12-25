@@ -20,7 +20,7 @@ version: 4
 
 ## 我怎么干
 1. **看片与筛选**：
-   - CLI 下先看 `psb content list`；MCP 场景下优先调用 `psb_query_library` 生成带 `#01`–`#16` 编号的看片联系表（基于 `assets/public/` 派生图，绝不读原片），按横/竖/方比例、星级（`0–5`）、旗标（`picked` / `rejected` / `unflagged`）筛选；若需导入新目录或重扫 EXIF，用 `psb_import_and_rescan`（严禁写 `assets/originals/` 既有原件）。
+   - CLI 下可用 `psb content list` 查看现有作品、合集与页面（素材 ID 请查 `content/assets.json`）；MCP 场景下优先调用 `psb_query_library` 生成带 `#01`–`#16` 编号的看片联系表（基于 `assets/public/` 派生图，绝不读原片），按横/竖/方比例、星级（`0–5`）、旗标（`picked` / `rejected` / `unflagged`）筛选；若需导入新目录或重扫 EXIF，用 `psb_import_and_rescan`（严禁写 `assets/originals/` 既有原件）。
 2. **三看挑片与打标**：
    - 重复的留一张、相似的选最好、不成组的单放；Studio 灯箱支持 `1–5`/`0` 标星与 `P`/`X`/`U` 标旗，MCP 可通过 `psb_curate_media` 批量更新 `rating`、`pickFlag`、顺时针无损 `rotation`（`0 | 90 | 180 | 270`）与归一化构图焦点 `focalPoint`（`0..1`），并自动刷新 `ambientColors`。
    - **红线**：`assets/originals/` 原始字节 100% 只读，旋转与焦点只写元数据与派生图。

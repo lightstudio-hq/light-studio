@@ -88,7 +88,7 @@ const SITE_ROOT_AGENTS_MD = [
   '',
   '## 1. Read First',
   '',
-  '1. Read `.agents/skills/psb-site/SKILL.md` (or `.agents/skills/psb-site/SKILL.en.md`) before touching any file.',
+  '1. Read `.agents/skills/psb-site/SKILL.md` before touching any file.',
   '2. Read the single matching task card under `.agents/skills/psb-*/SKILL.md` for your task.',
   '3. If `.studio/TASTE.md` exists, align with the photographer’s spacing, tone, voice, and watermark preferences.',
   '',

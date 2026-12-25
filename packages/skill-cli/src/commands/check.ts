@@ -386,7 +386,7 @@ async function hasArtifact(root: string, locales: readonly string[]): Promise<bo
 
 const ARTIFACT_HASH_CONCURRENCY = 8;
 
-function isSafeRelativeDistPath(raw: string): boolean {
+export function isSafeRelativeDistPath(raw: string): boolean {
   if (
     raw.length === 0 ||
     raw.includes('\0') ||
@@ -399,7 +399,10 @@ function isSafeRelativeDistPath(raw: string): boolean {
   return raw.split('/').every((seg) => seg.length > 0 && seg !== '.' && seg !== '..');
 }
 
-async function resolveSafeDistFile(localeReal: string, relPath: string): Promise<string | null> {
+export async function resolveSafeDistFile(
+  localeReal: string,
+  relPath: string,
+): Promise<string | null> {
   if (!isSafeRelativeDistPath(relPath)) {
     return null;
   }

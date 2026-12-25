@@ -17,10 +17,11 @@ version: 4
 - "Verify, build, and publish the formal site output."
 
 ## 我怎么干
-1. **发布前置校验**：先跑 `psb verify`（等价 `psb check --level publish`）；不过先交 `psb-fix`。
-2. **正式构建与本地发布**：
-   - CLI 运行 `psb build` 再运行 `psb publish`（参数查 `psb --help`）；MCP 场景下可调 `psb_build_or_publish`（`mode: "build"` / `"publish"`）。
+1. **正式构建与发布**：
+   - 若尚未生成正式产物 `dist/<locale>/`，先运行 `psb build` 与 `psb publish` 生成产物（参数查 `psb --help`）；若已有旧产物也可先跑 `psb verify` 确认阻塞项，不过先交 `psb-fix`。
+   - MCP 场景下可调 `psb_build_or_publish`（`mode: "build"` / `"publish"`）。
    - 仅更新文字或常规配置时，构建指纹会复用未变更派生图；新增作品/保护/旋转变更时自动重算对应派生与 `AVIF + WebP` 产物。
+2. **发布级校验**：生成正式产物后再运行 `psb verify`（等价 `psb check --level publish`）确认发布级检查全部通过；报错先交 `psb-fix`。
 3. **发布后本地抽查**：确认正式产物 `dist/<locale>/` 里的首页、一个作品详情页、手机宽度与图片加载正常。
 4. **交接部署（如要上线公网）**：正式产物就绪后，如需导出开箱即用 ZIP、检查平台限制或巡检线上网址，交给 `psb-deploy`。
 

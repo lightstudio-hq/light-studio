@@ -41,12 +41,22 @@ export async function fetchWithTimeoutAndRetry(
   const maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
   const retryBaseMs = options.retryBaseMs ?? DEFAULT_RETRY_BASE_MS;
 
+  const isExternalAborted = (): boolean => init.signal?.aborted === true;
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (isExternalAborted()) {
+      throw init.signal?.reason instanceof Error
+        ? init.signal.reason
+        : new DOMException('Aborted', 'AbortError');
+    }
+    const signal =
+      init.signal !== undefined && init.signal !== null
+        ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs);
     try {
       const res = await fetchImpl(url, {
         ...init,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal,
       });
       if (RETRYABLE_STATUSES.has(res.status) && attempt < maxRetries) {
         const delay = retryDelayMs(res, attempt, retryBaseMs);
@@ -57,7 +67,7 @@ export async function fetchWithTimeoutAndRetry(
       return res;
     } catch (error) {
       lastError = error;
-      if (attempt >= maxRetries || isAbortOrTimeoutError(error)) {
+      if (isExternalAborted() || attempt >= maxRetries || isAbortOrTimeoutError(error)) {
         throw error;
       }
       const delay = retryDelayMs(null, attempt, retryBaseMs);

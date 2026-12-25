@@ -22,7 +22,7 @@ version: 4
 
 ### 1. 先读档案，再做只读体检
 - 先调 MCP `psb_get_deployments` 读取 `.studio/deployments.json`。原地更新沿用原平台、项目或桶、正式网址和 `basePath`。多条记录无法确定目标时先问用户。只查历史到此为止，线上排障直接做第 4 步的只读巡检。
-- 首发或更新先确认 `psb verify` 通过，正式产物 `dist/<locale>/` 完整且最新。缺失或过期交给 `psb-publish` 本地构建，检查报错交给 `psb-fix`。
+- 首发或更新时若已有正式产物 `dist/<locale>/`，先确认 `psb verify` 通过且产物最新；首次尚未构建或产物过期时先交给 `psb-publish` 本地构建发布，检查报错交给 `psb-fix`。
 - 运行 `psb deploy-check --platform <平台>` 或 MCP `psb_deploy_check`，不传网址，不写盘、不取锁。平台未定时用 `generic`，有预期子路径时加 `--base-path`。核对 `preDeploy` 中的文件总数、最大文件、布局和路径，检查 `_headers` 是否有重复星号。逐项看 `items`，有错误先停，按平台限制选择通道。
 - 仅体检到此为止。仅导出时直接执行第 3 步的导出操作，无需登录托管平台。
 
@@ -42,7 +42,7 @@ version: 4
 - Windows 凭据保存依赖系统 `keyring`。跨盘读取报 `ENOTSUP` 时改在同盘解压或使用原包。多语言图片缓存规则用单星号 `/:locale/assets/*`。
 
 **GitHub Pages（`github-pages`）**
-- 推送前分别核实目标仓库写入权与 Pages 配置权，组织成员身份不能证明有权限。项目站的站点配置与构建 `basePath` 都要对齐 `/repo-name`，用 `psb deploy-check --platform github-pages --base-path /repo-name` 核对。
+- 推送前分别核实目标仓库写入权与 Pages 配置权，组织成员身份不能证明有权限。默认 `basePath` 留空（`""`）会生成相对链接，部署到 `username.github.io/repo-name/` 子路径仓库也能正常跳转与加载图片；仅当明确希望产出 `/repo-name/...` 绝对路径前缀时，才将站点配置与构建 `basePath` 对齐 `/repo-name`，并用 `psb deploy-check --platform github-pages --base-path /repo-name` 核对。
 - 确认 Pages 发布分支和目录。专用发布仓库先查 `git status --short`，有改动就停。保留 `.git/`，将旧导出移到仓外备份，再复制新包内容。核对增删清单，确保旧指纹图片已删除，避免叠加残留引发 `git revert` 冲突。提交并推送到发布分支，记录提交号，等 Actions 成功。回退时撤销对应提交再推送。
 
 **阿里云 OSS（`alibaba-oss`）**

@@ -4,7 +4,7 @@ import {
 } from '../../commands/deploy-check.js';
 import type { CommandContext } from '../../types.js';
 import { cloudflareAssetHash } from '../blake3.js';
-import { fetchWithTimeoutAndRetry } from '../http.js';
+import { fetchWithTimeoutAndRetry, type DeployFetchRetryOptions } from '../http.js';
 import { collectDeployReadyBundle } from '../manifest.js';
 import {
   sanitizeSecretText,
@@ -55,22 +55,39 @@ function findDoubleWildcardRule(headersText: string): string | null {
   return null;
 }
 
+function retryOptsOf(
+  options: CloudflareProviderOptions,
+  override?: DeployFetchRetryOptions,
+): DeployFetchRetryOptions {
+  return {
+    ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
+    ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+    ...(override ?? {}),
+  };
+}
+
 async function cfJson<T>(
   fetchImpl: typeof fetch,
   url: string,
   bearer: string,
   secrets: readonly string[],
   init?: RequestInit,
+  retryOpts?: DeployFetchRetryOptions,
 ): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set('authorization', `Bearer ${bearer}`);
   if (init?.body !== undefined && typeof init.body === 'string' && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
-  const res = await fetchWithTimeoutAndRetry(fetchImpl, url, {
-    ...init,
-    headers,
-  });
+  const res = await fetchWithTimeoutAndRetry(
+    fetchImpl,
+    url,
+    {
+      ...init,
+      headers,
+    },
+    retryOpts,
+  );
   let parsed: CfEnvelope<T> | undefined;
   let parseErrMsg = '';
   try {
@@ -145,6 +162,7 @@ async function verifyProjectAndUrl(
     creds.apiToken,
     [creds.apiToken],
     { method: 'GET' },
+    retryOptsOf(options),
   );
   return {
     resolvedUrl: resolveProductionUrl(target, projectInfo?.subdomain),
@@ -229,6 +247,7 @@ async function getUploadJwtAndMissing(
     creds.apiToken,
     secrets,
     { method: 'GET' },
+    retryOptsOf(options),
   );
   const uploadJwt = tokenResp?.jwt?.trim() ?? '';
   if (uploadJwt === '') {
@@ -264,6 +283,7 @@ async function getUploadJwtAndMissing(
         method: 'POST',
         body: JSON.stringify({ hashes: batch }),
       },
+      retryOptsOf(options),
     );
     for (const h of missing ?? []) {
       missingHashes.add(h);
@@ -341,6 +361,7 @@ async function pollCloudflareDeployment(
   secrets: readonly string[],
   pollIntervalMs: number,
   maxPollAttempts: number,
+  retryOpts?: DeployFetchRetryOptions,
 ): Promise<{ readonly url?: string }> {
   for (let attempt = 0; attempt < maxPollAttempts; attempt += 1) {
     const statusObj = await cfJson<{
@@ -352,6 +373,7 @@ async function pollCloudflareDeployment(
       bearer,
       secrets,
       { method: 'GET' },
+      retryOpts,
     );
     const stageStatus = statusObj?.latest_stage?.status;
     if (stageStatus === 'success') {
@@ -434,26 +456,34 @@ export async function syncCloudflarePages(
         base64: true;
       }[] = [];
       let batchBytes = 0;
-      while (
-        index < toUpload.length &&
-        payload.length < UPLOAD_MAX_BATCH_COUNT &&
-        (payload.length === 0 ||
-          batchBytes + toUpload[index]!.file.bytes.byteLength <= UPLOAD_MAX_BATCH_BYTES)
-      ) {
+      while (index < toUpload.length && payload.length < UPLOAD_MAX_BATCH_COUNT) {
         const item = toUpload[index]!;
+        const b64 = Buffer.from(item.file.bytes).toString('base64');
+        const entryBytes =
+          Buffer.byteLength(b64, 'utf8') + Buffer.byteLength(item.file.contentType, 'utf8') + 128;
+        if (payload.length > 0 && batchBytes + entryBytes > UPLOAD_MAX_BATCH_BYTES) {
+          break;
+        }
         payload.push({
           key: item.hash,
-          value: Buffer.from(item.file.bytes).toString('base64'),
+          value: b64,
           metadata: { contentType: item.file.contentType },
           base64: true,
         });
-        batchBytes += item.file.bytes.byteLength;
+        batchBytes += entryBytes;
         index += 1;
       }
-      await cfJson(fetchImpl, `${apiBase}/pages/assets/upload`, uploadJwt, allSecrets, {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
+      await cfJson(
+        fetchImpl,
+        `${apiBase}/pages/assets/upload`,
+        uploadJwt,
+        allSecrets,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+        retryOptsOf(options),
+      );
       uploadedBytesDone += payload.length;
       onProgress?.({
         phase: 'upload',
@@ -463,11 +493,19 @@ export async function syncCloudflarePages(
     }
   }
 
-  if (allHashes.length > 0) {
-    await cfJson(fetchImpl, `${apiBase}/pages/assets/upsert-hashes`, uploadJwt, allSecrets, {
-      method: 'POST',
-      body: JSON.stringify({ hashes: allHashes }),
-    });
+  for (let i = 0; i < allHashes.length; i += CHECK_MISSING_BATCH) {
+    const batch = allHashes.slice(i, i + CHECK_MISSING_BATCH);
+    await cfJson(
+      fetchImpl,
+      `${apiBase}/pages/assets/upsert-hashes`,
+      uploadJwt,
+      allSecrets,
+      {
+        method: 'POST',
+        body: JSON.stringify({ hashes: batch }),
+      },
+      retryOptsOf(options),
+    );
   }
 
   onProgress?.({ phase: 'poll', done: 0, total: 1 });
@@ -486,6 +524,7 @@ export async function syncCloudflarePages(
       method: 'POST',
       body: form,
     },
+    retryOptsOf(options, { maxRetries: 0 }),
   );
   const deploymentId = created?.id?.trim() ?? '';
   if (deploymentId === '') {
@@ -502,6 +541,7 @@ export async function syncCloudflarePages(
     allSecrets,
     pollIntervalMs,
     maxPollAttempts,
+    retryOptsOf(options),
   );
   onProgress?.({ phase: 'poll', done: 1, total: 1 });
 
@@ -542,6 +582,7 @@ export async function rollbackCloudflarePages(
     creds.apiToken,
     secrets,
     { method: 'POST' },
+    retryOptsOf(options, { maxRetries: 0 }),
   );
   const activeId = result?.id?.trim() || deploymentId.trim();
   await pollCloudflareDeployment(
@@ -554,6 +595,7 @@ export async function rollbackCloudflarePages(
     secrets,
     pollIntervalMs,
     maxPollAttempts,
+    retryOptsOf(options),
   );
   const projectInfo = await verifyProjectAndUrl(target, creds, options);
   onProgress?.({ phase: 'poll', done: 1, total: 1 });

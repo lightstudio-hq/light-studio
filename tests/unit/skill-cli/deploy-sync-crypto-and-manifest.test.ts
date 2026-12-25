@@ -330,4 +330,65 @@ describe('deploy-sync 受管差量防误删、快照留存与目标配置脱敏'
     expect(debugText).not.toContain('SUPER_SECRET_OSS_KEY');
     expect(debugText).not.toContain(rawSig);
   });
+
+  it('快照按 (platform, targetKey) 分组保留上限，且存在损坏发布记录时 GC fail-closed 不删任何 blob', async () => {
+    const fsp = await import('node:fs/promises');
+    const pathMod = await import('node:path');
+    const root = await copyMinimalFixture('deploy-snapshots-group-gc');
+    createdDirs.push(root);
+
+    const makeFile = (content: string): DeployBundleFile => {
+      const bytes = new TextEncoder().encode(content);
+      return {
+        path: 'index.html',
+        bytes,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        contentType: 'text/html; charset=utf-8',
+        cacheControl: 'no-cache',
+      };
+    };
+
+    const fileA = makeFile('site-a');
+    await saveDeploySnapshot(root, {
+      snapshotId: 'snap-a-1',
+      platform: 'alibaba-oss',
+      targetKey: 'bucket-a',
+      files: [fileA],
+      now: () => new Date('2026-12-20T00:00:00.000Z'),
+    });
+
+    for (let i = 1; i <= MAX_DEPLOY_SNAPSHOTS + 1; i += 1) {
+      await saveDeploySnapshot(root, {
+        snapshotId: `snap-b-${String(i)}`,
+        platform: 'alibaba-oss',
+        targetKey: 'bucket-b',
+        files: [makeFile(`site-b-${String(i)}`)],
+        now: () => new Date(`2026-12-20T0${String(i)}:00:00.000Z`),
+      });
+    }
+
+    const listed = await listDeploySnapshots(root);
+    expect(listed.snapshots.some((s) => s.snapshotId === 'snap-a-1')).toBe(true);
+    expect(listed.snapshots.filter((s) => s.targetKey === 'bucket-b')).toHaveLength(
+      MAX_DEPLOY_SNAPSHOTS,
+    );
+
+    // 写入损坏 release json 后再保存新快照，旧 blob 不得被 GC 误删
+    const releasesDir = pathMod.join(root, '.studio', 'deploy-snapshots', 'releases');
+    await fsp.mkdir(releasesDir, { recursive: true });
+    await fsp.writeFile(pathMod.join(releasesDir, 'corrupt.json'), '{bad', 'utf8');
+    const fileC = makeFile('site-c');
+    await saveDeploySnapshot(root, {
+      snapshotId: 'snap-c-1',
+      platform: 'alibaba-oss',
+      targetKey: 'bucket-c',
+      files: [fileC],
+      now: () => new Date('2026-12-21T00:00:00.000Z'),
+    });
+    const preservedBlob = await fsp.readFile(
+      pathMod.join(root, '.studio', 'deploy-snapshots', 'blobs', fileA.sha256),
+      'utf8',
+    );
+    expect(preservedBlob).toBe('site-a');
+  });
 });

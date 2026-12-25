@@ -461,4 +461,18 @@ describe('releaseLockIfMatches', () => {
     expect(await releaseLockIfMatches(root, replacement)).toBe(true);
     expect(await readLockInfo(root)).toMatchObject({ ok: true, value: null });
   });
+
+  it('schemaVersion=2 但字段非法的 project.json 返回 blockedBy: version 而非抛异常', async () => {
+    const root = await makeTempDir('lock-invalid-v2', created);
+    await writeFile(
+      projectFilePath(root),
+      JSON.stringify({ schemaVersion: 2, invalidShape: true }),
+      'utf8',
+    );
+    const perm = await resolveWritePermission(root, undefined, 'block-project');
+    expect(perm).toEqual({
+      ok: true,
+      value: { writable: false, blockedBy: 'version', lock: null },
+    });
+  });
 });

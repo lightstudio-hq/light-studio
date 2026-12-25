@@ -205,7 +205,11 @@ async function runEnd(ctx: CommandContext, input: SessionInput): Promise<Command
     return failed(usageError({ arg: '--session', expected: '必填', received: '' }));
   }
 
-  const outcome = await finishAiSession(root, { sessionId, deps: ctx.deps });
+  const outcome = await finishAiSession(root, {
+    sessionId,
+    deps: ctx.deps,
+    noCommit: input.global.noCommit,
+  });
   if (!outcome.ok) {
     return failed(outcome.failure);
   }

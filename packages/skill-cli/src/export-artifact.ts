@@ -7,7 +7,7 @@
  *
  * 本文件不写盘、不取锁、不跑 Git。
  */
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { sha256Hex } from '@psb/media';
@@ -15,6 +15,7 @@ import { canonicalJson } from '@psb/project-io';
 
 import { loadBlockSource } from './block-source.js';
 import { loadBlockHistory, planBlockLocale } from './commands/block-build.js';
+import { resolveSafeDistFile } from './commands/check.js';
 import { diagnosticsError, preconditionError, type CliFailure } from './errors.js';
 import type { CommandContext } from './types.js';
 
@@ -125,12 +126,19 @@ export async function firstManifestEntryMismatch(
     if (typeof asset === 'object' && asset !== null) collect((asset as { files?: unknown }).files);
   }
   collect(manifest['resources']);
+  const localeReal = await realpath(localeDir).catch(() => null);
+  if (localeReal === null) {
+    return { path: '(产物目录不可读)' };
+  }
   for (const entry of declared) {
     if (typeof entry?.path !== 'string' || entry.path === '') return { path: '(清单条目缺 path)' };
-    const absolute = join(localeDir, ...entry.path.split('/'));
+    const safePath = await resolveSafeDistFile(localeReal, entry.path);
+    if (safePath === null) {
+      return { path: entry.path };
+    }
     let bytes: Buffer;
     try {
-      bytes = await readFile(absolute);
+      bytes = await readFile(safePath);
     } catch {
       return { path: entry.path };
     }

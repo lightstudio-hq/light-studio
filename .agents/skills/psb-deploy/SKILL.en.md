@@ -21,7 +21,7 @@ version: 4
 
 ### 1. Read the ledger first, then run a read-only preflight
 - Call MCP `psb_get_deployments` first to read `.studio/deployments.json`. For in-place updates, reuse the existing platform, project or bucket, public URL, and `basePath`. If multiple records make the target ambiguous, ask the user first. For history-only requests, stop here; for live troubleshooting, jump directly to Step 4's read-only probe.
-- For initial deploys or updates, confirm `psb verify` passed and formal `dist/<locale>/` outputs are complete and fresh. Hand off missing or stale builds to `psb-publish`, and failing checks to `psb-fix`.
+- For initial deploys or updates, if formal `dist/<locale>/` outputs already exist, confirm `psb verify` passed and outputs are fresh; on a brand-new site without `dist/` yet (or if stale), hand off to `psb-publish` to build first, and failing checks to `psb-fix`.
 - Run `psb deploy-check --platform <platform>` or MCP `psb_deploy_check` without a URL (read-only, lock-free). Use `generic` if the platform is undecided, and pass `--base-path` when a subpath is expected. Review `preDeploy` metrics (total file count, largest file, layout, and `basePath`), confirm `_headers` has no double-wildcard rule, and inspect every `items` entry. Stop on errors and choose the upload path based on platform limits.
 - For preflight-only requests, stop here. For export-only requests, go straight to the export step in Section 3 without signing into any hosting platform.
 
@@ -41,7 +41,7 @@ Each gate must be confirmed by the user directly—never click through or approv
 - Windows credential storage relies on the system `keyring`. If cross-drive reads fail with `ENOTSUP`, extract on the same drive or use the original archive. Multi-locale image caching rules must use a single splat: `/:locale/assets/*`.
 
 **GitHub Pages (`github-pages`)**
-- Before pushing, verify both repository write access and Pages configuration access separately—organization membership alone does not prove permission. For project sites, align both site config and build `basePath` to `/repo-name`, and verify with `psb deploy-check --platform github-pages --base-path /repo-name`.
+- Before pushing, verify both repository write access and Pages configuration access separately—organization membership alone does not prove permission. Leaving `basePath` empty (`""`) generates relative links and works directly on `username.github.io/repo-name/` project subpaths; only set site config and build `basePath` to `/repo-name` if you explicitly want absolute subpath prefixes, and verify with `psb deploy-check --platform github-pages --base-path /repo-name`.
 - Confirm the Pages publishing branch and directory. In a dedicated publish repo, check `git status --short` first and stop if dirty. Keep `.git/`, move the previous export outside the repo as a backup, then copy the new bundle in. Review additions and deletions to confirm stale hashed images are removed so leftover files do not trigger `git revert` conflicts. Commit and push to the publishing branch, record the commit SHA, and wait for Actions to succeed. To roll back, revert that commit and push again.
 
 **Alibaba OSS (`alibaba-oss`)**

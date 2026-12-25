@@ -20,6 +20,7 @@ import {
 import { buildCloudflareHeaders, buildMultiLocaleGatewayHtml } from '../export-scaffold.js';
 import { preconditionError, versionError, type CliFailure } from '../errors.js';
 import type { CommandContext } from '../types.js';
+import { normalizeOssRegion } from './oss-v4-sign.js';
 import {
   isSyncPlatform,
   type AlibabaOssTarget,
@@ -119,6 +120,23 @@ export function cacheControlForPath(relPath: string): string {
 
 function normalizePosixRel(raw: string): string {
   return raw.replaceAll('\\', '/').replace(/^\/+/u, '');
+}
+
+function hasControlChar(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function isSafeRemoteRelativePath(raw: string): boolean {
+  if (raw.length === 0 || hasControlChar(raw) || raw.includes('\\') || raw.startsWith('/')) {
+    return false;
+  }
+  return raw.split('/').every((seg) => seg.length > 0 && seg !== '.' && seg !== '..');
 }
 
 async function walkBundleDir(
@@ -354,7 +372,8 @@ export function parseManagedManifest(rawText: string): ManagedSyncManifest | nul
   const files: string[] = [];
   for (const item of rec['files']) {
     if (typeof item !== 'string' || item.trim() === '') return null;
-    files.push(normalizePosixRel(item));
+    if (!isSafeRemoteRelativePath(item)) return null;
+    files.push(item);
   }
   return {
     schemaVersion: MANAGED_MANIFEST_VERSION,
@@ -430,6 +449,30 @@ function checkCleanText(
   return { ok: true, value: trimmed };
 }
 
+const HOSTNAME_RE = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/iu;
+const OSS_BUCKET_RE = /^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/u;
+
+function validateOptionalCustomDomain(
+  raw: unknown,
+): { ok: true; value: string | undefined } | { ok: false; error: string } {
+  const domain = checkCleanText('customDomain', raw, false, 160);
+  if (!domain.ok) return domain;
+  if (domain.value === undefined) return domain;
+  if (
+    domain.value.includes('@') ||
+    domain.value.includes('://') ||
+    /\s/u.test(domain.value) ||
+    !HOSTNAME_RE.test(domain.value)
+  ) {
+    return {
+      ok: false,
+      error:
+        'customDomain 请只填合法纯域名（例如 photos.example.com），不要带 http://、路径或账号信息',
+    };
+  }
+  return domain;
+}
+
 export function validateDeploySyncTarget(
   raw: unknown,
 ):
@@ -457,7 +500,7 @@ export function validateDeploySyncTarget(
     if (env !== 'production' && env !== 'preview') {
       return { ok: false, error: 'environment 必须是 production 或 preview' };
     }
-    const domain = checkCleanText('customDomain', rec['customDomain'], false, 160);
+    const domain = validateOptionalCustomDomain(rec['customDomain']);
     if (!domain.ok) return domain;
     const target: CloudflarePagesTarget = {
       platform: 'cloudflare-pages',
@@ -481,7 +524,7 @@ export function validateDeploySyncTarget(
     if (rawDir !== '/' && rawDir !== '/docs') {
       return { ok: false, error: 'publishDir 必须是 / 或 /docs' };
     }
-    const domain = checkCleanText('customDomain', rec['customDomain'], false, 160);
+    const domain = validateOptionalCustomDomain(rec['customDomain']);
     if (!domain.ok) return domain;
     const target: GitHubPagesTarget = {
       platform: 'github-pages',
@@ -496,14 +539,22 @@ export function validateDeploySyncTarget(
 
   const region = checkCleanText('region', rec['region'], true, 64);
   if (!region.ok) return region;
+  try {
+    normalizeOssRegion(region.value!);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
   const bucket = checkCleanText('bucket', rec['bucket'], true, 80);
   if (!bucket.ok) return bucket;
+  if (!OSS_BUCKET_RE.test(bucket.value!)) {
+    return { ok: false, error: `非法的 OSS 存储桶名称：${bucket.value!}` };
+  }
   const prefix = checkCleanText('prefix', rec['prefix'], false, 120);
   if (!prefix.ok) return prefix;
   if (prefix.value !== undefined && prefix.value.includes('..')) {
     return { ok: false, error: 'prefix 不能包含 ..' };
   }
-  const domain = checkCleanText('customDomain', rec['customDomain'], false, 160);
+  const domain = validateOptionalCustomDomain(rec['customDomain']);
   if (!domain.ok) return domain;
   const normalizedPrefix = prefix.value?.replaceAll('\\', '/').replace(/^\/+|\/+$/gu, '');
   if (normalizedPrefix !== undefined && normalizedPrefix.split('/').includes('..')) {

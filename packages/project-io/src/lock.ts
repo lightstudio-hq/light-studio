@@ -435,7 +435,12 @@ export async function resolveWritePermission(
     return { ok: true, value: { writable: false, blockedBy: 'version', lock: null } };
   }
   if (purpose !== 'project') {
-    const document = await readProjectDocument(root);
+    let document: Awaited<ReturnType<typeof readProjectDocument>>;
+    try {
+      document = await readProjectDocument(root);
+    } catch {
+      return { ok: true, value: { writable: false, blockedBy: 'version', lock: null } };
+    }
     if (!document.ok || document.value.kind !== 'v2') {
       return { ok: true, value: { writable: false, blockedBy: 'version', lock: null } };
     }

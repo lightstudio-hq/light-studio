@@ -29,6 +29,7 @@ import type {
 import { GitServiceError, createGitService, formatCommitMessage } from '@psb/git-service';
 import { sha256Hex } from '@psb/media';
 import {
+  BLOCKS_DIR_NAME,
   CONTENT_DIR_NAME,
   PROJECT_FILE_NAME,
   canonicalJson,
@@ -248,6 +249,9 @@ export async function planLocale(
     locale: site.locale,
     sourceLocale: site.sourceLocale,
     basePath: site.basePath,
+    ...(layers.project.site.locales.length > 1 && site.basePath !== ''
+      ? { hreflangBasePath: site.basePath }
+      : {}),
     manifestDigest,
     tokenNames: TOKEN_NAMES,
   };
@@ -720,7 +724,7 @@ export async function recordInputs(
 
 /** 输入侧路径；只挑真实存在的，避免 `git add` 对不存在的路径报错。 */
 function inputPaths(root: string): readonly string[] {
-  return [PROJECT_FILE_NAME, CONTENT_DIR_NAME, TEMPLATES_DIR].filter((path) =>
+  return [PROJECT_FILE_NAME, CONTENT_DIR_NAME, TEMPLATES_DIR, BLOCKS_DIR_NAME].filter((path) =>
     existsSync(join(root, path)),
   );
 }
@@ -730,7 +734,8 @@ function isInputPath(path: string): boolean {
   return (
     normalized === PROJECT_FILE_NAME ||
     normalized.startsWith(`${CONTENT_DIR_NAME}/`) ||
-    normalized.startsWith(`${TEMPLATES_DIR}/`)
+    normalized.startsWith(`${TEMPLATES_DIR}/`) ||
+    normalized.startsWith(`${BLOCKS_DIR_NAME}/`)
   );
 }
 
