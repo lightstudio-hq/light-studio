@@ -256,8 +256,57 @@ describe('DeploySyncSection 一键同步上线界面（第 2 期）', () => {
         null,
       ),
     ).toBe(true);
+    expect(hasVaultSecretForPlatform('cloudflare-pages', undefined, 'github-pages', '••••')).toBe(
+      false,
+    );
     expect(
       resolveTargetForRollback('github-pages', null, { ...defaultDeploySyncForm(), ghOwner: 'u' }),
     ).toBeNull();
+  });
+
+  it('系统加密不可用时禁用历史退回按钮（AUD-141）', () => {
+    const out = renderToStaticMarkup(
+      createElement(
+        DeploySyncView,
+        baseViewProps({
+          encryptionAvailable: false,
+          vaultMaskedHint: '••••cf99',
+          vaultHintsByPlatform: { 'cloudflare-pages': '••••cf99' },
+          overview: {
+            targets: {
+              schemaVersion: 1,
+              targets: {
+                'cloudflare-pages': {
+                  platform: 'cloudflare-pages',
+                  accountId: 'acc-01',
+                  projectName: 'light-demo',
+                  branch: 'main',
+                  environment: 'production',
+                },
+              },
+            },
+            ledger: {
+              schemaVersion: 1,
+              updatedAt: '2026-12-16T10:00:00.000Z',
+              latest: null,
+              history: [
+                {
+                  id: 'h-cf-noenc',
+                  platform: 'cloudflare-pages',
+                  url: 'https://light-demo.pages.dev/',
+                  basePath: '',
+                  projectOrBucket: 'light-demo',
+                  publishedAt: '2026-12-16T10:00:00.000Z',
+                  verifyStatus: 'passed',
+                  remoteDeploymentId: 'dep-01',
+                },
+              ],
+            },
+            snapshots: { snapshots: [], totalBytes: 0 },
+          },
+        }),
+      ),
+    );
+    expect(out).toMatch(/data-testid="deploy-rollback-h-cf-noenc"[^>]*disabled=""/u);
   });
 });

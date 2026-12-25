@@ -235,7 +235,9 @@ export function NavOrderDrawer(props: {
 
   const pageMap = new Map(props.pages.map((p) => [p.id, p] as const));
   const usedIds = new Set(draft.map((d) => d.pageId));
-  const candidates = props.pages.filter((p) => p.kind !== 'detail-preset' && !usedIds.has(p.id));
+  const candidates = props.pages.filter(
+    (p) => p.kind !== 'detail-preset' && !p.withdrawn && !usedIds.has(p.id),
+  );
 
   const handleSave = async (): Promise<void> => {
     if (props.readOnly || saving) return;
@@ -292,7 +294,12 @@ export function NavOrderDrawer(props: {
                     <div className="psb-inline-row">
                       <button
                         className="psb-button psb-button--subtle psb-button--sm"
-                        disabled={props.readOnly || index === 0}
+                        disabled={
+                          props.readOnly ||
+                          index === 0 ||
+                          page?.kind === 'home' ||
+                          (index === 1 && pageMap.get(draft[0]?.pageId ?? '')?.kind === 'home')
+                        }
                         onClick={() => updateDraft((cur) => moveEntryTo(cur, index, index - 1))}
                         type="button"
                       >
@@ -300,7 +307,9 @@ export function NavOrderDrawer(props: {
                       </button>
                       <button
                         className="psb-button psb-button--subtle psb-button--sm"
-                        disabled={props.readOnly || index === draft.length - 1}
+                        disabled={
+                          props.readOnly || index === draft.length - 1 || page?.kind === 'home'
+                        }
                         onClick={() => updateDraft((cur) => moveEntryTo(cur, index, index + 1))}
                         type="button"
                       >

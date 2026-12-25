@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactElement, useMemo, useState } from 'react';
+import { type FormEvent, type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { RESERVED_ADDRESSES, checkAddressFormat } from '@psb/core-schema';
 import { CloseIcon } from '@psb/ui-kit';
 
@@ -70,7 +70,11 @@ function nextUniqueSlug(baseSlug: string, takenSet: ReadonlySet<string>): string
   return `${cleanBase}-${Date.now()}`;
 }
 
-function CreatePageForm(props: Omit<CreatePageFromTemplateModalProps, 'open'>): ReactElement {
+function CreatePageForm(
+  props: Omit<CreatePageFromTemplateModalProps, 'open'> & {
+    readonly onBusyChange?: (busy: boolean) => void;
+  },
+): ReactElement {
   const { targetName, pages, addresses, sourceLocale, client, copy, onClose } = props;
 
   const takenAddresses = useMemo(
@@ -120,11 +124,35 @@ function CreatePageForm(props: Omit<CreatePageFromTemplateModalProps, 'open'>): 
     }
   };
 
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const updateBusy = (nextBusy: boolean): void => {
+    setBusy(nextBusy);
+    props.onBusyChange?.(nextBusy);
+  };
+
   const handleSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
     if (busy || title.trim() === '' || slugError !== null) return;
-    setBusy(true);
+    updateBusy(true);
     setErrorMsg(null);
+    let createdPageId: string | null = null;
+
+    const rollbackOrphanPage = async (): Promise<void> => {
+      if (createdPageId === null) return;
+      const toDelete = createdPageId;
+      createdPageId = null;
+      await client.deletePage(toDelete).catch(() => undefined);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('psb:state-changed'));
+      }
+    };
 
     try {
       const created = await client.createPage({
@@ -133,19 +161,24 @@ function CreatePageForm(props: Omit<CreatePageFromTemplateModalProps, 'open'>): 
         address: trimmedSlug,
         inNavigation,
       });
+      if (!aliveRef.current) return;
       if (!created.ok) {
         setErrorMsg(errorKindLabels[created.errorKind] ?? created.errorKind);
-        setBusy(false);
+        updateBusy(false);
         return;
       }
 
       const newPageId = created.value.id;
+      createdPageId = newPageId;
 
       if (props.targetBlock !== undefined || props.targetComposition !== undefined) {
         const contentRes = await client.getPageContent(newPageId);
         if (!contentRes.ok) {
-          setErrorMsg(errorKindLabels[contentRes.errorKind] ?? contentRes.errorKind);
-          setBusy(false);
+          await rollbackOrphanPage();
+          if (aliveRef.current) {
+            setErrorMsg(errorKindLabels[contentRes.errorKind] ?? contentRes.errorKind);
+            updateBusy(false);
+          }
           return;
         }
         const draft = readPageDraft(contentRes.value.frontmatter, sourceLocale);
@@ -187,17 +220,26 @@ function CreatePageForm(props: Omit<CreatePageFromTemplateModalProps, 'open'>): 
           buildPagePatch({ ...draft, layout: nextLayout }, introAll, sourceLocale),
         );
         if (!saved.ok) {
-          setErrorMsg(errorKindLabels[saved.errorKind] ?? saved.errorKind);
-          setBusy(false);
+          await rollbackOrphanPage();
+          if (aliveRef.current) {
+            setErrorMsg(errorKindLabels[saved.errorKind] ?? saved.errorKind);
+            updateBusy(false);
+          }
           return;
         }
       }
 
-      setBusy(false);
-      props.onCreated(newPageId);
+      createdPageId = null;
+      if (aliveRef.current) {
+        updateBusy(false);
+        props.onCreated(newPageId);
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : copy.loadError);
-      setBusy(false);
+      await rollbackOrphanPage();
+      if (aliveRef.current) {
+        setErrorMsg(err instanceof Error ? err.message : copy.loadError);
+        updateBusy(false);
+      }
     }
   };
 
@@ -217,7 +259,10 @@ function CreatePageForm(props: Omit<CreatePageFromTemplateModalProps, 'open'>): 
           className="tl-icon-btn tl-modal-close-btn"
           aria-label={copy.pagePicker.close}
           title={copy.pagePicker.close}
-          onClick={onClose}
+          disabled={busy}
+          onClick={() => {
+            if (!busy) onClose();
+          }}
         >
           <CloseIcon size={18} />
         </button>
@@ -333,19 +378,23 @@ export function CreatePageFromTemplateModal(
   props: CreatePageFromTemplateModalProps,
 ): ReactElement | null {
   const { open, onClose, ...rest } = props;
+  const [submitting, setSubmitting] = useState(false);
   if (!open) return null;
 
   const formKey = `${props.targetName}:${props.targetBlock?.blockId ?? ''}:${props.targetComposition?.compositionId ?? ''}`;
 
   return (
     <ModalDialog
+      dismissDisabled={submitting}
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        if (!submitting) onClose();
+      }}
       dataPsb="create-page-from-template"
       className="tl-small-modal"
       titleId="tl-create-page-title"
     >
-      <CreatePageForm key={formKey} onClose={onClose} {...rest} />
+      <CreatePageForm key={formKey} onBusyChange={setSubmitting} onClose={onClose} {...rest} />
     </ModalDialog>
   );
 }

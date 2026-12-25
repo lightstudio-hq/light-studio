@@ -43,7 +43,8 @@ import type { PageHeaderBreadcrumb, SaveDockState } from '@psb/ui-kit';
 
 import { neighborIndexAfterDelete } from '../../app/focus-after-delete.js';
 import { formatLocaleList, interpolate, messages, useUiLanguage } from '../../app/messages.js';
-import { pageEditorHash, routeToHash } from '../../app/router.js';
+import { TopbarPortal } from './TopbarPortal.js';
+import { pageEditorHash, pagesBoardHash, routeToHash } from '../../app/router.js';
 import { useAssetImageUrl } from '../../data/image-context.js';
 import type {
   AppDiagnostic,
@@ -301,7 +302,7 @@ export function PageEditorView(props: PageEditorViewProps): ReactElement {
   const breadcrumb: readonly PageHeaderBreadcrumb[] | undefined =
     props.state.status === 'ready'
       ? [
-          { label: messages.nav.pages, href: routeToHash('pages') },
+          { label: messages.nav.pages, href: pagesBoardHash() },
           { label: props.state.draft.title.trim() || text.untitled },
         ]
       : undefined;
@@ -475,9 +476,20 @@ export function PageEditorView(props: PageEditorViewProps): ReactElement {
     };
   }, [firstIssueAnchor, firstIssueModule, readyModules, onModuleSelect]);
 
+  const exitPortal = (
+    <TopbarPortal
+      left={
+        <a className="btn btn-sm" data-psb="editor-exit" href={routeToHash('project')}>
+          {messages.app.exitEdit}
+        </a>
+      }
+    />
+  );
+
   if (props.state.status === 'loading') {
     return (
       <div className="psb-editor-page" data-psb="page-editor">
+        {exitPortal}
         <PageHeader
           breadcrumb={breadcrumb}
           breadcrumbLabel={messages.app.breadcrumbLabel}
@@ -491,6 +503,7 @@ export function PageEditorView(props: PageEditorViewProps): ReactElement {
   if (props.state.status === 'loadFailed') {
     return (
       <div className="psb-editor-page" data-psb="page-editor">
+        {exitPortal}
         <PageHeader
           breadcrumb={breadcrumb}
           breadcrumbLabel={messages.app.breadcrumbLabel}
@@ -630,6 +643,7 @@ export function PageEditorView(props: PageEditorViewProps): ReactElement {
 
   return (
     <div className="psb-editor-page" data-psb="page-editor">
+      {exitPortal}
       <PageHeader
         breadcrumb={breadcrumb}
         breadcrumbLabel={messages.app.breadcrumbLabel}
@@ -3543,7 +3557,7 @@ function formatBuiltAt(value: string | null): string {
 
 function BackLink(props: { label: string }): ReactElement {
   return (
-    <a className="psb-button psb-button--ghost" href={routeToHash('pages')}>
+    <a className="psb-button psb-button--ghost" href={pagesBoardHash()}>
       {props.label}
     </a>
   );

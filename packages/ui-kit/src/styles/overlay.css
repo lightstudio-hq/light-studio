@@ -245,14 +245,14 @@
 
 .psb-dialog-backdrop {
   position: fixed;
-  z-index: var(--psb-z-backdrop);
+  z-index: var(--psb-z-confirm-backdrop, 540);
   inset: 0;
   background-color: var(--psb-backdrop);
 }
 
 .psb-dialog {
   position: fixed;
-  z-index: var(--psb-z-dialog);
+  z-index: var(--psb-z-confirm-dialog, 550);
   top: 50%;
   left: 50%;
   box-sizing: border-box;

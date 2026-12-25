@@ -113,9 +113,10 @@ function renderParamScalarControl(props: {
   readonly labelText: string;
   readonly locale: string;
   readonly uiLang: Locale;
+  readonly disabled?: boolean;
   readonly onChange: (value: unknown) => void;
 }): ReactElement {
-  const { schema, value, labelText, locale, uiLang } = props;
+  const { schema, value, labelText, locale, uiLang, disabled = false } = props;
   const widget = schema.widget;
 
   if (widget === 'header-preset') {
@@ -124,12 +125,15 @@ function renderParamScalarControl(props: {
     return (
       <HeaderPresetPicker
         id={props.id}
+        disabled={disabled}
         value={typeof value === 'string' ? value : undefined}
         {...(allowedValues === undefined ? {} : { allowedValues })}
         locale={locale}
         uiLang={uiLang}
         label={labelText}
-        onChange={(presetId) => props.onChange(presetId)}
+        onChange={(presetId) => {
+          if (!disabled) props.onChange(presetId);
+        }}
       />
     );
   }
@@ -147,7 +151,10 @@ function renderParamScalarControl(props: {
               type="button"
               className="psb-bi-palette-btn"
               aria-pressed={value === entry}
-              onClick={() => props.onChange(entry)}
+              disabled={disabled}
+              onClick={() => {
+                if (!disabled) props.onChange(entry);
+              }}
             >
               {swatch ? (
                 <span
@@ -168,9 +175,12 @@ function renderParamScalarControl(props: {
     return (
       <Switch
         id={props.id}
+        disabled={disabled}
         checked={value === true}
         ariaLabel={labelText}
-        onCheckedChange={(checked) => props.onChange(checked)}
+        onCheckedChange={(checked) => {
+          if (!disabled) props.onChange(checked);
+        }}
       />
     );
   }
@@ -183,6 +193,7 @@ function renderParamScalarControl(props: {
     const currentKey = String(currentIndex);
     return (
       <SegmentedControl<string>
+        disabled={disabled}
         label={labelText}
         value={currentKey}
         options={schema.values.map((entry, index) => ({
@@ -190,6 +201,7 @@ function renderParamScalarControl(props: {
           label: typeof entry === 'string' ? entry : JSON.stringify(entry),
         }))}
         onChange={(nextIndex) => {
+          if (disabled) return;
           const chosen = schema.values[Number(nextIndex)];
           if (chosen !== undefined) props.onChange(chosen);
         }}
@@ -205,6 +217,7 @@ function renderParamScalarControl(props: {
     return (
       <Select
         id={props.id}
+        disabled={disabled}
         label={labelText}
         size="sm"
         value={String(currentIndex)}
@@ -213,6 +226,7 @@ function renderParamScalarControl(props: {
           label: typeof entry === 'string' ? entry : JSON.stringify(entry),
         }))}
         onValueChange={(nextIndex) => {
+          if (disabled) return;
           const chosen = schema.values[Number(nextIndex)];
           if (chosen !== undefined) props.onChange(chosen);
         }}
@@ -229,12 +243,15 @@ function renderParamScalarControl(props: {
       <div className="psb-bi-slider-row">
         <input
           id={props.id}
+          disabled={disabled}
           type="range"
           min={min}
           max={max}
           step={step}
           value={num}
-          onChange={(event) => props.onChange(Number(event.target.value))}
+          onChange={(event) => {
+            if (!disabled) props.onChange(Number(event.target.value));
+          }}
         />
         <span className="psb-bi-slider-val">
           {num}
@@ -248,9 +265,12 @@ function renderParamScalarControl(props: {
     return (
       <input
         id={props.id}
+        disabled={disabled}
         type="checkbox"
         checked={value === true}
-        onChange={(event) => props.onChange(event.target.checked)}
+        onChange={(event) => {
+          if (!disabled) props.onChange(event.target.checked);
+        }}
       />
     );
   }
@@ -259,13 +279,16 @@ function renderParamScalarControl(props: {
     return (
       <select
         id={props.id}
+        disabled={disabled}
         value={String(
           Math.max(
             0,
             schema.values.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(value)),
           ),
         )}
-        onChange={(event) => props.onChange(schema.values[Number(event.target.value)])}
+        onChange={(event) => {
+          if (!disabled) props.onChange(schema.values[Number(event.target.value)]);
+        }}
       >
         {schema.values.map((entry, index) => (
           <option key={index} value={index}>
@@ -280,11 +303,14 @@ function renderParamScalarControl(props: {
     return (
       <input
         id={props.id}
+        disabled={disabled}
         type="text"
         value={typeof value === 'string' ? value : ''}
         minLength={schema.minLength}
         maxLength={schema.maxLength}
-        onChange={(event) => props.onChange(event.target.value)}
+        onChange={(event) => {
+          if (!disabled) props.onChange(event.target.value);
+        }}
       />
     );
   }
@@ -293,14 +319,16 @@ function renderParamScalarControl(props: {
   const numberInput = (
     <input
       id={props.id}
+      disabled={disabled}
       type="number"
       step={schema.step ?? (schema.type === 'integer' ? 1 : 'any')}
       min={isNumeric ? schema.minimum : undefined}
       max={isNumeric ? schema.maximum : undefined}
       value={typeof value === 'number' ? value : ''}
-      onChange={(event) =>
-        props.onChange(event.target.value === '' ? null : Number(event.target.value))
-      }
+      onChange={(event) => {
+        if (!disabled)
+          props.onChange(event.target.value === '' ? null : Number(event.target.value));
+      }}
     />
   );
 
@@ -325,9 +353,10 @@ export function ParamsFields(props: {
   readonly locale?: string;
   readonly excludeGroup?: string;
   readonly onlyGroup?: string;
+  readonly disabled?: boolean;
 }): ReactElement {
   const uiLang = useUiLanguage();
-  const { schema, value } = props;
+  const { schema, value, disabled = false } = props;
   const locale = props.locale ?? 'zh-CN';
   const text = blockText(uiLang);
 
@@ -348,17 +377,25 @@ export function ParamsFields(props: {
     const hasNamedGroups = entries.some(([, child]) => child.uiGroup !== undefined);
     if (!hasNamedGroups) {
       return (
-        <fieldset id={props.id} tabIndex={-1} className="psb-bi-params-fieldset">
+        <fieldset
+          id={props.id}
+          tabIndex={-1}
+          className="psb-bi-params-fieldset"
+          disabled={disabled}
+        >
           <legend>{props.label ?? text.parameters}</legend>
           {entries.map(([key, child]) => (
             <ParamsFields
               key={key}
               id={props.id + '-' + key}
               schema={child}
+              disabled={disabled}
               label={friendlyFieldLabel(key, child.title, uiLang, key)}
               locale={locale}
               value={values[key] ?? child.default}
-              onChange={(next) => props.onChange({ ...values, [key]: next })}
+              onChange={(next) => {
+                if (!disabled) props.onChange({ ...values, [key]: next });
+              }}
             />
           ))}
         </fieldset>
@@ -374,7 +411,7 @@ export function ParamsFields(props: {
     }
 
     return (
-      <fieldset id={props.id} tabIndex={-1} className="psb-bi-params-fieldset">
+      <fieldset id={props.id} tabIndex={-1} className="psb-bi-params-fieldset" disabled={disabled}>
         <legend>{props.label ?? text.parameters}</legend>
         {Array.from(groups.entries()).map(([groupKey, groupEntries]) => (
           <div key={groupKey || '_default'} className="psb-bi-param-group">
@@ -386,10 +423,13 @@ export function ParamsFields(props: {
                 key={key}
                 id={props.id + '-' + key}
                 schema={child}
+                disabled={disabled}
                 label={friendlyFieldLabel(key, child.title, uiLang, key)}
                 locale={locale}
                 value={values[key] ?? child.default}
-                onChange={(next) => props.onChange({ ...values, [key]: next })}
+                onChange={(next) => {
+                  if (!disabled) props.onChange({ ...values, [key]: next });
+                }}
               />
             ))}
           </div>
@@ -401,25 +441,32 @@ export function ParamsFields(props: {
   if (schema.type === 'array') {
     const values: unknown[] = Array.isArray(value) ? (value as unknown[]) : [];
     return (
-      <fieldset className="psb-bi-params-fieldset">
+      <fieldset className="psb-bi-params-fieldset" disabled={disabled}>
         <legend>{props.label}</legend>
         {values.map((entry, index) => (
           <div key={index} className="psb-bi-param-group">
             <ParamsFields
               id={props.id + '-' + index}
               schema={schema.items}
+              disabled={disabled}
               value={entry}
               label={String(index + 1)}
               locale={locale}
-              onChange={(next) =>
-                props.onChange(values.map((item, position) => (position === index ? next : item)))
-              }
+              onChange={(next) => {
+                if (!disabled) {
+                  props.onChange(
+                    values.map((item, position) => (position === index ? next : item)),
+                  );
+                }
+              }}
             />
             <button
               className="psb-button psb-button--sm"
               type="button"
-              disabled={values.length <= (schema.minItems ?? 0)}
-              onClick={() => props.onChange(values.filter((_, position) => position !== index))}
+              disabled={disabled || values.length <= (schema.minItems ?? 0)}
+              onClick={() => {
+                if (!disabled) props.onChange(values.filter((_, position) => position !== index));
+              }}
             >
               {text.remove}
             </button>
@@ -428,24 +475,26 @@ export function ParamsFields(props: {
         <button
           className="psb-button psb-button--sm"
           type="button"
-          disabled={values.length >= (schema.maxItems ?? Number.POSITIVE_INFINITY)}
-          onClick={() =>
-            props.onChange([
-              ...values,
-              schema.items.default ??
-                (schema.items.type === 'object'
-                  ? {}
-                  : schema.items.type === 'boolean'
-                    ? false
-                    : schema.items.type === 'string'
-                      ? ''
-                      : schema.items.type === 'array'
-                        ? []
-                        : schema.items.type === 'enum'
-                          ? schema.items.values[0]
-                          : 0),
-            ])
-          }
+          disabled={disabled || values.length >= (schema.maxItems ?? Number.POSITIVE_INFINITY)}
+          onClick={() => {
+            if (!disabled) {
+              props.onChange([
+                ...values,
+                schema.items.default ??
+                  (schema.items.type === 'object'
+                    ? {}
+                    : schema.items.type === 'boolean'
+                      ? false
+                      : schema.items.type === 'string'
+                        ? ''
+                        : schema.items.type === 'array'
+                          ? []
+                          : schema.items.type === 'enum'
+                            ? schema.items.values[0]
+                            : 0),
+              ]);
+            }
+          }}
         >
           {text.add}
         </button>
@@ -464,6 +513,7 @@ export function ParamsFields(props: {
         labelText,
         locale,
         uiLang,
+        disabled,
         onChange: props.onChange,
       })}
     </div>
@@ -756,8 +806,10 @@ function BindingField(props: {
   readonly serverAckDigest?: string;
   readonly locales?: readonly string[];
   readonly sourceLocale?: string;
+  readonly disabled?: boolean;
 }): ReactElement {
   const uiLang = useUiLanguage();
+  const disabled = props.disabled === true;
   const text = blockText(uiLang);
   const rtDefaults = pickText(RICHTEXT_DEFAULTS, uiLang);
   const { input, binding, options, requirement } = props;
@@ -987,6 +1039,7 @@ function BindingField(props: {
       id={props.id}
       tabIndex={-1}
       className="psb-bi-binding-fieldset"
+      disabled={disabled}
       aria-invalid={invalid}
       aria-describedby={invalid ? props.id + '-error' : undefined}
     >
@@ -2129,6 +2182,7 @@ export function BlockInspector(props: {
           schema={variant.paramsSchema}
           value={props.block.params}
           locale={locale}
+          disabled={isDisabled}
           excludeGroup="header"
           onChange={(value) =>
             emitChange(updateBlockParams(props.block, value as Record<string, unknown>))
@@ -2144,6 +2198,7 @@ export function BlockInspector(props: {
               id={'block-input-' + props.block.instanceId + '-' + input.name}
               block={props.block}
               manifest={props.manifest}
+              disabled={isDisabled}
               input={input}
               {...(variant?.contentRequirements?.[input.name] === undefined
                 ? {}
@@ -2179,6 +2234,7 @@ export function BlockInspector(props: {
             <span>{text.pageHeadingLabel}</span>
           </div>
           <SegmentedControl<PageHeadingMode>
+            disabled={isDisabled}
             label={text.pageHeadingLabel}
             value={props.pageHeading ?? 'auto'}
             options={[
@@ -2204,6 +2260,7 @@ export function BlockInspector(props: {
           schema={variant.paramsSchema}
           value={props.block.params}
           locale={locale}
+          disabled={isDisabled}
           onlyGroup="header"
           label={text.headerSection}
           onChange={(value) =>
@@ -2219,6 +2276,7 @@ export function BlockInspector(props: {
           </label>
           <HeaderPresetPicker
             id={'block-header-preset-' + props.block.instanceId}
+            disabled={isDisabled}
             value={
               typeof props.block.params['headerPreset'] === 'string'
                 ? props.block.params['headerPreset']

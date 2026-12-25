@@ -60,14 +60,14 @@
 
   /* 文字三阶 */
   --psb-text: #e6e8ed;
-  --psb-text-muted: #9fa6b5;
-  --psb-text-subtle: #777f90;
+  --psb-text-muted: #a4abb9;
+  --psb-text-subtle: #929aab;
 
   /* 工具蓝强调色与实心按钮底色 */
   --psb-accent: #5c9cff;
   --psb-accent-hover: #7bb0ff;
   --psb-accent-solid: #2f6feb;
-  --psb-accent-solid-hover: #3b7cf5;
+  --psb-accent-solid-hover: #2563eb;
   --psb-accent-ink: #ffffff;
   --psb-accent-dim: rgb(92 156 255 / 14%);
   --psb-accent-line: rgb(92 156 255 / 42%);
@@ -80,15 +80,15 @@
   --psb-line-strong: rgb(255 255 255 / 17%);
 
   /* 语义色 */
-  --psb-success: #3fb975;
-  --psb-success-dim: rgb(63 185 117 / 14%);
-  --psb-success-line: rgb(63 185 117 / 38%);
+  --psb-success: #4cc982;
+  --psb-success-dim: rgb(76 201 130 / 14%);
+  --psb-success-line: rgb(76 201 130 / 38%);
   --psb-warning: #e0a944;
   --psb-warning-dim: rgb(224 169 68 / 14%);
   --psb-warning-line: rgb(224 169 68 / 40%);
-  --psb-danger: #e56f6a;
-  --psb-danger-dim: rgb(229 111 106 / 14%);
-  --psb-danger-line: rgb(229 111 106 / 40%);
+  --psb-danger: #f7948e;
+  --psb-danger-dim: rgb(247 148 142 / 14%);
+  --psb-danger-line: rgb(247 148 142 / 40%);
   --psb-info: #5c9cff;
   --psb-info-dim: rgb(92 156 255 / 14%);
   --psb-info-line: rgb(92 156 255 / 40%);
@@ -159,6 +159,8 @@
   --psb-z-save: 30;
   --psb-z-backdrop: 400;
   --psb-z-dialog: 500;
+  --psb-z-confirm-backdrop: 540;
+  --psb-z-confirm-dialog: 550;
   --psb-z-popover: 600;
   --psb-z-tooltip: 700;
   --psb-z-lightbox-backdrop: 900;
@@ -191,16 +193,16 @@
   --psb-help-surface: #f4f6fa;
 
   --psb-text: #111827;
-  --psb-text-muted: #525d70;
-  --psb-text-subtle: #667285;
+  --psb-text-muted: #475264;
+  --psb-text-subtle: #566173;
 
-  --psb-accent: #2563eb;
-  --psb-accent-hover: #1d4ed8;
-  --psb-accent-solid: #2563eb;
-  --psb-accent-solid-hover: #1d4ed8;
+  --psb-accent: #1d4ed8;
+  --psb-accent-hover: #1e40af;
+  --psb-accent-solid: #1d4ed8;
+  --psb-accent-solid-hover: #1e40af;
   --psb-accent-ink: #ffffff;
-  --psb-accent-dim: rgb(37 99 235 / 11%);
-  --psb-accent-line: rgb(37 99 235 / 38%);
+  --psb-accent-dim: rgb(29 78 216 / 10%);
+  --psb-accent-line: rgb(29 78 216 / 38%);
 
   --psb-line: rgb(15 23 42 / 9%);
   --psb-line-pane: rgb(15 23 42 / 11%);
@@ -208,16 +210,16 @@
   --psb-line-soft: rgb(15 23 42 / 6%);
   --psb-line-strong: rgb(15 23 42 / 20%);
 
-  --psb-success: #15803d;
-  --psb-success-dim: rgb(21 128 61 / 10%);
-  --psb-success-line: rgb(21 128 61 / 32%);
-  --psb-warning: #b45309;
-  --psb-warning-dim: rgb(180 83 9 / 11%);
-  --psb-warning-line: rgb(180 83 9 / 34%);
-  --psb-danger: #dc2626;
-  --psb-danger-dim: rgb(220 38 38 / 10%);
-  --psb-danger-line: rgb(220 38 38 / 32%);
-  --psb-info: #2563eb;
+  --psb-success: #166534;
+  --psb-success-dim: rgb(22 101 52 / 10%);
+  --psb-success-line: rgb(22 101 52 / 32%);
+  --psb-warning: #92400e;
+  --psb-warning-dim: rgb(146 64 14 / 10%);
+  --psb-warning-line: rgb(146 64 14 / 34%);
+  --psb-danger: #991b1b;
+  --psb-danger-dim: rgb(153 27 27 / 10%);
+  --psb-danger-line: rgb(153 27 27 / 32%);
+  --psb-info: #1d4ed8;
   --psb-info-dim: rgb(37 99 235 / 10%);
   --psb-info-line: rgb(37 99 235 / 32%);
   --psb-focus: 0 0 0 2px rgb(37 99 235 / 40%);

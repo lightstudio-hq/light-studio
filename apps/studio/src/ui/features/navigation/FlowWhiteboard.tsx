@@ -803,12 +803,12 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
 
   const handleConfirmSetHome = useCallback(async () => {
     const target = confirmHomeTarget;
-    setConfirmHomeTarget(null);
     if (target === null || readOnly || busy) return;
     setBusy(true);
     setStatusNotice(null);
     const res = await props.client.setHomePage(target.id);
     setBusy(false);
+    setConfirmHomeTarget(null);
     if (!res.ok) {
       const pageMap = new Map(props.pages.map((p) => [p.id, p.title] as const));
       let detail = `${text.setHomeFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`;
@@ -855,12 +855,12 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
 
   const handleConfirmDelete = useCallback(async () => {
     const target = confirmDeleteTarget;
-    setConfirmDeleteTarget(null);
     if (target === null || readOnly || busy) return;
     setBusy(true);
     setStatusNotice(null);
     const res = await props.client.deletePage(target.id);
     setBusy(false);
+    setConfirmDeleteTarget(null);
     if (!res.ok) {
       const pageMap = new Map(props.pages.map((p) => [p.id, p.title] as const));
       let detail = `${text.deleteFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`;
@@ -1710,9 +1710,12 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             ? ''
             : formatBoardMsg(bt.setHomeConfirmBody, { title: confirmHomeTarget.title })
         }
-        onCancel={() => setConfirmHomeTarget(null)}
+        onCancel={() => {
+          if (!busy) setConfirmHomeTarget(null);
+        }}
         onConfirm={() => void handleConfirmSetHome()}
         open={confirmHomeTarget !== null}
+        pending={busy}
         title={bt.setHomeConfirmTitle}
       />
 
@@ -1725,9 +1728,12 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             ? ''
             : formatBoardMsg(bt.deletePageConfirmBody, { title: confirmDeleteTarget.title })
         }
-        onCancel={() => setConfirmDeleteTarget(null)}
+        onCancel={() => {
+          if (!busy) setConfirmDeleteTarget(null);
+        }}
         onConfirm={() => void handleConfirmDelete()}
         open={confirmDeleteTarget !== null}
+        pending={busy}
         title={bt.deletePageConfirmTitle}
         tone="danger"
       />

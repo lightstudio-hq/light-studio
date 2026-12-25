@@ -202,9 +202,14 @@
     color var(--psb-motion-fast) var(--psb-ease);
 }
 
-.psb-segmented-option:hover {
+.psb-segmented-option:hover:not(:disabled) {
   color: var(--psb-text);
   background-color: var(--psb-hover);
+}
+
+.psb-segmented-option:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .psb-segmented-option[aria-pressed='true'] {
