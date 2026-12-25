@@ -43,6 +43,8 @@ export interface RenderVariantsInput {
   readonly protection?: VariantProtectionConfig;
   /** 可选顺时针无损旋转角度（0 | 90 | 180 | 270，缺省 0，原片 100% 只读，ADR-0104 / D-305）。 */
   readonly rotation?: VariantRotation;
+  /** 可选预读字节缓冲（例如导入后对已落盘副本只读盘一次），避免重复读大文件。 */
+  readonly sourceBuffer?: Buffer;
 }
 
 /** 图像旋正后上下半区的柔和真实平均色（小写 `#rrggbb`，ADR-0104 / D-305）。 */
@@ -54,6 +56,8 @@ export interface AmbientColors {
 /** 双色氛围采样可选参数（ADR-0104 / D-305）。 */
 export interface ExtractAmbientColorsOptions {
   readonly rotation?: VariantRotation;
+  /** 可选预读字节缓冲（例如导入后对已落盘副本只读盘一次），避免重复读大文件。 */
+  readonly sourceBuffer?: Buffer;
 }
 
 /** 一个派生文件的结果。 */
@@ -280,12 +284,16 @@ function wrapRgbaAsTiffWithIcc(
   return buf;
 }
 
-async function prepareSource(absPath: string): Promise<PreparedSource> {
+async function prepareSource(absPath: string, sourceBuffer?: Buffer): Promise<PreparedSource> {
   let bytes: Buffer;
-  try {
-    bytes = await readFile(absPath);
-  } catch (error) {
-    throw asMediaError(error, MEDIA_ERROR_CODES.ioFailed, `读取原图失败（${absPath}）`, absPath);
+  if (sourceBuffer !== undefined) {
+    bytes = sourceBuffer;
+  } else {
+    try {
+      bytes = await readFile(absPath);
+    } catch (error) {
+      throw asMediaError(error, MEDIA_ERROR_CODES.ioFailed, `读取原图失败（${absPath}）`, absPath);
+    }
   }
 
   const brand = inspectIsobmffBrand(bytes);
@@ -547,6 +555,7 @@ async function renderOne(
   signal?: AbortSignal,
 ): Promise<RenderedVariant> {
   const targetPath = path.join(input.outDir, fileName);
+  // VariantPlan.sourceWidth/sourceHeight 已是调用方旋正后的有效显示尺寸，切勿再按 input.rotation 二次交换宽高。
   const expectedHeight = computeExpectedVariantHeight(
     width,
     plan.sourceWidth,
@@ -683,7 +692,7 @@ export async function renderVariants(
   let preparedPromise: Promise<PreparedSource> | undefined;
   const getPreparedSource = (): Promise<PreparedSource> => {
     if (preparedPromise === undefined) {
-      preparedPromise = prepareSource(input.absPath);
+      preparedPromise = prepareSource(input.absPath, input.sourceBuffer);
     }
     return preparedPromise;
   };
@@ -808,7 +817,7 @@ export async function extractAmbientColors(
     throw new MediaError(MEDIA_ERROR_CODES.invalidInput, 'absPath 不能为空');
   }
   const rotation = normalizeVariantRotation(options?.rotation);
-  const source = await prepareSource(absPath);
+  const source = await prepareSource(absPath, options?.sourceBuffer);
 
   const gridSize = 16;
   const halfRows = gridSize / 2;

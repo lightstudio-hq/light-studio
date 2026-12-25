@@ -176,6 +176,56 @@ describe('@psb/media 无损水印与 EXIF 底框保护', () => {
       { ...plan, widths: [480] },
     );
     expect(fallbackRes.variants[0]?.bytes).toBeGreaterThan(0);
+
+    // 未提供 logoSha256 时，本机绝对路径 logoAbsPath 不得进入保护摘要（AUD-180）
+    const digestA = protectionParamsDigest({
+      watermark: {
+        enabled: true,
+        mode: 'logo',
+        text: 'LOGO',
+        position: 'center',
+        opacity: 0.5,
+        scale: 0.18,
+        margin: 0.03,
+        logoAbsPath: path.join(scratch, 'path-a', 'logo.png'),
+      },
+    });
+    const digestB = protectionParamsDigest({
+      watermark: {
+        enabled: true,
+        mode: 'logo',
+        text: 'LOGO',
+        position: 'center',
+        opacity: 0.5,
+        scale: 0.18,
+        margin: 0.03,
+        logoAbsPath: path.join(scratch, 'path-b', 'other.png'),
+      },
+    });
+    expect(digestA).toBe(digestB);
+
+    // 超长 emoji 水印在 480px 小图上按字形簇安全截断（无孤立代理对且渲染正常）
+    const emojiRes = await renderVariants(
+      {
+        absPath: sourcePath,
+        sha256: sourceSha,
+        outDir: path.join(scratch, 'emoji-wm'),
+        naming: 'public',
+        protection: {
+          watermark: {
+            enabled: true,
+            mode: 'text',
+            text: '📷'.repeat(80),
+            position: 'bottom-right',
+            opacity: 0.5,
+            scale: 0.16,
+            margin: 0.03,
+          },
+        },
+      },
+      { ...plan, widths: [480] },
+    );
+    expect(emojiRes.variants[0]?.bytes).toBeGreaterThan(0);
   });
 
   it('开启 -> 命中缓存 -> 改参数重建 -> 关闭恢复纯净的 paramsDigest 失效全链路', async () => {

@@ -563,7 +563,9 @@ function extractEmbeddedJpegFromPayload(payload: Buffer): Buffer | null {
   if (soiRel < 0) {
     return null;
   }
-  const slice = payload.subarray(soiRel);
+  const end = findJpegEnd(payload, soiRel);
+  const slice =
+    end !== null && end > soiRel + 4 ? payload.subarray(soiRel, end) : payload.subarray(soiRel);
   return isJpegPrefix(slice) ? slice : null;
 }
 

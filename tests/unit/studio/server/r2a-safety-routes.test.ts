@@ -208,6 +208,9 @@ describe('R2-A 安全与对称路由', () => {
     expect(locked423.status).toBe(423);
     await rm(join(root, '.lock'), { force: true });
 
+    const beforePurgeState = (await api(server, 'GET', '/api/state')).json() as {
+      value?: { revision?: number };
+    };
     const purgeOk = await api(server, 'POST', `/api/trash/assets/${UNREF_ID}/purge`, {
       body: { confirm: true, permanent: true },
     });
@@ -216,6 +219,15 @@ describe('R2-A 安全与对称路由', () => {
       ok: true,
       value: { id: UNREF_ID, removedFile: true },
     });
+    const afterPurgeState = (await api(server, 'GET', '/api/state')).json() as {
+      value?: { revision?: number };
+    };
+    if (
+      typeof beforePurgeState.value?.revision === 'number' &&
+      typeof afterPurgeState.value?.revision === 'number'
+    ) {
+      expect(afterPurgeState.value.revision).toBeGreaterThan(beforePurgeState.value.revision);
+    }
 
     const listAfter = await api(server, 'GET', '/api/trash/assets');
     expect(listAfter.json()).toMatchObject({ ok: true, value: { items: [] } });

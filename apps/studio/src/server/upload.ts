@@ -11,7 +11,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -462,9 +462,10 @@ export class UploadManager {
       }
 
       // 3. 真解码校验：拦截改后缀伪造图片或损坏文件
+      const assembledBytes = await readFile(assembledPath);
       let decodedMeta: ImageMeta;
       try {
-        decodedMeta = await readImageMeta(assembledPath);
+        decodedMeta = await readImageMeta(assembledPath, { sourceBuffer: assembledBytes });
       } catch {
         return failureOf({
           errorKind: 'precondition',
@@ -507,6 +508,7 @@ export class UploadManager {
               sha256: actualSha256,
               outDir: verifyDir,
               naming: 'public',
+              sourceBuffer: assembledBytes,
             },
             verifyPlan,
           );

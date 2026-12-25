@@ -516,8 +516,14 @@ async function applyInsideLock(
     // 口径：用户等的是「条目进列表、缩略图可显示」）；完整派生档由路由层锁外后台
     // 补全（completePublicVariants）——补齐前构建可开站（只带低档），补齐后下次构建
     // 自然齐全，最终档位与 D-094 原语义一致。
-    const extractedExif = await extractImageExif(copyOutcome.value.path);
-    const ambientColors = await extractAmbientColors(copyOutcome.value.path).catch(() => undefined);
+    // 只读一次已校验落盘的副本字节，供 EXIF、氛围色与派生图共享（保留 TOCTOU 安全边界）。
+    const copiedBytes = await readFile(copyOutcome.value.path);
+    const extractedExif = await extractImageExif(copyOutcome.value.path, {
+      sourceBuffer: copiedBytes,
+    });
+    const ambientColors = await extractAmbientColors(copyOutcome.value.path, {
+      sourceBuffer: copiedBytes,
+    }).catch(() => undefined);
     const asset: Asset = {
       id: deps.newId(),
       sha256,
@@ -548,6 +554,7 @@ async function applyInsideLock(
       sha256,
       meta,
       protection,
+      copiedBytes,
     );
     if (!variantsOutcome.ok) {
       if (copyOutcome.value.created && variantsOutcome.removeOrphanOriginal) {
@@ -1025,6 +1032,7 @@ async function writePublicVariants(
   sha256: string,
   meta: ImageMeta,
   protection?: VariantProtectionConfig,
+  sourceBuffer?: Buffer,
 ): Promise<
   | { readonly ok: true }
   | { readonly ok: false; readonly failure: StudioFailure; readonly removeOrphanOriginal: boolean }
@@ -1037,6 +1045,7 @@ async function writePublicVariants(
         outDir: join(publicDirPath(root), sha256),
         naming: 'public',
         ...(protection === undefined ? {} : { protection }),
+        ...(sourceBuffer === undefined ? {} : { sourceBuffer }),
       },
       thumbnailPlan(planVariants(meta)),
       DERIVE_POOL,
@@ -1087,7 +1096,8 @@ export async function completePublicVariants(
         continue;
       }
       const realAssetPath = resolvedOriginal.realPath;
-      const meta = await readImageMeta(realAssetPath);
+      const originalBytes = await readFile(realAssetPath);
+      const meta = await readImageMeta(realAssetPath, { sourceBuffer: originalBytes });
       let protection: VariantProtectionConfig | undefined;
       let rotation: Asset['rotation'];
       if (doc !== null && doc.ok && content !== null) {
@@ -1114,6 +1124,7 @@ export async function completePublicVariants(
           sha256: entry.sha256,
           outDir: join(publicDirPath(root), entry.sha256),
           naming: 'public',
+          sourceBuffer: originalBytes,
           ...(protection === undefined ? {} : { protection }),
           ...(rotation === undefined || rotation === 0 ? {} : { rotation }),
         },

@@ -227,9 +227,7 @@ function detectHeicExif(libheif: LibheifModule, handle: HeifImageHandle, bytes: 
       try {
         libheif.HEAPU8.set(EXIF_TYPE_FILTER_BYTES, filterPtr);
         const count = getMetaCount(handlePtr, filterPtr);
-        if (count > 0) {
-          return true;
-        }
+        return count > 0;
       } finally {
         libheif._free(filterPtr);
       }

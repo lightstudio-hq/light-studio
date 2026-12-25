@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readdir, realpath, rm } from 'node:fs/promises';
+import { readFile, readdir, realpath, rm } from 'node:fs/promises';
 import { isAbsolute, join, relative, resolve } from 'node:path';
 import {
   effectiveAssetDimensions,
@@ -190,7 +190,8 @@ export async function renderSingleAssetPublicVariants(
   const outDir = join(publicDirPath(root), asset.sha256);
   const rotation = asset.rotation ?? 0;
   const protection = await resolveProjectAssetProtection(root, project, asset, allAssets, works);
-  const meta = await readImageMeta(absOriginal);
+  const originalBytes = await readFile(absOriginal);
+  const meta = await readImageMeta(absOriginal, { sourceBuffer: originalBytes });
   const effective = effectiveAssetDimensions({
     width: meta.width,
     height: meta.height,
@@ -207,6 +208,7 @@ export async function renderSingleAssetPublicVariants(
       sha256: asset.sha256,
       outDir,
       naming: 'public',
+      sourceBuffer: originalBytes,
       ...(protection === undefined ? {} : { protection }),
       ...(rotation === 0 ? {} : { rotation }),
     },

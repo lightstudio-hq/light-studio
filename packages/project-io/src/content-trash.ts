@@ -463,22 +463,55 @@ function allocateSafeAddress(
   parentPrefix: string | null,
 ): string {
   const prefix = parentPrefix === null ? '' : `${parentPrefix}/`;
-  const maxBaseLen = Math.max(4, ADDRESS_MAX_LENGTH - prefix.length - 6);
-  const cleanBase = sanitizeSlugSegment(baseStem).slice(0, maxBaseLen) || 'item';
+  const remaining = ADDRESS_MAX_LENGTH - prefix.length;
+  const isFreeCandidate = (candidate: string): boolean =>
+    candidate.length > 0 &&
+    candidate.length <= ADDRESS_MAX_LENGTH &&
+    checkAddressFormat(candidate) &&
+    !RESERVED_LOWER.has(candidate.toLowerCase()) &&
+    !takenLower.has(candidate.toLowerCase());
 
+  if (remaining >= 1) {
+    const rawBase = sanitizeSlugSegment(baseStem) || 'item';
+    const baseAtLimit = rawBase.slice(0, remaining).replace(/-+$/u, '');
+    if (baseAtLimit !== '') {
+      const first = `${prefix}${baseAtLimit}`;
+      if (isFreeCandidate(first)) {
+        return first;
+      }
+    }
+    for (let suffix = 2; suffix < 10_002; suffix += 1) {
+      const suffixText = `-${String(suffix)}`;
+      const roomForBase = remaining - suffixText.length;
+      if (roomForBase >= 1) {
+        const trimmedBase = rawBase.slice(0, roomForBase).replace(/-+$/u, '');
+        if (trimmedBase !== '') {
+          const candidate = `${prefix}${trimmedBase}${suffixText}`;
+          if (isFreeCandidate(candidate)) {
+            return candidate;
+          }
+        }
+      }
+      const compactSeg = suffix.toString(36);
+      if (compactSeg.length <= remaining) {
+        const compactCandidate = `${prefix}${compactSeg}`;
+        if (isFreeCandidate(compactCandidate)) {
+          return compactCandidate;
+        }
+      }
+    }
+  }
+
+  // 父前缀几乎占满 60 字符时无法再挂子段，回落到根级且保证 ≤ 60 字符。
+  const rootStem = `r-${Date.now().toString(36)}`;
   for (let suffix = 0; suffix < 10_000; suffix += 1) {
-    const seg = suffix === 0 ? cleanBase : `${cleanBase}-${String(suffix + 1)}`;
-    const candidate = `${prefix}${seg}`;
-    if (
-      candidate.length <= ADDRESS_MAX_LENGTH &&
-      checkAddressFormat(candidate) &&
-      !RESERVED_LOWER.has(candidate.toLowerCase()) &&
-      !takenLower.has(candidate.toLowerCase())
-    ) {
+    const seg = suffix === 0 ? rootStem : `${rootStem}-${String(suffix + 1)}`;
+    const candidate = seg.slice(0, ADDRESS_MAX_LENGTH).replace(/-+$/u, '');
+    if (isFreeCandidate(candidate)) {
       return candidate;
     }
   }
-  return `${prefix}item-${Date.now().toString(36)}`;
+  return `r-${Math.floor(Date.now() / 1000).toString(36)}`.slice(0, ADDRESS_MAX_LENGTH);
 }
 
 function ensureEntityAddresses(params: {
@@ -492,6 +525,7 @@ function ensureEntityAddresses(params: {
   readonly nextAddresses: Record<string, Record<string, string>>;
   readonly changed: boolean;
   readonly adjustedAddresses: Record<string, string>;
+  readonly homeIndexConflict: boolean;
 } {
   const nextAddresses: Record<string, Record<string, string>> = {};
   for (const [locale, table] of Object.entries(params.currentAddresses)) {
@@ -520,6 +554,12 @@ function ensureEntityAddresses(params: {
         changed = true;
         continue;
       }
+      return {
+        nextAddresses,
+        changed: false,
+        adjustedAddresses: {},
+        homeIndexConflict: true,
+      };
     }
 
     const parentAddr = params.parentId === null ? undefined : table[params.parentId];
@@ -556,7 +596,7 @@ function ensureEntityAddresses(params: {
     changed = true;
   }
 
-  return { nextAddresses, changed, adjustedAddresses };
+  return { nextAddresses, changed, adjustedAddresses, homeIndexConflict: false };
 }
 
 /**
@@ -1215,7 +1255,12 @@ export async function restorePageFromTrash(
 
   const addressCheck =
     page.kind === 'detail-preset'
-      ? { nextAddresses: projectDoc.value.addresses, changed: false, adjustedAddresses: {} }
+      ? {
+          nextAddresses: projectDoc.value.addresses,
+          changed: false,
+          adjustedAddresses: {},
+          homeIndexConflict: false,
+        }
       : ensureEntityAddresses({
           locales: projectDoc.value.site.locales,
           currentAddresses: projectDoc.value.addresses,
@@ -1224,6 +1269,14 @@ export async function restorePageFromTrash(
           parentId: effectiveParentId,
           isHome: page.kind === 'home',
         });
+
+  if (addressCheck.homeIndexConflict) {
+    return {
+      ok: false,
+      reason: 'home-protected',
+      detail: 'index address is already occupied by another entity',
+    };
+  }
 
   try {
     await mkdir(pagesDir, { recursive: true });

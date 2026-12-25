@@ -347,11 +347,19 @@ function hasCompleteCameraTags(tags: Record<string, unknown>): boolean {
   return hasCamera && hasLens && hasFocal && hasAperture && hasShutter && hasIso;
 }
 
-async function parseRawExifTags(absPath: string): Promise<Record<string, unknown> | null> {
+export interface ExtractImageExifOptions {
+  /** 可选预读字节缓冲（例如导入后对已落盘副本只读盘一次），避免重复读大文件。 */
+  readonly sourceBuffer?: Buffer;
+}
+
+async function parseRawExifTags(
+  absPath: string,
+  sourceBuffer?: Buffer,
+): Promise<Record<string, unknown> | null> {
   const merged: Record<string, unknown> = {};
 
   try {
-    const direct: unknown = await exifr.parse(absPath, EXIFR_PARSE_OPTIONS);
+    const direct: unknown = await exifr.parse(sourceBuffer ?? absPath, EXIFR_PARSE_OPTIONS);
     if (isPlainRecord(direct)) {
       mergeCameraTags(merged, direct);
     }
@@ -365,7 +373,7 @@ async function parseRawExifTags(absPath: string): Promise<Record<string, unknown
 
   let bytes: Buffer;
   try {
-    bytes = await readFile(absPath);
+    bytes = sourceBuffer ?? (await readFile(absPath));
   } catch {
     return Object.keys(merged).length > 0 ? merged : null;
   }
@@ -426,8 +434,11 @@ async function parseRawExifTags(absPath: string): Promise<Record<string, unknown
  * - 关闭 GPS 段解析，且 `location` 强制保持 `null`；
  * - 文件不存在、无 EXIF 或坏 EXIF 头部时安全返回 `readOk: false` 与空 `params: []`，绝不抛错。
  */
-export async function extractImageExif(absPath: string): Promise<ExtractedImageExif> {
-  const tags = await parseRawExifTags(absPath);
+export async function extractImageExif(
+  absPath: string,
+  options?: ExtractImageExifOptions,
+): Promise<ExtractedImageExif> {
+  const tags = await parseRawExifTags(absPath, options?.sourceBuffer);
   if (tags === null) {
     return { exif: emptyExifSummary(), params: [] };
   }

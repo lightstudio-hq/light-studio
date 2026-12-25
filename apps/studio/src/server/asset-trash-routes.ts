@@ -684,6 +684,7 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
         sendEnvelope(ctx.res, inner.failure);
         return;
       }
+      ctx.deps.service.bumpRevision();
       broadcastStateChanged(ctx, 'asset.purged', inner.value.id, `.trash/assets/${id}`);
       sendEnvelope(ctx.res, inner);
     });

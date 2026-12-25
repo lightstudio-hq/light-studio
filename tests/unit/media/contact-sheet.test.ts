@@ -172,6 +172,21 @@ describe('contact-sheet 纯内存合成与原片隔离', () => {
     expect(decoded.height).toBe(sheet16.height);
     expect(sheet16.width).toBeGreaterThan(0);
     expect(sheet16.height).toBeGreaterThan(0);
+
+    // NaN / Infinity 数值参数自动钳位，不崩或产出非法尺寸（AUD-180）
+    const clampedSheet = await generateContactSheet({
+      projectRoot: root,
+      entries: entries.slice(0, 2),
+      maxFrames: Number.NaN,
+      columns: Number.POSITIVE_INFINITY,
+      cellWidth: Number.NaN,
+      cellHeight: Number.NaN,
+      gap: Number.NaN,
+      quality: Number.NaN,
+    });
+    expect(clampedSheet.cells).toHaveLength(2);
+    expect(clampedSheet.width).toBeGreaterThan(0);
+    expect(clampedSheet.height).toBeGreaterThan(0);
   });
 
   it('明确拒绝 assets/originals/ 路径、越界路径、非 webp 路径与空列表', async () => {
