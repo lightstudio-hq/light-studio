@@ -27,7 +27,11 @@ export class RemoteMcpSessionStore {
   private readonly defaultSessionIdByToken = new Map<string, string>();
   private readonly sessionOwnership = new Map<string, string>();
   private writeActive = false;
-  private readonly writeWaiters: Array<() => void> = [];
+  private generation = 0;
+  private readonly writeWaiters: Array<{
+    readonly resolve: () => void;
+    readonly reject: (error: Error) => void;
+  }> = [];
   private unlockGate: { readonly promise: Promise<void>; readonly resolve: () => void } | null =
     null;
 
@@ -40,17 +44,20 @@ export class RemoteMcpSessionStore {
     return this.writeActive || this.writeWaiters.length > 0 || this.unlockGate !== null;
   }
 
-  private makeWriteRelease(): () => void {
+  private makeWriteRelease(expectedGeneration: number): () => void {
     let released = false;
     return () => {
       if (released) {
         return;
       }
       released = true;
+      if (this.generation !== expectedGeneration) {
+        return;
+      }
       const next = this.writeWaiters.shift();
       if (next !== undefined) {
         // 接力交棒：保持 writeActive=true，避免新请求或 unlock 在微任务缝隙插队
-        next();
+        next.resolve();
         return;
       }
       this.writeActive = false;
@@ -58,17 +65,24 @@ export class RemoteMcpSessionStore {
   }
 
   async acquireWriteSlot(): Promise<() => void> {
+    const expectedGeneration = this.generation;
     while (this.unlockGate !== null) {
       await this.unlockGate.promise;
+      if (this.generation !== expectedGeneration) {
+        throw new Error('RemoteMcpSessionStore cleared');
+      }
     }
     if (!this.writeActive) {
       this.writeActive = true;
-      return this.makeWriteRelease();
+      return this.makeWriteRelease(expectedGeneration);
     }
-    await new Promise<void>((resolve) => {
-      this.writeWaiters.push(resolve);
+    await new Promise<void>((resolve, reject) => {
+      this.writeWaiters.push({ resolve, reject });
     });
-    return this.makeWriteRelease();
+    if (this.generation !== expectedGeneration) {
+      throw new Error('RemoteMcpSessionStore cleared');
+    }
+    return this.makeWriteRelease(expectedGeneration);
   }
 
   tryBeginUnlock(): (() => void) | null {
@@ -211,11 +225,16 @@ export class RemoteMcpSessionStore {
   }
 
   clear(): void {
+    this.generation += 1;
     this.sessions.clear();
     this.defaultSessionIdByToken.clear();
     this.sessionOwnership.clear();
     this.writeActive = false;
-    this.writeWaiters.length = 0;
+    const waiters = this.writeWaiters.splice(0);
+    const clearedError = new Error('RemoteMcpSessionStore cleared');
+    for (const waiter of waiters) {
+      waiter.reject(clearedError);
+    }
     if (this.unlockGate !== null) {
       const gate = this.unlockGate;
       this.unlockGate = null;

@@ -2944,11 +2944,11 @@ function serverOnlyFailure() {
 }
 
 const REMOTE_WINDOWS_DRIVE_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
 const REMOTE_WINDOWS_UNC_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;])\\\\[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
 const REMOTE_POSIX_HOST_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|lib64|bin|sbin|workspace|workspaces|media|nix|snap|storage|System|Applications)(?:\/[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
 
 function escapeRemoteRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -2972,7 +2972,7 @@ function redactRemoteHostString(value: string, serverRoot: string): string {
   const sorted = [...variants].sort((a, b) => b.length - a.length);
   for (const variant of sorted) {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
-    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’]|file:\\/\\/\\/?)${escapeRemoteRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
+    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’\\[{<,;]|file:\\/\\/\\/?)${escapeRemoteRegExp(variant)}(?=$|[\\\\/\\s"'\`,;>:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
     redacted = redacted.replace(new RegExp(pattern, flags), '.');
   }
   return redacted
@@ -3207,7 +3207,6 @@ async function handleRemoteMcpRoute(
     });
     return;
   }
-  guard.recordAuthSuccess(clientIp);
   const tokenMeta = verified.token;
   const tokenScope = tokenMeta.scope ?? 'read-write';
   const rateLimitKey = tokenMeta.tokenId || clientIp;
@@ -3508,7 +3507,20 @@ async function handleRemoteMcpRoute(
     });
 
   const isReadOnlyCall = isMcpCallAllowedForScope('read-only', rpcMethod, rpcParams).allowed;
-  const releaseWriteSlot = isReadOnlyCall ? null : await sessionStore.acquireWriteSlot();
+  let releaseWriteSlot: (() => void) | null = null;
+  if (!isReadOnlyCall) {
+    try {
+      releaseWriteSlot = await sessionStore.acquireWriteSlot();
+    } catch {
+      sendRawJson(res, 503, {
+        ok: false,
+        errorKind: 'precondition',
+        reason: 'mcp-shutting-down',
+        precondition: { reason: 'mcp-shutting-down' },
+      });
+      return;
+    }
+  }
   try {
     let activeSession;
     if (rpcMethod === 'initialize') {

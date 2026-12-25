@@ -13,6 +13,8 @@ import { dirname, join, resolve } from 'node:path';
 
 import { renameWithRetry, type McpTokenScope } from '@psb/project-io';
 
+import { expandIpv6Hextets, normalizeClientIp } from './server-auth.js';
+
 export const MCP_AUTH_FAIL_WINDOW_MS = 15 * 60 * 1000;
 export const MCP_AUTH_FAIL_MAX = 5;
 export const MCP_AUTH_LOCKOUT_MS = 15 * 60 * 1000;
@@ -199,25 +201,27 @@ export class McpSecurityGuard {
   }
 
   shouldLogAuthLockout(ip: string, nowMs: number): boolean {
+    const key = normalizeClientIp(ip);
     if (nowMs - this.lockoutAuditWindowStart >= 60_000) {
       this.lockoutAuditWindowStart = nowMs;
       this.lockoutAuditWindowCount = 0;
     }
-    const lastForIp = this.lockoutAuditByIp.get(ip);
+    const lastForIp = this.lockoutAuditByIp.get(key);
     if (lastForIp !== undefined && nowMs - lastForIp < 60_000) {
       return false;
     }
     if (this.lockoutAuditWindowCount >= 20) {
       return false;
     }
-    this.lockoutAuditByIp.set(ip, nowMs);
+    this.lockoutAuditByIp.set(key, nowMs);
     pruneMapIfLarge(this.lockoutAuditByIp, (ts) => nowMs - ts >= 60_000);
     this.lockoutAuditWindowCount += 1;
     return true;
   }
 
   checkAuthLockout(ip: string, nowMs: number): RateLimitDecision {
-    const state = this.authFailures.get(ip);
+    const key = normalizeClientIp(ip);
+    const state = this.authFailures.get(key);
     if (state === undefined) {
       return { allowed: true };
     }
@@ -229,13 +233,13 @@ export class McpSecurityGuard {
       };
     }
     if (state.lockedUntil > 0 && nowMs >= state.lockedUntil) {
-      this.authFailures.delete(ip);
+      this.authFailures.delete(key);
       return { allowed: true };
     }
     const cutoff = nowMs - this.authFailWindowMs;
     state.failures = state.failures.filter((ts) => ts > cutoff);
     if (state.failures.length === 0) {
-      this.authFailures.delete(ip);
+      this.authFailures.delete(key);
     }
     return { allowed: true };
   }
@@ -244,11 +248,12 @@ export class McpSecurityGuard {
     ip: string,
     nowMs: number,
   ): { readonly locked: boolean; readonly retryAfterSec?: number } {
+    const key = normalizeClientIp(ip);
     const cutoff = nowMs - this.authFailWindowMs;
-    let state = this.authFailures.get(ip);
+    let state = this.authFailures.get(key);
     if (state === undefined) {
       state = { failures: [], lockedUntil: 0 };
-      this.authFailures.set(ip, state);
+      this.authFailures.set(key, state);
       pruneMapIfLarge(
         this.authFailures,
         (entry) =>
@@ -282,7 +287,7 @@ export class McpSecurityGuard {
   }
 
   recordAuthSuccess(ip: string): void {
-    this.authFailures.delete(ip);
+    this.authFailures.delete(normalizeClientIp(ip));
   }
 
   private consumeSlidingWindow(
@@ -340,11 +345,8 @@ export function getMcpSecurityGuard(serverKey: object): McpSecurityGuard {
 }
 
 export function scrubSourceForAudit(rawIp: string): string {
-  let ip = rawIp.trim().toLowerCase();
-  if (ip === '') return 'unknown';
-  if (ip.startsWith('::ffff:')) {
-    ip = ip.slice('::ffff:'.length);
-  }
+  const ip = normalizeClientIp(rawIp);
+  if (ip === '' || ip === 'unknown') return 'unknown';
   if (ip === '127.0.0.1' || ip === '::1') {
     return ip;
   }
@@ -353,8 +355,11 @@ export function scrubSourceForAudit(rawIp: string): string {
     return `${parts[0]}.${parts[1]}.${parts[2]}.x`;
   }
   if (ip.includes(':')) {
-    const groups = ip.split(':').filter((g) => g.length > 0);
-    return `${groups.slice(0, 3).join(':')}::x`;
+    const groups = expandIpv6Hextets(ip);
+    if (groups === null) {
+      return 'masked';
+    }
+    return `${groups[0]!.toString(16)}:${groups[1]!.toString(16)}:${groups[2]!.toString(16)}::x`;
   }
   return 'masked';
 }
@@ -363,10 +368,10 @@ const AUDIT_SECRET_RE = /\bpsb_mcp_[0-9a-f]+\b/giu;
 const AUDIT_BEARER_RE = /\bBearer\s+[^\s"'`]+/giu;
 const AUDIT_COOKIE_RE = /\bpsb_session=[^;\s"'`]+/giu;
 const AUDIT_WIN_DRIVE_RE =
-  /[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]]*(?:\\|\/)[^\s"'`,;)}\]]*|[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]]*/gu;
-const AUDIT_WIN_UNC_RE = /\\\\[^\s"'`,;)}\]]+/gu;
+  /[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;>)}\]]*(?:\\|\/)[^\s"'`,;>)}\]]*|[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;>)}\]]*/gu;
+const AUDIT_WIN_UNC_RE = /\\\\[^\s"'`,;>)}\]]+/gu;
 const AUDIT_POSIX_PATH_RE =
-  /\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]]*)?/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|lib64|bin|sbin|workspace|workspaces|media|nix|snap|storage|System|Applications)(?:\/[^\s"'`,;>)}\]]*)?/gu;
 
 function scrubAuditText(value: string, maxLength: number): string {
   const scrubbed = value

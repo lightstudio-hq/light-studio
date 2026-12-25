@@ -14,6 +14,7 @@ import { applyProposal, discardProposal } from '../../proposal-engine.js';
 import { buildElicitationPayload } from '../elicitation.js';
 import {
   assertRemoteSessionOwnership,
+  boundSessionIdForRoot,
   effectiveDeps,
   errorResult,
   okResult,
@@ -172,10 +173,11 @@ async function handleManageProposals(
       if (ownershipError !== null) {
         return ownershipError;
       }
-      const sessionId = explicitSessionId ?? ctx.sessionId;
+      const sessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
       const applied = await applyProposal(root, proposalId, itemIds, deps, {
         ...(expectedRevision === undefined ? {} : { expectedRevision }),
         noCommit,
+        requireAutoTier: true,
         ...(sessionId === undefined || sessionId === '' ? {} : { sessionId }),
       });
       if (!applied.ok) {
@@ -208,7 +210,7 @@ async function handleManageProposals(
       if (ownershipError !== null) {
         return ownershipError;
       }
-      const sessionId = explicitSessionId ?? ctx.sessionId;
+      const sessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
       const discarded = await discardProposal(root, proposalId, deps, {
         ...(sessionId === undefined || sessionId === '' ? {} : { sessionId }),
       });

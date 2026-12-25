@@ -18,6 +18,7 @@ import {
 import {
   assertNoServerRootOverride,
   assertRemoteSessionOwnership,
+  boundSessionIdForRoot,
   effectiveDeps,
   errorResult,
   isServerMode,
@@ -281,7 +282,7 @@ export const PROTOTYPE_TOOL_ENTRIES: readonly McpToolEntry[] = [
       if (ownershipError !== null) {
         return ownershipError;
       }
-      const resolvedSessionId = explicitSessionId ?? ctx.sessionId;
+      const resolvedSessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
 
       const res = await promotePrototype(
         root,

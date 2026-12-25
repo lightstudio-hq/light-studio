@@ -491,7 +491,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         return;
       }
       ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${id}` });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
       sendEnvelope(ctx.res, { ok: true, value: outcome.value });
     });
     return true;
@@ -538,7 +538,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         type: 'file.changed',
         path: `.studio/ai-prototypes/${newProtoId}`,
       });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
       sendEnvelope(ctx.res, { ok: true, value: outcome.value });
     });
     return true;
@@ -862,7 +862,7 @@ if (root) {
           return;
         }
         ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${protoId}` });
-        await ctx.deps.collabSync?.refreshBaseline();
+        await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         sendEnvelope(ctx.res, {
           ok: true,
           value: { prototype: saved },
@@ -891,7 +891,7 @@ if (root) {
             type: 'file.changed',
             path: `.studio/ai-prototypes/${protoId}`,
           });
-          await ctx.deps.collabSync?.refreshBaseline();
+          await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         }
         sendEnvelope(ctx.res, { ok: true, value: outcome.value });
         return;
@@ -934,7 +934,7 @@ if (root) {
             title: `转正组件 ${resolvedBlockId}`,
             itemCount: 1,
           });
-          await ctx.deps.collabSync?.refreshBaseline();
+          await ctx.deps.collabSync?.refreshBaseline(['prototypes', 'proposals']);
         } else if (outcome.value['mode'] === 'promoted') {
           const resolvedTargetDir =
             typeof outcome.value['targetDir'] === 'string'
@@ -945,7 +945,7 @@ if (root) {
             type: 'file.changed',
             path: resolvedTargetDir,
           });
-          await ctx.deps.collabSync?.refreshBaseline();
+          await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         }
 
         const envelope: StudioEnvelope = { ok: true, value: outcome.value };
@@ -965,7 +965,7 @@ if (root) {
           return;
         }
         ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${protoId}` });
-        await ctx.deps.collabSync?.refreshBaseline();
+        await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         sendEnvelope(ctx.res, {
           ok: true,
           value: { deleted, protoId },

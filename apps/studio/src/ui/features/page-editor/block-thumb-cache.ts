@@ -14,14 +14,17 @@ import { resolveBlockFamilyId } from './block-catalog-filter.js';
 
 const TOKEN_STORAGE_KEY = 'psb.studio.token';
 const MAX_CACHED_URLS = 160;
+const FAILURE_CACHE_TTL_MS = 15_000;
 
 interface CacheEntry {
   url: string | null;
   refCount: number;
   lastUsed: number;
+  expiresAt?: number;
 }
 
 let useClock = 0;
+let cacheEpoch = 0;
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<string | null>>();
 
@@ -105,6 +108,17 @@ function revokeUrlSafely(url: string | null): void {
 }
 
 function evictIdleEntriesIfNeeded(): void {
+  const now = Date.now();
+  for (const [key, entry] of cache.entries()) {
+    if (
+      entry.url === null &&
+      entry.expiresAt !== undefined &&
+      now >= entry.expiresAt &&
+      entry.refCount <= 0
+    ) {
+      cache.delete(key);
+    }
+  }
   if (cache.size <= MAX_CACHED_URLS) return;
   const idle: Array<[string, CacheEntry]> = [];
   for (const pair of cache.entries()) {
@@ -135,35 +149,82 @@ export async function acquireBlockThumbUrl(
   const key = blockThumbCacheKey(request);
   const existing = cache.get(key);
   if (existing !== undefined) {
-    existing.refCount += 1;
-    existing.lastUsed = ++useClock;
-    return existing.url;
+    if (
+      existing.url === null &&
+      existing.expiresAt !== undefined &&
+      Date.now() >= existing.expiresAt
+    ) {
+      cache.delete(key);
+    } else {
+      existing.refCount += 1;
+      existing.lastUsed = ++useClock;
+      return existing.url;
+    }
   }
 
+  const requestEpoch = cacheEpoch;
   let pending = inflight.get(key);
   if (pending === undefined) {
-    pending = fetchBlockThumbBlob(client, request)
+    const created: Promise<string | null> = fetchBlockThumbBlob(client, request)
       .then((blob) => {
-        if (blob === null || blob.size === 0) {
+        if (cacheEpoch !== requestEpoch) {
           return null;
         }
-        return URL.createObjectURL(blob);
+        if (blob === null || blob.size === 0) {
+          cache.set(key, {
+            url: null,
+            refCount: 0,
+            lastUsed: ++useClock,
+            expiresAt: Date.now() + FAILURE_CACHE_TTL_MS,
+          });
+          return null;
+        }
+        const createdUrl = URL.createObjectURL(blob);
+        if (cacheEpoch !== requestEpoch) {
+          revokeUrlSafely(createdUrl);
+          return null;
+        }
+        cache.set(key, { url: createdUrl, refCount: 0, lastUsed: ++useClock });
+        return createdUrl;
       })
-      .catch(() => null)
+      .catch(() => {
+        if (cacheEpoch === requestEpoch) {
+          cache.set(key, {
+            url: null,
+            refCount: 0,
+            lastUsed: ++useClock,
+            expiresAt: Date.now() + FAILURE_CACHE_TTL_MS,
+          });
+        }
+        return null;
+      })
       .finally(() => {
-        inflight.delete(key);
+        if (inflight.get(key) === created) {
+          inflight.delete(key);
+        }
       });
-    inflight.set(key, pending);
+    pending = created;
+    inflight.set(key, created);
   }
 
   const url = await pending;
+  if (cacheEpoch !== requestEpoch) {
+    revokeUrlSafely(url);
+    return null;
+  }
   const after = cache.get(key);
   if (after !== undefined) {
     after.refCount += 1;
     after.lastUsed = ++useClock;
+    evictIdleEntriesIfNeeded();
     return after.url;
   }
-  cache.set(key, { url, refCount: 1, lastUsed: ++useClock });
+  cache.set(key, {
+    url,
+    refCount: 1,
+    lastUsed: ++useClock,
+    ...(url === null ? { expiresAt: Date.now() + FAILURE_CACHE_TTL_MS } : {}),
+  });
   evictIdleEntriesIfNeeded();
   return url;
 }
@@ -179,6 +240,7 @@ export function releaseBlockThumbUrl(key: string): void {
 
 /** 清空所有缓存并立即回收全部对象 URL（供测试与整页卸载清理）。 */
 export function clearBlockThumbCache(): void {
+  cacheEpoch += 1;
   for (const entry of cache.values()) {
     revokeUrlSafely(entry.url);
   }

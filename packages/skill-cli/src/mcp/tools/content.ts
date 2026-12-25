@@ -96,7 +96,12 @@ async function routeProposalItems(options: {
   readonly commitCommand: string;
   readonly commitSummary: string;
   readonly commitDetails?: Readonly<Record<string, string | number>>;
-  readonly afterDirectApply?: (deps: KernelDeps) => Promise<void>;
+  readonly afterDirectApply?: (
+    deps: KernelDeps,
+  ) => Promise<
+    | { readonly ok: true; readonly extra?: Readonly<Record<string, unknown>> }
+    | { readonly ok: false; readonly failure: Record<string, unknown> }
+  >;
 }): Promise<McpToolCallResult> {
   const deps = effectiveDeps(options.ctx.deps);
 
@@ -184,9 +189,6 @@ async function routeProposalItems(options: {
     if (!written.ok) {
       return written;
     }
-    if (options.afterDirectApply !== undefined) {
-      await options.afterDirectApply(lockedDeps);
-    }
     const committed = await commitChanges({
       root: options.root,
       command: options.commitCommand,
@@ -198,11 +200,27 @@ async function routeProposalItems(options: {
     if (!committed.ok) {
       return { ok: false, failure: committed.failure };
     }
+    let afterExtra: Readonly<Record<string, unknown>> | undefined;
+    if (options.afterDirectApply !== undefined) {
+      const afterOutcome = await options.afterDirectApply(lockedDeps);
+      if (!afterOutcome.ok) {
+        return {
+          ok: false,
+          failure: {
+            ...afterOutcome.failure,
+            commitId: committed.commitId,
+            touchedPaths: written.touchedPaths,
+          },
+        };
+      }
+      afterExtra = afterOutcome.extra;
+    }
     const nextRev = await computeContentRevision(options.root, lockedDeps.now);
     return {
       ok: true,
       value: {
         staged: false,
+        ...(afterExtra === undefined ? {} : afterExtra),
         safetyTier,
         intentSize,
         touchedPaths: written.touchedPaths,
@@ -828,20 +846,42 @@ function resolveBlockInputItem(
 
   const requestedOrigin =
     raw['source'] === 'project' || raw['origin'] === 'project' ? 'project' : 'design';
-  const requestedFamilyId =
-    isRecord(raw['family']) && typeof raw['family']['id'] === 'string'
-      ? raw['family']['id']
-      : typeof raw['familyId'] === 'string'
-        ? raw['familyId']
-        : defaultFamily?.id;
+  const explicitFamilyId =
+    isRecord(raw['family']) &&
+    typeof raw['family']['id'] === 'string' &&
+    raw['family']['id'].trim() !== ''
+      ? raw['family']['id'].trim()
+      : typeof raw['familyId'] === 'string' && raw['familyId'].trim() !== ''
+        ? raw['familyId'].trim()
+        : undefined;
+  const preferredFamilyId = explicitFamilyId ?? defaultFamily?.id;
 
   const matchedEntry =
-    catalog.find(
-      (entry) =>
-        entry.origin === requestedOrigin &&
-        entry.blockId === blockId &&
-        (requestedFamilyId === undefined || entry.family?.id === requestedFamilyId),
-    ) ?? catalog.find((entry) => entry.origin === requestedOrigin && entry.blockId === blockId);
+    requestedOrigin === 'design' && explicitFamilyId !== undefined
+      ? catalog.find(
+          (entry) =>
+            entry.origin === requestedOrigin &&
+            entry.blockId === blockId &&
+            entry.family?.id === explicitFamilyId,
+        )
+      : (catalog.find(
+          (entry) =>
+            entry.origin === requestedOrigin &&
+            entry.blockId === blockId &&
+            (preferredFamilyId === undefined || entry.family?.id === preferredFamilyId),
+        ) ??
+        catalog.find((entry) => entry.origin === requestedOrigin && entry.blockId === blockId));
+
+  if (
+    requestedOrigin === 'design' &&
+    explicitFamilyId !== undefined &&
+    matchedEntry === undefined
+  ) {
+    return {
+      ok: false,
+      reason: `在风格族 ${explicitFamilyId} 中找不到板块：${blockId}`,
+    };
+  }
 
   const variantId =
     typeof raw['variantId'] === 'string'
@@ -1616,16 +1656,22 @@ async function handleUpsertWorksAndCollections(
       return errorResult(`非法的作品 ID：${workId}`);
     }
     const existing = workMap.get(workId);
+    if (existing === undefined) {
+      return errorResult(
+        `找不到待删除的作品：${workId}`,
+        preconditionError('not-found', `content/works/${workId}.md`),
+      );
+    }
     items.push({
       id: deps.newId(),
-      title: `删除作品 ${existing?.title ?? workId}`,
+      title: `删除作品 ${existing.title}`,
       meta: '移入回收区',
       operation: 'delete-work',
       targetKind: 'work',
       targetId: workId,
       targetPath: `content/works/${workId}.md`,
       risk: 'high',
-      ...(existing === undefined ? {} : { before: existing }),
+      before: existing,
       selectedByDefault: true,
     });
   }
@@ -1635,16 +1681,22 @@ async function handleUpsertWorksAndCollections(
       return errorResult(`非法的合集 ID：${colId}`);
     }
     const existing = workingCollections.find((c) => c.id === colId);
+    if (existing === undefined) {
+      return errorResult(
+        `找不到待删除的合集：${colId}`,
+        preconditionError('not-found', 'content/collections.json'),
+      );
+    }
     items.push({
       id: deps.newId(),
-      title: `删除合集 ${existing?.name ?? colId}`,
+      title: `删除合集 ${existing.name}`,
       meta: '移入回收区',
       operation: 'delete-collection',
       targetKind: 'collection',
       targetId: colId,
       targetPath: 'content/collections.json',
       risk: 'high',
-      ...(existing === undefined ? {} : { before: existing }),
+      before: existing,
       selectedByDefault: true,
     });
   }
@@ -2304,14 +2356,31 @@ async function handleStyleAndProtection(
           afterDirectApply: async () => {
             const refreshedDoc = await readProjectDocument(root);
             const loaded = await loadBlockContent(root, { includePages: false });
-            if (refreshedDoc.ok && refreshedDoc.value.kind === 'v2' && loaded.ok) {
-              await ensureProjectProtectedVariants(
-                root,
-                refreshedDoc.value.value,
-                loaded.value.assets,
-                loaded.value.works,
-              );
+            if (!refreshedDoc.ok || refreshedDoc.value.kind !== 'v2' || !loaded.ok) {
+              return {
+                ok: false,
+                failure: {
+                  reason: 'protection-reapply-failed',
+                  error: '保护设置已保存，但重新加载站点数据失败，未能重算水印/保护变体',
+                },
+              };
             }
+            const summary = await ensureProjectProtectedVariants(
+              root,
+              refreshedDoc.value.value,
+              loaded.value.assets,
+              loaded.value.works,
+            );
+            if (summary.failed > 0) {
+              return {
+                ok: false,
+                failure: {
+                  reason: 'protection-reapply-failed',
+                  summary,
+                },
+              };
+            }
+            return { ok: true, extra: { protectionReapply: summary } };
           },
         }
       : {}),

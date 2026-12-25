@@ -184,6 +184,18 @@ function collectDirtyHumanPaths(status: {
   return [...unique].sort();
 }
 
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+
+function commitFailureOf(diagnostics: readonly { readonly code: string }[]) {
+  if (diagnostics.some((entry) => entry.code === 'git.lock_conflict')) {
+    return envError({ reason: 'git-index-locked' });
+  }
+  return envError({
+    reason: 'git-nonzero',
+    stderrTail: diagnostics.map((entry) => entry.code).join(', '),
+  });
+}
+
 /**
  * AI 接管前工作区清理与交接快照（ADR-0109）：
  * 1. 检查 `.drafts/` 是否残留未保存草稿（有则拒绝接管）；
@@ -263,7 +275,7 @@ export async function preTakeoverCleanup(
       ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
     });
     if (!committed.ok) {
-      return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
+      return { ok: false, failure: commitFailureOf(committed.diagnostics) };
     }
     return {
       ok: true,
@@ -337,10 +349,21 @@ export async function beginAiSession(
     return { ok: false, failure: lockedError(toLockSnapshot(recheck.value)) };
   }
 
-  const sessionId =
+  const rawSessionId =
     options.sessionId !== undefined && options.sessionId.trim().length > 0
       ? options.sessionId.trim()
-      : deps.newId();
+      : undefined;
+  if (rawSessionId !== undefined && !SESSION_ID_PATTERN.test(rawSessionId)) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: '--session',
+        expected: '1-64 ASCII letters, digits, _ or -',
+        received: rawSessionId,
+      }),
+    };
+  }
+  const sessionId = rawSessionId ?? deps.newId();
   const record: LockInfo = {
     pid: process.pid,
     host: hostname(),
@@ -402,6 +425,16 @@ export async function finishAiSession(
     return {
       ok: false,
       failure: usageError({ arg: '--session', expected: '必填', received: '' }),
+    };
+  }
+  if (!SESSION_ID_PATTERN.test(sessionId)) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: '--session',
+        expected: '1-64 ASCII letters, digits, _ or -',
+        received: sessionId,
+      }),
     };
   }
 
@@ -477,7 +510,7 @@ export async function finishAiSession(
           ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
         });
         if (!committed.ok) {
-          return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
+          return { ok: false, failure: commitFailureOf(committed.diagnostics) };
         }
         commitId = committed.value.id;
         committedPaths = pathsToCommit;

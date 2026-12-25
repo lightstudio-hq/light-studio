@@ -632,4 +632,27 @@ describe('POST /api/mcp 与人工提案箱端到端集成守卫', () => {
     expect(issueRes.status).toBe(503);
     expect(await readFile(tokensPath, 'utf8')).toBe('{broken json');
   });
+
+  it('规范化 IPv6 与 IPv4 映射地址，避免通过格式变形绕过锁定或泄露审计位', async () => {
+    const { normalizeClientIp } = await import('../../../../apps/studio/src/server/server-auth.js');
+    const { McpSecurityGuard, scrubSourceForAudit } =
+      await import('../../../../apps/studio/src/server/mcp-security.js');
+
+    expect(normalizeClientIp('::ffff:203.0.113.42')).toBe('203.0.113.42');
+    expect(normalizeClientIp('::ffff:cb00:712a')).toBe('203.0.113.42');
+    expect(normalizeClientIp('[2001:0DB8:0000:0000:0000:0000:0000:0001]')).toBe('2001:db8::1');
+    expect(normalizeClientIp('fe80::42%eth0')).toBe('fe80::42');
+
+    expect(scrubSourceForAudit('2001:db8::1')).toBe('2001:db8:0::x');
+    expect(scrubSourceForAudit('fe80::42')).toBe('fe80:0:0::x');
+    expect(scrubSourceForAudit('::2')).toBe('0:0:0::x');
+    expect(scrubSourceForAudit('::ffff:cb00:712a')).toBe('203.0.113.x');
+    expect(scrubSourceForAudit('::1')).toBe('::1');
+
+    const guard = new McpSecurityGuard({ authFailMax: 2 });
+    const now = 1_000_000;
+    expect(guard.recordAuthFailure('2001:0DB8::1', now).locked).toBe(false);
+    expect(guard.recordAuthFailure('2001:db8:0:0:0:0:0:1', now + 100).locked).toBe(true);
+    expect(guard.checkAuthLockout('[2001:db8::1]', now + 200).allowed).toBe(false);
+  });
 });

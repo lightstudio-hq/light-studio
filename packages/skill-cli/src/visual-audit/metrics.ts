@@ -368,16 +368,24 @@ export function decodePngPixelMetrics(pngBytes: Uint8Array): VisualPixelMetrics 
     return null;
   }
 
-  const compressed = Buffer.concat(idatChunks);
-  let inflated: Buffer;
-  try {
-    inflated = inflateSync(compressed);
-  } catch {
+  const rowBytes = width * samplesPerPixel;
+  const expectedLen = height * (1 + rowBytes);
+  const MAX_PNG_INFLATE_BYTES = 128 * 1024 * 1024;
+  if (
+    !Number.isSafeInteger(expectedLen) ||
+    expectedLen <= 0 ||
+    expectedLen > MAX_PNG_INFLATE_BYTES
+  ) {
     return null;
   }
 
-  const rowBytes = width * samplesPerPixel;
-  const expectedLen = height * (1 + rowBytes);
+  const compressed = Buffer.concat(idatChunks);
+  let inflated: Buffer;
+  try {
+    inflated = inflateSync(compressed, { maxOutputLength: expectedLen });
+  } catch {
+    return null;
+  }
   if (inflated.byteLength < expectedLen) {
     return null;
   }

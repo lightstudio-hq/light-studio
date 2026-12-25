@@ -8,6 +8,7 @@
 import { createHmac, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 
 import { isLoopbackOrigin, normalizeOrigin } from './auth.js';
@@ -360,6 +361,149 @@ function isTrustedProxyPeer(rawRemoteAddr: string, configuredRaw?: string): bool
   return false;
 }
 
+export function expandIpv6Hextets(raw: string): number[] | null {
+  let text = raw.trim().toLowerCase();
+  if (text.startsWith('[') && text.endsWith(']')) {
+    text = text.slice(1, -1);
+  }
+  const zoneIdx = text.indexOf('%');
+  if (zoneIdx >= 0) {
+    text = text.slice(0, zoneIdx);
+  }
+  if (isIP(text) !== 6) {
+    return null;
+  }
+
+  let tailGroups: number[] = [];
+  const lastColon = text.lastIndexOf(':');
+  if (lastColon >= 0) {
+    const tail = text.slice(lastColon + 1);
+    if (tail.includes('.')) {
+      if (isIP(tail) !== 4) {
+        return null;
+      }
+      const octets = tail.split('.').map((part) => Number.parseInt(part, 10));
+      tailGroups = [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
+      text = text.slice(0, lastColon);
+      if (text.endsWith(':')) {
+        text += ':';
+      }
+    }
+  }
+
+  const halves = text.split('::');
+  if (halves.length > 2) {
+    return null;
+  }
+  const parsePart = (part: string): number[] | null => {
+    if (part === '') return [];
+    const tokens = part.split(':');
+    const out: number[] = [];
+    for (const token of tokens) {
+      if (!/^[0-9a-f]{1,4}$/u.test(token)) {
+        return null;
+      }
+      out.push(Number.parseInt(token, 16));
+    }
+    return out;
+  };
+
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0]!);
+    if (groups === null || groups.length + tailGroups.length !== 8) {
+      return null;
+    }
+    return [...groups, ...tailGroups];
+  }
+
+  const left = parsePart(halves[0]!);
+  const right = parsePart(halves[1]!);
+  if (left === null || right === null) {
+    return null;
+  }
+  const missing = 8 - left.length - right.length - tailGroups.length;
+  if (missing < 0) {
+    return null;
+  }
+  return [...left, ...new Array<number>(missing).fill(0), ...right, ...tailGroups];
+}
+
+function formatCanonicalIpv6(groups: readonly number[]): string {
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  for (let i = 0; i < groups.length; i += 1) {
+    if (groups[i] === 0) {
+      if (curStart < 0) {
+        curStart = i;
+        curLen = 1;
+      } else {
+        curLen += 1;
+      }
+      if (curLen > bestLen) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    } else {
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  if (bestLen < 2) {
+    return groups.map((g) => g.toString(16)).join(':');
+  }
+  const left = groups
+    .slice(0, bestStart)
+    .map((g) => g.toString(16))
+    .join(':');
+  const right = groups
+    .slice(bestStart + bestLen)
+    .map((g) => g.toString(16))
+    .join(':');
+  return `${left}::${right}`;
+}
+
+export function normalizeClientIp(raw: string): string {
+  let candidate = raw.trim();
+  if (candidate.startsWith('[') && candidate.endsWith(']')) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+  if (candidate.includes(':')) {
+    const zoneIdx = candidate.indexOf('%');
+    if (zoneIdx >= 0) {
+      candidate = candidate.slice(0, zoneIdx);
+    }
+  }
+  candidate = candidate.toLowerCase();
+  if (candidate === '') {
+    return 'unknown';
+  }
+  if (isIP(candidate) === 4) {
+    return candidate;
+  }
+  if (isIP(candidate) === 6) {
+    const groups = expandIpv6Hextets(candidate);
+    if (groups === null) {
+      return candidate;
+    }
+    if (
+      groups[0] === 0 &&
+      groups[1] === 0 &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0xffff
+    ) {
+      const g6 = groups[6]!;
+      const g7 = groups[7]!;
+      return `${String(g6 >> 8)}.${String(g6 & 0xff)}.${String(g7 >> 8)}.${String(g7 & 0xff)}`;
+    }
+    return formatCanonicalIpv6(groups);
+  }
+  return candidate;
+}
+
 /**
  * 默认仅信任直接环回反代的单一 `X-Real-IP`；容器桥接反代场景可通过 `PSB_TRUSTED_PROXIES`
  * （如 `loopback,private` 或具体 IP）显式放行（严禁盲信可伪造多段的 `X-Forwarded-For`）。
@@ -371,11 +515,11 @@ export function extractTrustedClientIp(req: IncomingMessage, trustedProxiesEnv?:
     if (typeof realIp === 'string') {
       const trimmed = realIp.trim();
       if (trimmed.length > 0) {
-        return trimmed;
+        return normalizeClientIp(trimmed);
       }
     }
   }
-  return remoteAddr ?? 'unknown';
+  return remoteAddr !== undefined ? normalizeClientIp(remoteAddr) : 'unknown';
 }
 
 function headerFirstToken(value: string | string[] | undefined): string | undefined {

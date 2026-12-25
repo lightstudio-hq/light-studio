@@ -18,10 +18,12 @@ import {
 import { beginAiSession, finishAiSession } from '../../session-lifecycle.js';
 import {
   assertRemoteSessionOwnership,
+  boundSessionIdForRoot,
   errorResult,
   isServerMode,
   okResult,
   redactLockForScope,
+  sameResolvedPath,
   targetRootOf,
   type McpRuntimeContext,
   type McpToolCallResult,
@@ -49,17 +51,6 @@ const VALID_FOCUS_KINDS = new Set<AiFocusTargetKind>([
 
 function optionalNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function boundSessionIdForRoot(ctx: McpRuntimeContext, root: string): string | undefined {
-  const sid = optionalNonEmptyString(ctx.sessionId);
-  if (sid === undefined) {
-    return undefined;
-  }
-  if (ctx.sessionRoot !== undefined && resolve(ctx.sessionRoot) !== resolve(root)) {
-    return undefined;
-  }
-  return sid;
 }
 
 async function handleSessionControl(
@@ -201,7 +192,14 @@ async function handleSessionControl(
       if (!released) {
         return errorResult('锁状态已变化，拒绝强制解锁', { description });
       }
-      if (ctx.sessionId === description.lock.sessionId) {
+      if (description.lock.sessionId !== undefined) {
+        ctx.sessionOwnership?.release(description.lock.sessionId);
+      }
+      if (
+        ctx.sessionId !== undefined &&
+        (ctx.sessionId === description.lock.sessionId ||
+          (ctx.sessionRoot !== undefined && sameResolvedPath(ctx.sessionRoot, root)))
+      ) {
         delete ctx.sessionId;
         delete ctx.sessionRoot;
       }

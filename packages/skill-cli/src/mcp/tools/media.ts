@@ -1255,6 +1255,24 @@ async function handleImportAndRescan(
             .sort();
         }
 
+        const insidePolicyRes = await readAiPolicy(root, deps.now);
+        const insideTier = insidePolicyRes.ok ? insidePolicyRes.value.safetyTier : 'tiered';
+        const importIntentSize = classifyWriteIntent('import-media', candidatePaths.length);
+        if (insideTier === 'staging' || shouldStageProposal(insideTier, importIntentSize)) {
+          return {
+            ok: false,
+            failure: {
+              errorKind: 'precondition',
+              precondition: {
+                reason: 'human-approval-required',
+                path: '.studio/ai-policy.json',
+                safetyTier: insideTier,
+                candidateCount: candidatePaths.length,
+              },
+            },
+          };
+        }
+
         const originalsDir = originalsDirPath(root);
         const publicDir = publicDirPath(root);
 

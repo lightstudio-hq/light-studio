@@ -392,16 +392,36 @@ export function effectiveDeps(deps: KernelDeps): KernelDeps {
   };
 }
 
+export function sameResolvedPath(left: string, right: string): boolean {
+  const a = resolve(left);
+  const b = resolve(right);
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+export function boundSessionIdForRoot(ctx: McpRuntimeContext, root: string): string | undefined {
+  if (typeof ctx.sessionId !== 'string') {
+    return undefined;
+  }
+  const sid = ctx.sessionId.trim();
+  if (sid === '') {
+    return undefined;
+  }
+  if (ctx.sessionRoot !== undefined && !sameResolvedPath(ctx.sessionRoot, root)) {
+    return undefined;
+  }
+  return sid;
+}
+
 export function isServerMode(ctx: McpRuntimeContext): boolean {
   return ctx.serverMode === true;
 }
 
 const WINDOWS_DRIVE_PATH_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
 const WINDOWS_UNC_PATH_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;])\\\\[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
 const POSIX_HOST_PATH_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|lib64|bin|sbin|workspace|workspaces|media|nix|snap|storage|System|Applications)(?:\/[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -427,7 +447,7 @@ export function redactHostPath(value: string, ctx: McpRuntimeContext): string {
   const sortedVariants = [...rootVariants].sort((a, b) => b.length - a.length);
   for (const variant of sortedVariants) {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
-    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
+    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’\\[{<,;]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;>:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
     redacted = redacted.replace(new RegExp(pattern, flags), '.');
   }
 
@@ -442,7 +462,7 @@ export function redactHostPath(value: string, ctx: McpRuntimeContext): string {
   }
   for (const prefix of [...hostPrefixes].sort((a, b) => b.length - a.length)) {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(prefix) ? 'giu' : 'gu';
-    const pattern = `${escapeRegExp(prefix)}(?:[\\\\/][^\\s"'\`,;)}\\]：，。、；（）【】「」『』《》“”‘’]*)?`;
+    const pattern = `${escapeRegExp(prefix)}(?:[\\\\/][^\\s"'\`,;>)}\\]：，。、；（）【】「」『』《》“”‘’]*)?`;
     redacted = redacted.replace(new RegExp(pattern, flags), '[redacted]');
   }
 
@@ -661,11 +681,7 @@ export async function runWithV2WriteLock<T>(
     return errorResult('仅支持 v2 板块站点写入操作', projectDoc.failure);
   }
   const deps = effectiveDeps(ctx.deps);
-  const boundSessionId =
-    ctx.sessionId !== undefined &&
-    (ctx.sessionRoot === undefined || resolve(ctx.sessionRoot) === resolve(root))
-      ? ctx.sessionId
-      : undefined;
+  const boundSessionId = boundSessionIdForRoot(ctx, root);
   const rawSessionId = sessionIdOverride ?? boundSessionId;
   const effectiveSessionId =
     typeof rawSessionId === 'string' && rawSessionId.trim() !== ''

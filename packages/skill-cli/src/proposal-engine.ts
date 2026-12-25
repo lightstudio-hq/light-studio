@@ -736,15 +736,43 @@ function applyItemToMemoryState(state: MemorySiteState, item: ProposalItem): voi
           nextSite.author = patch['author'];
         }
         if (isRecord(patch?.['footer'])) {
-          nextSite.footer = applyLocalizedPatch(nextSite.footer, patch['footer']);
+          const mergedFooter = applyLocalizedPatch(nextSite.footer, patch['footer']);
+          for (const [loc, val] of Object.entries(patch['footer'])) {
+            if (typeof val === 'string' && val.trim() === '') {
+              delete mergedFooter[loc];
+            }
+          }
+          nextSite.footer = mergedFooter;
         }
         if (Array.isArray(patch?.['footerLinks'])) {
           if (patch['footerLinks'].length === 0) {
             delete nextSite.footerLinks;
           } else {
-            nextSite.footerLinks = structuredClone(
-              patch['footerLinks'],
-            ) as ProjectV2['site']['footerLinks'];
+            nextSite.footerLinks = patch['footerLinks'].map((entry: unknown) => {
+              if (!isRecord(entry) || !isRecord(entry['label'])) {
+                return structuredClone(entry);
+              }
+              const rawLabel = entry['label'];
+              if (Object.values(rawLabel).some((val) => typeof val !== 'string')) {
+                return structuredClone(entry);
+              }
+              const normalizedLabel: Record<string, string> = {};
+              for (const [loc, val] of Object.entries(rawLabel)) {
+                const trimmed = (val as string).trim();
+                if (trimmed !== '') {
+                  normalizedLabel[loc] = trimmed;
+                }
+              }
+              const normalizedEntry: Record<string, unknown> = {
+                ...structuredClone(entry),
+                label: normalizedLabel,
+                ...(typeof entry['url'] === 'string' ? { url: entry['url'].trim() } : {}),
+              };
+              if (normalizedEntry['icon'] === undefined || normalizedEntry['icon'] === 'none') {
+                delete normalizedEntry['icon'];
+              }
+              return normalizedEntry;
+            }) as ProjectV2['site']['footerLinks'];
           }
         }
         const nextSettings = { ...state.project.settings };
@@ -2090,6 +2118,7 @@ export interface ApplyProposalOptions {
   readonly expectedRevision?: string;
   readonly noCommit?: boolean;
   readonly sessionId?: string;
+  readonly requireAutoTier?: boolean;
 }
 
 const NON_SOURCE_MUTATING_OPERATIONS: ReadonlySet<ProposalOperationKind> = new Set([
@@ -2178,6 +2207,21 @@ export async function applyProposal(
       const pendingGate = await pendingHistoryGate(root);
       if (pendingGate !== null) {
         return { ok: false, failure: pendingGate };
+      }
+      if (options.requireAutoTier === true) {
+        const policy = await readAiPolicy(root, deps.now);
+        if (!policy.ok || policy.value.safetyTier !== 'auto') {
+          return {
+            ok: false,
+            failure: {
+              errorKind: 'precondition',
+              precondition: {
+                reason: 'human-approval-required',
+                path: '.studio/ai-policy.json',
+              },
+            },
+          };
+        }
       }
 
       const freshRead = await readProposal(root, proposalId);
