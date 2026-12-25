@@ -14,6 +14,8 @@ export interface RenderContext {
   sourceLocale: string;
   /** 站点部署前缀；空串表示纯相对链接（build-output.md §8）。 */
   basePath: string;
+  /** 可选的多语言 hreflang 根前缀（未传时退回 `basePath`）。 */
+  hreflangBasePath?: string;
   /** 骨架 manifest 的摘要，只进渲染脚本数据，不进正文 HTML。 */
   manifestDigest: string;
   /** 允许输出的 CSS 变量名（通常来自 `ui-tokens` 的 `TOKEN_NAMES`）。 */

@@ -241,10 +241,9 @@ describe('moveWorkToTrash（ADR-0037 §2.3 ④ / ADR-0038）', () => {
     await expect(moveWorkToTrash(root, { id: ULID, deletedAt: DELETED_AT })).rejects.toThrow(
       /corrupt/u,
     );
-    // 无事务（见 trash.ts 头注释）：rename 已发生、manifest 没写成——文件在回收区，
-    // 原位消失；`psb check` 会把悬空引用摆出来，人工搬回即恢复。
-    expect(existsSync(join(root, '.trash', 'content', 'works', `${ULID}.md`))).toBe(true);
-    expect(existsSync(join(root, 'content', 'works', `${ULID}.md`))).toBe(false);
+    // 损坏 manifest 在任何移文件动作前就被拦截拒绝：原位文件完好、回收区无脏文件。
+    expect(existsSync(join(root, '.trash', 'content', 'works', `${ULID}.md`))).toBe(false);
+    expect(existsSync(join(root, 'content', 'works', `${ULID}.md`))).toBe(true);
   });
 });
 
@@ -464,5 +463,38 @@ describe('ensureTrashGitignoreLine（ADR-0038 §2.2 幂等补行）', () => {
     await writeFile(join(root, '.gitignore'), '.lock\ndist/', 'utf8');
     expect(await ensureTrashGitignoreLine(root)).toBe(true);
     expect(await readFile(join(root, '.gitignore'), 'utf8')).toBe('.lock\ndist/\n.trash/\n');
+  });
+
+  it('v2 页面存在无关坏字段时，仍容错识别 bindings 引用并拦截删除作品', async () => {
+    const root = await makeRoot('tolerant-v2-scan');
+    await seedWork(root, singleWorkFront(ULID));
+    const pagePath = join(root, 'content', 'pages', `${ULID_ALT}.md`);
+    await mkdir(join(root, 'content', 'pages'), { recursive: true });
+    await writeFile(
+      pagePath,
+      [
+        '---',
+        `id: ${ULID_ALT}`,
+        'kind: custom',
+        'title: 混合坏字段页',
+        'unknownBrokenField: [1, 2, 3]',
+        'layout:',
+        '  blocks:',
+        '    - source: design',
+        '      bindings:',
+        '        featured:',
+        '          type: works',
+        `          workIds: [${ULID}]`,
+        '---',
+        '',
+      ].join('\n'),
+      'utf8',
+    );
+    const outcome = await moveWorkToTrash(root, { id: ULID, deletedAt: DELETED_AT });
+    expect(outcome.ok).toBe(false);
+    if (!outcome.ok) {
+      expect(outcome.reason).toBe('referenced-by-page');
+      expect(outcome.references?.pageIds).toEqual([ULID_ALT]);
+    }
   });
 });

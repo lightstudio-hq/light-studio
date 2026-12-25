@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { scopeCss } from '../../../packages/templates/src/scope-css.js';
+import { inspectCssScope, scopeCss } from '../../../packages/templates/src/scope-css.js';
 
 const blockId = 'adapter-fixture';
 const instanceId = 'instance-a';
@@ -181,5 +181,20 @@ describe('scopeCss', () => {
     expect(result.value.css).not.toContain(':nth-child(2n+1:where');
     expect(result.value.css).toContain(`:is(.alpha:where([data-psb-instance="${instanceId}"]),`);
     expect(result.value.css).toContain(`:not(.hidden:where([data-psb-instance="${instanceId}"]))`);
+  });
+
+  it('拦截反斜杠十六进制转义后的 position: fixed 与 @font-face', () => {
+    const fixed = scopeCss('.overlay { p\\6f sition: f\\69 xed; }', {
+      blockId,
+      instanceId,
+      resource: 'style.css',
+    });
+    expect(fixed.ok).toBe(false);
+
+    const fontFace = inspectCssScope('@font-f\\61 ce { font-family: X; src: url("x.woff2"); }', {
+      allowFontFace: false,
+      instanceId,
+    });
+    expect(fontFace.ok).toBe(false);
   });
 });

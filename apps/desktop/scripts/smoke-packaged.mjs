@@ -8,7 +8,7 @@
  * - `/` 返回 200（生产界面由内核同源提供）。
  */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -21,11 +21,36 @@ const PROJECT_DIR = join(REPO_ROOT, 'tests', '.tmp', 'pkg-studio', 'project');
 const TIMEOUT_MS = 60_000;
 const POLL_MS = 500;
 
+function resolveLatestReleaseUnpacked(unpackedName) {
+  const releaseRoot = join(APP_DIR, 'release');
+  if (existsSync(releaseRoot)) {
+    const candidates = readdirSync(releaseRoot, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => {
+        const dir = join(releaseRoot, entry.name);
+        const manifestPath = join(dir, 'manifest.json');
+        const unpacked = join(dir, unpackedName);
+        if (!existsSync(manifestPath) || !existsSync(unpacked)) {
+          return null;
+        }
+        return { unpacked, mtimeMs: statSync(manifestPath).mtimeMs };
+      })
+      .filter((item) => item !== null)
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+    if (candidates.length > 0) {
+      return candidates[0].unpacked;
+    }
+  }
+  return join(releaseRoot, unpackedName);
+}
+
 function resolvePackagedTarget() {
   if (process.platform === 'darwin') {
-    const defaultDir = join(APP_DIR, 'release', process.arch === 'arm64' ? 'mac-arm64' : 'mac');
+    const unpackedName = process.arch === 'arm64' ? 'mac-arm64' : 'mac';
     const baseDir =
-      process.env.PSB_SMOKE_DIR === undefined ? defaultDir : resolve(process.env.PSB_SMOKE_DIR);
+      process.env.PSB_SMOKE_DIR === undefined
+        ? resolveLatestReleaseUnpacked(unpackedName)
+        : resolve(process.env.PSB_SMOKE_DIR);
     const appBundle = baseDir.endsWith('.app') ? baseDir : join(baseDir, 'LightStudio.app');
     return {
       cwd: join(appBundle, 'Contents', 'MacOS'),
@@ -34,7 +59,7 @@ function resolvePackagedTarget() {
   }
   const baseDir =
     process.env.PSB_SMOKE_DIR === undefined
-      ? join(APP_DIR, 'release', 'win-unpacked')
+      ? resolveLatestReleaseUnpacked('win-unpacked')
       : resolve(process.env.PSB_SMOKE_DIR);
   return {
     cwd: baseDir,
@@ -130,7 +155,7 @@ try {
   await mkdir(join(PROJECT_DIR, '..'), { recursive: true });
   await cp(FIXTURE, PROJECT_DIR, { recursive: true });
 
-  child = spawn(EXE, ['--smoke', '--project', PROJECT_DIR], {
+  child = spawn(EXE, ['--project', PROJECT_DIR], {
     cwd: PACKAGED_DIR,
     env: { ...process.env, PSB_DESKTOP_USER_DATA: userData },
     stdio: ['ignore', 'pipe', 'pipe'],

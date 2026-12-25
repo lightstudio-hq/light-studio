@@ -214,4 +214,67 @@ describe('validateCustomBlockScript', () => {
     expectBlocked(`export function helper() {}`, 'script-missing-init');
     expectBlocked(`export default function init() {}`, 'script-missing-init');
   });
+
+  it('rejects BUG-009 alias, destructuring, template-key, reflection, bind, timer, and assignment bypasses', () => {
+    expectBlocked(
+      `export function init() { const s = window.self; return s['fe' + 'tch']('/x'); }`,
+      'script-forbidden-network',
+    );
+    expectBlocked(
+      `export function init({ root }) { const w = root.ownerDocument.defaultView; return w; }`,
+      'script-forbidden-dom',
+    );
+    expectBlocked(
+      `export function init() { let f; ({ fetch: f } = window); return f('/x'); }`,
+      'script-forbidden-network',
+    );
+    expectBlocked(
+      `export function init() { const part = 'tch'; return ({})[\`fe\${part}\`]; }`,
+      'script-dynamic-global-access',
+    );
+    expectBlocked(`export function init() { return new DOMParser(); }`, 'script-forbidden-api');
+    expectBlocked(
+      `export function init() { return Reflect.get({}, 'a'); }`,
+      'script-forbidden-api',
+    );
+    expectBlocked(`export function init() { return new Proxy({}, {}); }`, 'script-forbidden-api');
+    expectBlocked(`export function init() { return new Image(); }`, 'script-forbidden-api');
+    expectBlocked(`export function init() { return new Audio(); }`, 'script-forbidden-api');
+    expectBlocked(
+      `export function init() { return Object.getOwnPropertyDescriptor({}, 'a'); }`,
+      'script-dynamic-global-access',
+    );
+    expectBlocked(
+      `export function init() { return Object.getPrototypeOf({}); }`,
+      'script-dynamic-global-access',
+    );
+    expectBlocked(
+      `export function init() { return Object.entries(window); }`,
+      'script-dynamic-global-access',
+    );
+    expectBlocked(
+      `export function init({ root }) { const fn = root.setAttribute.bind(root); return fn; }`,
+      'script-forbidden-dom',
+    );
+    expectBlocked(`export function init() { setTimeout(123, 10); }`, 'script-forbidden-eval');
+    expectBlocked(
+      `export function init({ root }) { root.onclick = () => {}; }`,
+      'script-forbidden-dom',
+    );
+    expectBlocked(
+      `export function init({ root }) { const a = root.querySelector('a'); a.href = 'javascript:alert(1)'; }`,
+      'script-forbidden-dom',
+    );
+    // 安全模式保持放行
+    expect(
+      validateCustomBlockScript(`export function init({ root, inputs }) {
+        const items = Array.isArray(inputs.items) ? inputs.items : [];
+        const first = items[0];
+        const btn = document.createElement('button');
+        btn.setAttribute('aria-expanded', 'false');
+        setTimeout(() => { btn.textContent = String(first ?? ''); }, 10);
+        root.appendChild(btn);
+      }`).ok,
+    ).toBe(true);
+  });
 });

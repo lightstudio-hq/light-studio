@@ -23,6 +23,7 @@ import {
   CloseIcon,
   ConfirmDialog,
   DesktopIcon,
+  ESCAPE_LAYER_PRIORITY,
   EyeIcon,
   HeartIcon,
   HomeIcon,
@@ -37,6 +38,7 @@ import {
   Switch,
   TabletIcon,
   UndoIcon,
+  useEscapeLayer,
 } from '@psb/ui-kit';
 import type {
   AppDiagnostic,
@@ -144,7 +146,7 @@ export type BuilderDeviceWidth = PreviewDeviceMode;
 export type LeftEditorTab = 'pages' | 'outline' | 'blocks' | 'collections';
 export type InspectorTabId = 'block' | 'page' | 'theme';
 
-type FamilyFilter = 'all' | 'black-gold' | 'swiss-editorial' | 'soft-minimal' | 'project';
+type FamilyFilter = string;
 
 const LIBRARY_BATCH_SIZE = 24;
 const SEARCH_DEBOUNCE_MS = 160;
@@ -200,10 +202,10 @@ export interface BlockEditorViewProps {
   readonly navigation?: ProjectView['navigation'];
   readonly site?: SiteView;
   readonly readOnly?: boolean;
-  readonly onDeletePage?: (pageId: string) => Promise<boolean>;
+  readonly onDeletePage?: (pageId: string) => Promise<boolean | string>;
   readonly onDuplicatePage?: () => Promise<DuplicatePageResult>;
-  readonly onSetHomePage?: (pageId: string) => Promise<boolean>;
-  readonly onToggleNav?: (page: PageSummaryView, putInNav: boolean) => Promise<void>;
+  readonly onSetHomePage?: (pageId: string) => Promise<boolean | string>;
+  readonly onToggleNav?: (page: PageSummaryView, putInNav: boolean) => Promise<void | string>;
   readonly onSiteFooterSave?: (footer: Localized<string>) => Promise<boolean>;
   readonly onPagesUpdated?: () => void;
   readonly canUndo?: boolean;
@@ -211,6 +213,14 @@ export interface BlockEditorViewProps {
   readonly onUndo?: () => void;
   readonly onRedo?: () => void;
   readonly initialLeftTab?: LeftEditorTab;
+  readonly previewMode?: boolean;
+  readonly onPreviewModeChange?: (next: boolean) => void;
+  readonly routeHistory?: readonly Readonly<{ pageId: string; title: string }>[];
+  readonly onRouteHistoryChange?: (
+    next: readonly Readonly<{ pageId: string; title: string }>[],
+  ) => void;
+  readonly footerDraftOverrides?: Readonly<Record<string, string>>;
+  readonly onFooterDraftOverridesChange?: (next: Record<string, string>) => void;
 }
 
 import { EDITOR_COPY } from './block-editor-copy.js';
@@ -223,12 +233,10 @@ function initialNarrowViewport(prop?: boolean): boolean {
   return false;
 }
 
-function blockFamilyGroup(block: BlockManifestView): Exclude<FamilyFilter, 'all'> {
+function blockFamilyGroup(block: BlockManifestView): string {
   if (block.origin === 'project') return 'project';
   const fam = block.family?.id ?? block.manifest.styleFamilyId;
-  if (fam === 'swiss-editorial') return 'swiss-editorial';
-  if (fam === 'soft-minimal') return 'soft-minimal';
-  return 'black-gold';
+  return fam && fam.trim() !== '' ? fam : 'other';
 }
 
 function renderBlockSchematicSvg(block: BlockManifestView, compact = false): ReactElement {
@@ -341,7 +349,24 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   );
 
   const pageDirty = isPageDirty(draft, props.state.saved);
-  const [footerDraftOverrides, setFooterDraftOverrides] = useState<Record<string, string>>({});
+  const [localFooterDraftOverrides, setLocalFooterDraftOverrides] = useState<
+    Record<string, string>
+  >({});
+  const footerDraftOverrides = props.footerDraftOverrides ?? localFooterDraftOverrides;
+  const setFooterDraftOverrides = useCallback(
+    (
+      updater: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>),
+    ) => {
+      const base = { ...(props.footerDraftOverrides ?? localFooterDraftOverrides) };
+      const next = typeof updater === 'function' ? updater(base) : updater;
+      if (props.onFooterDraftOverridesChange !== undefined) {
+        props.onFooterDraftOverridesChange(next);
+      } else {
+        setLocalFooterDraftOverrides(next);
+      }
+    },
+    [localFooterDraftOverrides, props],
+  );
   const footerDirty = Object.entries(footerDraftOverrides).some(
     ([loc, val]) => val !== (props.site?.footer[loc] ?? ''),
   );
@@ -351,7 +376,19 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusRequestNonce, setFocusRequestNonce] = useState(0);
   const [device, setDevice] = useState<BuilderDeviceWidth>('desktop');
-  const [previewMode, setPreviewMode] = useState<boolean>(false);
+  const [localPreviewMode, setLocalPreviewMode] = useState<boolean>(false);
+  const previewMode = props.previewMode ?? localPreviewMode;
+  const setPreviewMode = useCallback(
+    (updater: boolean | ((prev: boolean) => boolean)): void => {
+      const next = typeof updater === 'function' ? updater(previewMode) : updater;
+      if (props.onPreviewModeChange !== undefined) {
+        props.onPreviewModeChange(next);
+      } else {
+        setLocalPreviewMode(next);
+      }
+    },
+    [previewMode, props],
+  );
   const [leftTab, setLeftTab] = useState<LeftEditorTab>(props.initialLeftTab ?? 'blocks');
   const [leftCollapsed, setLeftCollapsed] = useState<boolean>(false);
   const [rightCollapsed, setRightCollapsed] = useState<boolean>(false);
@@ -497,31 +534,33 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         setSwitcherOpen(false);
       }
     };
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') setSwitcherOpen(false);
-    };
     document.addEventListener('pointerdown', onPointerDown);
-    document.addEventListener('keydown', onKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown);
-      document.removeEventListener('keydown', onKeyDown);
     };
   }, [switcherOpen]);
 
-  // 窄屏抽屉 Esc 关闭
-  useEffect(() => {
-    if (!narrowViewport || (!structureOpen && !inspectorOpen) || typeof document === 'undefined') {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        setStructureOpen(false);
-        setInspectorOpen(false);
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => document.removeEventListener('keydown', onKeyDown);
-  }, [narrowViewport, structureOpen, inspectorOpen]);
+  useEscapeLayer(switcherOpen, ESCAPE_LAYER_PRIORITY.editorMenu, () => {
+    setSwitcherOpen(false);
+    return true;
+  });
+
+  // 窄屏抽屉统一走 Esc 优先级栈
+  useEscapeLayer(
+    narrowViewport && (structureOpen || inspectorOpen),
+    ESCAPE_LAYER_PRIORITY.editorDrawer,
+    () => {
+      setStructureOpen(false);
+      setInspectorOpen(false);
+      return true;
+    },
+  );
+
+  // 预览模式统一走 Esc 优先级栈
+  useEscapeLayer(previewMode, ESCAPE_LAYER_PRIORITY.editorBase, () => {
+    setPreviewMode(false);
+    return true;
+  });
 
   // 原生模态对话框同步 (#new-page-modal)
   useEffect(() => {
@@ -573,24 +612,56 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   // 快捷键：Ctrl/Cmd+S 保存，Ctrl/Cmd+Enter 预览切换，Ctrl/Cmd+Z/Y 撤销重做（非文本输入焦域）
   const { onSave, state: readyState, onUndo, onRedo, canUndo, canRedo } = props;
+  const handleExternalUndo = useCallback((): void => {
+    setRemoved(null);
+    onUndo?.();
+  }, [onUndo]);
+  const handleExternalRedo = useCallback((): void => {
+    setRemoved(null);
+    onRedo?.();
+  }, [onRedo]);
+  const handlePrimarySave = useCallback((): void => {
+    if (readOnly || !dirty || readyState.saving) return;
+    if (
+      props.onFooterDraftOverridesChange === undefined &&
+      footerDirty &&
+      !pageDirty &&
+      props.siteThemeDirty !== true &&
+      props.onSiteFooterSave !== undefined
+    ) {
+      const nextFooter = {
+        ...(props.site?.footer ?? {}),
+        ...footerDraftOverrides,
+      };
+      void props.onSiteFooterSave(nextFooter).then((ok) => {
+        if (ok) setFooterDraftOverrides({});
+      });
+      return;
+    }
+    onSave();
+  }, [
+    dirty,
+    footerDirty,
+    footerDraftOverrides,
+    onSave,
+    pageDirty,
+    props,
+    readOnly,
+    readyState.saving,
+    setFooterDraftOverrides,
+  ]);
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent): void => {
       const mod = event.ctrlKey || event.metaKey;
       if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        if (!readOnly && dirty && !readyState.saving) {
-          onSave();
-        }
+        handlePrimarySave();
         return;
       }
       if (mod && event.key === 'Enter') {
         event.preventDefault();
         setPreviewMode((prev) => !prev);
-        return;
-      }
-      if (event.key === 'Escape' && previewMode && !event.defaultPrevented) {
-        setPreviewMode(false);
         return;
       }
       if (readOnly || !mod || event.altKey) return;
@@ -599,19 +670,29 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       const key = event.key.toLowerCase();
       if (key === 'z' && !event.shiftKey && canUndo === true && onUndo !== undefined) {
         event.preventDefault();
-        onUndo();
+        handleExternalUndo();
       } else if (
         ((key === 'z' && event.shiftKey) || (key === 'y' && !event.shiftKey)) &&
         canRedo === true &&
         onRedo !== undefined
       ) {
         event.preventDefault();
-        onRedo();
+        handleExternalRedo();
       }
     };
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [dirty, onSave, readyState.saving, readOnly, previewMode, canUndo, canRedo, onUndo, onRedo]);
+  }, [
+    handlePrimarySave,
+    handleExternalUndo,
+    handleExternalRedo,
+    setPreviewMode,
+    readOnly,
+    canUndo,
+    canRedo,
+    onUndo,
+    onRedo,
+  ]);
 
   const selectBlock = useCallback((id: string | null): void => {
     setSelectedId(id);
@@ -732,7 +813,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   // 左栏「板块」筛选统计
   const familyCounts = useMemo(() => {
-    const counts: Record<FamilyFilter, number> = {
+    const counts: Record<string, number> = {
       all: props.blocks.length,
       'black-gold': 0,
       'swiss-editorial': 0,
@@ -740,7 +821,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       project: 0,
     };
     for (const b of props.blocks) {
-      counts[blockFamilyGroup(b)] += 1;
+      const g = blockFamilyGroup(b);
+      counts[g] = (counts[g] ?? 0) + 1;
     }
     return counts;
   }, [props.blocks]);
@@ -1386,7 +1468,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           className="icon-btn"
           data-psb="editor-undo"
           disabled={readOnly || !effectiveCanUndo}
-          onClick={() => props.onUndo?.()}
+          onClick={handleExternalUndo}
           title={ui.undoLabel}
           type="button"
         >
@@ -1397,7 +1479,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           className="icon-btn"
           data-psb="editor-redo"
           disabled={readOnly || !effectiveCanRedo}
-          onClick={() => props.onRedo?.()}
+          onClick={handleExternalRedo}
           title={ui.redoLabel}
           type="button"
         >
@@ -1442,9 +1524,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         className="btn btn-primary btn-sm"
         data-psb="save-page"
         disabled={readOnly || !dirty || props.state.saving}
-        onClick={() => {
-          if (!readOnly) props.onSave();
-        }}
+        onClick={handlePrimarySave}
         type="button"
       >
         {props.state.saving ? text.saving : text.save}
@@ -1523,7 +1603,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         disabled={readOnly || pageTreeBusy}
                         onClick={() => {
                           setPageTreeBusy(true);
-                          void props.onToggleNav?.(p, false).finally(() => setPageTreeBusy(false));
+                          void props
+                            .onToggleNav?.(p, false)
+                            .then((res) => {
+                              if (typeof res === 'string') setPageTreeAlert(res);
+                            })
+                            .finally(() => setPageTreeBusy(false));
                         }}
                         title={bt.removeFromNav}
                         type="button"
@@ -1606,7 +1691,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         disabled={readOnly || pageTreeBusy}
                         onClick={() => {
                           setPageTreeBusy(true);
-                          void props.onToggleNav?.(p, true).finally(() => setPageTreeBusy(false));
+                          void props
+                            .onToggleNav?.(p, true)
+                            .then((res) => {
+                              if (typeof res === 'string') setPageTreeAlert(res);
+                            })
+                            .finally(() => setPageTreeBusy(false));
                         }}
                         title={bt.addToNav}
                         type="button"
@@ -1883,7 +1973,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         )}
       </div>
 
-      {removed === null ? null : (
+      {removed === null ||
+      layout.blocks.some((item) => item.instanceId === removed.block.instanceId) ? null : (
         <div className="psb-ed-undo-strip">
           <button
             className="btn btn-primary btn-sm"
@@ -1891,6 +1982,10 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             id="block-undo-delete"
             onClick={() => {
               if (readOnly) return;
+              if (layout.blocks.some((item) => item.instanceId === removed.block.instanceId)) {
+                setRemoved(null);
+                return;
+              }
               const blocks = [...layout.blocks];
               blocks.splice(Math.min(removed.index, blocks.length), 0, removed.block);
               update({ ...layout, blocks });
@@ -1918,15 +2013,24 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     </div>
   );
 
-  const familyTabs: readonly { readonly id: FamilyFilter; readonly label: string }[] = (
-    [
-      { id: 'all', label: ui.familyAll },
-      { id: 'black-gold', label: ui.familyBlackGold },
-      { id: 'swiss-editorial', label: ui.familySwiss },
-      { id: 'soft-minimal', label: ui.familySoft },
-      { id: 'project', label: ui.familyCustom },
-    ] as const
-  ).filter((item) => item.id === 'all' || familyCounts[item.id] > 0);
+  const knownFamilyTabIds = new Set([
+    'all',
+    'black-gold',
+    'swiss-editorial',
+    'soft-minimal',
+    'project',
+  ]);
+  const extraFamilyTabs = Object.keys(familyCounts)
+    .filter((id) => !knownFamilyTabIds.has(id) && (familyCounts[id] ?? 0) > 0)
+    .map((id) => ({ id, label: id }));
+  const familyTabs: readonly { readonly id: FamilyFilter; readonly label: string }[] = [
+    { id: 'all', label: ui.familyAll },
+    { id: 'black-gold', label: ui.familyBlackGold },
+    { id: 'swiss-editorial', label: ui.familySwiss },
+    { id: 'soft-minimal', label: ui.familySoft },
+    ...extraFamilyTabs,
+    { id: 'project', label: ui.familyCustom },
+  ].filter((item) => item.id === 'all' || (familyCounts[item.id] ?? 0) > 0);
 
   const leftBlocksTabContent = (
     <div className="psb-ed-blocks-pane" data-psb="editor-left-blocks">
@@ -2432,7 +2536,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               onCheckedChange={(checked) => {
                 if (readOnly || isHomePage || isDetailPreset) return;
                 setPageTreeBusy(true);
-                void props.onToggleNav?.(selfPage, checked).finally(() => setPageTreeBusy(false));
+                void props
+                  .onToggleNav?.(selfPage, checked)
+                  .then((res) => {
+                    if (typeof res === 'string') setPageTreeAlert(res);
+                  })
+                  .finally(() => setPageTreeBusy(false));
               }}
             />
             {isHomePage || isDetailPreset ? (
@@ -3218,7 +3327,16 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             setRightCollapsed(false);
             if (narrowViewport) setInspectorOpen(true);
           }}
-          options={{ ...props.options, pageId: props.options.pageId }}
+          options={props.options}
+          {...(props.allAddresses?.[props.previewLocale ?? props.options.locale] !== undefined
+            ? {
+                workAddresses: props.allAddresses[props.previewLocale ?? props.options.locale],
+              }
+            : {})}
+          {...(props.routeHistory !== undefined ? { routeHistory: props.routeHistory } : {})}
+          {...(props.onRouteHistoryChange !== undefined
+            ? { onRouteHistoryChange: props.onRouteHistoryChange }
+            : {})}
           pageId={props.options.pageId}
           {...(selfPage?.kind !== undefined ? { pageKind: selfPage.kind } : {})}
           pages={props.options.pages}
@@ -3498,19 +3616,27 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             ? ''
             : formatBoardMsg(bt.setHomeConfirmBody, { title: confirmHomeTarget.title })
         }
-        onCancel={() => setConfirmHomeTarget(null)}
+        onCancel={() => {
+          if (!pageTreeBusy) setConfirmHomeTarget(null);
+        }}
         onConfirm={() => {
           const target = confirmHomeTarget;
-          setConfirmHomeTarget(null);
-          if (target === null || props.onSetHomePage === undefined) return;
+          if (target === null || pageTreeBusy || props.onSetHomePage === undefined) return;
           setPageTreeBusy(true);
           setPageTreeAlert(null);
-          void props.onSetHomePage(target.id).then((ok) => {
-            setPageTreeBusy(false);
-            if (!ok) setPageTreeAlert(pageMsg.setHomeFailed);
-          });
+          void props
+            .onSetHomePage(target.id)
+            .then((res) => {
+              if (typeof res === 'string') setPageTreeAlert(res);
+              else if (!res) setPageTreeAlert(pageMsg.setHomeFailed);
+            })
+            .finally(() => {
+              setPageTreeBusy(false);
+              setConfirmHomeTarget(null);
+            });
         }}
         open={confirmHomeTarget !== null}
+        pending={pageTreeBusy}
         title={bt.setHomeConfirmTitle}
       />
 
@@ -3523,25 +3649,36 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             ? ''
             : formatBoardMsg(bt.deletePageConfirmBody, { title: confirmDeleteTarget.title })
         }
-        onCancel={() => setConfirmDeleteTarget(null)}
+        onCancel={() => {
+          if (!pageTreeBusy) setConfirmDeleteTarget(null);
+        }}
         onConfirm={() => {
           const target = confirmDeleteTarget;
-          setConfirmDeleteTarget(null);
-          if (target === null || props.onDeletePage === undefined) return;
+          if (target === null || pageTreeBusy || props.onDeletePage === undefined) return;
           setPageTreeBusy(true);
           setPageTreeAlert(null);
-          void props.onDeletePage(target.id).then((ok) => {
-            setPageTreeBusy(false);
-            if (!ok) {
-              setPageTreeAlert(bt.deletePageFailed);
-              return;
-            }
-            if (target.id === props.options.pageId) {
-              navigateHash(routeToHash('project'));
-            }
-          });
+          void props
+            .onDeletePage(target.id)
+            .then((res) => {
+              if (typeof res === 'string') {
+                setPageTreeAlert(res);
+                return;
+              }
+              if (!res) {
+                setPageTreeAlert(bt.deletePageFailed);
+                return;
+              }
+              if (target.id === props.options.pageId) {
+                navigateHash(routeToHash('project'));
+              }
+            })
+            .finally(() => {
+              setPageTreeBusy(false);
+              setConfirmDeleteTarget(null);
+            });
         }}
         open={confirmDeleteTarget !== null}
+        pending={pageTreeBusy}
         title={bt.deletePageConfirmTitle}
         tone="danger"
       />

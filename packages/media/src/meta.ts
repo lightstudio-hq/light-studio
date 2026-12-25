@@ -87,6 +87,11 @@ function mapSharpReadError(error: unknown, absPath: string): MediaError {
   });
 }
 
+export interface ReadImageMetaOptions {
+  /** 可选预读字节缓冲（例如导入后对已落盘副本只读盘一次），避免重复读大文件。 */
+  readonly sourceBuffer?: Buffer;
+}
+
 /**
  * 只读文件元数据：格式、显示方向尺寸、方向值、alpha、色彩空间、是否带 EXIF、字节数。
  *
@@ -94,30 +99,38 @@ function mapSharpReadError(error: unknown, absPath: string): MediaError {
  * 文件不存在 → `MEDIA_MISSING_FILE`；能读但不是受支持图片 → `MEDIA_UNSUPPORTED_FORMAT`；
  * 读到了但解码失败 → `MEDIA_DECODE_FAILED`。
  */
-export async function readImageMeta(absPath: string): Promise<ImageMeta> {
+export async function readImageMeta(
+  absPath: string,
+  options?: ReadImageMetaOptions,
+): Promise<ImageMeta> {
   let bytes: number;
-  try {
-    const info = await stat(absPath);
-    if (!info.isFile()) {
-      throw new MediaError(MEDIA_ERROR_CODES.invalidInput, `不是文件：${absPath}`, {
-        path: absPath,
-      });
-    }
-    bytes = info.size;
-  } catch (error) {
-    throw asMediaError(
-      error,
-      MEDIA_ERROR_CODES.ioFailed,
-      `读取文件信息失败（${absPath}）`,
-      absPath,
-    );
-  }
-
   let fileBytes: Buffer;
-  try {
-    fileBytes = await readFile(absPath);
-  } catch (error) {
-    throw asMediaError(error, MEDIA_ERROR_CODES.ioFailed, `读取文件失败（${absPath}）`, absPath);
+  if (options?.sourceBuffer !== undefined) {
+    fileBytes = options.sourceBuffer;
+    bytes = fileBytes.byteLength;
+  } else {
+    try {
+      const info = await stat(absPath);
+      if (!info.isFile()) {
+        throw new MediaError(MEDIA_ERROR_CODES.invalidInput, `不是文件：${absPath}`, {
+          path: absPath,
+        });
+      }
+      bytes = info.size;
+    } catch (error) {
+      throw asMediaError(
+        error,
+        MEDIA_ERROR_CODES.ioFailed,
+        `读取文件信息失败（${absPath}）`,
+        absPath,
+      );
+    }
+
+    try {
+      fileBytes = await readFile(absPath);
+    } catch (error) {
+      throw asMediaError(error, MEDIA_ERROR_CODES.ioFailed, `读取文件失败（${absPath}）`, absPath);
+    }
   }
 
   const isobmffBrand = inspectIsobmffBrand(fileBytes);
@@ -150,8 +163,9 @@ export async function readImageMeta(absPath: string): Promise<ImageMeta> {
   const rawFormat = detectRawFormat(fileBytes, absPath);
   if (rawFormat !== null) {
     const preview = await extractRawPreview(fileBytes, rawFormat, absPath);
-    const orientation: Orientation =
-      preview.previewOrientation !== 1 ? preview.previewOrientation : preview.containerOrientation;
+    const orientation: Orientation = preview.previewOrientationExplicit
+      ? preview.previewOrientation
+      : preview.containerOrientation;
     const width = orientation >= 5 ? preview.previewHeight : preview.previewWidth;
     const height = orientation >= 5 ? preview.previewWidth : preview.previewHeight;
     return {

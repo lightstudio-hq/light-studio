@@ -11,6 +11,8 @@
 import { lookup } from 'node:dns/promises';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, stat } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
 
@@ -186,8 +188,11 @@ function isBlockedPrivateIpv4(octets: readonly [number, number, number, number])
   if (a === 169 && b === 254) return true; // 169.254.0.0/16 (link-local / cloud metadata)
   if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
   if (a === 192 && b === 0 && c === 0) return true; // 192.0.0.0/24 (IETF protocol)
+  if (a === 192 && b === 0 && c === 2) return true; // 192.0.2.0/24 (RFC 5737 TEST-NET-1)
   if (a === 192 && b === 168) return true; // 192.168.0.0/16
   if (isFakeIpBenchmarkIpv4(octets)) return true; // 198.18.0.0/15 (benchmark / TUN Fake-IP)
+  if (a === 198 && b === 51 && c === 100) return true; // 198.51.100.0/24 (RFC 5737 TEST-NET-2)
+  if (a === 203 && b === 0 && c === 113) return true; // 203.0.113.0/24 (RFC 5737 TEST-NET-3)
   if (a >= 224) return true; // 224.0.0.0/4 multicast & 240.0.0.0/4 reserved
   return false;
 }
@@ -370,7 +375,7 @@ async function validateProbeTargetUrl(
   rawUrl: string,
   guard: { readonly blockPrivateNetwork: boolean; readonly lookupAddresses: DnsLookupFn },
 ): Promise<
-  | { readonly ok: true; readonly url: URL }
+  | { readonly ok: true; readonly url: URL; readonly resolvedAddress?: string }
   | {
       readonly ok: false;
       readonly blockedBySsrf: boolean;
@@ -415,7 +420,7 @@ async function validateProbeTargetUrl(
         error: `已拦截本机或内网保留地址（${host}）`,
       };
     }
-    return { ok: true, url: parsed };
+    return { ok: true, url: parsed, resolvedAddress: host };
   }
 
   let resolvedAddresses: readonly string[];
@@ -452,7 +457,7 @@ async function validateProbeTargetUrl(
       };
     }
   }
-  return { ok: true, url: parsed };
+  return { ok: true, url: parsed, resolvedAddress: resolvedAddresses[0]! };
 }
 
 function validateHttpUrl(raw: string): URL | null {
@@ -467,10 +472,18 @@ function validateHttpUrl(raw: string): URL | null {
 }
 
 function findLocaleEntryTarget(html: string): string | null {
-  const metaRefresh =
-    /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'\s>]+)/iu.exec(html);
-  if (metaRefresh?.[1] !== undefined && metaRefresh[1].trim() !== '') {
-    return metaRefresh[1].trim();
+  for (const metaMatch of html.matchAll(/<meta\b[^>]*>/giu)) {
+    const tag = metaMatch[0];
+    if (!/\bhttp-equiv\s*=\s*(?:"refresh"|'refresh'|refresh(?:\s|>|\/))/iu.test(tag)) {
+      continue;
+    }
+    const contentMatch = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu.exec(tag);
+    const content = contentMatch?.[1] ?? contentMatch?.[2] ?? '';
+    const urlMatch = /\burl\s*=\s*(?:'([^']+)'|"([^"]+)"|([^;\s]+))/iu.exec(content);
+    const rawTarget = (urlMatch?.[1] ?? urlMatch?.[2] ?? urlMatch?.[3] ?? '').trim();
+    if (rawTarget !== '') {
+      return rawTarget;
+    }
   }
   const gatewayLink = /<a[^>]+href=["'](\.?\/?[a-z]{2}(?:-[A-Za-z]{2,4})?\/index\.html)["']/iu.exec(
     html,
@@ -514,6 +527,91 @@ function findSampleImageTarget(html: string, baseUrl: string): string | null {
   return null;
 }
 
+async function fetchPinnedHttpResponse(
+  url: URL,
+  pinnedIp: string,
+  timeoutMs: number,
+  readBody: boolean,
+): Promise<{
+  readonly status: number;
+  readonly headers: { get(name: string): string | null };
+  readonly finalUrl: string;
+  readonly bodyText?: string;
+}> {
+  const isHttps = url.protocol === 'https:';
+  const hostname = stripIpv6BracketsAndZone(url.hostname);
+  const requestFn = isHttps ? httpsRequest : httpRequest;
+  const family = isIP(pinnedIp) === 6 ? 6 : 4;
+  return new Promise((resolveDone, rejectDone) => {
+    const req = requestFn(
+      {
+        protocol: url.protocol,
+        hostname,
+        port: url.port === '' ? undefined : Number(url.port),
+        path: `${url.pathname}${url.search}`,
+        method: 'GET',
+        headers: {
+          host: url.host,
+          'cache-control': 'no-cache',
+        },
+        lookup: (_host, _opts, cb) => {
+          cb(null, pinnedIp, family);
+        },
+        ...(isHttps
+          ? {
+              servername: isIP(hostname) === 0 ? hostname : undefined,
+              rejectUnauthorized: true,
+            }
+          : {}),
+        signal: AbortSignal.timeout(timeoutMs),
+      },
+      (res) => {
+        const headerAccessor = {
+          get(name: string): string | null {
+            const val = res.headers[name.toLowerCase()];
+            if (typeof val === 'string') return val;
+            if (Array.isArray(val)) return val.join(', ');
+            return null;
+          },
+        };
+        const status = res.statusCode ?? 0;
+        const isRedirect = status >= 300 && status < 400;
+        if (!readBody || isRedirect) {
+          res.resume();
+          resolveDone({ status, headers: headerAccessor, finalUrl: url.toString() });
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let total = 0;
+        let failedSize = false;
+        res.on('data', (chunk: Buffer) => {
+          if (failedSize) return;
+          total += chunk.byteLength;
+          if (total > MAX_PROBE_BODY_BYTES) {
+            failedSize = true;
+            res.destroy();
+            rejectDone(new Error(`响应体超过安全上限（${String(MAX_PROBE_BODY_BYTES)} 字节）`));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          if (failedSize) return;
+          resolveDone({
+            status,
+            headers: headerAccessor,
+            finalUrl: url.toString(),
+            bodyText: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+        res.on('error', rejectDone);
+      },
+    );
+    req.on('error', rejectDone);
+    req.end();
+  });
+}
+
 async function fetchResource(
   targetUrl: string,
   timeoutMs: number,
@@ -548,18 +646,53 @@ async function fetchResource(
     }
 
     try {
-      const res = await fetchImpl(validated.url.toString(), {
-        method: 'GET',
-        cache: 'no-store',
-        redirect: 'manual',
-        headers: { 'cache-control': 'no-cache' },
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+      const pinnedIp =
+        fetchImpl === fetch && guard.blockPrivateNetwork ? validated.resolvedAddress : undefined;
+      let status: number;
+      let location: string | null;
+      let contentType: string | null;
+      let cacheControl: string | null;
+      let contentDisposition: string | null;
+      let finalUrl: string;
+      let bodyText: string | undefined;
 
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get('location');
-        if (location !== null && location.trim() !== '') {
+      if (pinnedIp !== undefined) {
+        const pinnedRes = await fetchPinnedHttpResponse(
+          validated.url,
+          pinnedIp,
+          timeoutMs,
+          readBody,
+        );
+        status = pinnedRes.status;
+        location = pinnedRes.headers.get('location');
+        contentType = pinnedRes.headers.get('content-type');
+        cacheControl = pinnedRes.headers.get('cache-control');
+        contentDisposition = pinnedRes.headers.get('content-disposition');
+        finalUrl = pinnedRes.finalUrl;
+        bodyText = pinnedRes.bodyText;
+      } else {
+        const res = await fetchImpl(validated.url.toString(), {
+          method: 'GET',
+          cache: 'no-store',
+          redirect: 'manual',
+          headers: { 'cache-control': 'no-cache' },
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        status = res.status;
+        location = res.headers.get('location');
+        contentType = res.headers.get('content-type');
+        cacheControl = res.headers.get('cache-control');
+        contentDisposition = res.headers.get('content-disposition');
+        finalUrl = res.url || validated.url.toString();
+        if (readBody && !(status >= 300 && status < 400)) {
+          bodyText = await readResponseTextBounded(res, MAX_PROBE_BODY_BYTES);
+        } else {
           await res.body?.cancel().catch(() => undefined);
+        }
+      }
+
+      if (status >= 300 && status < 400) {
+        if (location !== null && location.trim() !== '') {
           if (hops >= MAX_LIVE_PROBE_REDIRECTS) {
             return {
               result: {
@@ -595,21 +728,11 @@ async function fetchResource(
           continue;
         }
       }
-
-      const contentType = res.headers.get('content-type');
-      const cacheControl = res.headers.get('cache-control');
-      const contentDisposition = res.headers.get('content-disposition');
-      let bodyText: string | undefined;
-      if (readBody) {
-        bodyText = await readResponseTextBounded(res, MAX_PROBE_BODY_BYTES);
-      } else {
-        await res.body?.cancel().catch(() => undefined);
-      }
       return {
         result: {
           url: targetUrl,
-          finalUrl: res.url || validated.url.toString(),
-          status: res.status,
+          finalUrl,
+          status,
           contentType,
           cacheControl,
           contentDisposition,
@@ -668,7 +791,7 @@ async function runPreDeployCheck(
     return { ok: false, failure: preconditionError('dist-missing', DIST_DIR) };
   }
 
-  const formal = await formalLocaleDirectories(distRoot);
+  const formal = await formalLocaleDirectories(distRoot, project.site.locales);
   if (!formal.ok) {
     return { ok: false, failure: formal.failure };
   }
@@ -791,6 +914,19 @@ async function runPreDeployCheck(
       // 忽略不可读辅助文件
     }
   }
+  for (const formalLocale of sortedFormal) {
+    const localeHeadersPath = join(distRoot, formalLocale.locale, '_headers');
+    if (existsSync(localeHeadersPath)) {
+      try {
+        headersToCheck.push({
+          label: `${DIST_DIR}/${formalLocale.locale}/_headers`,
+          text: await readFile(localeHeadersPath, 'utf8'),
+        });
+      } catch {
+        // 忽略不可读辅助文件
+      }
+    }
+  }
   for (const entry of headersToCheck) {
     const badRule = findDoubleWildcardRule(entry.text);
     if (badRule !== null) {
@@ -855,7 +991,7 @@ async function runPreDeployCheck(
         scope: 'pre-deploy',
         target: 'basePath=""',
         message:
-          '若部署到「用户名.github.io/仓库名」子路径仓库而非个人根域名，请确认站点设置与构建 basePath 已设为 /仓库名；推送前确认仓库具备写入与 Pages 设置权。',
+          '当前 basePath 为空，产物使用相对链接，直接部署到「用户名.github.io/仓库名/」子路径仓库也可正常跳转与加载图片，无需填写 basePath；仅当明确希望产出 /仓库名/... 绝对路径前缀时才需设置。',
       });
     }
   } else if (args.platform === 'alibaba-oss') {
@@ -1051,6 +1187,30 @@ async function runLiveProbe(
               message: '语言首页返回了下载附件头部，请改用自定义域名访问。',
             });
           }
+          if (localeEntry.contentType === null || !/text\/html/iu.test(localeEntry.contentType)) {
+            items.push({
+              code: 'live.locale_content_type',
+              severity: 'warning',
+              scope: 'live',
+              target: `${resolvedLocaleUrl} (${localeEntry.contentType ?? '未设置'})`,
+              message: `语言首页内容类型可能异常（当前为 ${localeEntry.contentType ?? '未设置'}，预期 text/html），浏览器可能无法正常渲染网页。`,
+            });
+          }
+          const localeMaxAge = parseMaxAgeSeconds(localeEntry.cacheControl);
+          if (
+            localeEntry.cacheControl !== null &&
+            (/immutable/iu.test(localeEntry.cacheControl) ||
+              (localeMaxAge !== null && localeMaxAge > 3_600))
+          ) {
+            items.push({
+              code: 'live.html_long_cache',
+              severity: 'warning',
+              scope: 'live',
+              target: `${resolvedLocaleUrl} (${localeEntry.cacheControl})`,
+              message: '语言首页 HTML 缓存时间过长，后续发版时访客可能仍看到旧版页面。',
+              action: '建议为 *.html 设置 Cache-Control: no-cache。',
+            });
+          }
           if (localeFetch.bodyText !== undefined && localeFetch.bodyText.length > 0) {
             inspectionHtml = localeFetch.bodyText;
             inspectionBaseUrl = localeEntry.finalUrl ?? resolvedLocaleUrl;
@@ -1105,18 +1265,23 @@ async function runLiveProbe(
         }
         const expectedMime = /\.avif(?:\?|$)/iu.test(sampleAssetUrl) ? 'image/avif' : 'image/webp';
         if (
-          sampleAsset.contentType !== null &&
+          sampleAsset.contentType === null ||
           !sampleAsset.contentType.toLowerCase().includes(expectedMime)
         ) {
+          const shownMime = sampleAsset.contentType ?? '未设置';
           items.push({
             code: 'live.asset_mime',
             severity: 'error',
             scope: 'live',
-            target: `${sampleAssetUrl} (${sampleAsset.contentType})`,
-            message: `图片资源类型识别不正确（当前为 ${sampleAsset.contentType}，应包含 ${expectedMime}），部分浏览器可能无法显示照片。`,
+            target: `${sampleAssetUrl} (${shownMime})`,
+            message: `图片资源类型识别不正确（当前为 ${shownMime}，应包含 ${expectedMime}），部分浏览器可能无法显示照片。`,
           });
         }
-        if (args.platform === 'cloudflare-pages' || args.platform === 'alibaba-oss') {
+        if (
+          args.platform === 'cloudflare-pages' ||
+          args.platform === 'alibaba-oss' ||
+          args.platform === 'tencent-cos'
+        ) {
           const maxAge = parseMaxAgeSeconds(sampleAsset.cacheControl);
           const hasImmutable =
             sampleAsset.cacheControl !== null && /immutable/iu.test(sampleAsset.cacheControl);
@@ -1129,8 +1294,10 @@ async function runLiveProbe(
               message: `抽查到的图片缓存时间偏短或未开永久缓存（当前：${sampleAsset.cacheControl ?? '未设置'}），回访时可能重复下载图片。`,
               action:
                 args.platform === 'cloudflare-pages'
-                  ? '检查站点根目录 _headers 是否包含 /:locale/assets/* 的长缓存规则，并确认没有 /*/assets/* 这类双星号失效写法。'
-                  : '在阿里云 OSS 上用 ossutil set-props 为 */assets/* 补设 public, max-age=31536000, immutable。',
+                  ? '检查站点根目录 _headers 是否包含 /assets/*（单语言平铺）或 /:locale/assets/*（多语言）的长缓存规则，并确认没有 /*/assets/* 这类双星号失效写法。'
+                  : args.platform === 'alibaba-oss'
+                    ? '在阿里云 OSS 上用 ossutil set-props 同时为 assets/* 与 */assets/* 补设 public, max-age=31536000, immutable。'
+                    : '在腾讯云 COS 上为单语言平铺 assets/* 与多语言 */assets/* 补设 Cache-Control: public, max-age=31536000, immutable。',
             });
           }
         }
@@ -1169,9 +1336,22 @@ export async function runDeployCheck(
     }
 
     if (await isProjectRoot(root)) {
-      const pre = await runPreDeployCheck(ctx, root, deployCheck, items);
-      if (pre.ok) {
-        preDeploy = pre.summary;
+      try {
+        const preItems: DeployCheckItem[] = [];
+        const pre = await runPreDeployCheck(ctx, root, deployCheck, preItems);
+        if (pre.ok) {
+          preDeploy = pre.summary;
+        }
+        for (const item of preItems) {
+          items.push(
+            (item.code === 'deploy.dist_stale' || item.code === 'deploy.dist_incomplete') &&
+              item.severity === 'error'
+              ? { ...item, severity: 'warning' }
+              : item,
+          );
+        }
+      } catch {
+        // 线上公网巡检时忽略本地预检异常，继续完成远端网址探测
       }
     }
 

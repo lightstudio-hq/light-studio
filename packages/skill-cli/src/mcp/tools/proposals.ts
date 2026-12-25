@@ -13,6 +13,8 @@ import {
 import { applyProposal, discardProposal } from '../../proposal-engine.js';
 import { buildElicitationPayload } from '../elicitation.js';
 import {
+  assertRemoteSessionOwnership,
+  boundSessionIdForRoot,
   effectiveDeps,
   errorResult,
   okResult,
@@ -163,13 +165,19 @@ async function handleManageProposals(
         typeof args['expectedRevision'] === 'string' ? args['expectedRevision'] : undefined;
       const noCommit = args['noCommit'] === true;
 
-      const sessionId =
+      const explicitSessionId =
         typeof args['sessionId'] === 'string' && args['sessionId'].trim() !== ''
           ? args['sessionId'].trim()
-          : ctx.sessionId;
+          : undefined;
+      const ownershipError = assertRemoteSessionOwnership(ctx, explicitSessionId);
+      if (ownershipError !== null) {
+        return ownershipError;
+      }
+      const sessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
       const applied = await applyProposal(root, proposalId, itemIds, deps, {
         ...(expectedRevision === undefined ? {} : { expectedRevision }),
         noCommit,
+        requireAutoTier: true,
         ...(sessionId === undefined || sessionId === '' ? {} : { sessionId }),
       });
       if (!applied.ok) {
@@ -194,7 +202,18 @@ async function handleManageProposals(
       if (proposalId === '') {
         return missingProposalIdResult(ctx, root, 'discard');
       }
-      const discarded = await discardProposal(root, proposalId, deps);
+      const explicitSessionId =
+        typeof args['sessionId'] === 'string' && args['sessionId'].trim() !== ''
+          ? args['sessionId'].trim()
+          : undefined;
+      const ownershipError = assertRemoteSessionOwnership(ctx, explicitSessionId);
+      if (ownershipError !== null) {
+        return ownershipError;
+      }
+      const sessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
+      const discarded = await discardProposal(root, proposalId, deps, {
+        ...(sessionId === undefined || sessionId === '' ? {} : { sessionId }),
+      });
       if (!discarded.ok) {
         return errorResult('丢弃提案失败', discarded.failure);
       }

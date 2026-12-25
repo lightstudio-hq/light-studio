@@ -28,12 +28,11 @@ if (files.length === 0) {
   process.exit(1);
 }
 
-const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const vitestBin = join(root, 'node_modules', 'vitest', 'vitest.mjs');
 console.log(`样本验收：${files.join('、')}`);
-// Windows 上 `pnpm` 是 .cmd 垫片，`shell: false` 起不来；交给 shell 解析。
-const run = spawnSync(pnpm, ['exec', 'vitest', 'run', ...files], {
+const run = spawnSync(process.execPath, [vitestBin, 'run', ...files], {
   cwd: root,
   stdio: 'inherit',
-  shell: process.platform === 'win32',
+  shell: false,
 });
 process.exit(run.status ?? 1);

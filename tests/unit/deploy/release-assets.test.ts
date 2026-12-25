@@ -138,17 +138,25 @@ describe('生产部署资产与多架构 CI 静态安全基线', () => {
     expect(nginx).toContain('limit_req_zone');
     expect(nginx).toContain('limit_req_status 429');
     expect(nginx).toContain('location = /api/auth/login');
+    expect(nginx).toContain('location = /api/auth/change-password');
     expect(nginx).toContain('location ^~ /api/mcp');
     expect(nginx).toContain('proxy_buffering off');
     expect(nginx).toContain('client_max_body_size 16m');
     // 兼容 Ubuntu 24.04 Nginx 1.24.0：花括号正则加双引号、单独声明 .mjs MIME、标注 http2 兼容写法、不重复输出 expires
     expect(nginx).toContain('listen 443 ssl http2;');
-    expect(nginx).toContain('location ~* "^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?assets/.*\\.mjs$"');
+    expect(nginx).toContain('location ~* "^/(?:[a-z]{2}(?:-[A-Za-z0-9]{2,8})*/)?assets/.*\\.mjs$"');
     expect(nginx).toContain('text/javascript mjs;');
     expect(nginx).toContain(
-      'location ~* "^/(?:[a-z]{2}(?:-[A-Z]{2})?/)?assets/.*\\.(webp|avif|jpg|jpeg|png|css|js|woff2)$"',
+      'location ~* "^/(?:[a-z]{2}(?:-[A-Za-z0-9]{2,8})*/)?assets/.*\\.(webp|avif|jpg|jpeg|png|gif|svg|ico|css|js|woff2|woff|ttf)$"',
     );
+    const assetRegex =
+      /^\/(?:[a-z]{2}(?:-[A-Za-z0-9]{2,8})*\/)?assets\/.*\.(webp|avif|jpg|jpeg|png|gif|svg|ico|css|js|woff2|woff|ttf)$/iu;
+    expect(assetRegex.test('/zh-Hans/assets/photo.webp')).toBe(true);
+    expect(assetRegex.test('/assets/logo.svg')).toBe(true);
+    expect(assetRegex.test('/api/assets/x.png')).toBe(false);
     expect(nginx).toContain('location ~ "^/api/(?:upload|backup/restore)/[^/]+/commit$"');
+    expect(nginx).toContain('location /api/ {');
+    expect(nginx).not.toContain('location ^~ /api/ {');
     expect(nginx).not.toContain('expires 365d;');
 
     const caddy = readRepoFile('deploy/Caddyfile.example');
@@ -190,6 +198,11 @@ describe('生产部署资产与多架构 CI 静态安全基线', () => {
     expect(script).toContain('PSB_BACKUP_COOKIE_FILE');
     expect(script).toContain('PSB_BACKUP_PASSWORD_FILE');
     expect(script).toContain('check_secret_file_mode');
+    expect(script.indexOf('check_secret_file_mode "$BACKUP_ENV_FILE"')).toBeGreaterThan(-1);
+    expect(script.indexOf('check_secret_file_mode "$BACKUP_ENV_FILE"')).toBeLessThan(
+      script.indexOf('. "$BACKUP_ENV_FILE"'),
+    );
+    expect(script).toContain('json_escape_string');
     expect(script).toContain('gzip -t');
     expect(script).toContain('PSB_BACKUP_KEEP');
     expect(script).toContain('/api/backup/archive');
@@ -222,6 +235,10 @@ describe('build-showcase-pages.mjs 运行时产物验证', () => {
         expect(existsSync(target), rel).toBe(true);
         expect(readFileSync(target, 'utf8').trim().length, `${rel} non-empty`).toBeGreaterThan(0);
       }
+      const headers = readFileSync(join(outDir, '_headers'), 'utf8');
+      expect(headers).toContain('Content-Security-Policy:');
+      expect(headers).toContain('X-Frame-Options: DENY');
+      expect(headers).not.toMatch(/^\/\*\/.*assets/mu);
       const indexHtml = readFileSync(join(outDir, 'index.html'), 'utf8');
       expect(indexHtml).toContain('./swiss-editorial/');
       expect(indexHtml).toContain('./soft-minimal/');

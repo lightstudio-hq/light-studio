@@ -171,6 +171,10 @@
           look: '干净素底骨架 · 自由增减板块与自定义目录',
         },
       },
+      styleFamilies: {
+        'swiss-editorial': '瑞士杂志风',
+        'soft-minimal': '柔和极简风',
+      },
     },
     'zh-TW': {
       windowTitle: 'Light Studio · 光影工坊',
@@ -331,6 +335,10 @@
           pages: ['基礎首頁'],
           look: '乾淨素底骨架 · 自由增減版塊與自訂目錄',
         },
+      },
+      styleFamilies: {
+        'swiss-editorial': '瑞士雜誌風',
+        'soft-minimal': '柔和極簡風',
       },
     },
     en: {
@@ -499,6 +507,10 @@
           look: 'Clean neutral frame · Build sections and custom navigation freely',
         },
       },
+      styleFamilies: {
+        'swiss-editorial': 'Swiss Editorial',
+        'soft-minimal': 'Soft Minimal',
+      },
     },
     ja: {
       windowTitle: 'Light Studio',
@@ -664,6 +676,10 @@
           pages: ['基本ホーム'],
           look: 'クリーンな素地フレーム · 自由にセクションと構成を追加',
         },
+      },
+      styleFamilies: {
+        'swiss-editorial': 'スイス・エディトリアル',
+        'soft-minimal': 'ソフト・ミニマル',
       },
     },
   };
@@ -1036,8 +1052,73 @@
     if (restoreOpenBtn) {
       restoreOpenBtn.disabled = nextBusy;
     }
+    if (restoreCloseBtn) {
+      restoreCloseBtn.disabled = nextBusy;
+    }
+    if (restoreCancelBtn) {
+      restoreCancelBtn.disabled = nextBusy;
+    }
+    if (restorePickArchiveBtn) {
+      restorePickArchiveBtn.disabled = nextBusy;
+    }
+    if (restorePickDirBtn) {
+      restorePickDirBtn.disabled = nextBusy;
+    }
     if (pickDirBtn) {
       pickDirBtn.disabled = nextBusy;
+    }
+    if (clearDirBtn) {
+      clearDirBtn.disabled = nextBusy;
+    }
+    if (openExistingDirBtn) {
+      openExistingDirBtn.disabled = nextBusy;
+    }
+    if (pickSeedFilesBtn) {
+      pickSeedFilesBtn.disabled = nextBusy;
+    }
+    if (pickSeedDirBtn) {
+      pickSeedDirBtn.disabled = nextBusy;
+    }
+    if (clearSeedBtn) {
+      clearSeedBtn.disabled = nextBusy;
+    }
+    if (siteNameInput) {
+      siteNameInput.disabled = nextBusy;
+    }
+    if (siteAuthorInput) {
+      siteAuthorInput.disabled = nextBusy;
+    }
+    if (siteSourceLocaleSelect) {
+      siteSourceLocaleSelect.disabled = nextBusy;
+    }
+    if (templateSelect) {
+      templateSelect.disabled = nextBusy;
+    }
+    if (previewApplyBtn) {
+      previewApplyBtn.disabled = nextBusy;
+    }
+    if (uiLangSelect) {
+      uiLangSelect.disabled = nextBusy;
+    }
+    if (themeToggleBtn) {
+      themeToggleBtn.disabled = nextBusy;
+    }
+    if (recentSearchInput) {
+      recentSearchInput.disabled = nextBusy;
+    }
+    for (var p = 0; p < previewButtons.length; p += 1) {
+      previewButtons[p].disabled = nextBusy;
+    }
+    for (var c = 0; c < templateCards.length; c += 1) {
+      var tplCard = templateCards[c];
+      tplCard.classList.toggle('is-disabled', nextBusy);
+      tplCard.setAttribute('aria-disabled', nextBusy ? 'true' : 'false');
+      if (nextBusy) {
+        tplCard.setAttribute('tabindex', '-1');
+      }
+    }
+    if (!nextBusy) {
+      syncTemplateSelection(selectedTemplate);
     }
     if (restoreSubmitBtn) {
       restoreSubmitBtn.textContent =
@@ -1047,6 +1128,7 @@
     for (var i = 0; i < recentBtns.length; i += 1) {
       recentBtns[i].disabled = nextBusy;
     }
+    syncSiteLocaleControls();
     syncCreateEnabled();
     syncRestoreSubmitState();
   }
@@ -1078,7 +1160,7 @@
     }
     if (siteBilingualBtn) {
       var allowBilingual = normalized !== 'en';
-      siteBilingualBtn.disabled = !allowBilingual;
+      siteBilingualBtn.disabled = busy || !allowBilingual;
       siteBilingualBtn.setAttribute(
         'aria-pressed',
         allowBilingual && bilingualEnglish ? 'true' : 'false',
@@ -1292,7 +1374,7 @@
   }
 
   function closeRestoreDialog() {
-    if (!restoreDialog) {
+    if (!restoreDialog || busy) {
       return;
     }
     if (typeof restoreDialog.close === 'function' && restoreDialog.open) {
@@ -1383,7 +1465,9 @@
       var subSpan = document.createElement('span');
       subSpan.className = 'np-recent-sub';
       var tplInfo = entry.templateId ? m.templates[entry.templateId] : null;
-      var tplName = tplInfo ? tplInfo.name + ' · ' : '';
+      var familyName =
+        !tplInfo && entry.templateId && m.styleFamilies ? m.styleFamilies[entry.templateId] : null;
+      var tplName = tplInfo ? tplInfo.name + ' · ' : familyName ? familyName + ' · ' : '';
       subSpan.textContent = tplName + shortDirLabel(entry.root);
 
       itemBtn.appendChild(titleSpan);
@@ -1659,6 +1743,9 @@
 
   if (themeToggleBtn) {
     themeToggleBtn.addEventListener('click', function () {
+      if (busy) {
+        return;
+      }
       var cur = document.documentElement.getAttribute('data-theme');
       applyTheme(cur === 'light' ? 'dark' : 'light');
     });
@@ -1666,6 +1753,9 @@
 
   if (uiLangSelect) {
     uiLangSelect.addEventListener('change', function () {
+      if (busy) {
+        return;
+      }
       applyUiLanguage(uiLangSelect.value, { notifyDesktop: true });
     });
   }
@@ -1673,6 +1763,9 @@
   for (var i = 0; i < templateCards.length; i += 1) {
     (function (card) {
       card.addEventListener('click', function (event) {
+        if (busy) {
+          return;
+        }
         var target = event.target;
         if (target && target.closest && target.closest('[data-preview-template]')) {
           return;
@@ -1680,6 +1773,9 @@
         syncTemplateSelection(card.getAttribute('data-template'));
       });
       card.addEventListener('keydown', function (event) {
+        if (busy) {
+          return;
+        }
         var idx = templateCards.indexOf(card);
         if (idx < 0) {
           return;
@@ -1708,6 +1804,9 @@
     (function (btn) {
       btn.addEventListener('click', function (event) {
         event.stopPropagation();
+        if (busy) {
+          return;
+        }
         var tid = btn.getAttribute('data-preview-template');
         if (tid) {
           openTemplatePreview(tid);
@@ -1724,6 +1823,9 @@
   }
   if (previewApplyBtn) {
     previewApplyBtn.addEventListener('click', function () {
+      if (busy) {
+        return;
+      }
       syncTemplateSelection(previewingTemplateId);
       closeTemplatePreview();
     });
@@ -1791,6 +1893,9 @@
 
   if (clearDirBtn) {
     clearDirBtn.addEventListener('click', function () {
+      if (busy) {
+        return;
+      }
       pickedDir = null;
       dirInspection = null;
       renderDirInspection();
@@ -1858,6 +1963,9 @@
 
   if (clearSeedBtn) {
     clearSeedBtn.addEventListener('click', function () {
+      if (busy) {
+        return;
+      }
       seedState = { mode: 'none', dir: null, files: [], photoCount: 0 };
       renderSeedSummary();
     });
@@ -1970,6 +2078,13 @@
   if (restoreCancelBtn) {
     restoreCancelBtn.addEventListener('click', closeRestoreDialog);
   }
+  if (restoreDialog) {
+    restoreDialog.addEventListener('cancel', function (e) {
+      if (busy) {
+        e.preventDefault();
+      }
+    });
+  }
 
   if (restorePickArchiveBtn) {
     restorePickArchiveBtn.addEventListener('click', async function () {
@@ -2037,15 +2152,23 @@
           targetRoot: restoreState.targetRoot || undefined,
         });
         if (res && !res.ok && !res.canceled) {
+          var errMsg = res.message || m.restoreFailedFallback;
           if (restoreErrorEl) {
             restoreErrorEl.hidden = false;
-            restoreErrorEl.textContent = res.message || m.restoreFailedFallback;
+            restoreErrorEl.textContent = errMsg;
+          }
+          if (restoreDialog && !restoreDialog.open) {
+            showStatus(errMsg, 'error');
           }
         }
       } catch (error) {
+        var catchMsg = error && error.message ? error.message : String(error);
         if (restoreErrorEl) {
           restoreErrorEl.hidden = false;
-          restoreErrorEl.textContent = error && error.message ? error.message : String(error);
+          restoreErrorEl.textContent = catchMsg;
+        }
+        if (restoreDialog && !restoreDialog.open) {
+          showStatus(catchMsg, 'error');
         }
       } finally {
         setBusy(false, '');

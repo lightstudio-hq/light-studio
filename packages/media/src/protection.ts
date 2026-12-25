@@ -69,18 +69,47 @@ function roundMetric(value: number): number {
   return Math.round(value * 10000) / 10000;
 }
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter('zh', { granularity: 'grapheme' });
+
+function splitGraphemes(text: string): string[] {
+  return Array.from(GRAPHEME_SEGMENTER.segment(text), (item) => item.segment);
+}
+
+function fitSingleLine(
+  text: string,
+  initialSize: number,
+  maxWidth: number,
+  minSize = 8,
+): {
+  text: string;
+  size: number;
+} {
+  let size = initialSize;
+  while (size > minSize && estimateTextWidth(text, size) > maxWidth) {
+    size -= 1;
+  }
+  if (estimateTextWidth(text, size) <= maxWidth) {
+    return { text, size };
+  }
+  const clusters = splitGraphemes(text);
+  while (clusters.length > 1 && estimateTextWidth(`${clusters.join('')}…`, size) > maxWidth) {
+    clusters.pop();
+  }
+  return { text: `${clusters.join('')}…`, size };
+}
+
 function sanitizeText(raw: string | null | undefined, maxLen = 120): string {
   if (typeof raw !== 'string') {
     return '';
   }
   let out = '';
   for (const ch of raw) {
-    const code = ch.charCodeAt(0);
-    if (code >= 0x20 && code !== 0x7f) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 0x20 && code !== 0x7f && (code < 0xd800 || code > 0xdfff)) {
       out += ch;
     }
   }
-  return out.trim().slice(0, maxLen);
+  return splitGraphemes(out.trim()).slice(0, maxLen).join('');
 }
 
 function escapeXml(value: string): string {
@@ -242,7 +271,7 @@ export function normalizeProtectionForDigest(
       opacity: roundMetric(clampNumber(wm.opacity, 0.45, 0.1, 0.95)),
       scale: roundMetric(clampNumber(wm.scale, 0.16, 0.05, 0.4)),
       margin: roundMetric(clampNumber(wm.margin, 0.03, 0.01, 0.15)),
-      logoSha256: wm.mode === 'logo' ? (wm.logoSha256 ?? wm.logoAbsPath ?? null) : null,
+      logoSha256: wm.mode === 'logo' ? (wm.logoSha256 ?? null) : null,
     };
   }
   if (isExifFrameActive(protection?.exifFrame) && protection?.exifFrame !== undefined) {
@@ -324,13 +353,20 @@ async function renderTextWatermarkOverlay(
 
   const padX = Math.max(8, Math.round(fontSize * 0.5));
   const padY = Math.max(4, Math.round(fontSize * 0.35));
-  const boxW = Math.min(photoW, estimateTextWidth(label, fontSize) + padX * 2);
+  const maxTextWidth = Math.max(16, photoW - padX * 2);
+  const fittedLabel =
+    estimateTextWidth(label, fontSize) + padX * 2 > photoW
+      ? fitSingleLine(label, fontSize, maxTextWidth, 8)
+      : { text: label, size: fontSize };
+  fontSize = fittedLabel.size;
+  const displayLabel = fittedLabel.text;
+  const boxW = Math.min(photoW, estimateTextWidth(displayLabel, fontSize) + padX * 2);
   const boxH = Math.min(photoH, Math.ceil(fontSize * 1.4) + padY * 2);
   const { left, top } = computeOverlayOrigin(photoW, photoH, boxW, boxH, position, marginPx);
 
   const shadowAlpha = roundMetric(Math.min(0.85, opacity * 0.72));
   const fillAlpha = roundMetric(opacity);
-  const escaped = escapeXml(label);
+  const escaped = escapeXml(displayLabel);
   const textY = Math.round(boxH / 2 + fontSize * 0.34);
   const textX = Math.round(boxW / 2);
 
@@ -439,28 +475,6 @@ function buildExifFrameStripSvg(
   const padX = Math.max(12, Math.round(width * 0.032));
   const mainSize = Math.max(9, Math.min(20, Math.round(stripH * 0.25)));
   const subSize = Math.max(8, Math.min(17, Math.round(stripH * 0.21)));
-
-  const fitSingleLine = (
-    text: string,
-    initialSize: number,
-    maxWidth: number,
-  ): {
-    text: string;
-    size: number;
-  } => {
-    let size = initialSize;
-    while (size > 8 && estimateTextWidth(text, size) > maxWidth) {
-      size -= 1;
-    }
-    if (estimateTextWidth(text, size) <= maxWidth) {
-      return { text, size };
-    }
-    let trimmed = text;
-    while (trimmed.length > 1 && estimateTextWidth(`${trimmed}…`, size) > maxWidth) {
-      trimmed = trimmed.slice(0, -1);
-    }
-    return { text: `${trimmed}…`, size };
-  };
 
   const hasBoth = leftLine.length > 0 && rightLine.length > 0;
   const availableW = Math.max(40, width - padX * 2);

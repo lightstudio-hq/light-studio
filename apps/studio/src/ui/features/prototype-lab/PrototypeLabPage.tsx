@@ -7,6 +7,7 @@
 import '../../styles/prototype-lab.css';
 
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from '@psb/ui-kit';
 
 import {
   createPrototypeClient,
@@ -91,21 +92,12 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   const deleteModalRef = useRef<HTMLDivElement | null>(null);
   useDialogFocus(deleteModalRef, confirmDeleteOpen);
 
-  useEffect(() => {
-    if (!confirmDeleteOpen || typeof window === 'undefined') {
-      return;
+  useEscapeLayer(confirmDeleteOpen, ESCAPE_LAYER_PRIORITY.modal, () => {
+    if (!busy) {
+      setConfirmDeleteOpen(false);
     }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        setConfirmDeleteOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [busy, confirmDeleteOpen]);
+    return true;
+  });
   const [prototypes, setPrototypes] = useState<readonly PrototypeManifestView[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
@@ -332,22 +324,6 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
     }
   };
 
-  useEffect(() => {
-    if (!confirmDeleteOpen || typeof window === 'undefined') {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !busy) {
-        event.preventDefault();
-        setConfirmDeleteOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [busy, confirmDeleteOpen]);
-
   const previewUrl =
     selected !== null
       ? `${client.buildPreviewUrl(selected.id, { tone, motion, photoSeed })}&rev=${String(previewRev)}`
@@ -501,7 +477,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
                 key={previewUrl}
                 className="proto-iframe"
                 data-psb="proto-preview-iframe"
-                sandbox="allow-scripts allow-same-origin"
+                sandbox="allow-scripts"
                 src={previewUrl}
                 title={selected.title}
               />

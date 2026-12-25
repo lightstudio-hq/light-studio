@@ -59,7 +59,7 @@ sources:
    ```sh
    aliyun ossutil sync ./v10 oss://example-photo-bucket/ --region cn-hongkong -j 8 --delete --force
    aliyun ossutil set-props oss://example-photo-bucket/ -r --region cn-hongkong -j 10 --include "*.html" --cache-control "no-cache" --metadata-directive update --force
-   aliyun ossutil set-props oss://example-photo-bucket/ -r --region cn-hongkong -j 10 --include "*/assets/*" --cache-control "public, max-age=31536000, immutable" --metadata-directive update --force
+   aliyun ossutil set-props oss://example-photo-bucket/ -r --region cn-hongkong -j 10 --include "assets/*" --include "*/assets/*" --cache-control "public, max-age=31536000, immutable" --metadata-directive update --force
    ```
 
 4. 在未登录浏览器访问 `http://photos.example.com/`（如需 `HTTPS` 小绿锁，请在 OSS 控制台「域名管理」或阿里云 CDN 挂载免费单域名 SSL 证书）。实测入口自动跳往 `/zh-CN/index.html`，`zh-CN/street/` 等深层页面直接刷新返回 `200`，右上角语言菜单在 `390 px` 窄屏与深层栏目切换正常，全部 36 幅作品 AVIF/WebP 与《夜雨街口八帧》`08 / 08` 及建筑对比均正常。
@@ -69,7 +69,7 @@ sources:
 
 - [x] 首页、街头、建筑、关于页与作品详情通过自定义域名直接刷新返回 `200`。
 - [x] 简中、繁中、英文、日文在同一栏目互切与 `390 px` 窄屏下拉菜单均不迷路、不裁切。
-- [x] AVIF（`image/avif`）、WebP（`image/webp`）与 ES 模块（`text/javascript`）正常加载；经 `set-props` 后实测 HTML 返回 `no-cache`，`/:locale/assets/*` 返回 `public, max-age=31536000, immutable`。
+- [x] AVIF（`image/avif`）、WebP（`image/webp`）与 ES 模块（`text/javascript`）正常加载；经 `set-props` 后实测 HTML 返回 `no-cache`，单语言平铺 `assets/*` 与多语言 `/:locale/assets/*` 均返回 `public, max-age=31536000, immutable`。
 - [ ] N/A（仅自托管）后台 HTTPS 与管理员登录 Cookie 的持久性（静态公开站可选在控制台挂载 SSL 证书实现 HTTPS）。
 - [ ] N/A（仅自托管）RAW/HEIC 分片上传与代理请求体限制。
 - [ ] N/A（仅自托管）整项目 `.tar.gz` 备份与三步恢复。

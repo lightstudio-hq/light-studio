@@ -20,7 +20,7 @@ version: 4
 
 1. **Initialize a new site**: Run `psb init --root .` (supports `--name`, `--author`, `--source-locale`, `--locales`, `--site-template`, `--assets`; run `psb --help` for flags). `psb init` scaffolds a v2 project, idempotently writes root `AGENTS.md` and `.agents/skills/` (19 skills), and creates the initial commit.
 2. **Create work/collection skeletons**:
-   - Inspect `psb content list` or MCP `psb_query_library` / `psb_list_pages_and_collections` first to confirm asset IDs and existing structure.
+   - Inspect `psb content list` (works, collections, and pages only—not assets) for existing structure; look up asset IDs via MCP `psb_query_library` / `psb_list_assets_and_works` or `content/assets.json`.
    - On CLI, create one entity at a time via `psb content work create` and `psb content collection create`; via MCP, prefer `psb_create_work`, `psb_manage_collection`, or `psb_upsert_works_and_collections` (including collection placement and cover).
    - For CLI membership/parent updates, use `psb link set` (`--work` / `--collection` / `--nav`)—never hand-edit files for linking.
 3. **Prompt for naming**: Remind the user right away to give the new skeleton a real title—placeholder names do not count as finished content.

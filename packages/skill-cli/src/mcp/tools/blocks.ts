@@ -33,6 +33,7 @@ import {
 } from '@psb/project-io';
 import { renderBlockPage, type BlockOutputFile, type BlockRenderBundle } from '@psb/site-runtime';
 import {
+  MAX_CUSTOM_BLOCK_SCRIPT_BYTES,
   blockResourceView,
   buildThemeTokensCss,
   buildThemeTokensSnapshot,
@@ -42,6 +43,8 @@ import {
   loadProjectBlocksCatalog,
   loadStyleFamily,
   projectBlockResourceView,
+  sanitizePrototypeCss,
+  sanitizePrototypeFragmentHtml,
   validateCustomBlockScript,
   type BlockBundle,
   type BlockManifest,
@@ -325,8 +328,20 @@ async function handleCustomBlockStudio(
 
   const inlineCss = typeof args['css'] === 'string' ? args['css'] : undefined;
   const inlineScript = typeof args['script'] === 'string' ? args['script'] : undefined;
+  const maxInlineCssBytes = 128 * 1024;
 
   if (action === 'audit' && (inlineCss !== undefined || inlineScript !== undefined)) {
+    if (inlineCss !== undefined && Buffer.byteLength(inlineCss, 'utf8') > maxInlineCssBytes) {
+      return errorResult(`内联 css 大小超过上限（${String(maxInlineCssBytes)} 字节）`);
+    }
+    if (
+      inlineScript !== undefined &&
+      Buffer.byteLength(inlineScript, 'utf8') > MAX_CUSTOM_BLOCK_SCRIPT_BYTES
+    ) {
+      return errorResult(
+        `内联 script 大小超过上限（${String(MAX_CUSTOM_BLOCK_SCRIPT_BYTES)} 字节）`,
+      );
+    }
     const cssAudit =
       inlineCss === undefined ? null : inspectCssScope(inlineCss, { allowFontFace: false });
     const scriptAudit = inlineScript === undefined ? null : validateCustomBlockScript(inlineScript);
@@ -646,6 +661,8 @@ function buildPrototypeAuditHtml(options: {
       // 忽略非法 data.json，保留原始占位符供视觉检查暴露。
     }
   }
+  const safeFragment = sanitizePrototypeFragmentHtml(renderedFragment);
+  const safeStyleCss = sanitizePrototypeCss(options.styleCss);
   const tokensCss = buildThemeTokensCss(options.theme);
   const csp =
     "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
@@ -660,9 +677,9 @@ function buildPrototypeAuditHtml(options: {
     '</title><style>' +
     tokensCss +
     '\nbody{margin:0;background:var(--psb-bg,#0b0c0e);color:var(--psb-ink,#f0eee6);font-family:var(--psb-font-body,system-ui,sans-serif);}\n' +
-    options.styleCss +
+    safeStyleCss +
     '</style></head><body><main id="psb-main">' +
-    renderedFragment +
+    safeFragment +
     '</main>' +
     (options.hasExternalScript ? '<script type="module" src="script.mjs"></script>' : '') +
     '</body></html>'
@@ -816,7 +833,10 @@ async function handlePreviewAndAudit(
       };
 
       const scriptSource = workspace.files['script.mjs'];
-      const hasScript = typeof scriptSource === 'string' && scriptSource.trim().length > 0;
+      const hasScript =
+        typeof scriptSource === 'string' &&
+        scriptSource.trim().length > 0 &&
+        validateCustomBlockScript(scriptSource).ok;
       const htmlDoc = buildPrototypeAuditHtml({
         title: workspace.manifest.title,
         fragmentHtml: workspace.files['fragment.html'] ?? '',
@@ -1631,8 +1651,14 @@ export const BLOCKS_TOOL_ENTRIES: readonly McpToolEntry[] = [
           blockId: { type: 'string' },
           version: { type: 'string' },
           variantId: { type: 'string' },
-          css: { type: 'string', description: 'audit 模式可直接传入待检查 CSS 文本。' },
-          script: { type: 'string', description: 'audit 模式可直接传入待检查 script.mjs 文本。' },
+          css: {
+            type: 'string',
+            description: 'audit 模式可直接传入待检查 CSS 文本（上限 128 KiB）。',
+          },
+          script: {
+            type: 'string',
+            description: 'audit 模式可直接传入待检查 script.mjs 文本（上限 32 KiB）。',
+          },
         },
         additionalProperties: false,
       },

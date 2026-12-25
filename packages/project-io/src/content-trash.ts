@@ -13,6 +13,8 @@
  * `lstat`/`realpath` 双向围栏，永久清理只对单一文件执行 `unlink`，严禁递归删除。
  */
 
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, realpath, unlink } from 'node:fs/promises';
 import { basename, join, relative, resolve, sep } from 'node:path';
 
@@ -46,6 +48,7 @@ import {
 } from './paths.js';
 import { ID_PATTERN } from './project.js';
 import { isPathWithinRoot } from './project-blocks.js';
+import { resolveSafeOriginalPath } from './original-path.js';
 import { readProjectDocument, writeProject, writeProjectV2 } from './project-file.js';
 import {
   isActiveTrashEntry,
@@ -99,6 +102,7 @@ export type RestoreWorkFailureReason =
   | 'already-exists'
   | 'file-missing'
   | 'missing-asset'
+  | 'single-asset-conflict'
   | 'path-escape'
   | 'unreadable';
 
@@ -117,6 +121,7 @@ export type RestoreWorkOutcome =
       readonly ok: false;
       readonly reason: RestoreWorkFailureReason;
       readonly missingAssetIds?: readonly string[];
+      readonly conflictingWorkId?: string;
       readonly detail?: string;
     };
 
@@ -332,8 +337,36 @@ async function verifyTrashContentFile(
   }
 }
 
+function sha256FileStream(absPath: string): Promise<string> {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const hash = createHash('sha256');
+    const stream = createReadStream(absPath);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolvePromise(hash.digest('hex')));
+    stream.on('error', rejectPromise);
+  });
+}
+
 async function probeEntryFileMissing(root: string, entry: TrashManifestEntry): Promise<boolean> {
-  if (entry.fileMissing === true || entry.trashPath.trim() === '') {
+  if (entry.fileMissing === true) {
+    return true;
+  }
+  if (entry.kind === 'asset' && entry.trashPath.trim() === '') {
+    const expectedSha = entry.assetSnapshot?.sha256;
+    if (typeof expectedSha !== 'string' || !/^[0-9a-f]{64}$/u.test(expectedSha)) {
+      return true;
+    }
+    const resolvedLive = await resolveSafeOriginalPath(root, entry.originalPath);
+    if (!resolvedLive.ok) {
+      return true;
+    }
+    try {
+      return (await sha256FileStream(resolvedLive.realPath)) !== expectedSha;
+    } catch {
+      return true;
+    }
+  }
+  if (entry.trashPath.trim() === '') {
     return true;
   }
   const normalized = entry.trashPath.replace(/\\/gu, '/');
@@ -430,22 +463,55 @@ function allocateSafeAddress(
   parentPrefix: string | null,
 ): string {
   const prefix = parentPrefix === null ? '' : `${parentPrefix}/`;
-  const maxBaseLen = Math.max(4, ADDRESS_MAX_LENGTH - prefix.length - 6);
-  const cleanBase = sanitizeSlugSegment(baseStem).slice(0, maxBaseLen) || 'item';
+  const remaining = ADDRESS_MAX_LENGTH - prefix.length;
+  const isFreeCandidate = (candidate: string): boolean =>
+    candidate.length > 0 &&
+    candidate.length <= ADDRESS_MAX_LENGTH &&
+    checkAddressFormat(candidate) &&
+    !RESERVED_LOWER.has(candidate.toLowerCase()) &&
+    !takenLower.has(candidate.toLowerCase());
 
+  if (remaining >= 1) {
+    const rawBase = sanitizeSlugSegment(baseStem) || 'item';
+    const baseAtLimit = rawBase.slice(0, remaining).replace(/-+$/u, '');
+    if (baseAtLimit !== '') {
+      const first = `${prefix}${baseAtLimit}`;
+      if (isFreeCandidate(first)) {
+        return first;
+      }
+    }
+    for (let suffix = 2; suffix < 10_002; suffix += 1) {
+      const suffixText = `-${String(suffix)}`;
+      const roomForBase = remaining - suffixText.length;
+      if (roomForBase >= 1) {
+        const trimmedBase = rawBase.slice(0, roomForBase).replace(/-+$/u, '');
+        if (trimmedBase !== '') {
+          const candidate = `${prefix}${trimmedBase}${suffixText}`;
+          if (isFreeCandidate(candidate)) {
+            return candidate;
+          }
+        }
+      }
+      const compactSeg = suffix.toString(36);
+      if (compactSeg.length <= remaining) {
+        const compactCandidate = `${prefix}${compactSeg}`;
+        if (isFreeCandidate(compactCandidate)) {
+          return compactCandidate;
+        }
+      }
+    }
+  }
+
+  // 父前缀几乎占满 60 字符时无法再挂子段，回落到根级且保证 ≤ 60 字符。
+  const rootStem = `r-${Date.now().toString(36)}`;
   for (let suffix = 0; suffix < 10_000; suffix += 1) {
-    const seg = suffix === 0 ? cleanBase : `${cleanBase}-${String(suffix + 1)}`;
-    const candidate = `${prefix}${seg}`;
-    if (
-      candidate.length <= ADDRESS_MAX_LENGTH &&
-      checkAddressFormat(candidate) &&
-      !RESERVED_LOWER.has(candidate.toLowerCase()) &&
-      !takenLower.has(candidate.toLowerCase())
-    ) {
+    const seg = suffix === 0 ? rootStem : `${rootStem}-${String(suffix + 1)}`;
+    const candidate = seg.slice(0, ADDRESS_MAX_LENGTH).replace(/-+$/u, '');
+    if (isFreeCandidate(candidate)) {
       return candidate;
     }
   }
-  return `${prefix}item-${Date.now().toString(36)}`;
+  return `r-${Math.floor(Date.now() / 1000).toString(36)}`.slice(0, ADDRESS_MAX_LENGTH);
 }
 
 function ensureEntityAddresses(params: {
@@ -459,6 +525,7 @@ function ensureEntityAddresses(params: {
   readonly nextAddresses: Record<string, Record<string, string>>;
   readonly changed: boolean;
   readonly adjustedAddresses: Record<string, string>;
+  readonly homeIndexConflict: boolean;
 } {
   const nextAddresses: Record<string, Record<string, string>> = {};
   for (const [locale, table] of Object.entries(params.currentAddresses)) {
@@ -487,6 +554,12 @@ function ensureEntityAddresses(params: {
         changed = true;
         continue;
       }
+      return {
+        nextAddresses,
+        changed: false,
+        adjustedAddresses: {},
+        homeIndexConflict: true,
+      };
     }
 
     const parentAddr = params.parentId === null ? undefined : table[params.parentId];
@@ -523,7 +596,7 @@ function ensureEntityAddresses(params: {
     changed = true;
   }
 
-  return { nextAddresses, changed, adjustedAddresses };
+  return { nextAddresses, changed, adjustedAddresses, homeIndexConflict: false };
 }
 
 /**
@@ -705,6 +778,32 @@ export async function restoreWorkFromTrash(
   const missingAssetIds = requiredAssetIds.filter((assetId) => !liveAssetIds.has(assetId));
   if (missingAssetIds.length > 0) {
     return { ok: false, reason: 'missing-asset', missingAssetIds };
+  }
+
+  // 单图作品唯一性守卫（含 withdrawn: true 现存作品）：防止恢复后同一原片出现两件单图作品。
+  if (work.kind === 'single') {
+    const worksDir = worksDirPath(root);
+    for (const file of await listMarkdownFiles(worksDir)) {
+      let otherText: string;
+      try {
+        otherText = await readFile(join(worksDir, file), 'utf8');
+      } catch {
+        continue;
+      }
+      const otherFront = readFrontMatter(otherText);
+      if (!isRecord(otherFront)) {
+        continue;
+      }
+      const otherId =
+        typeof otherFront['id'] === 'string' ? otherFront['id'] : file.slice(0, -'.md'.length);
+      if (
+        otherId !== workId &&
+        otherFront['kind'] === 'single' &&
+        otherFront['assetId'] === work.assetId
+      ) {
+        return { ok: false, reason: 'single-asset-conflict', conflictingWorkId: otherId };
+      }
+    }
   }
 
   // 读取 project.json 核验地址池。
@@ -1156,7 +1255,12 @@ export async function restorePageFromTrash(
 
   const addressCheck =
     page.kind === 'detail-preset'
-      ? { nextAddresses: projectDoc.value.addresses, changed: false, adjustedAddresses: {} }
+      ? {
+          nextAddresses: projectDoc.value.addresses,
+          changed: false,
+          adjustedAddresses: {},
+          homeIndexConflict: false,
+        }
       : ensureEntityAddresses({
           locales: projectDoc.value.site.locales,
           currentAddresses: projectDoc.value.addresses,
@@ -1165,6 +1269,14 @@ export async function restorePageFromTrash(
           parentId: effectiveParentId,
           isHome: page.kind === 'home',
         });
+
+  if (addressCheck.homeIndexConflict) {
+    return {
+      ok: false,
+      reason: 'home-protected',
+      detail: 'index address is already occupied by another entity',
+    };
+  }
 
   try {
     await mkdir(pagesDir, { recursive: true });

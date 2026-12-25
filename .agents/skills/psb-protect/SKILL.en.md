@@ -19,7 +19,7 @@ version: 4
 
 ## How I Work
 
-1. **Inspect current settings first**: Check `psb://site/overview` or `psb content list` to confirm project version and assets; v2 sites support the built-in `settings.mediaProtection` suite (all toggles default off).
+1. **Inspect current settings first**: Check `psb://site/overview` or `project.json` to confirm project version and protection settings (`psb content list` lists works, collections, and pages only—check `content/assets.json` for asset IDs); v2 sites support the built-in `settings.mediaProtection` suite (all toggles default off).
 2. **Three built-in non-destructive protections (`assets/originals/` remains 100% read-only)**:
    - **Visible watermark (`watermark`)**: text watermark or transparent PNG logo with 5 corner/center positions, opacity, scale, and safe margin.
    - **Camera EXIF gallery frame (`exifFrame`)**: paper-white or darkroom-ink bottom strip with configurable scale and camera/lens/exposure/year/title/author checkboxes; **strictly excludes GPS coordinates**.

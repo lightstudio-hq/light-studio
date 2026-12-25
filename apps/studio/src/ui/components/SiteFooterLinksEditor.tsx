@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 import {
   ArrowDownIcon,
   ArrowUpIcon,
@@ -117,7 +117,21 @@ export interface SiteFooterLinksEditorProps {
 
 export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactElement {
   const copy = pickText(COPY, props.uiLocale);
+  const contentLocale: Locale =
+    props.activeLocale === 'zh-TW' || props.activeLocale === 'en' || props.activeLocale === 'ja'
+      ? props.activeLocale
+      : 'zh-CN';
+  const contentCopy = pickText(COPY, contentLocale);
   const canAdd = !props.disabled && props.items.length < MAX_SITE_FOOTER_LINKS;
+  const nextKeySeqRef = useRef(1);
+  const [rowKeys, setRowKeys] = useState<string[]>(() =>
+    props.items.map((_, idx) => `fl-${String(idx)}`),
+  );
+
+  const activeRowKeys = Array.from(
+    { length: props.items.length },
+    (_, idx) => rowKeys[idx] ?? `fl-init-${String(idx)}`,
+  );
 
   const updateRow = (
     index: number,
@@ -132,6 +146,12 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
     if (target < 0 || target >= props.items.length) {
       return;
     }
+    const nextKeys = [...activeRowKeys];
+    const [movedKey] = nextKeys.splice(index, 1);
+    if (movedKey !== undefined) {
+      nextKeys.splice(target, 0, movedKey);
+      setRowKeys(nextKeys);
+    }
     const next = [...props.items];
     const [moved] = next.splice(index, 1);
     if (moved !== undefined) {
@@ -141,6 +161,7 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
   };
 
   const removeRow = (index: number): void => {
+    setRowKeys(activeRowKeys.filter((_, idx) => idx !== index));
     props.onChange(props.items.filter((_, idx) => idx !== index));
   };
 
@@ -148,6 +169,7 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
     if (!canAdd) {
       return;
     }
+    setRowKeys([...activeRowKeys, `fl-add-${String(nextKeySeqRef.current++)}`]);
     props.onChange([...props.items, row]);
   };
 
@@ -190,7 +212,7 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
               <div
                 className="psb-footer-link-row"
                 data-psb={`settings-footer-link-row-${String(index)}`}
-                key={index}
+                key={activeRowKeys[index] ?? `fl-fallback-${String(index)}`}
               >
                 <div className="psb-footer-link-fields">
                   <input
@@ -328,7 +350,7 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
           disabled={!canAdd}
           onClick={() =>
             appendRow({
-              label: { [props.sourceLocale]: copy.icpDefaultLabel },
+              label: { [props.activeLocale]: contentCopy.icpDefaultLabel },
               url: 'https://beian.miit.gov.cn/',
             })
           }
@@ -343,7 +365,7 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
           disabled={!canAdd}
           onClick={() =>
             appendRow({
-              label: { [props.sourceLocale]: copy.mpsDefaultLabel },
+              label: { [props.activeLocale]: contentCopy.mpsDefaultLabel },
               url: 'https://beian.mps.gov.cn/#/query/webSearch?code=',
               icon: 'police-badge',
             })

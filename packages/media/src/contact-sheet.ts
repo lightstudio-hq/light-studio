@@ -139,6 +139,11 @@ async function assertSafePublicWebpPath(
   return resolved;
 }
 
+function clampInt(value: number | undefined, fallback: number, min: number, max: number): number {
+  const raw = typeof value === 'number' && Number.isFinite(value) ? Math.trunc(value) : fallback;
+  return Math.min(max, Math.max(min, raw));
+}
+
 /**
  * 在 `assets/public/<sha256>/` 下挑选最接近目标宽度的 `.webp` 派生文件。
  * 绝不访问 `assets/originals/`。
@@ -158,7 +163,17 @@ export async function pickPublicWebpVariant(
   if (!SHA256_RE.test(sha256)) {
     return null;
   }
-  const shaDir = path.join(path.resolve(publicDir), sha256);
+  const resolvedPublicDir = path.resolve(publicDir);
+  const realPublicDir = await realpath(resolvedPublicDir).catch(() => resolvedPublicDir);
+  if (hasOriginalsSegment(realPublicDir)) {
+    throw new MediaError(
+      MEDIA_ERROR_CODES.invalidInput,
+      `隐私边界禁止在原片目录查找派生图：${publicDir}`,
+      { path: publicDir },
+    );
+  }
+  const safePreferredWidth = clampInt(preferredWidth, 480, 1, 16_384);
+  const shaDir = path.join(resolvedPublicDir, sha256);
   let names: string[];
   try {
     names = await readdir(shaDir);
@@ -181,8 +196,9 @@ export async function pickPublicWebpVariant(
   }
   candidates.sort((a, b) => a.width - b.width);
   const chosen =
-    candidates.find((item) => item.width >= preferredWidth) ?? candidates[candidates.length - 1]!;
-  return path.join(shaDir, chosen.fileName);
+    candidates.find((item) => item.width >= safePreferredWidth) ??
+    candidates[candidates.length - 1]!;
+  return assertSafePublicWebpPath(path.join(shaDir, chosen.fileName), resolvedPublicDir);
 }
 
 function classifyAspect(width: number, height: number): ContactSheetAspect {
@@ -218,6 +234,7 @@ function buildBadgeSvg(badge: string): Buffer {
 
 async function computeLumaAvg(imageBuffer: Buffer): Promise<number> {
   const { data, info } = await sharp(imageBuffer)
+    .rotate()
     .flatten({ background: { r: 20, g: 22, b: 26 } })
     .toColorspace('srgb')
     .resize({ width: 16, height: 16, fit: 'fill' })
@@ -245,10 +262,7 @@ async function computeLumaAvg(imageBuffer: Buffer): Promise<number> {
 export async function generateContactSheet(
   options: GenerateContactSheetOptions,
 ): Promise<ContactSheetResult> {
-  const maxFrames = Math.min(
-    16,
-    Math.max(1, Math.trunc(options.maxFrames ?? DEFAULT_CONTACT_SHEET_MAX_FRAMES)),
-  );
+  const maxFrames = clampInt(options.maxFrames, DEFAULT_CONTACT_SHEET_MAX_FRAMES, 1, 16);
   const slice = options.entries.slice(0, maxFrames);
   if (slice.length === 0) {
     throw new MediaError(MEDIA_ERROR_CODES.invalidInput, '生成联系表至少需要 1 张照片');
@@ -269,11 +283,11 @@ export async function generateContactSheet(
     );
   }
 
-  const columns = Math.min(8, Math.max(1, Math.trunc(options.columns ?? 4)));
-  const cellWidth = Math.min(640, Math.max(96, Math.trunc(options.cellWidth ?? 260)));
-  const cellHeight = Math.min(640, Math.max(96, Math.trunc(options.cellHeight ?? 195)));
-  const gap = Math.min(48, Math.max(4, Math.trunc(options.gap ?? 12)));
-  const quality = Math.min(100, Math.max(30, Math.trunc(options.quality ?? 80)));
+  const columns = clampInt(options.columns, 4, 1, 8);
+  const cellWidth = clampInt(options.cellWidth, 260, 96, 640);
+  const cellHeight = clampInt(options.cellHeight, 195, 96, 640);
+  const gap = clampInt(options.gap, 12, 4, 48);
+  const quality = clampInt(options.quality, 80, 30, 100);
 
   const resolvedPaths: Array<{ readonly entry: ContactSheetEntry; readonly absPath: string }> = [];
   for (const entry of slice) {
@@ -343,6 +357,7 @@ export async function generateContactSheet(
       const baseSharp = sharp(fileBytes);
       meta = await baseSharp.metadata();
       cellThumb = await sharp(fileBytes)
+        .rotate()
         .flatten({ background: { r: 20, g: 22, b: 26 } })
         .resize({ width: thumbMaxW, height: thumbMaxH, fit: 'inside' })
         .png({ compressionLevel: 1 })
@@ -357,8 +372,12 @@ export async function generateContactSheet(
       );
     }
 
-    const srcW = meta.width ?? cellThumb.info.width;
-    const srcH = meta.height ?? cellThumb.info.height;
+    const orientation = meta.orientation ?? 1;
+    const isTransposed = orientation >= 5 && orientation <= 8;
+    const srcW =
+      meta.autoOrient?.width ?? (isTransposed ? meta.height : meta.width) ?? cellThumb.info.width;
+    const srcH =
+      meta.autoOrient?.height ?? (isTransposed ? meta.width : meta.height) ?? cellThumb.info.height;
     const aspect = entry.aspect ?? classifyAspect(srcW, srcH);
     const toneTag = classifyToneTag(lumaAvg);
 
@@ -421,13 +440,16 @@ export async function normalizePreviewWebp(
   bytes: Uint8Array | Buffer,
   maxWidth = 640,
 ): Promise<Buffer> {
+  const safeMaxWidth = clampInt(maxWidth, 640, 1, 16_384);
   const buf = Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes);
   const meta = await sharp(buf).metadata();
-  if (meta.format === 'webp' && (meta.width ?? 0) <= maxWidth) {
+  const orientation = meta.orientation ?? 1;
+  if (meta.format === 'webp' && orientation === 1 && (meta.width ?? 0) <= safeMaxWidth) {
     return buf;
   }
   return sharp(buf)
-    .resize({ width: maxWidth, withoutEnlargement: true })
+    .rotate()
+    .resize({ width: safeMaxWidth, withoutEnlargement: true })
     .webp({ quality: 82, effort: 4 })
     .toBuffer();
 }

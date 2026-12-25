@@ -33,6 +33,7 @@ export interface AuthGateProps {
   readonly setupCodeRequired: boolean;
   readonly initialLockRetryAfterSec?: number;
   readonly sessionExpired?: boolean;
+  readonly onThemeChange?: (next: OnboardingTheme) => void;
   readonly onAuthenticated: (outcome?: Readonly<{ projectInitialized?: boolean }>) => void;
 }
 
@@ -101,6 +102,7 @@ export function AuthGate(props: AuthGateProps): ReactElement {
     const next: OnboardingTheme = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
     applyOnboardingTheme(next);
+    props.onThemeChange?.(next);
   };
 
   const handleFailure = (failure: ApiFailure): void => {

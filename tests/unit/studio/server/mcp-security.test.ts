@@ -10,7 +10,7 @@
 
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
@@ -603,5 +603,56 @@ describe('POST /api/mcp 与人工提案箱端到端集成守卫', () => {
     expect(badScope.ok).toBe(false);
     expect(badScope.errorKind).toBe('usage');
     expect(badScope.usage?.arg).toBe('scope');
+  });
+
+  it('损坏的 mcp-tokens.json 返回 503 fail-closed 且不触发 429 锁定、不覆写原文件', async () => {
+    const { server, root, cookie } = await startServerSite();
+    const tokensPath = join(root, '.studio', 'mcp-tokens.json');
+    await mkdir(join(root, '.studio'), { recursive: true });
+    await writeFile(tokensPath, '{broken json', 'utf8');
+
+    for (let i = 0; i < 6; i += 1) {
+      const res = await fetch(`${server.url}/api/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-real-ip': '198.51.100.88',
+          authorization: `Bearer psb_mcp_${'a'.repeat(32)}`,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: i + 1, method: 'ping' }),
+      });
+      expect(res.status).toBe(503);
+    }
+
+    const issueRes = await fetch(`${server.url}/api/mcp/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ label: 'should-fail' }),
+    });
+    expect(issueRes.status).toBe(503);
+    expect(await readFile(tokensPath, 'utf8')).toBe('{broken json');
+  });
+
+  it('规范化 IPv6 与 IPv4 映射地址，避免通过格式变形绕过锁定或泄露审计位', async () => {
+    const { normalizeClientIp } = await import('../../../../apps/studio/src/server/server-auth.js');
+    const { McpSecurityGuard, scrubSourceForAudit } =
+      await import('../../../../apps/studio/src/server/mcp-security.js');
+
+    expect(normalizeClientIp('::ffff:203.0.113.42')).toBe('203.0.113.42');
+    expect(normalizeClientIp('::ffff:cb00:712a')).toBe('203.0.113.42');
+    expect(normalizeClientIp('[2001:0DB8:0000:0000:0000:0000:0000:0001]')).toBe('2001:db8::1');
+    expect(normalizeClientIp('fe80::42%eth0')).toBe('fe80::42');
+
+    expect(scrubSourceForAudit('2001:db8::1')).toBe('2001:db8:0::x');
+    expect(scrubSourceForAudit('fe80::42')).toBe('fe80:0:0::x');
+    expect(scrubSourceForAudit('::2')).toBe('0:0:0::x');
+    expect(scrubSourceForAudit('::ffff:cb00:712a')).toBe('203.0.113.x');
+    expect(scrubSourceForAudit('::1')).toBe('::1');
+
+    const guard = new McpSecurityGuard({ authFailMax: 2 });
+    const now = 1_000_000;
+    expect(guard.recordAuthFailure('2001:0DB8::1', now).locked).toBe(false);
+    expect(guard.recordAuthFailure('2001:db8:0:0:0:0:0:1', now + 100).locked).toBe(true);
+    expect(guard.checkAuthLockout('[2001:db8::1]', now + 200).allowed).toBe(false);
   });
 });

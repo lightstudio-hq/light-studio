@@ -208,6 +208,9 @@ describe('R2-A 安全与对称路由', () => {
     expect(locked423.status).toBe(423);
     await rm(join(root, '.lock'), { force: true });
 
+    const beforePurgeState = (await api(server, 'GET', '/api/state')).json() as {
+      value?: { revision?: number };
+    };
     const purgeOk = await api(server, 'POST', `/api/trash/assets/${UNREF_ID}/purge`, {
       body: { confirm: true, permanent: true },
     });
@@ -216,6 +219,15 @@ describe('R2-A 安全与对称路由', () => {
       ok: true,
       value: { id: UNREF_ID, removedFile: true },
     });
+    const afterPurgeState = (await api(server, 'GET', '/api/state')).json() as {
+      value?: { revision?: number };
+    };
+    if (
+      typeof beforePurgeState.value?.revision === 'number' &&
+      typeof afterPurgeState.value?.revision === 'number'
+    ) {
+      expect(afterPurgeState.value.revision).toBeGreaterThan(beforePurgeState.value.revision);
+    }
 
     const listAfter = await api(server, 'GET', '/api/trash/assets');
     expect(listAfter.json()).toMatchObject({ ok: true, value: { items: [] } });
@@ -452,5 +464,82 @@ describe('R2-A 安全与对称路由', () => {
       },
     });
     expect(applied.json()).toMatchObject({ ok: true });
+  });
+
+  it('commits asset patch saves cleanly so subsequent POST /api/import/apply does not hit path-dirty', async () => {
+    const started = await startServerOnV2Site('r2a-asset-save-then-import', { git: true });
+    cleanups.push(() => stopServer(started.server, started.root));
+    const { server, root } = started;
+    expect((await api(server, 'POST', '/api/open', { body: { root } })).json()).toMatchObject({
+      ok: true,
+    });
+    await seedV2Assets(root);
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-m', 'seed assets'], { cwd: root });
+
+    const saved = await api(server, 'POST', '/api/save', {
+      body: { kind: 'asset', id: UNREF_ID, patch: { title: '重命名测试图' } },
+    });
+    expect(saved.json()).toMatchObject({ ok: true });
+
+    const dropDir = await freshDir('r2a-asset-save-import-drop');
+    cleanups.push(() => rm(dropDir, { recursive: true, force: true }));
+    const newImg = join(dropDir, 'after-save.png');
+    await writeFile(newImg, makePng(12, 12, 180));
+    const scanned = await api(server, 'POST', '/api/import/scan', { body: { directory: dropDir } });
+    const scanBody = scanned.json() as {
+      ok: boolean;
+      value?: { candidates: Array<{ path: string }> };
+    };
+    expect(scanBody.ok).toBe(true);
+    const applied = await api(server, 'POST', '/api/import/apply', {
+      body: {
+        directory: dropDir,
+        files: [scanBody.value?.candidates[0]?.path],
+        createWorks: false,
+      },
+    });
+    expect(applied.json()).toMatchObject({ ok: true });
+  });
+
+  it('serializes rapid concurrent asset saves without self-locking while keeping ai-session 423 active', async () => {
+    const started = await startServerOnV2Site('r2a-concurrent-asset-save', { git: true });
+    cleanups.push(() => stopServer(started.server, started.root));
+    const { server, root } = started;
+    expect((await api(server, 'POST', '/api/open', { body: { root } })).json()).toMatchObject({
+      ok: true,
+    });
+    await seedV2Assets(root);
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-m', 'seed assets'], { cwd: root });
+
+    const [saveTitle, saveRating] = await Promise.all([
+      api(server, 'POST', '/api/save', {
+        body: { kind: 'asset', id: UNREF_ID, patch: { title: '并发标题' } },
+      }),
+      api(server, 'POST', '/api/save', {
+        body: { kind: 'asset', id: UNREF_ID, patch: { rating: 4 } },
+      }),
+    ]);
+    expect(saveTitle.status).toBe(200);
+    expect(saveTitle.json()).toMatchObject({ ok: true });
+    expect(saveRating.status).toBe(200);
+    expect(saveRating.json()).toMatchObject({ ok: true });
+
+    const assetsAfter = JSON.parse(
+      await readFile(join(root, 'content', 'assets.json'), 'utf8'),
+    ) as Array<{ id: string; title?: string; rating?: number }>;
+    const updated = assetsAfter.find((item) => item.id === UNREF_ID);
+    expect(updated?.title).toBe('并发标题');
+    expect(updated?.rating).toBe(4);
+
+    // An active ai-session lock must still reject saves immediately with 423 / locked
+    await writeSessionLock(root);
+    const lockedRes = await api(server, 'POST', '/api/save', {
+      body: { kind: 'asset', id: UNREF_ID, patch: { rating: 5 } },
+    });
+    expect(lockedRes.status).toBe(423);
+    expect(lockedRes.json()).toMatchObject({ ok: false, errorKind: 'locked' });
+    await rm(join(root, '.lock'), { force: true });
   });
 });

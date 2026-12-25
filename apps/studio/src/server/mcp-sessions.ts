@@ -25,8 +25,13 @@ export interface RemoteMcpSessionEntry {
 export class RemoteMcpSessionStore {
   private readonly sessions = new Map<string, RemoteMcpSessionEntry>();
   private readonly defaultSessionIdByToken = new Map<string, string>();
+  private readonly sessionOwnership = new Map<string, string>();
   private writeActive = false;
-  private readonly writeWaiters: Array<() => void> = [];
+  private generation = 0;
+  private readonly writeWaiters: Array<{
+    readonly resolve: () => void;
+    readonly reject: (error: Error) => void;
+  }> = [];
   private unlockGate: { readonly promise: Promise<void>; readonly resolve: () => void } | null =
     null;
 
@@ -39,17 +44,20 @@ export class RemoteMcpSessionStore {
     return this.writeActive || this.writeWaiters.length > 0 || this.unlockGate !== null;
   }
 
-  private makeWriteRelease(): () => void {
+  private makeWriteRelease(expectedGeneration: number): () => void {
     let released = false;
     return () => {
       if (released) {
         return;
       }
       released = true;
+      if (this.generation !== expectedGeneration) {
+        return;
+      }
       const next = this.writeWaiters.shift();
       if (next !== undefined) {
         // 接力交棒：保持 writeActive=true，避免新请求或 unlock 在微任务缝隙插队
-        next();
+        next.resolve();
         return;
       }
       this.writeActive = false;
@@ -57,17 +65,24 @@ export class RemoteMcpSessionStore {
   }
 
   async acquireWriteSlot(): Promise<() => void> {
+    const expectedGeneration = this.generation;
     while (this.unlockGate !== null) {
       await this.unlockGate.promise;
+      if (this.generation !== expectedGeneration) {
+        throw new Error('RemoteMcpSessionStore cleared');
+      }
     }
     if (!this.writeActive) {
       this.writeActive = true;
-      return this.makeWriteRelease();
+      return this.makeWriteRelease(expectedGeneration);
     }
-    await new Promise<void>((resolve) => {
-      this.writeWaiters.push(resolve);
+    await new Promise<void>((resolve, reject) => {
+      this.writeWaiters.push({ resolve, reject });
     });
-    return this.makeWriteRelease();
+    if (this.generation !== expectedGeneration) {
+      throw new Error('RemoteMcpSessionStore cleared');
+    }
+    return this.makeWriteRelease(expectedGeneration);
   }
 
   tryBeginUnlock(): (() => void) | null {
@@ -93,7 +108,21 @@ export class RemoteMcpSessionStore {
     };
   }
 
+  bindCollabSession(collabSessionId: string, tokenId: string): void {
+    this.sessionOwnership.set(collabSessionId, tokenId);
+  }
+
+  ownsCollabSession(collabSessionId: string, tokenId: string): boolean {
+    const owner = this.sessionOwnership.get(collabSessionId);
+    return owner === undefined ? false : owner === tokenId;
+  }
+
+  releaseCollabSession(collabSessionId: string): void {
+    this.sessionOwnership.delete(collabSessionId);
+  }
+
   invalidateCollabSession(collabSessionId: string): number {
+    this.sessionOwnership.delete(collabSessionId);
     let removed = 0;
     for (const [id, entry] of [...this.sessions.entries()]) {
       if (entry.server.getBoundSessionId() === collabSessionId) {
@@ -178,13 +207,34 @@ export class RemoteMcpSessionStore {
       }
     }
     this.defaultSessionIdByToken.delete(tokenId);
+    for (const [collabId, owner] of [...this.sessionOwnership.entries()]) {
+      if (owner === tokenId) {
+        this.sessionOwnership.delete(collabId);
+      }
+    }
+  }
+
+  /** 仅清空已建立的 MCP 会话缓存（如整站备份恢复后），绝不动在途写队列与解锁门控。 */
+  clearSessions(): void {
+    for (const entry of this.sessions.values()) {
+      entry.server.clearBoundSessionId();
+    }
+    this.sessions.clear();
+    this.defaultSessionIdByToken.clear();
+    this.sessionOwnership.clear();
   }
 
   clear(): void {
+    this.generation += 1;
     this.sessions.clear();
     this.defaultSessionIdByToken.clear();
+    this.sessionOwnership.clear();
     this.writeActive = false;
-    this.writeWaiters.length = 0;
+    const waiters = this.writeWaiters.splice(0);
+    const clearedError = new Error('RemoteMcpSessionStore cleared');
+    for (const waiter of waiters) {
+      waiter.reject(clearedError);
+    }
     if (this.unlockGate !== null) {
       const gate = this.unlockGate;
       this.unlockGate = null;

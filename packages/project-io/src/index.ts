@@ -77,6 +77,10 @@ export {
   parseProjectDocument,
 } from './project.js';
 
+// —— 原片路径归一化与防符号链接逃逸校验（L2 唯一安全解析入口）——
+export type { SafeOriginalPathFailureReason, SafeOriginalPathResult } from './original-path.js';
+export { normalizeOriginalRelativePath, resolveSafeOriginalPath } from './original-path.js';
+
 // —— Markdown frontmatter（project-layout.md §4：YAML frontmatter + 正文）——
 export { readFrontMatter, readFrontMatterBody, writeFrontMatter } from './frontmatter.js';
 
@@ -125,6 +129,7 @@ export {
 export type { ExclusiveLockAcquireResult } from './lock.js';
 export {
   acquireLockFileExclusive,
+  releaseLockIfMatches,
   describeLock,
   isPidAlive,
   lockConflictDiagnostic,

@@ -59,9 +59,9 @@
   --line-strong: rgba(255, 255, 255, 0.17);
 
   --text: #e6e8ed;
-  --text-muted: #9fa6b5;
+  --text-muted: #a4abb9;
   --text-soft: var(--text-muted);
-  --text-dim: #777f90;
+  --text-dim: #929aab;
   --text-faint: var(--text-dim);
 
   /* 现代桌面工具蓝强调色 */
@@ -69,16 +69,16 @@
   --accent: #5c9cff;
   --accent-hover: #7bb0ff;
   --accent-solid: #2f6feb;
-  --accent-solid-hover: #3b7cf5;
+  --accent-solid-hover: #2563eb;
   --gold: var(--accent);
   --gold-hover: var(--accent-hover);
   --gold-dim: rgba(76, 141, 246, 0.14);
   --gold-line: rgba(76, 141, 246, 0.46);
   --gold-ink: #ffffff;
 
-  --ok: #3fb975;
+  --ok: #4cc982;
   --warn: #e0a944;
-  --danger: #e56f6a;
+  --danger: #f7948e;
 
   /* 滚动条满足 >= 3:1 对比度 */
   --scrollbar-thumb: #626773;
@@ -7279,25 +7279,25 @@ select[data-csel-enhanced='true'] {
   --line-strong: rgba(15, 23, 42, 0.18);
 
   --text: #111827;
-  --text-muted: #525d70;
+  --text-muted: #475264;
   --text-soft: var(--text-muted);
-  --text-dim: #7b8698;
+  --text-dim: #566173;
   --text-faint: var(--text-dim);
 
-  --accent-rgb: 37, 99, 235;
-  --accent: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-solid: #2563eb;
-  --accent-solid-hover: #1d4ed8;
+  --accent-rgb: 29, 78, 216;
+  --accent: #1d4ed8;
+  --accent-hover: #1e40af;
+  --accent-solid: #1d4ed8;
+  --accent-solid-hover: #1e40af;
   --gold: var(--accent);
   --gold-hover: var(--accent-hover);
-  --gold-dim: rgba(37, 99, 235, 0.09);
-  --gold-line: rgba(37, 99, 235, 0.36);
+  --gold-dim: rgba(29, 78, 216, 0.1);
+  --gold-line: rgba(29, 78, 216, 0.36);
   --gold-ink: #ffffff;
 
-  --ok: #15803d;
-  --warn: #b45309;
-  --danger: #dc2626;
+  --ok: #166534;
+  --warn: #92400e;
+  --danger: #991b1b;
 
   --scrollbar-thumb: #cbd2dc;
   --scrollbar-thumb-hover: #9aa5b4;

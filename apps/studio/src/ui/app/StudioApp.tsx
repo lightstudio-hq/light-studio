@@ -13,6 +13,7 @@ import {
   ArrowLeftIcon,
   BrandMark,
   ChevronDownIcon,
+  ConfirmDialog,
   EyeIcon,
   InboxIcon,
   LogOutIcon,
@@ -117,11 +118,13 @@ type SnapshotState =
   | Readonly<{ status: 'error'; errorKind: ErrorKind }>;
 
 interface AuthBootState {
-  readonly status: 'checking' | 'ready';
+  readonly status: 'checking' | 'ready' | 'error';
+  readonly errorKind?: ErrorKind;
   readonly runtimeMode: RuntimeModeView;
   readonly authMode: AuthModeView;
   readonly initialized: boolean;
   readonly projectInitialized: boolean;
+  readonly projectCorrupt?: boolean;
   readonly authenticated: boolean;
   readonly setupCodeRequired: boolean;
   readonly lockRetryAfterSec?: number;
@@ -267,6 +270,15 @@ interface CollabCopy {
   readonly bannerCrashed: string;
   readonly recoverBtn: string;
   readonly remoteUnlockBtn: string;
+  readonly remoteUnlockTitle: string;
+  readonly remoteUnlockBody: string;
+  readonly remoteUnlockConfirm: string;
+  readonly remoteUnlockCancel: string;
+  readonly unlockErrorInFlight: string;
+  readonly unlockErrorPidAlive: string;
+  readonly sseReconnecting: string;
+  readonly sseDisconnected: string;
+  readonly retryBtn: string;
 }
 
 const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
@@ -279,6 +291,16 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     bannerCrashed: 'AI 意外中断，检测到未收尾草稿',
     recoverBtn: '恢复干净状态',
     remoteUnlockBtn: '解除远程锁定',
+    remoteUnlockTitle: '确认解除远程锁定？',
+    remoteUnlockBody:
+      '如果远程 AI 仍在写入，强制解除可能打断它的当前操作。请确认对方已断开连接后再继续。',
+    remoteUnlockConfirm: '确认解除',
+    remoteUnlockCancel: '取消',
+    unlockErrorInFlight: '当前仍有远程请求正在执行，暂不能解除锁定',
+    unlockErrorPidAlive: '对应进程仍在运行，暂不能强制解除锁定',
+    sseReconnecting: '实时连接已断开，正在重连…',
+    sseDisconnected: '实时连接暂不可用',
+    retryBtn: '重试',
   },
   'zh-TW': {
     pillIdle: '可編輯',
@@ -289,6 +311,15 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     bannerCrashed: 'AI 意外中斷，偵測到未收尾草稿',
     recoverBtn: '恢復乾淨狀態',
     remoteUnlockBtn: '解除遠端鎖定',
+    remoteUnlockTitle: '確認解除遠端鎖定？',
+    remoteUnlockBody: '如果遠端 AI 仍在寫入，強制解除可能中斷目前操作。請確認對方已斷線後再繼續。',
+    remoteUnlockConfirm: '確認解除',
+    remoteUnlockCancel: '取消',
+    unlockErrorInFlight: '目前仍有遠端請求執行中，暫時無法解除鎖定',
+    unlockErrorPidAlive: '對應程序仍在執行，暫時無法強制解除鎖定',
+    sseReconnecting: '即時連線已中斷，正在重新連線…',
+    sseDisconnected: '即時連線暫時無法使用',
+    retryBtn: '重試',
   },
   en: {
     pillIdle: 'Editable',
@@ -299,6 +330,16 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     bannerCrashed: 'AI interrupted unexpectedly with unfinished drafts',
     recoverBtn: 'Recover',
     remoteUnlockBtn: 'Unlock',
+    remoteUnlockTitle: 'Unlock remote session?',
+    remoteUnlockBody:
+      'If the remote AI is still writing, forcing an unlock may interrupt its operation. Continue only if it has disconnected.',
+    remoteUnlockConfirm: 'Unlock',
+    remoteUnlockCancel: 'Cancel',
+    unlockErrorInFlight: 'A remote request is still in flight; cannot unlock yet.',
+    unlockErrorPidAlive: 'The owning process is still running; cannot force unlock.',
+    sseReconnecting: 'Live connection lost, reconnecting…',
+    sseDisconnected: 'Live connection unavailable',
+    retryBtn: 'Retry',
   },
   ja: {
     pillIdle: '編集可能',
@@ -309,7 +350,37 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     bannerCrashed: 'AI が予期せず中断しました、未完了の下書きがあります',
     recoverBtn: '状態復元',
     remoteUnlockBtn: 'ロック解除',
+    remoteUnlockTitle: 'リモートロックを解除しますか？',
+    remoteUnlockBody:
+      'リモート AI が書き込み中の場合、強制解除すると処理が中断される可能性があります。切断を確認してから続行してください。',
+    remoteUnlockConfirm: '解除する',
+    remoteUnlockCancel: 'キャンセル',
+    unlockErrorInFlight: 'リモート要求がまだ実行中のため、ロックを解除できません',
+    unlockErrorPidAlive: '対象プロセスがまだ実行中のため、強制解除できません',
+    sseReconnecting: 'リアルタイム接続が切断されました。再接続中…',
+    sseDisconnected: 'リアルタイム接続を利用できません',
+    retryBtn: '再試行',
   },
+};
+
+const INITIAL_COLLAB_STATUS: CollabStatusView = {
+  state: 'idle',
+  clientName: null,
+  sessionId: null,
+  startedAt: null,
+  safeToForceUnlock: false,
+  isRemoteSession: false,
+  focusBlockId: null,
+};
+
+interface EditorPreviewSessionState {
+  readonly previewMode: boolean;
+  readonly routeHistory: readonly Readonly<{ pageId: string; title: string }>[];
+}
+
+const INITIAL_EDITOR_PREVIEW_SESSION: EditorPreviewSessionState = {
+  previewMode: false,
+  routeHistory: [],
 };
 
 export type CollabLockState = 'idle' | 'locked' | 'crashed';
@@ -409,17 +480,29 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const drawerOpen = drawerByRoute[route.page];
   const [recentProjects, setRecentProjects] = useState<readonly RecentProjectView[]>([]);
   const [siteMenuDesktopOnly, setSiteMenuDesktopOnly] = useState(false);
-  const [collabStatus, setCollabStatus] = useState<CollabStatusView>({
-    state: 'idle',
-    clientName: null,
-    sessionId: null,
-    startedAt: null,
-    safeToForceUnlock: false,
-    isRemoteSession: false,
-    focusBlockId: null,
-  });
+  const [collabStatus, setCollabStatus] = useState<CollabStatusView>(INITIAL_COLLAB_STATUS);
   const [collabRecovering, setCollabRecovering] = useState(false);
+  const [collabRecoverError, setCollabRecoverError] = useState<string | null>(null);
+  const [unlockConfirmOpen, setUnlockConfirmOpen] = useState(false);
+  const [sseStatus, setSseStatus] = useState<'connected' | 'reconnecting' | 'disconnected'>(
+    'connected',
+  );
+  const [authBootRetrySeq, setAuthBootRetrySeq] = useState(0);
+  const [editorPreviewSession, setEditorPreviewSession] = useState<EditorPreviewSessionState>(
+    INITIAL_EDITOR_PREVIEW_SESSION,
+  );
   const collabRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aliveRef = useRef(true);
+  const snapshotSeqRef = useRef(0);
+  const collabSeqRef = useRef(0);
+  const proposalSeqRef = useRef(0);
+  const prevSseStatusRef = useRef<'connected' | 'reconnecting' | 'disconnected'>('connected');
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
   const [proposalCount, setProposalCount] = useState<number>(0);
   const [proposalsDrawerOpen, setProposalsDrawerOpen] = useState<boolean>(false);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
@@ -446,22 +529,24 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     };
   }, []);
 
-  const handleSessionExpired = useCallback((): void => {
-    setAuthBoot((previous) => {
-      if (previous.authMode !== 'server-session') {
-        return previous;
-      }
-      if (!previous.authenticated && previous.sessionExpired) {
-        return previous;
-      }
-      return {
-        ...previous,
-        status: 'ready',
-        initialized: true,
-        authenticated: false,
-        sessionExpired: true,
-      };
-    });
+  const imageStoreRef = useRef<ReturnType<typeof createImageStore> | null>(null);
+
+  // S11：记住最近编辑的页面（发布面板「本页待处理」的过滤范围）。
+  const [lastPageId, setLastPageId] = useState<string | null>(() => {
+    const initial = readCurrentRoute();
+    return initial.page === 'pages' ? initial.pageId : null;
+  });
+
+  const resetWorkspaceSessionState = useCallback((): void => {
+    imageStoreRef.current?.clear();
+    if (collabRefreshTimerRef.current !== null) {
+      clearTimeout(collabRefreshTimerRef.current);
+      collabRefreshTimerRef.current = null;
+    }
+    snapshotSeqRef.current += 1;
+    collabSeqRef.current += 1;
+    proposalSeqRef.current += 1;
+    buildTaskRef.current = null;
     setSnapshot({ status: 'loading' });
     setTimeline({ status: 'loading' });
     setDiagnosticsRaw([]);
@@ -470,7 +555,40 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     setProposalCount(0);
     setProposalsDrawerOpen(false);
     setCommandPaletteOpen(false);
+    setCollabStatus(INITIAL_COLLAB_STATUS);
+    setCollabRecovering(false);
+    setCollabRecoverError(null);
+    setUnlockConfirmOpen(false);
+    setBuild(initialBuildView);
+    setPreview({ state: 'unknown' });
+    setLastPageId(null);
+    setRestoreRevision(0);
+    setEditorPreviewSession(INITIAL_EDITOR_PREVIEW_SESSION);
+    setSseStatus('connected');
   }, []);
+
+  const handleSessionExpired = useCallback((): void => {
+    setAuthBoot((previous) => {
+      if (
+        previous.authMode === 'server-session' &&
+        !previous.authenticated &&
+        previous.sessionExpired
+      ) {
+        return previous;
+      }
+      return {
+        ...previous,
+        status: 'ready',
+        runtimeMode: 'server',
+        authMode: 'server-session',
+        initialized: true,
+        projectInitialized: true,
+        authenticated: false,
+        sessionExpired: true,
+      };
+    });
+    resetWorkspaceSessionState();
+  }, [resetWorkspaceSessionState]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -486,11 +604,19 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   }, [handleSessionExpired]);
 
   const client = useMemo(
-    () => wrapClientWithSessionGuard(rawClient, handleSessionExpired),
-    [rawClient, handleSessionExpired],
+    () =>
+      wrapClientWithSessionGuard(rawClient, () => {
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new Event('psb:session-expired'));
+        }
+      }),
+    [rawClient],
   );
 
   const imageStore = useMemo(() => createImageStore(client), [client]);
+  useEffect(() => {
+    imageStoreRef.current = imageStore;
+  }, [imageStore]);
 
   useEffect(
     () => () => {
@@ -499,11 +625,6 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     [imageStore],
   );
 
-  // S11：记住最近编辑的页面（发布面板「本页待处理」的过滤范围）。
-  const [lastPageId, setLastPageId] = useState<string | null>(() => {
-    const initial = readCurrentRoute();
-    return initial.page === 'pages' ? initial.pageId : null;
-  });
   useEffect(() => {
     const onHashChange = (event: HashChangeEvent): void => {
       if (!window.dispatchEvent(new Event(BEFORE_ROUTE_CHANGE, { cancelable: true }))) {
@@ -514,6 +635,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       setRoute(next);
       if (next.page === 'pages' && next.pageId !== null) {
         setLastPageId(next.pageId);
+      } else if (next.page !== 'pages') {
+        setEditorPreviewSession(INITIAL_EDITOR_PREVIEW_SESSION);
       }
     };
     window.addEventListener('hashchange', onHashChange);
@@ -525,6 +648,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   // 严格串行启动门卫：第一步永远先问 `/api/auth/status`
   useEffect(() => {
     let alive = true;
+    const isDesktopEnv = desktopBridge() !== undefined;
     void rawClient
       .authStatus()
       .then((result) => {
@@ -532,13 +656,41 @@ export function StudioApp(props: StudioAppProps): ReactElement {
           return;
         }
         if (!result.ok) {
+          const reason = result.precondition?.reason ?? result.reason;
+          if (reason === 'session') {
+            setAuthBoot({
+              status: 'ready',
+              runtimeMode: 'server',
+              authMode: 'server-session',
+              initialized: true,
+              projectInitialized: true,
+              authenticated: false,
+              setupCodeRequired: false,
+              sessionExpired: true,
+            });
+            return;
+          }
+          if (result.errorKind === 'usage' || reason === 'token' || isDesktopEnv) {
+            setAuthBoot({
+              status: 'ready',
+              runtimeMode: 'desktop',
+              authMode: 'desktop-token',
+              initialized: true,
+              projectInitialized: true,
+              authenticated: true,
+              setupCodeRequired: false,
+              sessionExpired: false,
+            });
+            return;
+          }
           setAuthBoot({
-            status: 'ready',
-            runtimeMode: 'desktop',
-            authMode: 'desktop-token',
+            status: 'error',
+            errorKind: result.errorKind,
+            runtimeMode: 'server',
+            authMode: 'server-session',
             initialized: true,
             projectInitialized: true,
-            authenticated: true,
+            authenticated: false,
             setupCodeRequired: false,
             sessionExpired: false,
           });
@@ -551,6 +703,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
           authMode: status.authMode,
           initialized: status.initialized,
           projectInitialized: status.projectInitialized !== false,
+          ...(status.projectCorrupt === true ? { projectCorrupt: true } : {}),
           authenticated: status.authMode === 'server-session' ? status.authenticated : true,
           setupCodeRequired: status.setupCodeRequired,
           ...(status.lockRetryAfterSec === undefined
@@ -563,13 +716,27 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         if (!alive) {
           return;
         }
+        if (isDesktopEnv) {
+          setAuthBoot({
+            status: 'ready',
+            runtimeMode: 'desktop',
+            authMode: 'desktop-token',
+            initialized: true,
+            projectInitialized: true,
+            authenticated: true,
+            setupCodeRequired: false,
+            sessionExpired: false,
+          });
+          return;
+        }
         setAuthBoot({
-          status: 'ready',
-          runtimeMode: 'desktop',
-          authMode: 'desktop-token',
+          status: 'error',
+          errorKind: 'env',
+          runtimeMode: 'server',
+          authMode: 'server-session',
           initialized: true,
           projectInitialized: true,
-          authenticated: true,
+          authenticated: false,
           setupCodeRequired: false,
           sessionExpired: false,
         });
@@ -577,7 +744,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [rawClient]);
+  }, [authBootRetrySeq, rawClient]);
 
   const canAccessWorkspace =
     authBoot.status === 'ready' &&
@@ -593,20 +760,30 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const cmdkShortcut = isMacPlatform ? '⌘K' : 'Ctrl+K';
 
   const refreshCollabStatus = useCallback((): void => {
+    const seq = ++collabSeqRef.current;
     void fetchCollabStatus()
       .then((result) => {
+        if (!aliveRef.current || seq !== collabSeqRef.current) {
+          return;
+        }
         if (result.ok) {
-          setCollabStatus(toCollabStatusView(result.value));
+          const nextView = toCollabStatusView(result.value);
+          setCollabStatus(nextView);
+          if (nextView.state === 'idle') {
+            setCollabRecoverError(null);
+            setUnlockConfirmOpen(false);
+          }
         }
       })
       .catch(() => undefined);
   }, []);
 
   const refreshProposalCount = useCallback((): void => {
+    const seq = ++proposalSeqRef.current;
     void proposalsClient
       .listProposals()
       .then((result) => {
-        if (!result.ok) {
+        if (!aliveRef.current || seq !== proposalSeqRef.current || !result.ok) {
           return;
         }
         const pendingCount = result.value.proposals.filter(
@@ -617,21 +794,45 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       .catch(() => undefined);
   }, [proposalsClient]);
 
-  const fetchSnapshot = useCallback((): void => {
-    void client.state().then((result) => {
-      setSnapshot(
-        result.ok
-          ? { status: 'ready', data: result.value }
-          : { status: 'error', errorKind: result.errorKind },
-      );
-    });
-    void client.timeline().then((result) => {
-      setTimeline(
-        result.ok ? { status: 'ready', commits: result.value.commits } : { status: 'error' },
-      );
-    });
+  const fetchSnapshot = useCallback((): Promise<void> => {
+    const seq = ++snapshotSeqRef.current;
+    const statePromise = client
+      .state()
+      .then((result) => {
+        if (!aliveRef.current || seq !== snapshotSeqRef.current) {
+          return;
+        }
+        setSnapshot(
+          result.ok
+            ? { status: 'ready', data: result.value }
+            : { status: 'error', errorKind: result.errorKind },
+        );
+      })
+      .catch(() => {
+        if (!aliveRef.current || seq !== snapshotSeqRef.current) {
+          return;
+        }
+        setSnapshot({ status: 'error', errorKind: 'env' });
+      });
+    void client
+      .timeline()
+      .then((result) => {
+        if (!aliveRef.current || seq !== snapshotSeqRef.current) {
+          return;
+        }
+        setTimeline(
+          result.ok ? { status: 'ready', commits: result.value.commits } : { status: 'error' },
+        );
+      })
+      .catch(() => {
+        if (!aliveRef.current || seq !== snapshotSeqRef.current) {
+          return;
+        }
+        setTimeline({ status: 'error' });
+      });
     refreshCollabStatus();
     refreshProposalCount();
+    return statePromise;
   }, [client, refreshCollabStatus, refreshProposalCount]);
 
   const scheduleHotRefresh = useCallback(
@@ -644,7 +845,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       }
       collabRefreshTimerRef.current = setTimeout(() => {
         collabRefreshTimerRef.current = null;
-        fetchSnapshot();
+        void fetchSnapshot();
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new Event('psb:state-changed'));
         }
@@ -677,9 +878,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         setCollabStatus((previous) => ({
           ...previous,
           state: 'locked',
-          clientName: event.clientName ?? previous.clientName,
-          sessionId: event.sessionId ?? previous.sessionId,
-          startedAt: event.startedAt ?? previous.startedAt,
+          clientName: event.clientName || null,
+          sessionId: event.sessionId || null,
+          startedAt: event.startedAt || null,
           isRemoteSession,
           safeToForceUnlock: isRemoteSession,
         }));
@@ -722,35 +923,76 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     [refreshProposalCount, scheduleHotRefresh],
   );
 
-  const handleRecoverCollab = useCallback((): void => {
+  const executeRecoverCollab = useCallback((): void => {
     if (collabRecovering || !collabStatus.safeToForceUnlock) {
       return;
     }
+    const copy = pickText(COLLAB_TEXT, uiLang);
+    setCollabRecoverError(null);
     setCollabRecovering(true);
     void forceUnlockCollab()
       .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
         if (result.ok) {
-          setCollabStatus((previous) => ({
-            ...previous,
-            state: 'idle',
-            clientName: null,
-            sessionId: null,
-            startedAt: null,
-            safeToForceUnlock: false,
-            isRemoteSession: false,
-          }));
-          fetchSnapshot();
+          setUnlockConfirmOpen(false);
+          setCollabRecoverError(null);
+          setCollabStatus(INITIAL_COLLAB_STATUS);
+          void fetchSnapshot();
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new Event('psb:state-changed'));
           }
         } else {
+          const reason = result.precondition?.reason;
+          const msg =
+            reason === 'remote-request-in-flight'
+              ? copy.unlockErrorInFlight
+              : reason === 'pid-alive'
+                ? copy.unlockErrorPidAlive
+                : errorKindLabels[result.errorKind];
+          setCollabRecoverError(msg);
+          setUnlockConfirmOpen(false);
           refreshCollabStatus();
         }
       })
+      .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
+        setCollabRecoverError(errorKindLabels['env']);
+        setUnlockConfirmOpen(false);
+        refreshCollabStatus();
+      })
       .finally(() => {
-        setCollabRecovering(false);
+        if (aliveRef.current) {
+          setCollabRecovering(false);
+        }
       });
-  }, [collabRecovering, collabStatus.safeToForceUnlock, fetchSnapshot, refreshCollabStatus]);
+  }, [
+    collabRecovering,
+    collabStatus.safeToForceUnlock,
+    fetchSnapshot,
+    refreshCollabStatus,
+    uiLang,
+  ]);
+
+  const handleRecoverCollab = useCallback((): void => {
+    if (collabRecovering || !collabStatus.safeToForceUnlock) {
+      return;
+    }
+    if (collabStatus.isRemoteSession && collabStatus.state === 'locked') {
+      setUnlockConfirmOpen(true);
+      return;
+    }
+    executeRecoverCollab();
+  }, [
+    collabRecovering,
+    collabStatus.isRemoteSession,
+    collabStatus.safeToForceUnlock,
+    collabStatus.state,
+    executeRecoverCollab,
+  ]);
 
   const previewLocale =
     snapshot.status === 'ready' ? snapshot.data.project.site.sourceLocale : DEFAULT_PREVIEW_LOCALE;
@@ -765,16 +1007,24 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     snapshot.data.lock !== null &&
     collabStatus.state === 'idle';
 
+  const prevTransientProcessLockRef = useRef(false);
+  useEffect(() => {
+    const wasLocked = prevTransientProcessLockRef.current;
+    prevTransientProcessLockRef.current = hasTransientProcessLock;
+    if (wasLocked && !hasTransientProcessLock && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('psb:state-changed'));
+    }
+  }, [hasTransientProcessLock]);
+
   useEffect(() => {
     if (!hasTransientProcessLock || typeof window === 'undefined') {
       return;
     }
     const timer = window.setInterval(() => {
-      fetchSnapshot();
+      void fetchSnapshot();
     }, 1500);
     return () => {
       window.clearInterval(timer);
-      window.dispatchEvent(new Event('psb:state-changed'));
     };
   }, [fetchSnapshot, hasTransientProcessLock]);
 
@@ -787,53 +1037,70 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       if (autoOpenRoot.length > 0) {
         void client.open(autoOpenRoot).then((result) => {
           if (result.ok) {
-            fetchSnapshot();
+            void fetchSnapshot();
           } else {
             setSnapshot({ status: 'error', errorKind: result.errorKind });
           }
         });
       } else {
-        fetchSnapshot();
+        void fetchSnapshot();
       }
     } else {
-      fetchSnapshot();
+      void fetchSnapshot();
     }
 
-    const unsubscribe = client.subscribe((event) => {
-      const sseEvent = event as { readonly type: string; readonly path?: string };
-      if (
-        sseEvent.type === 'file.changed' ||
-        sseEvent.type === 'state.changed' ||
-        sseEvent.type === 'session.locked' ||
-        sseEvent.type === 'session.released' ||
-        sseEvent.type === 'proposal.created' ||
-        sseEvent.type === 'proposal.resolved'
-      ) {
-        handleCollabSseEvent(sseEvent);
-        return;
-      }
-      if (event.type === 'task.done' && event.ok) {
-        void window.psbDesktop?.notifyBuildDone().catch(() => undefined);
-      }
-      if (event.type === 'preview.ready') {
-        refreshPreview();
-      }
-      const current = buildTaskRef.current;
-      if (current !== null && current.id === null) {
+    const unsubscribe = client.subscribe(
+      (event) => {
+        const sseEvent = event as { readonly type: string; readonly path?: string };
         if (
-          event.type === 'task.progress' ||
-          event.type === 'task.done' ||
-          event.type === 'preview.ready'
+          sseEvent.type === 'file.changed' ||
+          sseEvent.type === 'state.changed' ||
+          sseEvent.type === 'session.locked' ||
+          sseEvent.type === 'session.released' ||
+          sseEvent.type === 'proposal.created' ||
+          sseEvent.type === 'proposal.resolved'
         ) {
-          current.events.push(event);
+          handleCollabSseEvent(sseEvent);
+          return;
         }
-        return;
-      }
-      if (!isEventForBuildTask(event, current?.id ?? null)) {
-        return;
-      }
-      setBuild((previous) => reduceBuildEvent(previous, event));
-    });
+        if (event.type === 'task.done' && event.ok) {
+          void desktopBridge()
+            ?.notifyBuildDone()
+            .catch(() => undefined);
+        }
+        if (event.type === 'preview.ready') {
+          refreshPreview();
+        }
+        const current = buildTaskRef.current;
+        if (current !== null && current.id === null) {
+          if (
+            event.type === 'task.progress' ||
+            event.type === 'task.done' ||
+            event.type === 'preview.ready'
+          ) {
+            current.events.push(event);
+          }
+          return;
+        }
+        if (!isEventForBuildTask(event, current?.id ?? null)) {
+          return;
+        }
+        setBuild((previous) => reduceBuildEvent(previous, event));
+      },
+      {
+        onStatusChange: (nextStatus) => {
+          if (!aliveRef.current) {
+            return;
+          }
+          const prevStatus = prevSseStatusRef.current;
+          prevSseStatusRef.current = nextStatus;
+          setSseStatus(nextStatus);
+          if (prevStatus === 'reconnecting' && nextStatus === 'connected') {
+            void fetchSnapshot();
+          }
+        },
+      },
+    );
 
     return () => {
       unsubscribe();
@@ -979,7 +1246,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
 
     if (!tryFocus()) {
       bindFrameListeners();
-      const deadline = Date.now() + 3000;
+      const deadline = Date.now() + 15_000;
       pollTimer = setInterval(() => {
         bindFrameListeners();
         if (tryFocus() || Date.now() >= deadline) {
@@ -1062,7 +1329,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         if (!result.ok) {
           return { ok: false, errorKind: result.errorKind };
         }
-        fetchSnapshot();
+        void fetchSnapshot();
         return { ok: true, value: result.value };
       }),
     [client, fetchSnapshot],
@@ -1112,7 +1379,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       const ids =
         snapshot.status === 'ready' ? (snapshot.data.works ?? []).map((work) => work.id) : [];
       setWorksFocusId(neighborIdAfterDelete(ids, workId) ?? '');
-      fetchSnapshot();
+      void fetchSnapshot();
       openWorksList();
     },
     [fetchSnapshot, openWorksList, snapshot],
@@ -1188,9 +1455,10 @@ export function StudioApp(props: StudioAppProps): ReactElement {
 
   const handleAuthenticated = useCallback(
     (outcome?: Readonly<{ projectInitialized?: boolean }>): void => {
+      setTheme(readStoredTheme());
       setSnapshot({ status: 'loading' });
       setTimeline({ status: 'loading' });
-      setAuthBoot(({ lockRetryAfterSec: _cleared, ...previous }) => ({
+      setAuthBoot(({ lockRetryAfterSec: _cleared, errorKind: _err, ...previous }) => ({
         ...previous,
         status: 'ready',
         initialized: true,
@@ -1205,6 +1473,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   );
 
   const handleProjectReady = useCallback((): void => {
+    setTheme(readStoredTheme());
     imageStore.clear();
     setSnapshot({ status: 'loading' });
     setTimeline({ status: 'loading' });
@@ -1224,24 +1493,19 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const handleProjectRestored = useCallback((): void => {
     imageStore.clear();
     markPreviewStale();
+    buildTaskRef.current = null;
+    setBuild(initialBuildView);
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
     setPreview({ state: 'unknown' });
     setRestoreRevision((prev) => prev + 1);
-    fetchSnapshot();
+    void fetchSnapshot();
   }, [fetchSnapshot, imageStore]);
 
   const handleLogout = useCallback(async (): Promise<void> => {
     await rawClient.authLogout().catch(() => undefined);
-    setSnapshot({ status: 'loading' });
-    setTimeline({ status: 'loading' });
-    setDiagnosticsRaw([]);
-    setHasChecked(false);
-    setCheckError(null);
-    setProposalCount(0);
-    setProposalsDrawerOpen(false);
-    setCommandPaletteOpen(false);
+    resetWorkspaceSessionState();
     setAuthBoot((previous) => ({
       ...previous,
       status: 'ready',
@@ -1249,7 +1513,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       authenticated: false,
       sessionExpired: false,
     }));
-  }, [rawClient]);
+  }, [rawClient, resetWorkspaceSessionState]);
 
   const runtimeContextValue = useMemo<RuntimeContextValue>(
     () => ({
@@ -1305,6 +1569,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const isServerMode = authBoot.runtimeMode === 'server';
   const isDesktop = !isServerMode && desktopBridge() !== undefined;
   const isEditorRoute = route.page === 'pages';
+  const showAuthError = authBoot.status === 'error';
   const showAuthGate =
     authBoot.status === 'ready' &&
     authBoot.authMode === 'server-session' &&
@@ -1375,7 +1640,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       onResolved={(event) => {
         refreshProposalCount();
         if (event.status === 'applied' || event.status === 'partially-applied') {
-          fetchSnapshot();
+          void fetchSnapshot();
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new Event('psb:state-changed'));
           }
@@ -1392,7 +1657,39 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         <StudioClientContext.Provider value={client}>
           <ThemeProvider theme={theme}>
             <TooltipProvider>
-              {showAuthGate ? (
+              {showAuthError ? (
+                <div
+                  className="psb-auth-error"
+                  data-psb="auth-boot-error"
+                  role="alert"
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '12px',
+                    minHeight: '100vh',
+                    padding: '24px',
+                  }}
+                >
+                  <p>
+                    {messages.app.loadFailed}
+                    {messages.app.colon}
+                    {errorKindLabels[authBoot.errorKind ?? 'env']}
+                  </p>
+                  <button
+                    className="btn btn-primary btn-sm"
+                    data-psb="auth-boot-retry"
+                    onClick={() => {
+                      setAuthBoot((prev) => ({ ...prev, status: 'checking' }));
+                      setAuthBootRetrySeq((seq) => seq + 1);
+                    }}
+                    type="button"
+                  >
+                    {collabCopy.retryBtn}
+                  </button>
+                </div>
+              ) : showAuthGate ? (
                 <AuthGate
                   client={rawClient}
                   initialized={authBoot.initialized}
@@ -1400,6 +1697,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                     ? {}
                     : { initialLockRetryAfterSec: authBoot.lockRetryAfterSec })}
                   onAuthenticated={handleAuthenticated}
+                  onThemeChange={setTheme}
                   projectInitialized={authBoot.projectInitialized}
                   sessionExpired={authBoot.sessionExpired}
                   setupCodeRequired={authBoot.setupCodeRequired}
@@ -1409,6 +1707,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                   client={client}
                   onLogout={handleLogout}
                   onProjectReady={handleProjectReady}
+                  onThemeChange={setTheme}
+                  {...(authBoot.projectCorrupt === true ? { projectCorrupt: true } : {})}
                 />
               ) : (
                 <AppShell
@@ -1577,7 +1877,12 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                           aria-label={pickText(CMDK_TRIGGER_TEXT, uiLang)}
                           className="psb-topbar-cmdk-btn"
                           data-psb="topbar-cmdk-trigger"
-                          onClick={() => setCommandPaletteOpen(true)}
+                          disabled={!canOpenCommandPalette}
+                          onClick={() => {
+                            if (canOpenCommandPalette) {
+                              setCommandPaletteOpen(true);
+                            }
+                          }}
                           title={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} ${cmdkShortcut}`}
                           type="button"
                         >
@@ -1658,12 +1963,18 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       snapshot={snapshot}
                       collabStatus={collabStatus}
                       collabRecovering={collabRecovering}
+                      collabRecoverError={collabRecoverError}
+                      sseStatus={sseStatus}
                       onRecoverCollab={handleRecoverCollab}
+                      editorPreviewSession={editorPreviewSession}
+                      onEditorPreviewSessionChange={setEditorPreviewSession}
                       lastPageView={lastPageView}
                       timeline={timeline}
                       saveProject={saveProject}
                       onImported={fetchSnapshot}
-                      onWorkSaved={fetchSnapshot}
+                      onWorkSaved={() => {
+                        void fetchSnapshot();
+                      }}
                       onOpenWork={openWork}
                       onMediaTabChange={handleMediaTabChange}
                       onDissolved={handleDissolved}
@@ -1710,6 +2021,21 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                 />
               )}
               {proposalsDrawerMount}
+              <ConfirmDialog
+                cancelLabel={collabCopy.remoteUnlockCancel}
+                confirmLabel={collabCopy.remoteUnlockConfirm}
+                message={collabCopy.remoteUnlockBody}
+                onCancel={() => {
+                  if (!collabRecovering) {
+                    setUnlockConfirmOpen(false);
+                  }
+                }}
+                onConfirm={executeRecoverCollab}
+                open={unlockConfirmOpen}
+                pending={collabRecovering}
+                title={collabCopy.remoteUnlockTitle}
+                tone="danger"
+              />
               {canAccessWorkspace && snapshot.status === 'ready' ? (
                 <CommandPalette
                   collections={snapshot.data.collections ?? []}
@@ -1791,11 +2117,15 @@ function MainArea(props: {
   snapshot: SnapshotState;
   collabStatus: CollabStatusView;
   collabRecovering: boolean;
+  collabRecoverError: string | null;
+  sseStatus: 'connected' | 'reconnecting' | 'disconnected';
   onRecoverCollab: () => void;
+  editorPreviewSession: EditorPreviewSessionState;
+  onEditorPreviewSessionChange: (next: EditorPreviewSessionState) => void;
   lastPageView: Readonly<{ id: string; title: string }> | null;
   timeline: TimelineBlock;
   saveProject: (patch: Readonly<Record<string, unknown>>) => Promise<SaveOutcome>;
-  onImported: () => void;
+  onImported: () => void | Promise<void>;
   onWorkSaved: () => void;
   onOpenWork: (workId: string) => void;
   onMediaTabChange: (tab: MediaTab) => void;
@@ -1833,6 +2163,29 @@ function MainArea(props: {
   const collabCopy = pickText(COLLAB_TEXT, uiLang);
   const data = props.snapshot.data;
   const isAiTakeoverLocked = data.lock !== null || props.collabStatus.state !== 'idle';
+  const sseBanner =
+    props.sseStatus === 'connected' ? null : (
+      <div
+        className="psb-collab-banner"
+        data-psb="sse-status-banner"
+        data-state={props.sseStatus}
+        role="status"
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: '8px',
+          padding: '6px 16px',
+          background: 'rgba(245, 158, 11, 0.10)',
+          borderBottom: '1px solid rgba(245, 158, 11, 0.3)',
+        }}
+      >
+        <span>
+          {props.sseStatus === 'reconnecting'
+            ? collabCopy.sseReconnecting
+            : collabCopy.sseDisconnected}
+        </span>
+      </div>
+    );
   const collabBanner =
     props.collabStatus.state === 'locked' ? (
       <div
@@ -1844,6 +2197,7 @@ function MainArea(props: {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: '12px',
           padding: '8px 16px',
           background: 'rgba(245, 158, 11, 0.12)',
@@ -1866,6 +2220,15 @@ function MainArea(props: {
             {collabCopy.remoteUnlockBtn}
           </button>
         ) : null}
+        {props.collabRecoverError !== null ? (
+          <span
+            data-psb="collab-recover-error"
+            role="alert"
+            style={{ color: 'var(--psb-danger)', width: '100%' }}
+          >
+            {props.collabRecoverError}
+          </span>
+        ) : null}
       </div>
     ) : props.collabStatus.state === 'crashed' ? (
       <div
@@ -1877,6 +2240,7 @@ function MainArea(props: {
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
+          flexWrap: 'wrap',
           gap: '12px',
           padding: '8px 16px',
           background: 'rgba(248, 113, 113, 0.14)',
@@ -1893,13 +2257,29 @@ function MainArea(props: {
         >
           {collabCopy.recoverBtn}
         </button>
+        {props.collabRecoverError !== null ? (
+          <span
+            data-psb="collab-recover-error"
+            role="alert"
+            style={{ color: 'var(--psb-danger)', width: '100%' }}
+          >
+            {props.collabRecoverError}
+          </span>
+        ) : null}
       </div>
     ) : null;
-  const banner =
+  const primaryBanner =
     collabBanner !== null ? (
       collabBanner
     ) : data.lock === null ? null : (
       <ReadOnlyBanner reason={messages.app.readonly} />
+    );
+  const banner =
+    sseBanner === null && primaryBanner === null ? null : (
+      <>
+        {sseBanner}
+        {primaryBanner}
+      </>
     );
   const problems = data.problems ?? [];
   const problemsBanner =
@@ -1929,6 +2309,7 @@ function MainArea(props: {
           {banner}
           <AiHubPage
             client={props.client}
+            readOnly={isAiTakeoverLocked}
             siteContext={{
               siteName:
                 data.project.site.name.trim().length > 0
@@ -1995,6 +2376,8 @@ function MainArea(props: {
               workId={props.route.workId}
               assets={data.assets ?? []}
               works={data.works ?? []}
+              sourceLocale={data.project.site.sourceLocale}
+              locales={data.project.site.locales}
               onSaved={props.onWorkSaved}
             />
           )}
@@ -2005,7 +2388,12 @@ function MainArea(props: {
       return (
         <>
           {banner}
-          <ImportPage client={props.client} onImported={props.onImported} />
+          <ImportPage
+            client={props.client}
+            onImported={() => {
+              void props.onImported();
+            }}
+          />
         </>
       );
     case 'collections':
@@ -2062,6 +2450,7 @@ function MainArea(props: {
               works={data.works ?? []}
               lock={data.lock}
               readOnly={isAiTakeoverLocked}
+              schemaVersion={data.project.schemaVersion}
               onSaved={props.onWorkSaved}
             />
           </>
@@ -2151,6 +2540,20 @@ function MainArea(props: {
               works={data.works ?? []}
               assets={data.assets ?? []}
               readOnly={isAiTakeoverLocked}
+              previewMode={props.editorPreviewSession.previewMode}
+              onPreviewModeChange={(nextMode) => {
+                props.onEditorPreviewSessionChange({
+                  ...props.editorPreviewSession,
+                  previewMode: nextMode,
+                });
+              }}
+              routeHistory={props.editorPreviewSession.routeHistory}
+              onRouteHistoryChange={(nextHistory) => {
+                props.onEditorPreviewSessionChange({
+                  ...props.editorPreviewSession,
+                  routeHistory: nextHistory,
+                });
+              }}
               onSaved={props.onWorkSaved}
             />
           )}
@@ -2171,8 +2574,8 @@ function MainArea(props: {
             lang={data.project.site.sourceLocale}
             pages={data.pages ?? []}
             onBuildPreview={props.onBuild}
-            updateBridge={window.psbDesktop ?? null}
-            aiBridge={window.psbDesktop ?? null}
+            updateBridge={desktopBridge() ?? null}
+            aiBridge={desktopBridge() ?? null}
             readOnly={isAiTakeoverLocked}
             paramsEnabled={data.project.settings.params.enabled}
             defaultLightbox={data.project.settings.defaultLightbox === true}

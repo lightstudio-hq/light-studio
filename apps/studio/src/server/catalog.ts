@@ -1,3 +1,4 @@
+import { realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Diagnostic } from '@psb/core-schema';
@@ -49,12 +50,14 @@ async function collectBlockThumbSizes(
   boundaryRoot: string,
   versionDir: string,
   manifest: ProductionFamilyCatalog['blocks'][number]['manifest'],
+  resolvedBoundaryRoot?: string,
 ): Promise<BlockThumbSizesMap | undefined> {
   const result: Record<string, BlockVariantThumbSizes> = {};
   for (const variant of manifest.variants) {
     const [dark, light] = await Promise.all([
       readBlockThumbDimensions({
         boundaryRoot,
+        resolvedBoundaryRoot,
         versionDir,
         variantPreview: variant.preview,
         manifestPreview: manifest.preview,
@@ -63,6 +66,7 @@ async function collectBlockThumbSizes(
       }),
       readBlockThumbDimensions({
         boundaryRoot,
+        resolvedBoundaryRoot,
         versionDir,
         variantPreview: variant.preview,
         manifestPreview: manifest.preview,
@@ -80,34 +84,68 @@ async function collectBlockThumbSizes(
   return Object.keys(result).length > 0 ? result : undefined;
 }
 
+const inFlightCatalogReads = new Map<string, Promise<CatalogResult<StudioCatalogValue>>>();
+
 export async function readProductionCatalog(
   roots: readonly string[],
 ): Promise<CatalogResult<StudioCatalogValue>> {
-  const families: StudioCatalogFamily[] = [];
-  for (const root of roots) {
-    const result = await loadProductionFamilyCatalog(createNodeResourceSource(root));
-    if (!result.ok) {
-      return { ok: false, errorKind: 'diagnostics', diagnostics: result.diagnostics };
-    }
-    if (result.value === null) {
-      continue;
-    }
-    const enrichedBlocks = await Promise.all(
-      result.value.blocks.map(async (block): Promise<StudioCatalogBlock> => {
-        const versionDir = join(root, 'blocks', block.blockId, block.version);
-        const thumbSizes = await collectBlockThumbSizes(root, versionDir, block.manifest);
-        return thumbSizes === undefined ? block : { ...block, thumbSizes };
+  const key = roots.join('\0');
+  const existing = inFlightCatalogReads.get(key);
+  if (existing !== undefined) {
+    return existing;
+  }
+  const pending = (async (): Promise<CatalogResult<StudioCatalogValue>> => {
+    const settled = await Promise.all(
+      roots.map(async (root): Promise<CatalogResult<StudioCatalogFamily | null>> => {
+        const result = await loadProductionFamilyCatalog(createNodeResourceSource(root));
+        if (!result.ok) {
+          return { ok: false, errorKind: 'diagnostics', diagnostics: result.diagnostics };
+        }
+        if (result.value === null) {
+          return { ok: true, value: null };
+        }
+        const resolvedBoundaryRoot = await realpath(root).catch(() => undefined);
+        const enrichedBlocks = await Promise.all(
+          result.value.blocks.map(async (block): Promise<StudioCatalogBlock> => {
+            const versionDir = join(root, 'blocks', block.blockId, block.version);
+            const thumbSizes = await collectBlockThumbSizes(
+              root,
+              versionDir,
+              block.manifest,
+              resolvedBoundaryRoot,
+            );
+            return thumbSizes === undefined ? block : { ...block, thumbSizes };
+          }),
+        );
+        return {
+          ok: true,
+          value: {
+            ...result.value,
+            blocks: enrichedBlocks,
+          },
+        };
       }),
     );
-    families.push({
-      ...result.value,
-      blocks: enrichedBlocks,
-    });
-  }
-  families.sort((left, right) =>
-    left.id !== right.id ? (left.id < right.id ? -1 : 1) : left.version < right.version ? -1 : 1,
-  );
-  return { ok: true, value: { families } };
+    const families: StudioCatalogFamily[] = [];
+    for (const entry of settled) {
+      if (!entry.ok) {
+        return entry;
+      }
+      if (entry.value !== null) {
+        families.push(entry.value);
+      }
+    }
+    families.sort((left, right) =>
+      left.id !== right.id ? (left.id < right.id ? -1 : 1) : left.version < right.version ? -1 : 1,
+    );
+    return { ok: true, value: { families } };
+  })().finally(() => {
+    if (inFlightCatalogReads.get(key) === pending) {
+      inFlightCatalogReads.delete(key);
+    }
+  });
+  inFlightCatalogReads.set(key, pending);
+  return pending;
 }
 
 /**

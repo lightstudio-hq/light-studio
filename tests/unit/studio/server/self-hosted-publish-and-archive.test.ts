@@ -11,7 +11,11 @@ import { gunzipSync } from 'node:zlib';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { parseTarArchive } from '../../../../apps/studio/src/server/backup-archive.js';
+import {
+  MAX_USTAR_OCTAL_SIZE,
+  buildTarEntryHeaders,
+  parseTarArchive,
+} from '../../../../apps/studio/src/server/backup-archive.js';
 import { createStudioServer, type StudioServer } from '../../../../apps/studio/src/server/index.js';
 import {
   createPosixReleaseLinkAdapter,
@@ -513,6 +517,23 @@ describe('自托管模式 ③：POSIX 原子目录切换、K=3 回退、流式�
     expect(lockedRes.status).toBe(200);
     expect(await lockedRes.json()).toMatchObject({ ok: false, errorKind: 'locked' });
     await rm(lockFile, { force: true });
+
+    // ≥ 8 GiB 文件自动输出 PAX size 扩展头且 ustar size 归零不抛溢出（AUD-166）
+    const hugeHeaders = buildTarEntryHeaders(
+      {
+        archivePath: 'assets/originals/huge-video.mov',
+        type: 'file',
+        size: MAX_USTAR_OCTAL_SIZE + 1,
+        mtimeSec: 1_700_000_000,
+      },
+      1,
+    );
+    expect(hugeHeaders.byteLength).toBe(1536);
+    expect(String.fromCharCode(hugeHeaders[156] ?? 0)).toBe('x');
+    expect(hugeHeaders.subarray(512, 1024).toString('utf8')).toContain(
+      `size=${String(MAX_USTAR_OCTAL_SIZE + 1)}\n`,
+    );
+    expect(hugeHeaders.subarray(1024 + 124, 1024 + 135).toString('ascii')).toBe('00000000000');
   });
 
   it('deploy/ 一键部署套包文件齐全且与 111 规格一致', async () => {

@@ -1,6 +1,6 @@
 ; 卸载器「同时删除用户数据」选项（wave11-deploy S1；拍板口径 docs/dev/release-acceptance.md §4-1）。
 ; 勾选时只删壳私有用户数据 %APPDATA%\light-studio（活跃站点与截图环回指针）及
-; %APPDATA%\@psb（Electron 私有 userData：最近项目列表、语言偏好、加密凭据、窗口边界、日志与缓存）；
+; %APPDATA%\@psb\desktop（Electron 私有 userData：最近项目列表、语言偏好、加密凭据、窗口边界、日志与缓存；若 @psb 为空则一并移走空目录）；
 ; （NSIS $APPDATA = 当前用户 Roaming AppData）；
 ; 任何情况下不枚举、不删除用户项目目录——本脚本不得出现任何按项目位置推导的删除路径。
 ; 静默卸载（/S，含自动更新走的静默链）不显示自定义页，$PSB_DeleteUserData 保持为空，
@@ -53,7 +53,8 @@ FunctionEnd
 !macro customUnInstall
   ${If} $PSB_DeleteUserData == 1
     RMDir /r "$APPDATA\light-studio"
-    RMDir /r "$APPDATA\@psb"
+    RMDir /r "$APPDATA\@psb\desktop"
+    RMDir "$APPDATA\@psb"
   ${EndIf}
 !macroend
 

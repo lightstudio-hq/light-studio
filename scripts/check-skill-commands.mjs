@@ -34,11 +34,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const SPEC_PATH = join(REPO_ROOT, 'docs', 'specs', 'skill-commands.md');
-const IMPL_DIR = join(REPO_ROOT, 'packages', 'skill-cli', 'src');
-const ARGS_PATH = join(IMPL_DIR, 'args.ts');
-const ENVELOPE_PATH = join(IMPL_DIR, 'envelope.ts');
-const SUITE_DIR = join(REPO_ROOT, 'tests', 'unit', 'skill-cli');
 
 /** §9 断言 2 的合法退出码七值（§3.3；对照用，不硬编码任何「结论」）。 */
 const LEGAL_EXIT_CODES = new Set([0, 1, 2, 3, 4, 5, 6]);
@@ -425,10 +420,14 @@ function matchingBrace(source, open) {
 
 /** 断言 3 的实现侧：args.ts 的全局与逐命令选项表。 */
 export function parseImplOptions(argsText) {
-  const globalBlock = stringLiteralsOf(
-    argsText.slice(argsText.indexOf('export const GLOBAL_OPTIONS')),
-    'export const GLOBAL_OPTIONS',
-  );
+  const globalStart = argsText.indexOf('export const GLOBAL_OPTIONS');
+  let globalBlock = null;
+  if (globalStart >= 0) {
+    const afterStart = argsText.slice(globalStart);
+    const nextExportIdx = afterStart.indexOf('\nexport const ', 1);
+    const slice = nextExportIdx >= 0 ? afterStart.slice(0, nextExportIdx) : afterStart;
+    globalBlock = [...slice.matchAll(/name:\s*'([a-z-]+)'/gu)].map((match) => match[1]);
+  }
   const perCommand = optionNamesByRecord(argsText, 'export const COMMAND_OPTIONS');
   const perSession = optionNamesByRecord(argsText, 'export const SESSION_OPTIONS');
   const perContent = optionNamesByRecord(argsText, 'export const CONTENT_OPTIONS');
@@ -461,7 +460,11 @@ export function scanExitLiterals(sourceText) {
 }
 
 /** 列出 skill-cli/src 下全部 .ts 源的文本。 */
-function readImplSources() {
+function readImplSources(root = REPO_ROOT) {
+  const implDir = join(root, 'packages', 'skill-cli', 'src');
+  if (!existsSync(implDir)) {
+    return [];
+  }
   const files = [];
   const walk = (dir) => {
     for (const entry of readdirSync(dir)) {
@@ -473,7 +476,7 @@ function readImplSources() {
       }
     }
   };
-  walk(IMPL_DIR);
+  walk(implDir);
   return files.map((file) => ({ file, text: readFileSync(file, 'utf8') }));
 }
 
@@ -689,16 +692,17 @@ export function checkStatic({ specText, argsText, envelopeText, adr0037Text, imp
 }
 
 /** §9 断言 4–6 与 7 动态面的证据载体：套件文件在场 + 带对号标记。 */
-export function checkSuiteEvidence() {
+export function checkSuiteEvidence(root = REPO_ROOT) {
+  const suiteDir = join(root, 'tests', 'unit', 'skill-cli');
   const failures = [];
-  if (!existsSync(SUITE_DIR)) {
-    return [`断言 4–7：证据套件目录 ${SUITE_DIR} 不存在。`];
+  if (!existsSync(suiteDir)) {
+    return [`断言 4–7：证据套件目录 ${suiteDir} 不存在。`];
   }
-  const files = readdirSync(SUITE_DIR).filter((name) => name.endsWith('.test.ts'));
+  const files = readdirSync(suiteDir).filter((name) => name.endsWith('.test.ts'));
   if (files.length === 0) {
     return ['断言 4–7：tests/unit/skill-cli 里没有 .test.ts 文件，动态断言没有证据载体。'];
   }
-  const joined = files.map((file) => readFileSync(join(SUITE_DIR, file), 'utf8')).join('\n');
+  const joined = files.map((file) => readFileSync(join(suiteDir, file), 'utf8')).join('\n');
   for (const marker of ['§9 断言 2', '§9 断言 5']) {
     if (!joined.includes(marker)) {
       failures.push(`断言 4–7：套件里找不到「${marker}」的对号用例（覆盖核对失败）。`);
@@ -711,8 +715,11 @@ export function checkSuiteEvidence() {
 /* 主流程                                                                                      */
 /* ------------------------------------------------------------------------------------------ */
 
-function readAdr0037() {
-  const dir = join(REPO_ROOT, 'docs', 'adr');
+function readAdr0037(root = REPO_ROOT) {
+  const dir = join(root, 'docs', 'adr');
+  if (!existsSync(dir)) {
+    return null;
+  }
   const file = readdirSync(dir).find((name) => name.startsWith('0037-') && name.endsWith('.md'));
   if (file === undefined) {
     return null;
@@ -737,18 +744,18 @@ export async function runAllChecks(options = {}) {
     join(root, 'packages', 'skill-cli', 'src', 'envelope.ts'),
     'utf8',
   );
-  const adr0037Text = readAdr0037();
+  const adr0037Text = readAdr0037(root);
   if (adr0037Text === null) {
     console.error('✗ 找不到 docs/adr/0037-*.md（13 条命令的参数权威）。');
     return 2;
   }
-  const implSources = readImplSources();
+  const implSources = readImplSources(root);
 
   const staticResult = checkStatic({ specText, argsText, envelopeText, adr0037Text, implSources });
   failures.push(...staticResult.failures);
   warnings.push(...staticResult.warnings);
 
-  const suiteFailures = checkSuiteEvidence();
+  const suiteFailures = checkSuiteEvidence(root);
   failures.push(...suiteFailures);
 
   const dynamicGroups = [
@@ -864,28 +871,65 @@ export function selfTest({ specText, argsText, envelopeText, adr0037Text }) {
 const invokedDirectly =
   process.argv[1] !== undefined && import.meta.url === pathToFileURL(resolve(process.argv[1])).href;
 
-if (invokedDirectly) {
-  if (process.argv.includes('--self-test')) {
-    const specText = readFileSync(SPEC_PATH, 'utf8');
-    const argsText = readFileSync(ARGS_PATH, 'utf8');
-    const envelopeText = readFileSync(ENVELOPE_PATH, 'utf8');
-    const adr0037Text = readAdr0037();
-    if (adr0037Text === null) {
-      console.error('✗ --self-test：找不到 ADR-0037。');
-      process.exitCode = 2;
-    } else {
-      const failures = selfTest({ specText, argsText, envelopeText, adr0037Text });
-      if (failures.length > 0) {
-        for (const failure of failures) {
-          console.error(`✗ ${failure}`);
-        }
-        process.exitCode = 1;
-      } else {
-        console.log('--self-test 通过：三组坏样本全部变红，门禁本身有效。');
-        process.exitCode = 0;
+function parseCliRoot(argv) {
+  for (let i = 0; i < argv.length; i += 1) {
+    const token = argv[i];
+    if (token === '--root') {
+      const value = argv[i + 1];
+      if (!value || value.startsWith('--')) {
+        return { error: '--root 缺少目录路径。' };
       }
+      return { root: resolve(value) };
     }
+    if (token.startsWith('--root=')) {
+      const value = token.slice('--root='.length);
+      if (!value.trim()) {
+        return { error: '--root 缺少目录路径。' };
+      }
+      return { root: resolve(value.trim()) };
+    }
+  }
+  return { root: REPO_ROOT };
+}
+
+if (invokedDirectly) {
+  const parsedRoot = parseCliRoot(process.argv.slice(2));
+  if (parsedRoot.error !== undefined) {
+    console.error(`✗ ${parsedRoot.error}`);
+    process.exitCode = 2;
   } else {
-    process.exitCode = await runAllChecks({ withSuite: process.argv.includes('--with-suite') });
+    const targetRoot = parsedRoot.root;
+    if (process.argv.includes('--self-test')) {
+      const specText = readFileSync(join(targetRoot, 'docs', 'specs', 'skill-commands.md'), 'utf8');
+      const argsText = readFileSync(
+        join(targetRoot, 'packages', 'skill-cli', 'src', 'args.ts'),
+        'utf8',
+      );
+      const envelopeText = readFileSync(
+        join(targetRoot, 'packages', 'skill-cli', 'src', 'envelope.ts'),
+        'utf8',
+      );
+      const adr0037Text = readAdr0037(targetRoot);
+      if (adr0037Text === null) {
+        console.error('✗ --self-test：找不到 ADR-0037。');
+        process.exitCode = 2;
+      } else {
+        const failures = selfTest({ specText, argsText, envelopeText, adr0037Text });
+        if (failures.length > 0) {
+          for (const failure of failures) {
+            console.error(`✗ ${failure}`);
+          }
+          process.exitCode = 1;
+        } else {
+          console.log('--self-test 通过：三组坏样本全部变红，门禁本身有效。');
+          process.exitCode = 0;
+        }
+      }
+    } else {
+      process.exitCode = await runAllChecks({
+        root: targetRoot,
+        withSuite: process.argv.includes('--with-suite'),
+      });
+    }
   }
 }

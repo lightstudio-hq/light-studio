@@ -1,5 +1,5 @@
 import type { CommandContext } from '../../types.js';
-import { fetchWithTimeoutAndRetry } from '../http.js';
+import { fetchWithTimeoutAndRetry, type DeployFetchRetryOptions } from '../http.js';
 import {
   MANAGED_MANIFEST_FILE,
   PROTECTED_REMOTE_FILES,
@@ -58,7 +58,10 @@ function fromRepoPath(publishDir: '/' | '/docs', repoPath: string): string | nul
 
 function resolveGitHubPagesUrl(target: GitHubPagesTarget, pagesApiUrl?: string): string {
   if (target.customDomain !== undefined && target.customDomain.trim() !== '') {
-    return `https://${target.customDomain.trim().replace(/^https?:\/\//iu, '')}`;
+    return `https://${target.customDomain
+      .trim()
+      .replace(/^https?:\/\//iu, '')
+      .replace(/\/+$/u, '')}`;
   }
   if (pagesApiUrl !== undefined && pagesApiUrl.trim() !== '') {
     return pagesApiUrl.trim().replace(/\/+$/u, '');
@@ -71,12 +74,27 @@ function resolveGitHubPagesUrl(target: GitHubPagesTarget, pagesApiUrl?: string):
   return `https://${owner.toLowerCase()}.github.io/${repo}`;
 }
 
+function retryOptsOf(
+  options: GitHubProviderOptions,
+  override?: DeployFetchRetryOptions,
+): DeployFetchRetryOptions {
+  return {
+    ...(options.requestTimeoutMs === undefined ? {} : { timeoutMs: options.requestTimeoutMs }),
+    ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+    ...(override ?? {}),
+  };
+}
+
+const EMPTY_REPO_ERROR_MSG =
+  '目标 GitHub 仓库当前完全为空（无任何提交记录），Git Data API 无法直接写入。请先在仓库初始化至少一笔提交（例如创建 README）后再同步。';
+
 async function ghFetch<T>(
   fetchImpl: typeof fetch,
   url: string,
   token: string,
   secrets: readonly string[],
   init?: RequestInit & { readonly allowStatuses?: readonly number[] },
+  retryOpts?: DeployFetchRetryOptions,
 ): Promise<{ readonly status: number; readonly data: T | null }> {
   const headers = new Headers(init?.headers);
   headers.set('authorization', `Bearer ${token}`);
@@ -85,10 +103,15 @@ async function ghFetch<T>(
   if (init?.body !== undefined && typeof init.body === 'string' && !headers.has('content-type')) {
     headers.set('content-type', 'application/json');
   }
-  const res = await fetchWithTimeoutAndRetry(fetchImpl, url, {
-    ...init,
-    headers,
-  });
+  const res = await fetchWithTimeoutAndRetry(
+    fetchImpl,
+    url,
+    {
+      ...init,
+      headers,
+    },
+    retryOpts,
+  );
   const allowed = init?.allowStatuses ?? [];
   if (allowed.includes(res.status)) {
     return { status: res.status, data: null };
@@ -114,6 +137,9 @@ async function ghFetch<T>(
       typeof (parsed as { message?: unknown }).message === 'string'
         ? (parsed as { message: string }).message
         : `HTTP ${String(res.status)}`;
+    if (res.status === 409 && /empty/iu.test(errMsg)) {
+      throw new Error(EMPTY_REPO_ERROR_MSG);
+    }
     throw new Error(`GitHub API 请求失败：${sanitizeSecretText(errMsg, secrets)}`);
   }
   return { status: res.status, data: parsed as T };
@@ -135,7 +161,14 @@ async function fetchRepoAndPagesState(
 
   const repoResp = await ghFetch<{
     readonly permissions?: { readonly push?: boolean; readonly admin?: boolean };
-  }>(fetchImpl, `${apiBase}/repos/${owner}/${repo}`, creds.token, secrets, { method: 'GET' });
+  }>(
+    fetchImpl,
+    `${apiBase}/repos/${owner}/${repo}`,
+    creds.token,
+    secrets,
+    { method: 'GET' },
+    retryOptsOf(options),
+  );
 
   if (repoResp.data?.permissions?.push !== true) {
     throw new Error(
@@ -147,10 +180,17 @@ async function fetchRepoAndPagesState(
   const pagesResp = await ghFetch<{
     readonly html_url?: string;
     readonly source?: { readonly branch?: string; readonly path?: string };
-  }>(fetchImpl, `${apiBase}/repos/${owner}/${repo}/pages`, creds.token, secrets, {
-    method: 'GET',
-    allowStatuses: [404],
-  });
+  }>(
+    fetchImpl,
+    `${apiBase}/repos/${owner}/${repo}/pages`,
+    creds.token,
+    secrets,
+    {
+      method: 'GET',
+      allowStatuses: [404, 403],
+    },
+    retryOptsOf(options),
+  );
 
   if (pagesResp.status === 404) {
     notices.push({
@@ -158,6 +198,13 @@ async function fetchRepoAndPagesState(
       severity: 'warning',
       message:
         '尚未检测到仓库 Pages 站点配置，推送文件后请在仓库 Settings → Pages 绑定对应分支与目录。',
+    });
+  } else if (pagesResp.status === 403) {
+    notices.push({
+      code: 'github.pages_permission_limited',
+      severity: 'warning',
+      message:
+        '当前访问令牌缺少 Pages 读取权限（pages:read），无法自动核验仓库 Pages 配置，将按默认推导地址继续。',
     });
   } else if (pagesResp.data?.source !== undefined) {
     const srcBranch = pagesResp.data.source.branch;
@@ -186,6 +233,7 @@ async function fetchBranchTreeAndManifest(
   target: GitHubPagesTarget,
   token: string,
   secrets: readonly string[],
+  retryOpts?: DeployFetchRetryOptions,
 ): Promise<{
   readonly headCommitSha: string | null;
   readonly headTreeSha: string | null;
@@ -202,8 +250,13 @@ async function fetchBranchTreeAndManifest(
     `${apiBase}/repos/${owner}/${repo}/git/ref/heads/${refPath}`,
     token,
     secrets,
-    { method: 'GET', allowStatuses: [404] },
+    { method: 'GET', allowStatuses: [404, 409] },
+    retryOpts,
   );
+
+  if (refResp.status === 409) {
+    throw new Error(EMPTY_REPO_ERROR_MSG);
+  }
 
   if (refResp.status === 404 || refResp.data?.object?.sha === undefined) {
     return {
@@ -221,6 +274,7 @@ async function fetchBranchTreeAndManifest(
     token,
     secrets,
     { method: 'GET' },
+    retryOpts,
   );
   const headTreeSha = commitResp.data?.tree?.sha ?? null;
   if (headTreeSha === null) {
@@ -232,13 +286,23 @@ async function fetchBranchTreeAndManifest(
     };
   }
 
-  const treeResp = await ghFetch<{ readonly tree?: readonly GitHubTreeItem[] }>(
+  const treeResp = await ghFetch<{
+    readonly tree?: readonly GitHubTreeItem[];
+    readonly truncated?: boolean;
+  }>(
     fetchImpl,
     `${apiBase}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(headTreeSha)}?recursive=1`,
     token,
     secrets,
     { method: 'GET' },
+    retryOpts,
   );
+
+  if (treeResp.data?.truncated === true) {
+    throw new Error(
+      'GitHub 返回的目录树已被截断（truncated: true），为避免增量比对误删文件，已中止同步。',
+    );
+  }
 
   const remoteHashByPath = new Map<string, string>();
   let manifestBlobSha: string | null = null;
@@ -261,6 +325,7 @@ async function fetchBranchTreeAndManifest(
       token,
       secrets,
       { method: 'GET' },
+      retryOpts,
     );
     if (typeof blobResp.data?.content === 'string') {
       const decoded = Buffer.from(blobResp.data.content.replaceAll(/\s+/gu, ''), 'base64').toString(
@@ -350,7 +415,14 @@ export async function planGitHubPages(
   }
 
   const state = await fetchRepoAndPagesState(target, creds, options);
-  const remote = await fetchBranchTreeAndManifest(apiBase, fetchImpl, target, creds.token, secrets);
+  const remote = await fetchBranchTreeAndManifest(
+    apiBase,
+    fetchImpl,
+    target,
+    creds.token,
+    secrets,
+    retryOptsOf(options),
+  );
   const diff = computeManagedDiff(
     collected.files,
     remote.previousManagedPaths,
@@ -386,13 +458,16 @@ async function createBlobsInBatches(
   secrets: readonly string[],
   items: readonly { readonly repoPath: string; readonly bytes: Uint8Array }[],
   onProgress?: (done: number, total: number) => void,
+  retryOpts?: DeployFetchRetryOptions,
 ): Promise<Map<string, string>> {
   const result = new Map<string, string>();
+  const controller = new AbortController();
   let nextIdx = 0;
   let done = 0;
 
   async function worker(): Promise<void> {
     while (true) {
+      if (controller.signal.aborted) return;
       const idx = nextIdx;
       nextIdx += 1;
       if (idx >= items.length) return;
@@ -404,11 +479,13 @@ async function createBlobsInBatches(
         secrets,
         {
           method: 'POST',
+          signal: controller.signal,
           body: JSON.stringify({
             content: Buffer.from(item.bytes).toString('base64'),
             encoding: 'base64',
           }),
         },
+        retryOpts,
       );
       if (typeof created.data?.sha !== 'string') {
         throw new Error(`创建 Git Blob 失败：${item.repoPath}`);
@@ -422,7 +499,12 @@ async function createBlobsInBatches(
   const workers = Array.from({ length: Math.min(BLOB_UPLOAD_CONCURRENCY, items.length) }, () =>
     worker(),
   );
-  await Promise.all(workers);
+  try {
+    await Promise.all(workers);
+  } catch (error) {
+    controller.abort(error);
+    throw error;
+  }
   return result;
 }
 
@@ -457,7 +539,14 @@ export async function syncGitHubPages(
   const state = await fetchRepoAndPagesState(target, creds, options);
 
   onProgress?.({ phase: 'diff', done: 0, total: collected.files.length });
-  const remote = await fetchBranchTreeAndManifest(apiBase, fetchImpl, target, creds.token, secrets);
+  const remote = await fetchBranchTreeAndManifest(
+    apiBase,
+    fetchImpl,
+    target,
+    creds.token,
+    secrets,
+    retryOptsOf(options),
+  );
   const diff = computeManagedDiff(
     collected.files,
     remote.previousManagedPaths,
@@ -498,6 +587,7 @@ export async function syncGitHubPages(
     secrets,
     blobJobs,
     (done, total) => onProgress?.({ phase: 'upload', done, total }),
+    retryOptsOf(options),
   );
 
   const treeEntries: {
@@ -532,6 +622,7 @@ export async function syncGitHubPages(
         tree: treeEntries,
       }),
     },
+    retryOptsOf(options, { maxRetries: 0 }),
   );
   if (typeof createdTree.data?.sha !== 'string') {
     throw new Error('创建 GitHub Git Tree 失败。');
@@ -550,6 +641,7 @@ export async function syncGitHubPages(
         ...(remote.headCommitSha === null ? {} : { parents: [remote.headCommitSha] }),
       }),
     },
+    retryOptsOf(options, { maxRetries: 0 }),
   );
   const newCommitSha = createdCommit.data?.sha;
   if (typeof newCommitSha !== 'string') {
@@ -557,10 +649,17 @@ export async function syncGitHubPages(
   }
 
   if (remote.headCommitSha === null) {
-    await ghFetch(fetchImpl, `${apiBase}/repos/${owner}/${repo}/git/refs`, creds.token, secrets, {
-      method: 'POST',
-      body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: newCommitSha }),
-    });
+    await ghFetch(
+      fetchImpl,
+      `${apiBase}/repos/${owner}/${repo}/git/refs`,
+      creds.token,
+      secrets,
+      {
+        method: 'POST',
+        body: JSON.stringify({ ref: `refs/heads/${branch}`, sha: newCommitSha }),
+      },
+      retryOptsOf(options, { maxRetries: 0 }),
+    );
   } else {
     const refPath = branch.split('/').map(encodeURIComponent).join('/');
     await ghFetch(
@@ -572,6 +671,7 @@ export async function syncGitHubPages(
         method: 'PATCH',
         body: JSON.stringify({ sha: newCommitSha, force: false }),
       },
+      retryOptsOf(options, { maxRetries: 0 }),
     );
   }
   onProgress?.({ phase: 'poll', done: 1, total: 1 });
@@ -607,7 +707,14 @@ export async function rollbackGitHubPages(
 
   onProgress?.({ phase: 'preflight', done: 0, total: 1 });
   const state = await fetchRepoAndPagesState(target, creds, options);
-  const remote = await fetchBranchTreeAndManifest(apiBase, fetchImpl, target, creds.token, secrets);
+  const remote = await fetchBranchTreeAndManifest(
+    apiBase,
+    fetchImpl,
+    target,
+    creds.token,
+    secrets,
+    retryOptsOf(options),
+  );
   if (remote.headCommitSha === null || remote.headTreeSha === null) {
     throw new Error('目标发布分支尚无提交记录，无法执行版本恢复。');
   }
@@ -618,19 +725,30 @@ export async function rollbackGitHubPages(
     creds.token,
     secrets,
     { method: 'GET' },
+    retryOptsOf(options),
   );
   const targetTreeSha = targetCommitResp.data?.tree?.sha;
   if (typeof targetTreeSha !== 'string') {
     throw new Error(`找不到目标提交记录：${targetCommitSha}`);
   }
 
-  const targetTreeResp = await ghFetch<{ readonly tree?: readonly GitHubTreeItem[] }>(
+  const targetTreeResp = await ghFetch<{
+    readonly tree?: readonly GitHubTreeItem[];
+    readonly truncated?: boolean;
+  }>(
     fetchImpl,
     `${apiBase}/repos/${owner}/${repo}/git/trees/${encodeURIComponent(targetTreeSha)}?recursive=1`,
     creds.token,
     secrets,
     { method: 'GET' },
+    retryOptsOf(options),
   );
+
+  if (targetTreeResp.data?.truncated === true) {
+    throw new Error(
+      'GitHub 返回的目标提交目录树已被截断（truncated: true），为避免误删文件，已中止版本恢复。',
+    );
+  }
 
   const targetBlobByRel = new Map<string, string>();
   let targetManifestBlobSha: string | null = null;
@@ -655,6 +773,7 @@ export async function rollbackGitHubPages(
     creds.token,
     secrets,
     { method: 'GET' },
+    retryOptsOf(options),
   );
   const decodedManifest = Buffer.from(
     (manifestBlobResp.data?.content ?? '').replaceAll(/\s+/gu, ''),
@@ -719,6 +838,7 @@ export async function rollbackGitHubPages(
         tree: treeEntries,
       }),
     },
+    retryOptsOf(options, { maxRetries: 0 }),
   );
   if (typeof createdTree.data?.sha !== 'string') {
     throw new Error('构建版本恢复提交树失败。');
@@ -737,6 +857,7 @@ export async function rollbackGitHubPages(
         parents: [remote.headCommitSha],
       }),
     },
+    retryOptsOf(options, { maxRetries: 0 }),
   );
   const newCommitSha = createdCommit.data?.sha;
   if (typeof newCommitSha !== 'string') {
@@ -753,6 +874,7 @@ export async function rollbackGitHubPages(
       method: 'PATCH',
       body: JSON.stringify({ sha: newCommitSha, force: false }),
     },
+    retryOptsOf(options, { maxRetries: 0 }),
   );
   onProgress?.({ phase: 'poll', done: 1, total: 1 });
 

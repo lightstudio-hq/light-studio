@@ -43,6 +43,8 @@ export interface DeploySyncRunnerOptions {
   readonly ossEndpointOriginOverride?: string;
   readonly pollIntervalMs?: number;
   readonly maxPollAttempts?: number;
+  readonly requestTimeoutMs?: number;
+  readonly retryBaseMs?: number;
   readonly skipLiveVerify?: boolean;
   readonly now?: () => Date;
   readonly newId?: () => string;
@@ -111,6 +113,10 @@ export async function preflightDeploySync(
           ...(options.cloudflareApiBaseUrl === undefined
             ? {}
             : { apiBaseUrl: options.cloudflareApiBaseUrl }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
         },
       );
       return { platform: target.platform, ...res };
@@ -126,6 +132,10 @@ export async function preflightDeploySync(
           ...(options.githubApiBaseUrl === undefined
             ? {}
             : { apiBaseUrl: options.githubApiBaseUrl }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
         },
       );
       return { platform: target.platform, ...res };
@@ -135,6 +145,10 @@ export async function preflightDeploySync(
       ...(options.ossEndpointOriginOverride === undefined
         ? {}
         : { endpointOriginOverride: options.ossEndpointOriginOverride }),
+      ...(options.requestTimeoutMs === undefined
+        ? {}
+        : { requestTimeoutMs: options.requestTimeoutMs }),
+      ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.debug === undefined ? {} : { debug: options.debug }),
       ...(options.debugLog === undefined ? {} : { debugLog: options.debugLog }),
@@ -177,6 +191,10 @@ export async function planDeploySync(
           ...(options.cloudflareApiBaseUrl === undefined
             ? {}
             : { apiBaseUrl: options.cloudflareApiBaseUrl }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
         },
       );
     }
@@ -184,6 +202,10 @@ export async function planDeploySync(
       return await planGitHubPages(root, ctx, target, credentials as GitHubPagesCredentials, {
         ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
         ...(options.githubApiBaseUrl === undefined ? {} : { apiBaseUrl: options.githubApiBaseUrl }),
+        ...(options.requestTimeoutMs === undefined
+          ? {}
+          : { requestTimeoutMs: options.requestTimeoutMs }),
+        ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
       });
     }
     return await planAlibabaOss(root, ctx, target, credentials as AlibabaOssCredentials, {
@@ -191,6 +213,10 @@ export async function planDeploySync(
       ...(options.ossEndpointOriginOverride === undefined
         ? {}
         : { endpointOriginOverride: options.ossEndpointOriginOverride }),
+      ...(options.requestTimeoutMs === undefined
+        ? {}
+        : { requestTimeoutMs: options.requestTimeoutMs }),
+      ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
       ...(options.now === undefined ? {} : { now: options.now }),
       ...(options.debug === undefined ? {} : { debug: options.debug }),
       ...(options.debugLog === undefined ? {} : { debugLog: options.debugLog }),
@@ -227,6 +253,7 @@ export async function executeDeploySync(
     let remoteDeploymentId: string | undefined;
     let commitSha: string | undefined;
     let snapshotId: string | undefined;
+    let snapshotWarning: string | undefined;
 
     if (target.platform === 'cloudflare-pages') {
       const cf = await syncCloudflarePages(
@@ -239,6 +266,10 @@ export async function executeDeploySync(
           ...(options.cloudflareApiBaseUrl === undefined
             ? {}
             : { apiBaseUrl: options.cloudflareApiBaseUrl }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
           ...(options.pollIntervalMs === undefined
             ? {}
             : { pollIntervalMs: options.pollIntervalMs }),
@@ -265,6 +296,10 @@ export async function executeDeploySync(
           ...(options.githubApiBaseUrl === undefined
             ? {}
             : { apiBaseUrl: options.githubApiBaseUrl }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
           now,
         },
         onProgress,
@@ -286,6 +321,10 @@ export async function executeDeploySync(
           ...(options.ossEndpointOriginOverride === undefined
             ? {}
             : { endpointOriginOverride: options.ossEndpointOriginOverride }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
           now,
           newId,
           ...(options.debug === undefined ? {} : { debug: options.debug }),
@@ -296,6 +335,7 @@ export async function executeDeploySync(
       );
       url = oss.url;
       snapshotId = oss.snapshotId;
+      snapshotWarning = oss.snapshotWarning;
       uploadedCount = oss.uploadedCount;
       deletedCount = oss.deletedCount;
       skippedCount = oss.skippedCount;
@@ -338,6 +378,7 @@ export async function executeDeploySync(
       ...(remoteDeploymentId === undefined ? {} : { remoteDeploymentId }),
       ...(commitSha === undefined ? {} : { commitSha }),
       ...(snapshotId === undefined ? {} : { snapshotId }),
+      ...(snapshotWarning === undefined ? {} : { snapshotWarning }),
       ...(verify === undefined ? {} : { verify }),
       ...(ledgerRes.ok ? { entry: ledgerRes.entry, ledger: ledgerRes.ledger } : {}),
     };
@@ -394,6 +435,10 @@ export async function rollbackDeploySync(
           ...(options.cloudflareApiBaseUrl === undefined
             ? {}
             : { apiBaseUrl: options.cloudflareApiBaseUrl }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
           ...(options.pollIntervalMs === undefined
             ? {}
             : { pollIntervalMs: options.pollIntervalMs }),
@@ -418,6 +463,10 @@ export async function rollbackDeploySync(
           ...(options.githubApiBaseUrl === undefined
             ? {}
             : { apiBaseUrl: options.githubApiBaseUrl }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
         },
         onProgress,
       );
@@ -439,6 +488,10 @@ export async function rollbackDeploySync(
           ...(options.ossEndpointOriginOverride === undefined
             ? {}
             : { endpointOriginOverride: options.ossEndpointOriginOverride }),
+          ...(options.requestTimeoutMs === undefined
+            ? {}
+            : { requestTimeoutMs: options.requestTimeoutMs }),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
           now,
           ...(options.debug === undefined ? {} : { debug: options.debug }),
           ...(options.debugLog === undefined ? {} : { debugLog: options.debugLog }),

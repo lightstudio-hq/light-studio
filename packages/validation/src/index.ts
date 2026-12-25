@@ -780,13 +780,14 @@ export type CheckLevel = 'save' | 'publish';
 /**
  * error 是否拦当前级别：
  * - 保存：所有 error 都拦（写入单元是该实体）。
- * - 发布：只有 `build.*` 拦整站发布；其余 error 的语义是「该件不进产物」。
+ * - 发布：`build.*` 与 `block.*` 拦整站发布；其余 error 的语义是「该件不进产物」。
  */
 export function isBlocking(diagnostic: Diagnostic, level: CheckLevel): boolean {
   if (diagnostic.severity !== 'error') {
     return false;
   }
-  return level === 'save' || getSegment(diagnostic.code) === 'build';
+  const seg = getSegment(diagnostic.code);
+  return level === 'save' || seg === 'build' || seg === 'block';
 }
 
 export interface BlockingItem {
@@ -899,7 +900,11 @@ export function assembleReport(input: AssembleReportInput): CheckReport {
     if (diagnostic.severity !== 'error') {
       continue;
     }
-    if (input.level === 'publish' && getSegment(diagnostic.code) !== 'build') {
+    if (
+      input.level === 'publish' &&
+      getSegment(diagnostic.code) !== 'build' &&
+      getSegment(diagnostic.code) !== 'block'
+    ) {
       excluded.push({
         code: diagnostic.code,
         target: diagnostic.target,

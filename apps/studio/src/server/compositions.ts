@@ -1,6 +1,7 @@
 import { readdir } from 'node:fs/promises';
 import { PageCompositionSchema, PageV2Schema } from '@psb/core-schema';
 import {
+  ID_PATTERN,
   compositionsDirPath,
   readComposition,
   readPageDocument,
@@ -70,7 +71,7 @@ export async function withUserCompositions(
         recipe,
       });
     }
-    return { ok: true, value: { families } };
+    return { ok: true, value: { ...catalog, families } };
   } catch (error) {
     return ioFailure(error);
   }
@@ -82,6 +83,7 @@ export async function saveUserComposition(
   deps: KernelDeps,
 ): Promise<Result<{ id: string }>> {
   if (root === null) return preconditionFailure('not-a-project');
+  if (!ID_PATTERN.test(input.pageId)) return preconditionFailure('invalid-state', 'pageId');
   const locked = await withWriteLock(
     root,
     { appVersion: deps.appVersion },

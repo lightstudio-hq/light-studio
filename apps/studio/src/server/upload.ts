@@ -11,7 +11,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, stat } from 'node:fs/promises';
 import type { IncomingMessage } from 'node:http';
 import { tmpdir } from 'node:os';
 import { extname, join } from 'node:path';
@@ -81,8 +81,6 @@ const ALLOWED_EXT_MIME = new Map<string, string>([
   ['.rw2', 'image/x-panasonic-rw2'],
 ]);
 
-const RAW_FORMAT_SET = new Set<string>(RAW_IMAGE_FORMATS);
-
 const ALLOWED_DECODED_FORMATS = new Set<ImageMeta['format']>([
   'jpeg',
   'png',
@@ -91,6 +89,22 @@ const ALLOWED_DECODED_FORMATS = new Set<ImageMeta['format']>([
   'heic',
   ...RAW_IMAGE_FORMATS,
 ]);
+
+const FORMAT_MIME: Readonly<Record<ImageMeta['format'], string>> = {
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  tiff: 'image/tiff',
+  heic: 'image/heic',
+  dng: 'image/x-adobe-dng',
+  cr2: 'image/x-canon-cr2',
+  cr3: 'image/x-canon-cr3',
+  nef: 'image/x-nikon-nef',
+  arw: 'image/x-sony-arw',
+  raf: 'image/x-fuji-raf',
+  orf: 'image/x-olympus-orf',
+  rw2: 'image/x-panasonic-rw2',
+};
 
 const VERIFY_DECODE_WIDTH = 128;
 
@@ -194,6 +208,7 @@ export class UploadManager {
   private readonly getAvailableDiskBytes: (dir: string) => Promise<number>;
   private readonly orphanMaxAgeMs: number;
   private readonly committing = new Set<string>();
+  private initChain: Promise<void> = Promise.resolve();
   private readonly activeChunkWrites = new Map<string, number>();
 
   constructor(private readonly options: UploadManagerOptions) {
@@ -287,66 +302,77 @@ export class UploadManager {
       }
     }
 
-    const active = await this.inspectActiveSessions(root);
-    if (active.count >= MAX_ACTIVE_UPLOAD_SESSIONS) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'upload-session-limit' },
-      });
-    }
-
-    if (this.maxStorageBytes !== undefined) {
-      const usedBytes = await computeProjectUsedBytes(root);
-      if (usedBytes + active.reservedBytes + bytes > this.maxStorageBytes) {
+    return this.runInitSerialized(async () => {
+      const active = await this.inspectActiveSessions(root);
+      if (active.count >= MAX_ACTIVE_UPLOAD_SESSIONS) {
         return failureOf({
           errorKind: 'precondition',
-          precondition: { reason: 'storage-quota-exceeded' },
+          precondition: { reason: 'upload-session-limit' },
         });
       }
-    }
 
-    let availableBytes: number;
-    try {
-      availableBytes = await this.getAvailableDiskBytes(root);
-    } catch (error) {
-      return ioFailure(error);
-    }
-    if (availableBytes - active.reservedBytes - bytes < MIN_FREE_DISK_BYTES) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'insufficient-disk-space' },
-      });
-    }
+      if (this.maxStorageBytes !== undefined) {
+        const usedBytes = await computeProjectUsedBytes(root);
+        if (usedBytes + active.reservedBytes + bytes > this.maxStorageBytes) {
+          return failureOf({
+            errorKind: 'precondition',
+            precondition: { reason: 'storage-quota-exceeded' },
+          });
+        }
+      }
 
-    const uploadId = randomBytes(16).toString('hex');
-    const nowMs = this.options.now().getTime();
-    const sessionDir = join(uploadsDirPath(root), uploadId);
-    await mkdir(sessionDir, { recursive: true });
-    const meta: UploadSessionMeta = {
-      version: 1,
-      status: 'uploading',
-      uploadId,
-      fileName,
-      ext,
-      mime: expectedMime,
-      bytes,
-      chunkSize,
-      totalChunks,
-      ...(normalizedSha === undefined ? {} : { sha256: normalizedSha }),
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-    };
-    await writeJsonAtomic(join(sessionDir, 'meta.json'), meta);
+      let availableBytes: number;
+      try {
+        availableBytes = await this.getAvailableDiskBytes(root);
+      } catch (error) {
+        return ioFailure(error);
+      }
+      if (availableBytes - active.reservedBytes - bytes < MIN_FREE_DISK_BYTES) {
+        return failureOf({
+          errorKind: 'precondition',
+          precondition: { reason: 'insufficient-disk-space' },
+        });
+      }
 
-    return {
-      ok: true,
-      value: {
-        status: 'ready',
+      const uploadId = randomBytes(16).toString('hex');
+      const nowMs = this.options.now().getTime();
+      const sessionDir = join(uploadsDirPath(root), uploadId);
+      await mkdir(sessionDir, { recursive: true });
+      const meta: UploadSessionMeta = {
+        version: 1,
+        status: 'uploading',
         uploadId,
+        fileName,
+        ext,
+        mime: expectedMime,
+        bytes,
         chunkSize,
-        maxConcurrency: UPLOAD_MAX_CONCURRENCY,
-      },
-    };
+        totalChunks,
+        ...(normalizedSha === undefined ? {} : { sha256: normalizedSha }),
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+      await writeJsonAtomic(join(sessionDir, 'meta.json'), meta);
+
+      return {
+        ok: true,
+        value: {
+          status: 'ready',
+          uploadId,
+          chunkSize,
+          maxConcurrency: UPLOAD_MAX_CONCURRENCY,
+        },
+      };
+    });
+  }
+
+  private runInitSerialized<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.initChain.then(task, task);
+    this.initChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   async writeChunk(
@@ -405,16 +431,18 @@ export class UploadManager {
     }
 
     const sessionDir = join(uploadsDirPath(root), uploadId);
-    const meta = await this.readSessionMeta(sessionDir);
-    if (meta === null) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'upload-not-found' },
-      });
-    }
-
+    // 在首个 await 前占坑，避免并发 commit 同时读到 meta 后重复入库与互相删目录。
     this.committing.add(uploadId);
+    let sessionExists = false;
     try {
+      const meta = await this.readSessionMeta(sessionDir);
+      if (meta === null) {
+        return failureOf({
+          errorKind: 'precondition',
+          precondition: { reason: 'upload-not-found' },
+        });
+      }
+      sessionExists = true;
       // 1. 核验分片齐全且总字节数一致
       const verifiedParts = await verifyChunkPartsComplete(sessionDir, meta, `upload:${uploadId}`);
       if (!verifiedParts.ok) {
@@ -434,28 +462,28 @@ export class UploadManager {
       }
 
       // 3. 真解码校验：拦截改后缀伪造图片或损坏文件
+      const assembledBytes = await readFile(assembledPath);
       let decodedMeta: ImageMeta;
       try {
-        decodedMeta = await readImageMeta(assembledPath);
+        decodedMeta = await readImageMeta(assembledPath, { sourceBuffer: assembledBytes });
       } catch {
         return failureOf({
           errorKind: 'precondition',
           precondition: { reason: 'invalid-image' },
         });
       }
-      if (!ALLOWED_DECODED_FORMATS.has(decodedMeta.format)) {
+      if (
+        !ALLOWED_DECODED_FORMATS.has(decodedMeta.format) ||
+        FORMAT_MIME[decodedMeta.format] !== meta.mime
+      ) {
         return failureOf({
           errorKind: 'precondition',
           precondition: { reason: 'invalid-image' },
         });
       }
 
-      // 3.5. 非原生/容器复合格式额外实测可解码出缩略像素（防损坏 HEVC 码流或无预览 RAW 落盘）
-      if (
-        decodedMeta.format === 'heic' ||
-        decodedMeta.format === 'tiff' ||
-        RAW_FORMAT_SET.has(decodedMeta.format)
-      ) {
+      // 3.5. 全格式实测可解码出缩略像素（含损坏 JPEG/PNG/WebP/HEVC/TIFF 及无预览 RAW）
+      if (ALLOWED_DECODED_FORMATS.has(decodedMeta.format)) {
         let verifyDir: string | null = null;
         try {
           if (decodedMeta.width <= 0 || decodedMeta.height <= 0) {
@@ -480,6 +508,7 @@ export class UploadManager {
               sha256: actualSha256,
               outDir: verifyDir,
               naming: 'public',
+              sourceBuffer: assembledBytes,
             },
             verifyPlan,
           );
@@ -565,8 +594,10 @@ export class UploadManager {
         precondition: { reason: 'invalid-image' },
       });
     } finally {
-      // 无论成功、解码失败还是写锁失败，立即清理临时分片目录。
-      await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);
+      // 无论成功、解码失败还是写锁失败，仅在会话真实存在时清理临时分片目录。
+      if (sessionExists) {
+        await rm(sessionDir, { recursive: true, force: true }).catch(() => undefined);
+      }
       this.committing.delete(uploadId);
     }
   }

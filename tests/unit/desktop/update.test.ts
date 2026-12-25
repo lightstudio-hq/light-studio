@@ -172,6 +172,31 @@ describe('checkUpdateFrom（注入 fetch 的离线链路）', () => {
       ok: false,
       reason: 'bad-shape',
     });
+    let cancelled = false;
+    const spoofedSmallLength = (() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller) {
+              controller.enqueue(new Uint8Array(40_000).fill(0x61));
+            },
+            cancel() {
+              cancelled = true;
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'content-length': '128' },
+          },
+        ),
+      )) as unknown as typeof fetch;
+    expect(
+      await checkUpdateFrom('https://example.com/latest.json', CURRENT, spoofedSmallLength),
+    ).toEqual({
+      ok: false,
+      reason: 'bad-shape',
+    });
+    expect(cancelled).toBe(true);
   });
 
   it('网络失败收敛 unreachable', async () => {

@@ -65,7 +65,7 @@ export class BlockDependencies {
       !/^[a-zA-Z0-9._/-]+$/.test(entry.path) ||
       entry.path.startsWith('/') ||
       entry.path.split('/').includes('..') ||
-      entry.path.includes('originals')
+      entry.path.split('/').includes('originals')
     ) {
       throw new Error('Invalid block dependency path');
     }

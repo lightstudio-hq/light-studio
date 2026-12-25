@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from '@psb/ui-kit';
 import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 
 export interface ModalDialogProps {
   readonly open: boolean;
   readonly onClose: () => void;
+  readonly dismissDisabled?: boolean;
   readonly titleId?: string;
   readonly ariaLabel?: string;
   readonly className?: string;
@@ -13,7 +15,7 @@ export interface ModalDialogProps {
 }
 
 export function ModalDialog(props: ModalDialogProps): ReactElement | null {
-  const { open, onClose } = props;
+  const { open, onClose, dismissDisabled = false } = props;
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const [docTheme, setDocTheme] = useState<'dark' | 'light'>(() =>
     typeof document !== 'undefined' &&
@@ -43,19 +45,12 @@ export function ModalDialog(props: ModalDialogProps): ReactElement | null {
     };
   }, [open]);
 
-  useEffect(() => {
-    if (!open || typeof window === 'undefined') return;
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, onClose]);
+  useEscapeLayer(open, ESCAPE_LAYER_PRIORITY.modal, () => {
+    if (!dismissDisabled) {
+      onClose();
+    }
+    return true;
+  });
 
   if (!open) return null;
 
@@ -64,7 +59,7 @@ export function ModalDialog(props: ModalDialogProps): ReactElement | null {
       <div
         className="tl-modal-backdrop"
         onClick={(event) => {
-          if (event.target === event.currentTarget) {
+          if (!dismissDisabled && event.target === event.currentTarget) {
             onClose();
           }
         }}

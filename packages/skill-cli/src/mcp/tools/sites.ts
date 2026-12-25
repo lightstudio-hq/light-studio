@@ -29,6 +29,7 @@ import {
   pageAddressesOf,
   readSiteSnapshot,
   redactHostPath,
+  redactLockForScope,
   targetRootOf,
   type McpRuntimeContext,
   type McpToolCallResult,
@@ -106,7 +107,10 @@ async function handleSiteOverview(
       workCount: col.workIds.length,
       withdrawn: col.withdrawn,
     })),
-    lock: lockInfo.ok && lockInfo.value !== null ? toLockSnapshot(lockInfo.value) : null,
+    lock:
+      lockInfo.ok && lockInfo.value !== null
+        ? redactLockForScope(toLockSnapshot(lockInfo.value), ctx)
+        : null,
     readIssues: redactServerValue(snap.issues, ctx),
     checkSummary: redactServerValue(checkSummary, ctx),
   });

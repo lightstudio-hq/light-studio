@@ -142,6 +142,28 @@ describe('PageArtifactSchema', () => {
     );
   });
 
+  it('address 与 hreflang.address 支持多段子页路径并拒绝非法路径段', () => {
+    expect(
+      PageArtifactSchema.safeParse({
+        ...pageArtifactFixture,
+        address: 'series/kyoto',
+        hreflang: [{ locale: 'en', address: 'series/kyoto' }],
+      }).success,
+    ).toBe(true);
+
+    for (const bad of ['', '/works', 'works/', 'a//b', 'a\\b', '.', '..', 'a/../b', 'a/./b']) {
+      expect(PageArtifactSchema.safeParse({ ...pageArtifactFixture, address: bad }).success).toBe(
+        false,
+      );
+      expect(
+        PageArtifactSchema.safeParse({
+          ...pageArtifactFixture,
+          hreflang: [{ locale: 'en', address: bad }],
+        }).success,
+      ).toBe(false);
+    }
+  });
+
   it('indexable 必须是布尔', () => {
     expect(PageArtifactSchema.safeParse({ ...pageArtifactFixture, indexable: false }).success).toBe(
       true,

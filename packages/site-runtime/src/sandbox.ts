@@ -31,6 +31,14 @@ const FORBIDDEN_CAPABILITIES: readonly { capability: string; pattern: RegExp }[]
   { capability: 'import(', pattern: /\bimport\s*\(/ },
   { capability: 'eval(', pattern: /\beval\s*\(/ },
   { capability: 'Function(', pattern: /\bFunction\s*\(/ },
+  { capability: 'constructor', pattern: /\bconstructor\b/ },
+  { capability: '__proto__', pattern: /\b__proto__\b/ },
+  { capability: 'prototype', pattern: /\bprototype\b/ },
+  { capability: 'WebAssembly', pattern: /\bWebAssembly\b/ },
+  { capability: 'Reflect', pattern: /\bReflect\b/ },
+  { capability: 'Proxy', pattern: /\bProxy\b/ },
+  { capability: 'Promise', pattern: /\bPromise\b/ },
+  { capability: 'async', pattern: /\basync\b/ },
   { capability: 'fetch', pattern: /\bfetch\b/ },
   { capability: 'XMLHttpRequest', pattern: /\bXMLHttpRequest\b/ },
   { capability: 'fs', pattern: /\bfs\b/ },
@@ -134,9 +142,9 @@ function buildSource(script: string, dataJson: string): string {
     'var console = void 0;',
     `var __data = JSON.parse(${literal});`,
     script,
-    "if (typeof render !== 'function') { return { status: 'missing-render' }; }",
+    "if (typeof render !== 'function') { var __missing = Object.create(null); __missing.status = 'missing-render'; return __missing; }",
     'var __output = render(__data);',
-    "return typeof __output === 'string' ? { status: 'ok', output: __output } : { status: 'non-string' };",
+    "var __result = Object.create(null); if (typeof __output === 'string') { __result.status = 'ok'; __result.output = __output; } else { __result.status = 'non-string'; } return __result;",
     '})()',
   ].join('\n');
 }
@@ -169,7 +177,10 @@ export function runRendererScript(
   const timeoutMs = resolveTimeout(opts.timeoutMs);
   // `Object.create(null)` 的静态类型是 any；收窄成空字典，避免把 any 带进 vm API。
   const sandbox = Object.create(null) as Record<string, never>;
-  const context = createContext(sandbox);
+  const context = createContext(sandbox, {
+    microtaskMode: 'afterEvaluate',
+    codeGeneration: { strings: false, wasm: false },
+  });
   try {
     const outcome: unknown = runInContext(buildSource(script, dataJson), context, {
       timeout: timeoutMs,

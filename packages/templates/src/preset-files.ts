@@ -35,6 +35,9 @@ export function collectPresetFiles(bundle: TemplateBundle): PresetFile[] {
   for (const style of bundle.manifest.styles) {
     included.add(toPosixPath(style));
   }
+  if (bundle.rendererScript !== undefined) {
+    included.add('renderer.mjs');
+  }
   for (const relative of walk(root)) {
     if (DIGEST_EXTENSIONS.has(extname(relative).toLowerCase())) {
       included.add(relative);

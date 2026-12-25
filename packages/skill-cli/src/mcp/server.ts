@@ -27,7 +27,11 @@ import {
 } from './protocol.js';
 import { MCP_RESOURCES, readMcpResource } from './resources.js';
 import { callMcpTool, listMcpToolsForContext, type McpRuntimeContext } from './tools.js';
-import { redactHostPath, type McpToolCallResult } from './tools/shared.js';
+import {
+  redactHostPath,
+  type McpSessionOwnershipRegistry,
+  type McpToolCallResult,
+} from './tools/shared.js';
 
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 const DEFAULT_PROTOCOL_VERSION = '2025-06-18';
@@ -38,6 +42,9 @@ export interface McpServerOptions {
   readonly quiet: boolean;
   readonly followActive?: boolean;
   readonly serverMode?: boolean;
+  readonly tokenScope?: 'read-only' | 'read-write';
+  readonly ownerTokenId?: string;
+  readonly sessionOwnership?: McpSessionOwnershipRegistry;
   readonly deps: KernelDeps;
 }
 
@@ -119,6 +126,11 @@ export function createMcpServer(options: McpServerOptions): McpServerInstance {
     },
     quiet: options.quiet,
     serverMode,
+    ...(options.tokenScope === undefined ? {} : { tokenScope: options.tokenScope }),
+    ...(options.ownerTokenId === undefined ? {} : { ownerTokenId: options.ownerTokenId }),
+    ...(options.sessionOwnership === undefined
+      ? {}
+      : { sessionOwnership: options.sessionOwnership }),
     deps: options.deps,
   };
 
@@ -371,9 +383,17 @@ export async function runMcpStdio(options: McpServerOptions): Promise<number> {
 
   await new Promise<void>((resolveDone) => {
     const onData = (chunk: string | Buffer): void => {
-      const frames = parser.push(chunk);
-      for (const frame of frames) {
-        enqueueFrame(frame.raw, frame.mode);
+      try {
+        const frames = parser.push(chunk);
+        for (const frame of frames) {
+          enqueueFrame(frame.raw, frame.mode);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        writeFrame(
+          formatJsonRpcError(null, JSON_RPC_ERRORS.INVALID_REQUEST, message),
+          parser.framingMode,
+        );
       }
     };
     const finish = (): void => {

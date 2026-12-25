@@ -17,7 +17,6 @@ import {
   existsSync,
   openSync,
   readFileSync,
-  realpathSync,
   renameSync,
   unlinkSync,
   writeFileSync,
@@ -28,6 +27,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { assertCommitMessage } from './commit-message.js';
 import { GitServiceError } from './errors.js';
+import { verifyOwnRepository } from './repo-guard.js';
 import { runGit, throwForFailure } from './run.js';
 
 export interface IsolatedCommitInput {
@@ -132,39 +132,10 @@ function assertRelativePath(path: string): string {
 }
 
 /** 两个路径是否指向同一处（Windows 大小写不敏感；`native` 展开 8.3 短路径；解析失败一律按不同处理）。 */
-function sameRealPath(left: string, right: string): boolean {
-  try {
-    const a = realpathSync.native(left);
-    const b = realpathSync.native(right);
-    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * 只允许写站点自己的 Git 历史。
- *
- * `rev-parse --show-toplevel` 在「站点没有 .git、上级目录是仓库」时会返回上级根；
- * 这里要求它等于站点根，避免隔离提交把父仓 HEAD 当成自己的 HEAD。`.git` 是
- * gitfile（worktree）时 toplevel 仍是站点根，属于站点自己的历史，放行。
- */
 async function assertOwnRepository(root: string, env?: NodeJS.ProcessEnv): Promise<void> {
-  const top = await runGit(root, ['rev-parse', '--show-toplevel'], {
-    ...(env === undefined ? {} : { env }),
-  });
-  if (top.exitCode !== 0) {
-    if (/not a git repository/i.test(top.stderr)) {
-      throw new GitIsolatedCommitError('no-repository', root, top.stderr);
-    }
-    throw new GitIsolatedCommitError('git-failed', 'rev-parse --show-toplevel', top.stderr);
-  }
-  const topLevel = top.stdout.trim();
-  if (topLevel === '' || !sameRealPath(topLevel, root)) {
-    throw new GitIsolatedCommitError(
-      'no-repository',
-      `top-level is ${topLevel === '' ? '(empty)' : topLevel}, expected ${root}`,
-    );
+  const checked = await verifyOwnRepository(root, env);
+  if (!checked.ok) {
+    throw new GitIsolatedCommitError(checked.reason, checked.detail, checked.stderr);
   }
 }
 
@@ -246,15 +217,15 @@ async function resolveRealIndexPaths(
 }
 
 /**
- * 真实 index 不存在时影子索引的最小合法起点：12 字节 DIRC v2 空头 + 其 20 字节
- * 校验和。git 拒绝 0 字节索引文件，但接受这个 32 字节空索引并继续 `--cacheinfo`。
+ * 真实 index 不存在时影子索引的最小合法起点：12 字节 DIRC v2 空头 + 其校验和
+ * （SHA-1 为 20 字节，SHA-256 为 32 字节）。git 拒绝 0 字节索引文件。
  */
-function emptyIndexSeed(): Buffer {
+function emptyIndexSeed(algorithm: 'sha1' | 'sha256'): Buffer {
   const header = Buffer.alloc(12);
   header.write('DIRC', 0, 'latin1');
   header.writeUInt32BE(2, 4);
   header.writeUInt32BE(0, 8);
-  return Buffer.concat([header, createHash('sha1').update(header).digest()]);
+  return Buffer.concat([header, createHash(algorithm).update(header).digest()]);
 }
 
 export interface ConditionalIndexWriteInput {
@@ -347,7 +318,11 @@ async function writeRealIndexEntriesConditional(
     // 3) 影子索引：基于已验证状态更新后原子安装。
     closeSync(fd);
     fd = null;
-    const shadow = existsSync(indexFile) ? readFileSync(indexFile) : emptyIndexSeed();
+    const hashAlgorithm: 'sha1' | 'sha256' =
+      pending.map((p) => input.entries[p]?.blob ?? '').find((b) => b !== '')?.length === 64
+        ? 'sha256'
+        : 'sha1';
+    const shadow = existsSync(indexFile) ? readFileSync(indexFile) : emptyIndexSeed(hashAlgorithm);
     writeFileSync(lockFile, shadow);
     const cacheArgs: string[] = [];
     for (const path of pending) {
@@ -625,17 +600,14 @@ export async function gitCommitPathsIsolated(
 
   // 成功路径的三向校验：HEAD / 真实 index / 工作目录必须对同一份字节。
   // 任何一边不一致都不能报成功，否则后续提交会把幻影改动一起带走。
-  const gitEnvOpt = input.env === undefined ? {} : { env: input.env };
   const staged = await runGit(
     root,
     ['diff', '--no-ext-diff', '--cached', '--quiet', '--', ...paths],
-    gitEnvOpt,
+    { env: readOnlyEnv },
   );
-  const unstaged = await runGit(
-    root,
-    ['diff', '--no-ext-diff', '--quiet', '--', ...paths],
-    gitEnvOpt,
-  );
+  const unstaged = await runGit(root, ['diff', '--no-ext-diff', '--quiet', '--', ...paths], {
+    env: readOnlyEnv,
+  });
   if (staged.exitCode !== 0 || unstaged.exitCode !== 0) {
     throw new GitIsolatedCommitError(
       'verify-failed',
@@ -649,7 +621,7 @@ export async function gitCommitPathsIsolated(
   const diffTree = await runGit(
     root,
     ['diff-tree', '-z', '--no-commit-id', '--name-only', '-r', commitId],
-    gitEnvOpt,
+    { env: readOnlyEnv },
   );
   if (diffTree.exitCode !== 0) {
     throw new GitIsolatedCommitError('verify-failed', 'diff-tree', diffTree.stderr, committedState);

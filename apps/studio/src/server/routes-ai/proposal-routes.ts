@@ -74,7 +74,7 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
           sendEnvelope(ctx.res, ioFailure(new Error('无法写入 .studio/ai-policy.json')));
           return;
         }
-        await ctx.deps.collabSync?.refreshBaseline();
+        await ctx.deps.collabSync?.refreshBaseline(['policy']);
         sendEnvelope(ctx.res, { ok: true, value: written.value });
       });
       return true;
@@ -241,8 +241,24 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         }
         itemIds = payload['itemIds'];
       }
-      const expectedRevision =
-        typeof payload['expectedRevision'] === 'string' ? payload['expectedRevision'] : undefined;
+      let expectedRevision: string | undefined;
+      if (payload['expectedRevision'] !== undefined) {
+        if (
+          typeof payload['expectedRevision'] !== 'string' ||
+          payload['expectedRevision'].trim() === ''
+        ) {
+          sendEnvelope(
+            ctx.res,
+            usageFailure(
+              'expectedRevision',
+              'non-empty string',
+              ctx.describeType(payload['expectedRevision']),
+            ),
+          );
+          return;
+        }
+        expectedRevision = payload['expectedRevision'];
+      }
       const noCommit = payload['noCommit'] === true;
 
       const outcome = await applyProposal(root, id, itemIds, ctx.deps.service.kernelDeps, {
@@ -294,7 +310,7 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         proposalId: proposal.id,
         status: resolvedStatus,
       });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['proposals']);
 
       const envelope: StudioEnvelope = {
         ok: true,
@@ -348,7 +364,7 @@ export async function handleProposalRoutes(ctx: AiRouteContext): Promise<boolean
         proposalId: proposal.id,
         status: 'discarded',
       });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['proposals']);
 
       sendEnvelope(ctx.res, {
         ok: true,

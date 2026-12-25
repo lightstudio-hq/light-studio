@@ -124,6 +124,7 @@ export interface AuthStatusPayload {
   readonly authMode: StudioAuthMode;
   readonly initialized: boolean;
   readonly projectInitialized?: boolean;
+  readonly projectCorrupt?: boolean;
   readonly authenticated: boolean;
   readonly setupCodeRequired: boolean;
   readonly lockRetryAfterSec?: number;

@@ -16,6 +16,7 @@ import type { BlockBundle } from './block-load.js';
 import { reinstanceBlock } from './reinstance-block.js';
 import { adaptBlock } from './adapt-block.js';
 import { parseBlockContentMarkers } from './block-markers.js';
+import { decodeCssEscapes, decodedAtRuleName } from './css-values.js';
 import { renderHeadingLockupHtml } from './theme-catalog.js';
 import type { Result } from './types.js';
 
@@ -639,10 +640,33 @@ export function prepareBlockMarkup(
   while (collisionCorpus.includes(slotPrefix)) {
     slotPrefix += 'X';
   }
+  let itemImagePrefix = 'PSBITEMIMG';
+  while (collisionCorpus.includes(itemImagePrefix)) {
+    itemImagePrefix += 'X';
+  }
+  const stampDeferredInstanceAttr = (renderedHtml: string): string => {
+    if (renderedHtml === '') return '';
+    const fragment = parseFragment(renderedHtml) as unknown as HtmlNode;
+    const stampNode = (node: HtmlNode): void => {
+      if (node.tagName !== undefined && node.tagName.length > 0) {
+        const attrs = (node.attrs ??= []);
+        if (!attrs.some((attribute) => attribute.name === 'data-psb-instance')) {
+          attrs.push({ name: 'data-psb-instance', value: options.instanceId });
+        }
+      }
+      for (const child of node.childNodes ?? []) {
+        stampNode(child);
+      }
+    };
+    for (const child of fragment.childNodes ?? []) {
+      stampNode(child);
+    }
+    return serialize(fragment as never);
+  };
   const deferHtml = (renderedHtml: string): string => {
     if (renderedHtml === '') return '';
     const index = deferredHtmlSlots.length;
-    deferredHtmlSlots.push(renderedHtml);
+    deferredHtmlSlots.push(stampDeferredInstanceAttr(renderedHtml));
     return `${slotPrefix}_${index}_END`;
   };
   const extracted = extractLinkLoops(bundle.html);
@@ -775,7 +799,11 @@ export function prepareBlockMarkup(
           value = item[marker.field] ?? '';
           break;
       }
-      output += substituteSlice(cursor, marker.start) + escapeBlockText(value);
+      const renderedValue =
+        marker.field === 'image' && index !== undefined
+          ? `${itemImagePrefix}_${String(index)}_END`
+          : escapeBlockText(value);
+      output += substituteSlice(cursor, marker.start) + renderedValue;
       cursor = marker.end;
     }
     return output + substituteSlice(cursor, endOffset);
@@ -848,7 +876,7 @@ export function prepareBlockMarkup(
     const localDeclared = new Set(declaredCustomProps);
     collectDeclaredCustomProps(parsed, localDeclared);
     parsed.walkAtRules((rule) => {
-      if (rule.name.toLowerCase() === 'import') failed = true;
+      if (decodedAtRuleName(rule) === 'import') failed = true;
     });
     parsed.walkRules((rule) => {
       rule.selector = selectorParser((selectors) => {
@@ -865,6 +893,18 @@ export function prepareBlockMarkup(
       }).processSync(rule.selector);
     });
     parsed.walkDecls((declaration) => {
+      if (declaration.value.includes('\\')) {
+        const decodedValue = valueParser(decodeCssEscapes(declaration.value));
+        decodedValue.walk((node) => {
+          if (node.type !== 'function') return undefined;
+          const fn = node.value.toLowerCase();
+          if (['url', 'image-set', '-webkit-image-set', 'image', 'src'].includes(fn)) {
+            failed = true;
+            return false;
+          }
+          return undefined;
+        });
+      }
       const value = valueParser(declaration.value);
       value.walk((node) => {
         if (node.type === 'function' && node.value.toLowerCase() === 'var') {
@@ -908,6 +948,15 @@ export function prepareBlockMarkup(
       itemByImageUrl.set(item.image, item);
     }
   }
+  const itemImageExactRe = new RegExp(`^${itemImagePrefix}_(\\d+)_END$`);
+  const itemImageTokenRe = new RegExp(`${itemImagePrefix}_(\\d+)_END`, 'g');
+  const restoreItemImageTokens = (input: string): string =>
+    input.includes(itemImagePrefix)
+      ? input.replace(itemImageTokenRe, (_token, rawIndex: string) => {
+          const matched = options.items[Number(rawIndex)];
+          return matched?.image ?? '';
+        })
+      : input;
   const fragment = parseFragment(hydratedHtml);
   if (hasNestedInteractiveNode(fragment)) {
     return invalid('index.html', 'nested-interactive');
@@ -920,6 +969,13 @@ export function prepareBlockMarkup(
     { readonly srcset: string; readonly sizes: string }
   >();
   const walk = (node: HtmlNode): void => {
+    if (
+      node.nodeName === '#text' &&
+      typeof node.value === 'string' &&
+      node.value.includes(itemImagePrefix)
+    ) {
+      node.value = restoreItemImageTokens(node.value);
+    }
     if (node.tagName === 'main') {
       node.tagName = 'div';
       node.nodeName = 'div';
@@ -959,7 +1015,24 @@ export function prepareBlockMarkup(
           trimmedStyle === '' ? paramStyleDecls : `${trimmedStyle};${paramStyleDecls}`;
       }
     }
+    let exactMatchedItem: BlockRenderItem | undefined;
     for (const attribute of node.attrs ?? []) {
+      if (node.tagName === 'img' && attribute.name === 'src') {
+        const exactMatch = itemImageExactRe.exec(attribute.value);
+        if (exactMatch !== null) {
+          const matched = options.items[Number(exactMatch[1])];
+          if (matched !== undefined) {
+            exactMatchedItem = matched;
+            attribute.value = matched.image;
+          } else {
+            attribute.value = '';
+          }
+        } else if (attribute.value.includes(itemImagePrefix)) {
+          attribute.value = restoreItemImageTokens(attribute.value);
+        }
+      } else if (attribute.value.includes(itemImagePrefix)) {
+        attribute.value = restoreItemImageTokens(attribute.value);
+      }
       if (
         attribute.name.startsWith('on') ||
         ['srcdoc', 'srcset', 'action', 'formaction'].includes(attribute.name)
@@ -972,9 +1045,15 @@ export function prepareBlockMarkup(
         } else if (!attribute.value.startsWith('#')) {
           const stripped = stripControlAndWhitespace(attribute.value);
           if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(stripped)) {
+            const allowStaticExternalAnchor =
+              node.tagName === 'a' &&
+              attribute.name === 'href' &&
+              isSafeExternalUrl(attribute.value);
             if (
               !isSafeExternalUrl(attribute.value) ||
-              (!links.has(attribute.value) && !richTextLinks.has(attribute.value))
+              (!allowStaticExternalAnchor &&
+                !links.has(attribute.value) &&
+                !richTextLinks.has(attribute.value))
             ) {
               failed = true;
             }
@@ -986,7 +1065,8 @@ export function prepareBlockMarkup(
     }
     if (node.tagName === 'img') {
       const srcAttr = node.attrs?.find((attribute) => attribute.name === 'src');
-      const matchedItem = srcAttr === undefined ? undefined : itemByImageUrl.get(srcAttr.value);
+      const matchedItem =
+        exactMatchedItem ?? (srcAttr === undefined ? undefined : itemByImageUrl.get(srcAttr.value));
       if (matchedItem !== undefined) {
         const attrs = (node.attrs ??= []);
         if (

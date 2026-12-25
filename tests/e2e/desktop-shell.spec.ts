@@ -195,9 +195,9 @@ test('拖拽：CDP 注入项目内图片路径 → 导入页扫描到 11 张', a
   await nav.getByRole('link', { name: '导入照片', exact: true }).click();
   await expect(page.getByRole('heading', { name: '导入照片', exact: true })).toBeVisible();
 
-  const hint = page.getByText('把照片或文件夹拖到这里，直接扫描');
-  await expect(hint).toBeVisible();
-  const box = await hint.boundingBox();
+  const dropzone = page.locator('[data-psb="import-dropzone"]');
+  await expect(dropzone).toBeVisible();
+  const box = await dropzone.boundingBox();
   if (box === null) {
     throw new Error('拖拽区没有布局盒');
   }

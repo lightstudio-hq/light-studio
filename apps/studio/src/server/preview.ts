@@ -91,11 +91,17 @@ export async function servePreviewFile(
     }
     const bytes = await readFile(file);
     const type = CONTENT_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
-    res.writeHead(200, {
+    const headers: Record<string, string | number> = {
       'content-type': type,
       'content-length': bytes.length,
       'cache-control': 'no-store',
-    });
+      'x-content-type-options': 'nosniff',
+    };
+    if (type.startsWith('text/html')) {
+      headers['content-security-policy'] =
+        "frame-ancestors 'self'; object-src 'none'; connect-src 'none'";
+    }
+    res.writeHead(200, headers);
     res.end(bytes);
     return true;
   } catch {

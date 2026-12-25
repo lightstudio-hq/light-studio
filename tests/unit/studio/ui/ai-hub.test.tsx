@@ -224,4 +224,18 @@ describe('AiHub 四语词典与组件渲染', () => {
     expect(html).not.toContain('data-psb="ai-auto-apply-btn"');
     expect(html).not.toContain('data-psb="ai-probe-btn"');
   });
+
+  it('readOnly=true 时禁用安全级别与偏好保存等写操作控件，保留只读导航', () => {
+    setUiLanguage('zh-CN');
+    const html = renderToStaticMarkup(
+      createElement(AiHubPage, {
+        client: createClientFixture(),
+        readOnly: true,
+        siteContext: SITE_CTX,
+      }),
+    );
+    expect(html).toMatch(/data-psb="ai-tier-auto"[^>]*disabled=""/u);
+    expect(html).toMatch(/data-psb="ai-taste-save-btn"[^>]*disabled=""/u);
+    expect(html).not.toMatch(/data-psb="ai-jump-pages"[^>]*disabled=""/u);
+  });
 });

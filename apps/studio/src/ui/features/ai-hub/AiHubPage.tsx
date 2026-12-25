@@ -62,6 +62,7 @@ import {
 export interface AiHubPageProps {
   readonly client: StudioClient;
   readonly siteContext: AiHubSiteContext;
+  readonly readOnly?: boolean;
 }
 
 const DESKTOP_WIZARD_TABS: readonly AiHubWizardTabId[] = ['prompt', 'desktop', 'cli', 'bundle'];
@@ -220,6 +221,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     message: string;
   }> | null>(null);
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [tierSaving, setTierSaving] = useState(false);
+  const [tierError, setTierError] = useState<string | null>(null);
+  const readOnly = props.readOnly === true;
   const [tasteSpacing, setTasteSpacing] = useState<TasteSpacingPreferenceView>('airy');
   const [tasteTone, setTasteTone] = useState<TasteTonePreferenceView>('carbon');
   const [tasteVoice, setTasteVoice] = useState<TasteVoicePreferenceView>('restraint');
@@ -361,10 +365,21 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   const handleSelectTier = useCallback(
     async (tier: SafetyTierView): Promise<void> => {
+      if (readOnly || tierSaving || tier === safetyTier) {
+        return;
+      }
+      const prevTier = safetyTier;
       setSafetyTier(tier);
-      await onboardingClient.setAiPolicy(tier).catch(() => undefined);
+      setTierError(null);
+      setTierSaving(true);
+      const result = await onboardingClient.setAiPolicy(tier).catch(() => null);
+      setTierSaving(false);
+      if (result === null || !result.ok) {
+        setSafetyTier(prevTier);
+        setTierError(copy.tierSaveError);
+      }
     },
-    [onboardingClient],
+    [copy.tierSaveError, onboardingClient, readOnly, safetyTier, tierSaving],
   );
 
   const handleCopy = useCallback(async (id: string, text: string): Promise<void> => {
@@ -507,7 +522,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   );
 
   const handleIssueToken = useCallback(async (): Promise<void> => {
-    if (tokenBusy) {
+    if (readOnly || tokenBusy) {
       return;
     }
     const trimmed = tokenLabel.trim();
@@ -540,6 +555,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     copy.tokenIssueError,
     copy.tokenLimitError,
     onboardingClient,
+    readOnly,
     tokenBusy,
     tokenExpiryPreset,
     tokenLabel,
@@ -617,14 +633,20 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       link.click();
       link.remove();
       if (typeof URL.revokeObjectURL === 'function') {
-        URL.revokeObjectURL(objectUrl);
+        if (typeof window !== 'undefined') {
+          window.setTimeout(() => {
+            URL.revokeObjectURL(objectUrl);
+          }, 1000);
+        } else {
+          URL.revokeObjectURL(objectUrl);
+        }
       }
     }
     setBundleFeedback({ kind: 'ok', message: copy.bundleDownloaded });
   }, [bundleBusy, copy.bundleDownloaded, copy.bundleFailed, onboardingClient]);
 
   const handleSaveTaste = useCallback(async (): Promise<void> => {
-    if (tasteStatus === 'saving') {
+    if (readOnly || tasteStatus === 'saving') {
       return;
     }
     setTasteStatus('saving');
@@ -661,6 +683,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     setTasteStatus('saved');
     setTasteErrorKind(null);
   }, [
+    readOnly,
     tasteClient,
     tastePreferredFamilies,
     tasteRulesText,
@@ -812,6 +835,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 className={active ? 'psb-ai-tier-btn psb-ai-tier-btn--active' : 'psb-ai-tier-btn'}
                 data-psb={`ai-tier-${tier.id}`}
                 data-tier={tier.id}
+                disabled={readOnly || tierSaving}
                 key={tier.id}
                 onClick={() => {
                   void handleSelectTier(tier.id);
@@ -830,6 +854,11 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             );
           })}
         </div>
+        {tierError !== null ? (
+          <div className="psb-ai-error-box" data-psb="ai-tier-error" role="alert">
+            <span>{tierError}</span>
+          </div>
+        ) : null}
       </section>
 
       <section aria-label={copy.wizardTitle} className="psb-ai-panel" data-psb="ai-hub-connect">
@@ -955,6 +984,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 <label htmlFor="ai-token-scope">{copy.tokenScopeLabel}</label>
                 <select
                   data-psb="ai-token-scope-select"
+                  disabled={readOnly || tokenBusy}
                   id="ai-token-scope"
                   onChange={(event) => {
                     setTokenScope(event.target.value as McpTokenScopeView);
@@ -969,6 +999,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 <label htmlFor="ai-token-expiry">{copy.tokenExpiryLabel}</label>
                 <select
                   data-psb="ai-token-expiry-select"
+                  disabled={readOnly || tokenBusy}
                   id="ai-token-expiry"
                   onChange={(event) => {
                     setTokenExpiryPreset(event.target.value as TokenExpiryPreset);
@@ -993,6 +1024,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <input
                 aria-label={copy.tokenLabelField}
                 data-psb="ai-token-label-input"
+                disabled={readOnly || tokenBusy}
                 onChange={(event) => {
                   setTokenLabel(event.target.value);
                   setTokenActionError(null);
@@ -1004,7 +1036,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <button
                 className="btn btn-sm btn-primary"
                 data-psb="ai-issue-token-btn"
-                disabled={tokenBusy}
+                disabled={readOnly || tokenBusy}
                 onClick={() => {
                   void handleIssueToken();
                 }}
@@ -1120,9 +1152,21 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             <code>{copy.bundleSummary}</code>
           </div>
         ) : (
-          <pre className="psb-ai-code-block" data-psb="ai-config-snippet">
-            <code>{wizardDisplayCode}</code>
-          </pre>
+          <>
+            {presetsState.status === 'error' &&
+            (effectiveTab === 'prompt' || effectiveTab === 'cli') ? (
+              <div className="psb-ai-error-box" role="alert">
+                <span>{copy.loadPresetsFailed}</span>
+                <button className="btn btn-sm" onClick={reloadPresets} type="button">
+                  <RefreshIcon size={13} />
+                  <span>{copy.retryBtn}</span>
+                </button>
+              </div>
+            ) : null}
+            <pre className="psb-ai-code-block" data-psb="ai-config-snippet">
+              <code>{wizardDisplayCode}</code>
+            </pre>
+          </>
         )}
 
         {effectiveTab !== 'tokens' ? (
@@ -1415,6 +1459,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <label htmlFor="taste-spacing">{copy.tasteSpacingLabel}</label>
               <select
                 data-psb="ai-taste-spacing"
+                disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-spacing"
                 onChange={(event) => {
                   setTasteSpacing(event.target.value as TasteSpacingPreferenceView);
@@ -1435,6 +1480,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <label htmlFor="taste-tone">{copy.tasteToneLabel}</label>
               <select
                 data-psb="ai-taste-tone"
+                disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-tone"
                 onChange={(event) => {
                   setTasteTone(event.target.value as TasteTonePreferenceView);
@@ -1455,6 +1501,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <label htmlFor="taste-voice">{copy.tasteVoiceLabel}</label>
               <select
                 data-psb="ai-taste-voice"
+                disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-voice"
                 onChange={(event) => {
                   setTasteVoice(event.target.value as TasteVoicePreferenceView);
@@ -1475,6 +1522,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <label htmlFor="taste-watermark">{copy.tasteWatermarkLabel}</label>
               <select
                 data-psb="ai-taste-watermark"
+                disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-watermark"
                 onChange={(event) => {
                   setTasteWatermark(event.target.value as TasteWatermarkPreferenceView);
@@ -1497,6 +1545,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             <div className="psb-ai-inline-field">
               <input
                 data-psb="ai-taste-rules"
+                disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-rules"
                 onChange={(event) => {
                   setTasteRulesText(event.target.value);
@@ -1510,7 +1559,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <button
                 className="btn btn-sm btn-primary"
                 data-psb="ai-taste-save-btn"
-                disabled={tasteStatus === 'saving'}
+                disabled={readOnly || tasteStatus === 'saving'}
                 onClick={() => {
                   void handleSaveTaste();
                 }}

@@ -8,7 +8,7 @@
  *   node apps/studio/scripts/server-password.mjs hash-password [--password <pw>] [--json]
  */
 import { randomBytes, scryptSync } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import readline from 'node:readline/promises';
@@ -162,12 +162,30 @@ async function run() {
 
   const projectManifest = join(root, 'project.json');
   if (!existsSync(projectManifest)) {
-    process.stderr.write(`不是有效的项目根目录（缺 project.json）：${root}\n`);
-    process.exitCode = 2;
-    return;
+    if (command === 'init-password') {
+      if (existsSync(root)) {
+        const info = statSync(root);
+        if (!info.isDirectory()) {
+          process.stderr.write(`项目路径不是目录：${root}\n`);
+          process.exitCode = 2;
+          return;
+        }
+        const entries = readdirSync(root).filter((name) => name !== '.studio');
+        if (entries.length > 0) {
+          process.stderr.write(`目录非空且缺少 project.json，拒绝初始化密码：${root}\n`);
+          process.exitCode = 2;
+          return;
+        }
+      }
+    } else {
+      process.stderr.write(`不是有效的项目根目录（缺 project.json）：${root}\n`);
+      process.exitCode = 2;
+      return;
+    }
+  } else {
+    // 顺手校验 project.json 可读
+    await readFile(projectManifest, 'utf8');
   }
-  // 顺手校验 project.json 可读
-  await readFile(projectManifest, 'utf8');
 
   const studioDir = join(root, '.studio');
   const authFile = join(studioDir, 'auth.json');

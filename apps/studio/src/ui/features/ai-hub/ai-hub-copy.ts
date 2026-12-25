@@ -77,6 +77,7 @@ export interface AiHubCopy {
   readonly siteStatsTemplate: string;
   readonly safetyTitle: string;
   readonly safetySavedBadge: string;
+  readonly tierSaveError: string;
   readonly tiers: readonly AiHubTierMeta[];
   readonly wizardTitle: string;
   readonly tabs: Readonly<Record<AiHubWizardTabId, string>>;
@@ -207,6 +208,7 @@ const ZH_CN: AiHubCopy = {
   siteStatsTemplate: '{siteName} · {assets} 张照片 · {works} 件作品 · {pages} 个页面',
   safetyTitle: '安全把关',
   safetySavedBadge: '已生效',
+  tierSaveError: '切换安全把关级别失败，已恢复原设置',
   tiers: [
     { id: 'auto', title: '直接生效', sub: '自动入档' },
     { id: 'tiered', title: '分级把关', sub: '大改入箱' },
@@ -403,6 +405,7 @@ const ZH_TW: AiHubCopy = {
   siteStatsTemplate: '{siteName} · {assets} 張照片 · {works} 件作品 · {pages} 個頁面',
   safetyTitle: '安全把關',
   safetySavedBadge: '已生效',
+  tierSaveError: '切換安全把關級別失敗，已恢復原設定',
   tiers: [
     { id: 'auto', title: '直接生效', sub: '自動入檔' },
     { id: 'tiered', title: '分級把關', sub: '大改入箱' },
@@ -599,6 +602,7 @@ const EN: AiHubCopy = {
   siteStatsTemplate: '{siteName} · {assets} photos · {works} works · {pages} pages',
   safetyTitle: 'Safety Gate',
   safetySavedBadge: 'Active',
+  tierSaveError: 'Failed to update safety tier. Reverted to previous setting.',
   tiers: [
     { id: 'auto', title: 'Direct', sub: 'Save right away' },
     { id: 'tiered', title: 'Tiered', sub: 'Stage major edits' },
@@ -796,6 +800,7 @@ const JA: AiHubCopy = {
   siteStatsTemplate: '{siteName} · 写真 {assets} 枚 · 作品 {works} 点 · ページ {pages} 件',
   safetyTitle: '安全ゲート',
   safetySavedBadge: '有効',
+  tierSaveError: '安全レベルの切り替えに失敗したため、元の設定に戻しました',
   tiers: [
     { id: 'auto', title: '即時反映', sub: '自動で保存' },
     { id: 'tiered', title: '段階審査', sub: '大改修は保留' },

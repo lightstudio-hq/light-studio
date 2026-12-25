@@ -227,4 +227,24 @@ describe('media exifr extraction & privacy sanitization', () => {
     expect(gpsOnlyResult.exif.location).toBeNull();
     expect(gpsOnlyResult.params).toEqual([]);
   });
+
+  it('拒绝非法公历日期（2026:02:31）并安全忽略非标准文本日期', async () => {
+    const dir = await makeTempDir('media-exif-invalid-date');
+    const badDateJpeg = join(dir, 'bad-date.jpg');
+
+    await sharp({
+      create: { width: 12, height: 12, channels: 3, background: { r: 30, g: 40, b: 50 } },
+    })
+      .withExif({
+        IFD0: { Make: 'Canon', Model: 'EOS R6' },
+        IFD2: { DateTimeOriginal: '2026:02:31 12:00:00' },
+      })
+      .jpeg()
+      .toFile(badDateJpeg);
+
+    const result = await extractImageExif(badDateJpeg);
+    expect(result.exif.readOk).toBe(true);
+    expect(result.exif.camera).toBe('Canon EOS R6');
+    expect(result.exif.capturedAt).toBeNull();
+  });
 });

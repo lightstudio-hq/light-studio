@@ -284,6 +284,11 @@ function openLocalPreviewWindow(previewUrl: string, uiUrl: string, locale: Deskt
       event.preventDefault();
     }
   });
+  win.webContents.on('will-frame-navigate', (details) => {
+    if (classifyWindowOpenUrl(details.url, uiUrl).kind !== 'local-preview') {
+      details.preventDefault();
+    }
+  });
   win.on('closed', () => {
     if (previewWindow === win) {
       previewWindow = null;
@@ -427,6 +432,18 @@ export function createMainWindow(
   win.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(allowedPrefix)) {
       event.preventDefault();
+    }
+  });
+  win.webContents.on('will-frame-navigate', (details) => {
+    if (!details.isMainFrame) {
+      const classified = classifyWindowOpenUrl(details.url, uiUrl);
+      if (classified.kind !== 'local-preview' && !details.url.startsWith(allowedPrefix)) {
+        details.preventDefault();
+      }
+      return;
+    }
+    if (!details.url.startsWith(allowedPrefix)) {
+      details.preventDefault();
     }
   });
 

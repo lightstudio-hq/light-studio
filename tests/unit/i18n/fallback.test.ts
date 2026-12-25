@@ -62,4 +62,10 @@ describe('目标 locale 的既有键被删除时同样回退', () => {
       }
     }
   });
+
+  it('原型链属性名（如 toString）不误命中，返回占位符且不抛错（AUD-152）', () => {
+    expect(t('toString', undefined, 'en')).toBe('[toString]');
+    expect(t('constructor', undefined, 'zh-CN')).toBe('[constructor]');
+    expect(t('test.proto', { value: 1 }, 'en')).toBe('[test.proto]');
+  });
 });

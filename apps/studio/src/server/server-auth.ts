@@ -5,9 +5,10 @@
  * 会话状态：`<project>/.studio/sessions.json`（权限 `0600`，支撑重启保留与登出/改密立即吊销）
  */
 
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, scrypt, scryptSync, timingSafeEqual } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import type { IncomingHttpHeaders, IncomingMessage } from 'node:http';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 
 import { isLoopbackOrigin, normalizeOrigin } from './auth.js';
@@ -73,6 +74,11 @@ export interface ServerAuthOptions {
   readonly initPasswordHash?: string;
   readonly sessionTtlMs?: number;
   readonly authFailDelaysMs?: readonly number[];
+  readonly onSessionsRevoked?: (
+    event:
+      | { readonly kind: 'single'; readonly sid: string }
+      | { readonly kind: 'all'; readonly exceptSid?: string },
+  ) => void;
 }
 
 export interface AuthActionResponse {
@@ -164,6 +170,74 @@ export function parseInitPasswordHash(raw: string, updatedAt: string): AuthCrede
     updatedAt,
     sessionSecretHex: randomBytes(SECRET_BYTES).toString('hex'),
   };
+}
+
+export function deriveScryptHashHexAsync(
+  password: string,
+  saltHex: string,
+  params: { readonly N: number; readonly r: number; readonly p: number },
+  keylen = SCRYPT_KEYLEN,
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    scrypt(
+      password,
+      Buffer.from(saltHex, 'hex'),
+      keylen,
+      {
+        N: params.N,
+        r: params.r,
+        p: params.p,
+        maxmem: SCRYPT_MAXMEM,
+      },
+      (err, derived) => {
+        if (err !== null) {
+          reject(err);
+          return;
+        }
+        resolve(derived.toString('hex'));
+      },
+    );
+  });
+}
+
+export async function buildCredentialRecordAsync(
+  password: string,
+  updatedAt: string,
+  params: { readonly N: number; readonly r: number; readonly p: number } = SCRYPT_PARAMS,
+): Promise<AuthCredentialRecord> {
+  const saltHex = randomBytes(SALT_BYTES).toString('hex');
+  const hashHex = await deriveScryptHashHexAsync(password, saltHex, params);
+  const sessionSecretHex = randomBytes(SECRET_BYTES).toString('hex');
+  return {
+    version: 1,
+    algorithm: 'scrypt',
+    params: { N: params.N, r: params.r, p: params.p },
+    saltHex,
+    hashHex,
+    updatedAt,
+    sessionSecretHex,
+  };
+}
+
+export async function verifyScryptPasswordAsync(
+  password: string,
+  record: AuthCredentialRecord,
+): Promise<boolean> {
+  const expected = Buffer.from(record.hashHex, 'hex');
+  if (expected.length === 0) {
+    return false;
+  }
+  const actualHex = await deriveScryptHashHexAsync(
+    password,
+    record.saltHex,
+    record.params,
+    expected.length,
+  );
+  const actual = Buffer.from(actualHex, 'hex');
+  if (actual.length !== expected.length) {
+    return false;
+  }
+  return timingSafeEqual(actual, expected);
 }
 
 export function verifyScryptPassword(password: string, record: AuthCredentialRecord): boolean {
@@ -287,6 +361,149 @@ function isTrustedProxyPeer(rawRemoteAddr: string, configuredRaw?: string): bool
   return false;
 }
 
+export function expandIpv6Hextets(raw: string): number[] | null {
+  let text = raw.trim().toLowerCase();
+  if (text.startsWith('[') && text.endsWith(']')) {
+    text = text.slice(1, -1);
+  }
+  const zoneIdx = text.indexOf('%');
+  if (zoneIdx >= 0) {
+    text = text.slice(0, zoneIdx);
+  }
+  if (isIP(text) !== 6) {
+    return null;
+  }
+
+  let tailGroups: number[] = [];
+  const lastColon = text.lastIndexOf(':');
+  if (lastColon >= 0) {
+    const tail = text.slice(lastColon + 1);
+    if (tail.includes('.')) {
+      if (isIP(tail) !== 4) {
+        return null;
+      }
+      const octets = tail.split('.').map((part) => Number.parseInt(part, 10));
+      tailGroups = [(octets[0]! << 8) | octets[1]!, (octets[2]! << 8) | octets[3]!];
+      text = text.slice(0, lastColon);
+      if (text.endsWith(':')) {
+        text += ':';
+      }
+    }
+  }
+
+  const halves = text.split('::');
+  if (halves.length > 2) {
+    return null;
+  }
+  const parsePart = (part: string): number[] | null => {
+    if (part === '') return [];
+    const tokens = part.split(':');
+    const out: number[] = [];
+    for (const token of tokens) {
+      if (!/^[0-9a-f]{1,4}$/u.test(token)) {
+        return null;
+      }
+      out.push(Number.parseInt(token, 16));
+    }
+    return out;
+  };
+
+  if (halves.length === 1) {
+    const groups = parsePart(halves[0]!);
+    if (groups === null || groups.length + tailGroups.length !== 8) {
+      return null;
+    }
+    return [...groups, ...tailGroups];
+  }
+
+  const left = parsePart(halves[0]!);
+  const right = parsePart(halves[1]!);
+  if (left === null || right === null) {
+    return null;
+  }
+  const missing = 8 - left.length - right.length - tailGroups.length;
+  if (missing < 0) {
+    return null;
+  }
+  return [...left, ...new Array<number>(missing).fill(0), ...right, ...tailGroups];
+}
+
+function formatCanonicalIpv6(groups: readonly number[]): string {
+  let bestStart = -1;
+  let bestLen = 0;
+  let curStart = -1;
+  let curLen = 0;
+  for (let i = 0; i < groups.length; i += 1) {
+    if (groups[i] === 0) {
+      if (curStart < 0) {
+        curStart = i;
+        curLen = 1;
+      } else {
+        curLen += 1;
+      }
+      if (curLen > bestLen) {
+        bestStart = curStart;
+        bestLen = curLen;
+      }
+    } else {
+      curStart = -1;
+      curLen = 0;
+    }
+  }
+  if (bestLen < 2) {
+    return groups.map((g) => g.toString(16)).join(':');
+  }
+  const left = groups
+    .slice(0, bestStart)
+    .map((g) => g.toString(16))
+    .join(':');
+  const right = groups
+    .slice(bestStart + bestLen)
+    .map((g) => g.toString(16))
+    .join(':');
+  return `${left}::${right}`;
+}
+
+export function normalizeClientIp(raw: string): string {
+  let candidate = raw.trim();
+  if (candidate.startsWith('[') && candidate.endsWith(']')) {
+    candidate = candidate.slice(1, -1).trim();
+  }
+  if (candidate.includes(':')) {
+    const zoneIdx = candidate.indexOf('%');
+    if (zoneIdx >= 0) {
+      candidate = candidate.slice(0, zoneIdx);
+    }
+  }
+  candidate = candidate.toLowerCase();
+  if (candidate === '') {
+    return 'unknown';
+  }
+  if (isIP(candidate) === 4) {
+    return candidate;
+  }
+  if (isIP(candidate) === 6) {
+    const groups = expandIpv6Hextets(candidate);
+    if (groups === null) {
+      return candidate;
+    }
+    if (
+      groups[0] === 0 &&
+      groups[1] === 0 &&
+      groups[2] === 0 &&
+      groups[3] === 0 &&
+      groups[4] === 0 &&
+      groups[5] === 0xffff
+    ) {
+      const g6 = groups[6]!;
+      const g7 = groups[7]!;
+      return `${String(g6 >> 8)}.${String(g6 & 0xff)}.${String(g7 >> 8)}.${String(g7 & 0xff)}`;
+    }
+    return formatCanonicalIpv6(groups);
+  }
+  return candidate;
+}
+
 /**
  * 默认仅信任直接环回反代的单一 `X-Real-IP`；容器桥接反代场景可通过 `PSB_TRUSTED_PROXIES`
  * （如 `loopback,private` 或具体 IP）显式放行（严禁盲信可伪造多段的 `X-Forwarded-For`）。
@@ -298,11 +515,11 @@ export function extractTrustedClientIp(req: IncomingMessage, trustedProxiesEnv?:
     if (typeof realIp === 'string') {
       const trimmed = realIp.trim();
       if (trimmed.length > 0) {
-        return trimmed;
+        return normalizeClientIp(trimmed);
       }
     }
   }
-  return remoteAddr ?? 'unknown';
+  return remoteAddr !== undefined ? normalizeClientIp(remoteAddr) : 'unknown';
 }
 
 function headerFirstToken(value: string | string[] | undefined): string | undefined {
@@ -441,9 +658,10 @@ export class ServerAuthManager {
     return (await this.readAuthRecord()) !== null;
   }
 
-  /** 校验来路：禁止 `cross-site` 与非白名单 `Origin`。 */
+  /** 校验来路：仅允许 `same-origin`/`none`（或无头非浏览器省略）与白名单 `Origin`。 */
   checkOriginForServer(headers: IncomingHttpHeaders): TransportFailure | null {
-    if (headers['sec-fetch-site'] === 'cross-site') {
+    const secFetchSite = headers['sec-fetch-site'];
+    if (secFetchSite !== undefined && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
       return {
         status: 403,
         body: {
@@ -590,7 +808,11 @@ export class ServerAuthManager {
     const initialized = (await this.readAuthRecord()) !== null;
     const session = initialized ? await this.authenticateRequest(req) : null;
     const ip = extractTrustedClientIp(req);
-    const lockRetryAfterSec = this.currentLockRetryAfterSec(ip, this.options.now().getTime());
+    const lockRetryAfterSec = this.currentLockRetryAfterSec(
+      ip,
+      this.options.now().getTime(),
+      session === null,
+    );
     return {
       runtimeMode,
       authMode: 'server-session',
@@ -606,119 +828,158 @@ export class ServerAuthManager {
     req: IncomingMessage,
     body: unknown,
     hooks?: {
-      readonly beforeCommit?: (siteInit: unknown) => Promise<AuthActionResponse | null>;
+      readonly beforeCommit?: (
+        siteInit: unknown,
+        writeAuth: () => Promise<void>,
+      ) => Promise<AuthActionResponse | null>;
     },
   ): Promise<AuthActionResponse> {
-    return this.runSetupSerialized(async () => {
-      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-        return {
-          status: 200,
-          envelope: {
-            ok: false,
-            errorKind: 'usage',
-            usage: {
-              arg: 'body',
-              expected: '{ password, setupCode?, siteInit? }',
-              received: typeof body,
-            },
-          },
-        };
-      }
-      const recordBody = body as Record<string, unknown>;
-      const password = recordBody['password'];
-      const setupCode = recordBody['setupCode'];
-      const siteInit = recordBody['siteInit'];
-      if (
-        typeof password !== 'string' ||
-        password.length === 0 ||
-        password.length > MAX_PASSWORD_LENGTH
-      ) {
-        return {
-          status: 200,
-          envelope: {
-            ok: false,
-            errorKind: 'usage',
-            usage: {
-              arg: 'password',
-              expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
-              received: typeof password,
-            },
-          },
-        };
-      }
-      if (setupCode !== undefined && typeof setupCode !== 'string') {
-        return {
-          status: 200,
-          envelope: {
-            ok: false,
-            errorKind: 'usage',
-            usage: { arg: 'setupCode', expected: 'string', received: typeof setupCode },
-          },
-        };
-      }
-      if ((await this.readAuthRecord()) !== null) {
-        return {
-          status: 403,
-          envelope: {
-            ok: false,
-            errorKind: 'precondition',
-            precondition: { reason: 'auth-already-initialized' },
-          },
-        };
-      }
-      const ip = extractTrustedClientIp(req);
-      const nowMs = this.options.now().getTime();
-      if (this.setupCodeRequired) {
-        const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs);
-        if (activeLockSec !== undefined) {
-          return this.lockedResponse(activeLockSec);
-        }
-        const expectedCode = this.options.setupCode ?? '';
-        if (typeof setupCode !== 'string' || !timingSafeStringEqual(setupCode, expectedCode)) {
-          const retryAfterSec = await this.recordFailureAndBackoff(ip, nowMs);
-          if (retryAfterSec !== undefined) {
-            return this.lockedResponse(retryAfterSec);
-          }
+    const outcome = await this.runSetupSerialized(
+      async (): Promise<{
+        readonly response: AuthActionResponse;
+        readonly delayMs?: number;
+      }> => {
+        if (typeof body !== 'object' || body === null || Array.isArray(body)) {
           return {
-            status: 403,
-            envelope: {
-              ok: false,
-              errorKind: 'precondition',
-              precondition: { reason: 'invalid-setup-code' },
+            response: {
+              status: 200,
+              envelope: {
+                ok: false,
+                errorKind: 'usage',
+                usage: {
+                  arg: 'body',
+                  expected: '{ password, setupCode?, siteInit? }',
+                  received: typeof body,
+                },
+              },
             },
           };
         }
-      }
-
-      const cookieSecurity = this.resolveCookieSecurity(req);
-      if (!cookieSecurity.ok) {
-        return this.httpsRequiredResponse();
-      }
-
-      if (siteInit !== undefined && hooks?.beforeCommit !== undefined) {
-        const preFailure = await hooks.beforeCommit(siteInit);
-        if (preFailure !== null) {
-          return preFailure;
+        const recordBody = body as Record<string, unknown>;
+        const password = recordBody['password'];
+        const setupCode = recordBody['setupCode'];
+        const siteInit = recordBody['siteInit'];
+        if (
+          typeof password !== 'string' ||
+          password.length === 0 ||
+          password.length > MAX_PASSWORD_LENGTH
+        ) {
+          return {
+            response: {
+              status: 200,
+              envelope: {
+                ok: false,
+                errorKind: 'usage',
+                usage: {
+                  arg: 'password',
+                  expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
+                  received: typeof password,
+                },
+              },
+            },
+          };
         }
-      }
+        if (setupCode !== undefined && typeof setupCode !== 'string') {
+          return {
+            response: {
+              status: 200,
+              envelope: {
+                ok: false,
+                errorKind: 'usage',
+                usage: { arg: 'setupCode', expected: 'string', received: typeof setupCode },
+              },
+            },
+          };
+        }
+        if ((await this.readAuthRecord()) !== null) {
+          return {
+            response: {
+              status: 403,
+              envelope: {
+                ok: false,
+                errorKind: 'precondition',
+                precondition: { reason: 'auth-already-initialized' },
+              },
+            },
+          };
+        }
+        const ip = extractTrustedClientIp(req);
+        const nowMs = this.options.now().getTime();
+        if (this.setupCodeRequired) {
+          const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs);
+          if (activeLockSec !== undefined) {
+            return { response: this.lockedResponse(activeLockSec) };
+          }
+          const expectedCode = this.options.setupCode ?? '';
+          if (typeof setupCode !== 'string' || !timingSafeStringEqual(setupCode, expectedCode)) {
+            const { retryAfterSec, delayMs } = this.recordFailureAndGetDelay(ip, nowMs);
+            if (retryAfterSec !== undefined) {
+              return { response: this.lockedResponse(retryAfterSec), delayMs };
+            }
+            return {
+              response: {
+                status: 403,
+                envelope: {
+                  ok: false,
+                  errorKind: 'precondition',
+                  precondition: { reason: 'invalid-setup-code' },
+                },
+              },
+              delayMs,
+            };
+          }
+        }
 
-      const nowDate = this.options.now();
-      const credential = buildCredentialRecord(password, nowDate.toISOString());
-      await writePrivateJsonAtomic(this.authFilePath, credential);
-      await this.readAuthRecord();
-      this.resetFailureBuckets(ip);
+        const cookieSecurity = this.resolveCookieSecurity(req);
+        if (!cookieSecurity.ok) {
+          return { response: this.httpsRequiredResponse() };
+        }
 
-      const cookieHeader = await this.issueSessionCookie(
-        credential,
-        nowDate.getTime(),
-        cookieSecurity.secure,
-      );
-      return {
-        status: 200,
-        envelope: { ok: true, value: { authenticated: true } },
-        headers: { 'set-cookie': cookieHeader },
-      };
-    });
+        const nowDate = this.options.now();
+        const credential = await buildCredentialRecordAsync(password, nowDate.toISOString());
+        let authWritten = false;
+        const writeAuth = async (): Promise<void> => {
+          await writePrivateJsonAtomic(this.authFilePath, credential);
+          await this.readAuthRecord();
+          authWritten = true;
+        };
+
+        if (siteInit !== undefined && hooks?.beforeCommit !== undefined) {
+          const preFailure = await hooks.beforeCommit(siteInit, writeAuth);
+          if (preFailure !== null) {
+            if (authWritten) {
+              await rm(this.authFilePath, { force: true }).catch(() => undefined);
+              this.cachedAuth = null;
+              this.cachedAuthStamp = null;
+            }
+            return { response: preFailure };
+          }
+        }
+
+        if (!authWritten) {
+          await writeAuth();
+        }
+        this.resetFailureBuckets(ip);
+
+        const cookieHeader = await this.issueSessionCookie(
+          credential,
+          nowDate.getTime(),
+          cookieSecurity.secure,
+        );
+        return {
+          response: {
+            status: 200,
+            envelope: { ok: true, value: { authenticated: true } },
+            headers: { 'set-cookie': cookieHeader },
+          },
+        };
+      },
+    );
+    // 退避等待移出串行队列，避免恶意错码把正常请求阻塞在队列里。
+    if (outcome.delayMs !== undefined && outcome.delayMs > 0) {
+      await sleepMs(outcome.delayMs);
+    }
+    return outcome.response;
   }
 
   async login(req: IncomingMessage, body: unknown): Promise<AuthActionResponse> {
@@ -776,7 +1037,7 @@ export class ServerAuthManager {
       return this.httpsRequiredResponse();
     }
 
-    if (!verifyScryptPassword(password, credential)) {
+    if (!(await verifyScryptPasswordAsync(password, credential))) {
       const retryAfterSec = await this.recordFailureAndBackoff(ip, nowMs);
       if (retryAfterSec !== undefined) {
         return this.lockedResponse(retryAfterSec);
@@ -816,10 +1077,14 @@ export class ServerAuthManager {
           sessions: nextSessions,
         } satisfies SessionsFileRecord);
         await this.readSessionsRecord();
+        this.options.onSessionsRevoked?.({ kind: 'single', sid: session.sid });
       }
-      const secureFlag =
-        headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase() === 'https';
-      const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax${
+      const remoteAddr = req.socket?.remoteAddress;
+      const trustedProxy = remoteAddr !== undefined && isTrustedProxyPeer(remoteAddr);
+      const secureFlag = trustedProxy
+        ? headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase() === 'https'
+        : Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+      const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/api; HttpOnly; SameSite=Lax${
         secureFlag ? '; Secure' : ''
       }; Max-Age=0`;
       return {
@@ -831,142 +1096,170 @@ export class ServerAuthManager {
   }
 
   async changePassword(req: IncomingMessage, body: unknown): Promise<AuthActionResponse> {
-    return this.runSetupSerialized(async () => {
-      const session = await this.authenticateRequest(req);
-      if (session === null) {
-        return {
-          status: 401,
-          envelope: {
-            ok: false,
-            errorKind: 'precondition',
-            reason: 'session',
-            precondition: { reason: 'session' },
-          } as unknown as StudioEnvelope,
-        };
-      }
-      if (typeof body !== 'object' || body === null || Array.isArray(body)) {
-        return {
-          status: 200,
-          envelope: {
-            ok: false,
-            errorKind: 'usage',
-            usage: {
-              arg: 'body',
-              expected: '{ currentPassword, newPassword }',
-              received: typeof body,
-            },
-          },
-        };
-      }
-      const recordBody = body as Record<string, unknown>;
-      for (const key of Object.keys(recordBody)) {
-        if (key !== 'currentPassword' && key !== 'newPassword') {
+    const outcome = await this.runSetupSerialized(
+      async (): Promise<{
+        readonly response: AuthActionResponse;
+        readonly delayMs?: number;
+      }> => {
+        const session = await this.authenticateRequest(req);
+        if (session === null) {
           return {
-            status: 200,
-            envelope: {
-              ok: false,
-              errorKind: 'usage',
-              usage: { arg: key, expected: 'currentPassword | newPassword', received: key },
+            response: {
+              status: 401,
+              envelope: {
+                ok: false,
+                errorKind: 'precondition',
+                reason: 'session',
+                precondition: { reason: 'session' },
+              } as unknown as StudioEnvelope,
             },
           };
         }
-      }
-      const currentPassword = recordBody['currentPassword'];
-      const newPassword = recordBody['newPassword'];
-      if (
-        typeof currentPassword !== 'string' ||
-        currentPassword.length === 0 ||
-        currentPassword.length > MAX_PASSWORD_LENGTH
-      ) {
-        return {
-          status: 200,
-          envelope: {
-            ok: false,
-            errorKind: 'usage',
-            usage: {
-              arg: 'currentPassword',
-              expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
-              received: typeof currentPassword,
+        if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+          return {
+            response: {
+              status: 200,
+              envelope: {
+                ok: false,
+                errorKind: 'usage',
+                usage: {
+                  arg: 'body',
+                  expected: '{ currentPassword, newPassword }',
+                  received: typeof body,
+                },
+              },
             },
-          },
-        };
-      }
-      if (
-        typeof newPassword !== 'string' ||
-        newPassword.length === 0 ||
-        newPassword.length > MAX_PASSWORD_LENGTH
-      ) {
-        return {
-          status: 200,
-          envelope: {
-            ok: false,
-            errorKind: 'usage',
-            usage: {
-              arg: 'newPassword',
-              expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
-              received: typeof newPassword,
-            },
-          },
-        };
-      }
-
-      const ip = extractTrustedClientIp(req);
-      const nowDate = this.options.now();
-      const nowMs = nowDate.getTime();
-      const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs);
-      if (activeLockSec !== undefined) {
-        return this.lockedResponse(activeLockSec);
-      }
-
-      const existing = await this.readAuthRecord();
-      if (existing === null) {
-        return {
-          status: 403,
-          envelope: {
-            ok: false,
-            errorKind: 'precondition',
-            precondition: { reason: 'auth-not-initialized' },
-          },
-        };
-      }
-
-      const cookieSecurity = this.resolveCookieSecurity(req);
-      if (!cookieSecurity.ok) {
-        return this.httpsRequiredResponse();
-      }
-
-      if (!verifyScryptPassword(currentPassword, existing)) {
-        const retryAfterSec = await this.recordFailureAndBackoff(ip, nowMs);
-        if (retryAfterSec !== undefined) {
-          return this.lockedResponse(retryAfterSec);
+          };
         }
+        const recordBody = body as Record<string, unknown>;
+        for (const key of Object.keys(recordBody)) {
+          if (key !== 'currentPassword' && key !== 'newPassword') {
+            return {
+              response: {
+                status: 200,
+                envelope: {
+                  ok: false,
+                  errorKind: 'usage',
+                  usage: { arg: key, expected: 'currentPassword | newPassword', received: key },
+                },
+              },
+            };
+          }
+        }
+        const currentPassword = recordBody['currentPassword'];
+        const newPassword = recordBody['newPassword'];
+        if (
+          typeof currentPassword !== 'string' ||
+          currentPassword.length === 0 ||
+          currentPassword.length > MAX_PASSWORD_LENGTH
+        ) {
+          return {
+            response: {
+              status: 200,
+              envelope: {
+                ok: false,
+                errorKind: 'usage',
+                usage: {
+                  arg: 'currentPassword',
+                  expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
+                  received: typeof currentPassword,
+                },
+              },
+            },
+          };
+        }
+        if (
+          typeof newPassword !== 'string' ||
+          newPassword.length === 0 ||
+          newPassword.length > MAX_PASSWORD_LENGTH
+        ) {
+          return {
+            response: {
+              status: 200,
+              envelope: {
+                ok: false,
+                errorKind: 'usage',
+                usage: {
+                  arg: 'newPassword',
+                  expected: `1-${MAX_PASSWORD_LENGTH} 字符的非空口令`,
+                  received: typeof newPassword,
+                },
+              },
+            },
+          };
+        }
+
+        const ip = extractTrustedClientIp(req);
+        const nowDate = this.options.now();
+        const nowMs = nowDate.getTime();
+        // 已通过会话验证的站长改密不受未登录全局失败桶误伤，仅受单 IP 限流保护。
+        const activeLockSec = this.currentLockRetryAfterSec(ip, nowMs, false);
+        if (activeLockSec !== undefined) {
+          return { response: this.lockedResponse(activeLockSec) };
+        }
+
+        const existing = await this.readAuthRecord();
+        if (existing === null) {
+          return {
+            response: {
+              status: 403,
+              envelope: {
+                ok: false,
+                errorKind: 'precondition',
+                precondition: { reason: 'auth-not-initialized' },
+              },
+            },
+          };
+        }
+
+        const cookieSecurity = this.resolveCookieSecurity(req);
+        if (!cookieSecurity.ok) {
+          return { response: this.httpsRequiredResponse() };
+        }
+
+        if (!(await verifyScryptPasswordAsync(currentPassword, existing))) {
+          const { retryAfterSec, delayMs } = this.recordFailureAndGetDelay(ip, nowMs);
+          if (retryAfterSec !== undefined) {
+            return { response: this.lockedResponse(retryAfterSec), delayMs };
+          }
+          return {
+            response: {
+              status: 401,
+              envelope: {
+                ok: false,
+                errorKind: 'precondition',
+                precondition: { reason: 'invalid-credentials' },
+              },
+            },
+            delayMs,
+          };
+        }
+
+        this.resetFailureBuckets(ip);
+        const nextCredential = await buildCredentialRecordAsync(newPassword, nowDate.toISOString());
+        await writePrivateJsonAtomic(this.authFilePath, nextCredential);
+        await this.readAuthRecord();
+
+        const cookieHeader = await this.issueSessionCookie(
+          nextCredential,
+          nowMs,
+          cookieSecurity.secure,
+          true,
+        );
+        this.options.onSessionsRevoked?.({ kind: 'all' });
         return {
-          status: 401,
-          envelope: {
-            ok: false,
-            errorKind: 'precondition',
-            precondition: { reason: 'invalid-credentials' },
+          response: {
+            status: 200,
+            envelope: { ok: true, value: { changed: true, authenticated: true } },
+            headers: { 'set-cookie': cookieHeader },
           },
         };
-      }
-
-      this.resetFailureBuckets(ip);
-      const nextCredential = buildCredentialRecord(newPassword, nowDate.toISOString());
-      await writePrivateJsonAtomic(this.authFilePath, nextCredential);
-      await this.readAuthRecord();
-
-      const cookieHeader = await this.issueSessionCookie(
-        nextCredential,
-        nowMs,
-        cookieSecurity.secure,
-        true,
-      );
-      return {
-        status: 200,
-        envelope: { ok: true, value: { changed: true, authenticated: true } },
-        headers: { 'set-cookie': cookieHeader },
-      };
-    });
+      },
+    );
+    if (outcome.delayMs !== undefined && outcome.delayMs > 0) {
+      await sleepMs(outcome.delayMs);
+    }
+    return outcome.response;
   }
 
   private runSetupSerialized<T>(task: () => Promise<T>): Promise<T> {
@@ -1003,16 +1296,38 @@ export class ServerAuthManager {
     await this.readSessionsRecord();
 
     const tokenValue = signSessionCookieValue(view, credential.sessionSecretHex);
-    return `${SESSION_COOKIE_NAME}=${tokenValue}; Path=/; HttpOnly; SameSite=Lax${
+    return `${SESSION_COOKIE_NAME}=${tokenValue}; Path=/api; HttpOnly; SameSite=Lax${
       secure ? '; Secure' : ''
     }; Max-Age=${ttlSec}`;
+  }
+
+  /** 返回当前未吊销、未过期的有效会话 sid 集合（供 SSE 旁路对账）。 */
+  async getActiveSessionIds(): Promise<ReadonlySet<string>> {
+    const auth = await this.readAuthRecord();
+    if (auth === null) {
+      return new Set();
+    }
+    const sessions = await this.readSessionsRecord();
+    const nowSec = Math.floor(this.options.now().getTime() / 1000);
+    const active = new Set<string>();
+    for (const entry of sessions.sessions) {
+      if (entry.revoked !== true && entry.exp > nowSec) {
+        active.add(entry.sid);
+      }
+    }
+    return active;
   }
 
   private resolveCookieSecurity(
     req: IncomingMessage,
   ): { readonly ok: true; readonly secure: boolean } | { readonly ok: false } {
-    const xfProto = headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase();
-    if (xfProto === 'https') {
+    const remoteAddr = req.socket?.remoteAddress;
+    const trustedProxy = remoteAddr !== undefined && isTrustedProxyPeer(remoteAddr);
+    const xfProto = trustedProxy
+      ? headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase()
+      : undefined;
+    const socketEncrypted = Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
+    if (xfProto === 'https' || socketEncrypted) {
       return { ok: true, secure: true };
     }
     const adminRequiresHttps =
@@ -1021,7 +1336,8 @@ export class ServerAuthManager {
       return { ok: false };
     }
     const effectiveHost =
-      headerFirstToken(req.headers['x-forwarded-host']) ?? headerFirstToken(req.headers['host']);
+      (trustedProxy ? headerFirstToken(req.headers['x-forwarded-host']) : undefined) ??
+      headerFirstToken(req.headers['host']);
     const hostIsLoopback = effectiveHost !== undefined && isLoopbackHost(effectiveHost);
     if (!hostIsLoopback) {
       return { ok: false };
@@ -1036,7 +1352,6 @@ export class ServerAuthManager {
       }
       return { ok: true, secure: false };
     }
-    const remoteAddr = req.socket?.remoteAddress;
     if (remoteAddr !== undefined && !isLoopbackIp(remoteAddr)) {
       return { ok: false };
     }
@@ -1113,7 +1428,11 @@ export class ServerAuthManager {
     }
   }
 
-  private currentLockRetryAfterSec(ip: string, nowMs: number): number | undefined {
+  private currentLockRetryAfterSec(
+    ip: string,
+    nowMs: number,
+    includeGlobal = true,
+  ): number | undefined {
     this.pruneExpiredBucket(this.globalBucket, nowMs);
     const ipBucket = this.ipBuckets.get(ip);
     if (ipBucket !== undefined) {
@@ -1122,14 +1441,20 @@ export class ServerAuthManager {
         this.ipBuckets.delete(ip);
       }
     }
-    const maxLockedUntil = Math.max(this.globalBucket.lockedUntil, ipBucket?.lockedUntil ?? 0);
+    const maxLockedUntil = Math.max(
+      includeGlobal ? this.globalBucket.lockedUntil : 0,
+      ipBucket?.lockedUntil ?? 0,
+    );
     if (maxLockedUntil <= nowMs) {
       return undefined;
     }
     return Math.max(1, Math.ceil((maxLockedUntil - nowMs) / 1000));
   }
 
-  private async recordFailureAndBackoff(ip: string, nowMs: number): Promise<number | undefined> {
+  private recordFailureAndGetDelay(
+    ip: string,
+    nowMs: number,
+  ): { readonly retryAfterSec: number | undefined; readonly delayMs: number } {
     let ipBucket = this.ipBuckets.get(ip);
     if (ipBucket === undefined) {
       ipBucket = { failures: 0, lockedUntil: 0 };
@@ -1143,12 +1468,7 @@ export class ServerAuthManager {
     this.globalBucket.failures += 1;
     this.globalBucket.lastFailureAt = nowMs;
 
-    if (this.failDelaysMs.length > 0) {
-      const idx = Math.min(ipBucket.failures - 1, this.failDelaysMs.length - 1);
-      const delay = this.failDelaysMs[idx] ?? 0;
-      await sleepMs(delay);
-    }
-
+    // 必须在退避等待前立即落锁，防止并发请求趁 sleep 窗口绕过失败上限。
     if (ipBucket.failures >= IP_MAX_FAILURES) {
       ipBucket.lockedUntil = Math.max(ipBucket.lockedUntil, nowMs + LOCK_DURATION_MS);
     }
@@ -1158,7 +1478,21 @@ export class ServerAuthManager {
         nowMs + LOCK_DURATION_MS,
       );
     }
-    return this.currentLockRetryAfterSec(ip, nowMs);
+
+    let delayMs = 0;
+    if (this.failDelaysMs.length > 0) {
+      const idx = Math.min(ipBucket.failures - 1, this.failDelaysMs.length - 1);
+      delayMs = this.failDelaysMs[idx] ?? 0;
+    }
+    return { retryAfterSec: this.currentLockRetryAfterSec(ip, nowMs), delayMs };
+  }
+
+  private async recordFailureAndBackoff(ip: string, nowMs: number): Promise<number | undefined> {
+    const { retryAfterSec, delayMs } = this.recordFailureAndGetDelay(ip, nowMs);
+    if (delayMs > 0) {
+      await sleepMs(delayMs);
+    }
+    return retryAfterSec;
   }
 
   private resetFailureBuckets(ip: string): void {
@@ -1185,8 +1519,12 @@ export class ServerAuthManager {
         this.cachedAuthStamp = null;
         return null;
       }
+      const prevSecret = this.cachedAuth?.sessionSecretHex ?? null;
       this.cachedAuth = raw;
       this.cachedAuthStamp = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size };
+      if (prevSecret !== null && prevSecret !== raw.sessionSecretHex) {
+        this.options.onSessionsRevoked?.({ kind: 'all' });
+      }
       return raw;
     } catch {
       this.cachedAuth = null;

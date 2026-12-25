@@ -187,6 +187,27 @@ function updateDesktopUpdateManifestUrl(text, owner, repo) {
   );
 }
 
+function updateShowcasePagesScript(text, owner, repo) {
+  return text.replace(
+    /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+">([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)</gu,
+    `https://github.com/${owner}/${repo}">${owner}/${repo}<`,
+  );
+}
+
+function updateShowcaseProposalTemplate(text, owner, repo) {
+  return text.replace(
+    /https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/blob\/main\//gu,
+    `https://github.com/${owner}/${repo}/blob/main/`,
+  );
+}
+
+function updateReleaseWorkflow(text, owner, repo) {
+  return text.replace(
+    /\(process\.env\.GITHUB_REPOSITORY\s*\|\|\s*"[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+"\)/gu,
+    `(process.env.GITHUB_REPOSITORY || "${owner}/${repo}")`,
+  );
+}
+
 export function applyRepoOwner({ root, owner, repo, dryRun = false }) {
   const targets = [
     {
@@ -224,6 +245,18 @@ export function applyRepoOwner({ root, owner, repo, dryRun = false }) {
     {
       rel: 'apps/desktop/src/update.ts',
       transform: (text) => updateDesktopUpdateManifestUrl(text, owner, repo),
+    },
+    {
+      rel: 'scripts/build-showcase-pages.mjs',
+      transform: (text) => updateShowcasePagesScript(text, owner, repo),
+    },
+    {
+      rel: '.github/ISSUE_TEMPLATE/showcase_proposal.yml',
+      transform: (text) => updateShowcaseProposalTemplate(text, owner, repo),
+    },
+    {
+      rel: '.github/workflows/release.yml',
+      transform: (text) => updateReleaseWorkflow(text, owner, repo),
     },
   ];
 

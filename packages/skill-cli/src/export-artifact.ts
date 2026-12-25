@@ -7,7 +7,7 @@
  *
  * 本文件不写盘、不取锁、不跑 Git。
  */
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { sha256Hex } from '@psb/media';
@@ -15,6 +15,7 @@ import { canonicalJson } from '@psb/project-io';
 
 import { loadBlockSource } from './block-source.js';
 import { loadBlockHistory, planBlockLocale } from './commands/block-build.js';
+import { resolveSafeDistFile } from './commands/check.js';
 import { diagnosticsError, preconditionError, type CliFailure } from './errors.js';
 import type { CommandContext } from './types.js';
 
@@ -74,16 +75,26 @@ export function productionV2Manifest(value: unknown): FormalLocale['manifest'] |
 
 /**
  * 枚举 dist 下的正式语言目录：非点开头一级目录，须含 production v2 清单。
+ * 若传入 allowedLocales，则在读盘前按站点当前语言列表过滤，忽略删除语言后遗留的旧目录。
  * 坏 JSON 是 dist 状态异常（invalid-state），无 manifest 的杂目录跳过。
  */
-export async function formalLocaleDirectories(distRoot: string): Promise<FormalLocaleResult> {
+export async function formalLocaleDirectories(
+  distRoot: string,
+  allowedLocales?: readonly string[],
+): Promise<FormalLocaleResult> {
   let entries;
   try {
     entries = await readdir(distRoot, { withFileTypes: true });
   } catch (error) {
     return { ok: false, failure: envFailure(error) };
   }
-  const candidates = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
+  const allowSet = allowedLocales === undefined ? null : new Set(allowedLocales);
+  const candidates = entries.filter(
+    (entry) =>
+      entry.isDirectory() &&
+      !entry.name.startsWith('.') &&
+      (allowSet === null || allowSet.has(entry.name)),
+  );
   const accepted: FormalLocale[] = [];
   for (const candidate of candidates) {
     const manifestPath = join(distRoot, candidate.name, MANIFEST_FILE);
@@ -125,12 +136,19 @@ export async function firstManifestEntryMismatch(
     if (typeof asset === 'object' && asset !== null) collect((asset as { files?: unknown }).files);
   }
   collect(manifest['resources']);
+  const localeReal = await realpath(localeDir).catch(() => null);
+  if (localeReal === null) {
+    return { path: '(产物目录不可读)' };
+  }
   for (const entry of declared) {
     if (typeof entry?.path !== 'string' || entry.path === '') return { path: '(清单条目缺 path)' };
-    const absolute = join(localeDir, ...entry.path.split('/'));
+    const safePath = await resolveSafeDistFile(localeReal, entry.path);
+    if (safePath === null) {
+      return { path: entry.path };
+    }
     let bytes: Buffer;
     try {
-      bytes = await readFile(absolute);
+      bytes = await readFile(safePath);
     } catch {
       return { path: entry.path };
     }

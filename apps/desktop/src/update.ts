@@ -121,6 +121,38 @@ export function isManifestUrl(value: unknown): value is string {
  * - 网络/HTTP 层问题（unreachable）与 JSON 解析、形状校验（bad-shape）分开，
  *   超时单独归 timeout（`AbortSignal.timeout` 触发的失败）。
  */
+async function readResponseTextBounded(
+  response: Response,
+  maxBytes: number,
+): Promise<
+  | { readonly ok: true; readonly text: string }
+  | { readonly ok: false; readonly reason: 'too-large' }
+> {
+  if (response.body === null) {
+    return { ok: true, text: '' };
+  }
+  const reader = response.body.getReader();
+  const chunks: Buffer[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) {
+        break;
+      }
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        return { ok: false, reason: 'too-large' };
+      }
+      chunks.push(Buffer.from(value));
+    }
+    return { ok: true, text: Buffer.concat(chunks).toString('utf8') };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function checkUpdateFrom(
   rawUrl: unknown,
   currentVersion: string,
@@ -143,10 +175,15 @@ export async function checkUpdateFrom(
     if (contentLengthHeader !== null) {
       const contentLength = Number(contentLengthHeader);
       if (Number.isFinite(contentLength) && contentLength > MAX_MANIFEST_BYTES) {
+        await response.body?.cancel().catch(() => undefined);
         return { ok: false, reason: 'bad-shape' };
       }
     }
-    rawText = await response.text();
+    const read = await readResponseTextBounded(response, MAX_MANIFEST_BYTES);
+    if (!read.ok) {
+      return { ok: false, reason: 'bad-shape' };
+    }
+    rawText = read.text;
   } catch (error: unknown) {
     if (error instanceof Error && error.name === 'TimeoutError') {
       return { ok: false, reason: 'timeout' };

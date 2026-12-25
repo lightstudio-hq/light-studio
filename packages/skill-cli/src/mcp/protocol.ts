@@ -10,6 +10,18 @@
 
 export const JSON_RPC_VERSION = '2.0';
 
+export const MAX_FRAME_BUFFER_BYTES = 4 * 1024 * 1024;
+export const MAX_NDJSON_LINE_BYTES = 2 * 1024 * 1024;
+export const MAX_CONTENT_LENGTH_BYTES = 2 * 1024 * 1024;
+export const MAX_CONTENT_LENGTH_HEADER_BYTES = 4 * 1024;
+
+export interface JsonRpcFrameParserOptions {
+  readonly maxBufferBytes?: number;
+  readonly maxLineBytes?: number;
+  readonly maxContentLengthBytes?: number;
+  readonly maxHeaderBytes?: number;
+}
+
 export const JSON_RPC_ERRORS = {
   PARSE_ERROR: -32700,
   INVALID_REQUEST: -32600,
@@ -82,6 +94,17 @@ export function encodeJsonRpcFrame(message: JsonRpcResponse, mode: FramingMode):
 export class JsonRpcFrameParser {
   private buffer: Buffer = Buffer.alloc(0);
   private detectedMode: FramingMode | null = null;
+  private readonly maxBufferBytes: number;
+  private readonly maxLineBytes: number;
+  private readonly maxContentLengthBytes: number;
+  private readonly maxHeaderBytes: number;
+
+  constructor(options: JsonRpcFrameParserOptions = {}) {
+    this.maxBufferBytes = options.maxBufferBytes ?? MAX_FRAME_BUFFER_BYTES;
+    this.maxLineBytes = options.maxLineBytes ?? MAX_NDJSON_LINE_BYTES;
+    this.maxContentLengthBytes = options.maxContentLengthBytes ?? MAX_CONTENT_LENGTH_BYTES;
+    this.maxHeaderBytes = options.maxHeaderBytes ?? MAX_CONTENT_LENGTH_HEADER_BYTES;
+  }
 
   public get framingMode(): FramingMode {
     return this.detectedMode ?? 'ndjson';
@@ -92,6 +115,10 @@ export class JsonRpcFrameParser {
     readonly mode: FramingMode;
   }> {
     const incoming = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : Buffer.from(chunk);
+    if (this.buffer.length + incoming.length > this.maxBufferBytes) {
+      this.buffer = Buffer.alloc(0);
+      throw new Error(`JSON-RPC frame buffer exceeded ${String(this.maxBufferBytes)} bytes`);
+    }
     this.buffer = Buffer.concat([this.buffer, incoming]);
     const frames: Array<{ readonly raw: string; readonly mode: FramingMode }> = [];
 
@@ -121,7 +148,15 @@ export class JsonRpcFrameParser {
 
       const newlineIndex = this.buffer.indexOf(0x0a);
       if (newlineIndex === -1) {
+        if (this.buffer.length > this.maxLineBytes) {
+          this.buffer = Buffer.alloc(0);
+          throw new Error(`NDJSON line exceeded ${String(this.maxLineBytes)} bytes`);
+        }
         break;
+      }
+      if (newlineIndex > this.maxLineBytes) {
+        this.buffer = Buffer.alloc(0);
+        throw new Error(`NDJSON line exceeded ${String(this.maxLineBytes)} bytes`);
       }
       const line = this.buffer.subarray(0, newlineIndex).toString('utf8').replace(/\r$/u, '');
       this.buffer = this.buffer.subarray(newlineIndex + 1);
@@ -173,7 +208,15 @@ export class JsonRpcFrameParser {
     }
 
     if (separatorIndex === -1) {
+      if (this.buffer.length > this.maxHeaderBytes) {
+        this.buffer = Buffer.alloc(0);
+        throw new Error(`Content-Length header exceeded ${String(this.maxHeaderBytes)} bytes`);
+      }
       return 'incomplete';
+    }
+    if (separatorIndex > this.maxHeaderBytes) {
+      this.buffer = Buffer.alloc(0);
+      throw new Error(`Content-Length header exceeded ${String(this.maxHeaderBytes)} bytes`);
     }
 
     const headerText = this.buffer.subarray(0, separatorIndex).toString('ascii');
@@ -184,6 +227,12 @@ export class JsonRpcFrameParser {
     const length = Number.parseInt(match[1] ?? '', 10);
     if (!Number.isFinite(length) || length < 0) {
       return null;
+    }
+    if (length > this.maxContentLengthBytes) {
+      this.buffer = Buffer.alloc(0);
+      throw new Error(
+        `Content-Length payload exceeded ${String(this.maxContentLengthBytes)} bytes`,
+      );
     }
     return { headerEnd: separatorIndex + separatorLength, length };
   }

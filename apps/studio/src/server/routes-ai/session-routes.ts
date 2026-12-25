@@ -11,7 +11,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { hostname } from 'node:os';
 
 import {
   createGitService,
@@ -24,9 +24,9 @@ import {
   describeLockState,
   gitDirPath,
   isAiFocusStale,
-  lockFilePath,
   readAiFocus,
   readLockInfo,
+  releaseLockIfMatches,
   writeAiFocus,
   type AiFocusSelection,
   type AiFocusTargetKind,
@@ -113,10 +113,22 @@ function isExcludedInternalGitPath(rawPath: string): boolean {
     posix.startsWith('.drafts/') ||
     posix === '.txn' ||
     posix.startsWith('.txn/') ||
+    posix === '.trash' ||
+    posix.startsWith('.trash/') ||
+    posix === '.preview' ||
+    posix.startsWith('.preview/') ||
     posix === '.git' ||
     posix.startsWith('.git/') ||
     posix === 'dist' ||
-    posix.startsWith('dist/')
+    posix.startsWith('dist/') ||
+    posix === 'exports' ||
+    posix.startsWith('exports/') ||
+    posix === 'checks' ||
+    posix.startsWith('checks/') ||
+    posix === 'assets/originals' ||
+    posix.startsWith('assets/originals/') ||
+    posix === 'assets/public' ||
+    posix.startsWith('assets/public/')
   );
 }
 
@@ -145,12 +157,22 @@ async function handleCollabStatus(ctx: AiRouteContext): Promise<boolean> {
     }
     const descResult = await describeLockState(root);
     const rawDescription = descResult.ok ? descResult.value : unparsableDescribeResult();
-    const description = isRemoteHttpSessionLock(rawDescription)
+    const effectiveRawDescription = ctx.deps.service.isOwnTransientSaveLock(rawDescription.lock)
       ? {
-          ...rawDescription,
-          safeToForceUnlock: !getRemoteMcpSessionStore(ctx.deps.service).hasInFlightWrites(),
+          kind: 'none' as const,
+          pidAlive: false,
+          safeToUnlock: false,
+          safeToForceUnlock: false,
+          lock: null,
+          readable: true,
         }
       : rawDescription;
+    const description = isRemoteHttpSessionLock(effectiveRawDescription)
+      ? {
+          ...effectiveRawDescription,
+          safeToForceUnlock: !getRemoteMcpSessionStore(ctx.deps.service).hasInFlightWrites(),
+        }
+      : effectiveRawDescription;
     const focus = await readAiFocus(root);
     const focusStale = isAiFocusStale(focus, ctx.deps.service.importDeps.now().getTime());
     sendEnvelope(ctx.res, {
@@ -238,7 +260,7 @@ async function handleCollabFocus(ctx: AiRouteContext): Promise<boolean> {
     };
 
     const saved = await writeAiFocus(root, selection);
-    await ctx.deps.collabSync?.refreshBaseline();
+    await ctx.deps.collabSync?.refreshBaseline(['focus']);
     sendEnvelope(ctx.res, { ok: true, value: { focus: saved } });
   });
   return true;
@@ -262,7 +284,32 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
 
     const descResult = await describeLockState(root);
     const description = descResult.ok ? descResult.value : unparsableDescribeResult();
-    const remoteSession = isRemoteHttpSessionLock(description);
+    const isLocalOwnedRemoteSession =
+      isRemoteHttpSessionLock(description) &&
+      description.lock?.host === hostname() &&
+      description.lock?.pid === process.pid;
+    const remoteSession = isLocalOwnedRemoteSession;
+    const sessionStore = isRemoteHttpSessionLock(description)
+      ? getRemoteMcpSessionStore(ctx.deps.service)
+      : null;
+
+    if (sessionStore !== null && sessionStore.hasInFlightWrites()) {
+      ctx.sendJson(
+        {
+          ok: false,
+          errorKind: 'locked',
+          precondition: { reason: 'remote-request-in-flight' },
+          lock: description.lock === null ? null : toLockSnapshot(description.lock),
+          lockReadable: description.readable,
+          description: {
+            ...description,
+            safeToForceUnlock: false,
+          },
+        },
+        423,
+      );
+      return;
+    }
 
     if (!remoteSession && description.pidAlive) {
       ctx.sendJson(
@@ -290,8 +337,8 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
       return;
     }
 
-    const sessionStore = remoteSession ? getRemoteMcpSessionStore(ctx.deps.service) : null;
-    const releaseUnlockGate = sessionStore === null ? null : sessionStore.tryBeginUnlock();
+    const releaseUnlockGate =
+      remoteSession && sessionStore !== null ? sessionStore.tryBeginUnlock() : null;
     if (remoteSession && releaseUnlockGate === null) {
       ctx.sendJson(
         {
@@ -354,6 +401,10 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
               .map((item) => item.split('\\').join('/'))
               .filter((item) => !isExcludedInternalGitPath(item))
               .sort();
+            const pathsToStage = [...new Set([...status.value.unstaged, ...status.value.untracked])]
+              .map((item) => item.split('\\').join('/'))
+              .filter((item) => !isExcludedInternalGitPath(item))
+              .sort();
             if (dirtyPaths.length > 0) {
               const message = formatCommitMessage({
                 command: 'session',
@@ -362,7 +413,10 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
                   : 'human: crash recovery checkpoint',
               });
               const git = createGitService(root);
-              const committed = await git.commit({ message, paths: dirtyPaths });
+              const committed = await git.commit({
+                message,
+                ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
+              });
               if (!committed.ok) {
                 sendEnvelope(ctx.res, {
                   ok: false,
@@ -386,12 +440,28 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
         }
       }
 
-      await rm(lockFilePath(root), { force: true });
+      if (description.lock === null) {
+        sendEnvelope(ctx.res, {
+          ok: false,
+          errorKind: 'precondition',
+          precondition: { reason: 'not-locked' },
+        });
+        return;
+      }
+      const released = await releaseLockIfMatches(root, description.lock);
+      if (!released) {
+        sendEnvelope(ctx.res, {
+          ok: false,
+          errorKind: 'precondition',
+          precondition: { reason: 'invalid-state', path: '.lock' },
+        });
+        return;
+      }
       const sessionId = description.lock?.sessionId ?? '';
       if (remoteSession && description.lock?.sessionId !== undefined && sessionStore !== null) {
         sessionStore.invalidateCollabSession(description.lock.sessionId);
       }
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['lock']);
       ctx.deps.hub.broadcast({
         type: 'session.released',
         sessionId,
@@ -447,7 +517,7 @@ async function handleCollabSessionBroadcast(ctx: AiRouteContext): Promise<boolea
         ...(task === undefined ? {} : { task }),
         ...(activeLock?.transport === undefined ? {} : { transport: activeLock.transport }),
       });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['lock']);
       sendEnvelope(ctx.res, { ok: true, value: { broadcasted: true, type: 'session.locked' } });
       return;
     }
@@ -463,7 +533,7 @@ async function handleCollabSessionBroadcast(ctx: AiRouteContext): Promise<boolea
         releasedAt,
         ...(proposalId === undefined ? {} : { proposalId }),
       });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['lock']);
       sendEnvelope(ctx.res, { ok: true, value: { broadcasted: true, type: 'session.released' } });
       return;
     }

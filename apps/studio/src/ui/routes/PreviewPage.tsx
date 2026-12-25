@@ -131,7 +131,16 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [fetchedLocales, setFetchedLocales] = useState<readonly string[] | null>(null);
   const [selectedLocale, setSelectedLocale] = useState<string | null>(null);
-  const [altProbe, setAltProbe] = useState<PreviewProbe>({ state: 'unknown' });
+  const [altProbeState, setAltProbeState] = useState<Readonly<{
+    readonly key: string;
+    readonly probe: PreviewProbe;
+  }> | null>(null);
+  const [lastDoneBuildId, setLastDoneBuildId] = useState<string | null>(
+    props.build.status === 'done' ? props.build.buildId : null,
+  );
+  if (props.build.status === 'done' && props.build.buildId !== lastDoneBuildId) {
+    setLastDoneBuildId(props.build.buildId);
+  }
   const [refreshTick, setRefreshTick] = useState(0);
   const [frameHeightState, setFrameHeightState] = useState<Readonly<{
     readonly src: string;
@@ -223,16 +232,22 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
       ? rawAddress.trim()
       : undefined;
 
-  const buildId = props.build.status === 'done' ? props.build.buildId : null;
+  const buildId =
+    props.build.status === 'done'
+      ? props.build.buildId
+      : props.build.status === 'running'
+        ? lastDoneBuildId
+        : null;
 
   useEffect(() => {
-    if (activeLocale === props.locale || props.client === undefined) {
+    if ((activeLocale === props.locale && subAddress === undefined) || props.client === undefined) {
       return;
     }
     let alive = true;
+    const key = `${activeLocale}:${subAddress ?? ''}`;
     void props.client.probePreview(activeLocale, subAddress).then((nextProbe) => {
       if (alive) {
-        setAltProbe(nextProbe);
+        setAltProbeState({ key, probe: nextProbe });
       }
     });
     return () => {
@@ -248,7 +263,20 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
     subAddress,
   ]);
 
-  const effectiveProbe = activeLocale === props.locale ? props.probe : altProbe;
+  const probeKey = `${activeLocale}:${subAddress ?? ''}`;
+  const needsAltProbe =
+    props.client !== undefined && (activeLocale !== props.locale || subAddress !== undefined);
+  const effectiveProbe = needsAltProbe
+    ? altProbeState?.key === probeKey
+      ? altProbeState.probe
+      : { state: 'unknown' as const }
+    : props.probe;
+  const unpublished =
+    activeLocale !== props.locale &&
+    selectedPage !== undefined &&
+    selectedPage.kind !== 'home' &&
+    props.addresses !== undefined &&
+    (typeof rawAddress !== 'string' || rawAddress.trim().length === 0);
 
   const src = useMemo(() => {
     const encodedLocale = encodeURIComponent(activeLocale);
@@ -387,7 +415,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 onChange={(event) => {
                   const next = event.target.value;
                   setSelectedLocale(next);
-                  setAltProbe({ state: 'unknown' });
+                  setAltProbeState(null);
                   props.onLocaleChange?.(next);
                 }}
                 value={activeLocale}
@@ -431,7 +459,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
             >
               <RefreshIcon size={14} />
             </button>
-            {effectiveProbe.state === 'ready' ? (
+            {effectiveProbe.state === 'ready' && !unpublished ? (
               <a
                 aria-label={copy.openPreview}
                 className="icon-btn"
@@ -529,7 +557,19 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
         ) : null}
 
         <div className="publish-frame-stage" id="publish-frame-stage">
-          {effectiveProbe.state === 'ready' ? (
+          {unpublished ? (
+            <div className="pub-preview-empty" data-psb="preview-unpublished">
+              <div aria-hidden="true" className="pub-preview-empty-icon">
+                <DesktopIcon size={15} />
+              </div>
+              <p className="pub-preview-empty-title">{messages.pages.preview.previewUnpublished}</p>
+              <p className="pub-preview-empty-hint">
+                {interpolate(messages.pages.preview.previewUnpublishedHint, {
+                  locale: activeLocale,
+                })}
+              </p>
+            </div>
+          ) : effectiveProbe.state === 'ready' ? (
             <div className="site-canvas-shell" data-device={device} id="pub-canvas-shell">
               <iframe
                 className="site-canvas-frame psb-preview-frame"
@@ -538,6 +578,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 id="pub-canvas-frame"
                 onLoad={syncFrameHeight}
                 ref={frameRef}
+                sandbox="allow-scripts allow-same-origin"
                 src={src}
                 style={frameHeight === null ? undefined : { height: `${String(frameHeight)}px` }}
                 title={copy.iframeTitle}

@@ -201,9 +201,13 @@ export function resolveFooterLinks(
     if (trimmed === '') {
       continue;
     }
+    const trimmedUrl = typeof item.url === 'string' ? item.url.trim() : '';
+    if (!isSafeExternalUrl(trimmedUrl)) {
+      continue;
+    }
     resolved.push({
       label: trimmed,
-      url: item.url,
+      url: trimmedUrl,
       icon: item.icon ?? 'none',
     });
   }
@@ -545,8 +549,7 @@ function collectionWorks(
     workIds: collection.withdrawn ? [] : collection.workIds,
     withdrawn: collection.withdrawn,
   });
-  if (collection.withdrawn) return [];
-  context.dependencies.consume('collection', collectionId);
+  if (!collection.withdrawn) context.dependencies.consume('collection', collectionId);
   const children = includeDescendants
     ? context.snapshot.collections
         .filter((candidate) => candidate.parentId === collectionId)

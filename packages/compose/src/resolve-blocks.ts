@@ -80,13 +80,11 @@ function resolveInstance(
   let neutralInsufficient = false;
   let neutralEmpty = false;
   const emit = (code: Diagnostic['code'], values: Diagnostic['params']): void => {
-    diagnostics.push(
-      diagnostic(
-        code,
-        { kind: 'page', id: page.id },
-        { ...values, blockId: instance.blockId, instanceId: instance.instanceId },
-      ),
-    );
+    const params: Diagnostic['params'] =
+      code === 'block.binding_missing'
+        ? { ...values, blockId: instance.blockId }
+        : { ...values, blockId: instance.blockId, instanceId: instance.instanceId };
+    diagnostics.push(diagnostic(code, { kind: 'page', id: page.id }, params));
   };
   const addInput = (
     name: string,

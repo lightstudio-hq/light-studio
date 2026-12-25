@@ -2,15 +2,14 @@
  * `psb mcp` 协作会话域工具集（Track 1A / ADR-0109）。
  */
 
-import { rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
 
 import {
   describeLockState,
   isAiFocusStale,
   isProjectRoot,
-  lockFilePath,
   readAiFocus,
+  releaseLockIfMatches,
   writeAiFocus,
   type AiFocusSelection,
   type AiFocusTargetKind,
@@ -18,9 +17,13 @@ import {
 
 import { beginAiSession, finishAiSession } from '../../session-lifecycle.js';
 import {
+  assertRemoteSessionOwnership,
+  boundSessionIdForRoot,
   errorResult,
   isServerMode,
   okResult,
+  redactLockForScope,
+  sameResolvedPath,
   targetRootOf,
   type McpRuntimeContext,
   type McpToolCallResult,
@@ -48,17 +51,6 @@ const VALID_FOCUS_KINDS = new Set<AiFocusTargetKind>([
 
 function optionalNonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim().length > 0 ? value.trim() : undefined;
-}
-
-function boundSessionIdForRoot(ctx: McpRuntimeContext, root: string): string | undefined {
-  const sid = optionalNonEmptyString(ctx.sessionId);
-  if (sid === undefined) {
-    return undefined;
-  }
-  if (ctx.sessionRoot !== undefined && resolve(ctx.sessionRoot) !== resolve(root)) {
-    return undefined;
-  }
-  return sid;
 }
 
 async function handleSessionControl(
@@ -96,10 +88,14 @@ async function handleSessionControl(
             readable: false,
           };
       const focus = await readAiFocus(root);
+      const redactedLock =
+        description.lock !== null ? redactLockForScope(description.lock, ctx) : null;
+      const redactedDescription =
+        description.lock !== null ? { ...description, lock: redactedLock } : description;
       return okResult({
         root,
-        description,
-        lock: description.lock,
+        description: redactedDescription,
+        lock: redactedLock,
         readable: description.readable,
         pidAlive: description.pidAlive,
         safeToForceUnlock: description.safeToForceUnlock,
@@ -125,12 +121,23 @@ async function handleSessionControl(
       }
       ctx.sessionId = begun.value.sessionId;
       ctx.sessionRoot = resolve(root);
+      if (
+        isServerMode(ctx) &&
+        ctx.sessionOwnership !== undefined &&
+        ctx.ownerTokenId !== undefined
+      ) {
+        ctx.sessionOwnership.bind(begun.value.sessionId, ctx.ownerTokenId);
+      }
       return okResult(begun.value);
     }
 
     case 'end': {
-      const sessionId =
-        optionalNonEmptyString(args['sessionId']) ?? boundSessionIdForRoot(ctx, root);
+      const explicitSessionId = optionalNonEmptyString(args['sessionId']);
+      const ownershipError = assertRemoteSessionOwnership(ctx, explicitSessionId);
+      if (ownershipError !== null) {
+        return ownershipError;
+      }
+      const sessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
       if (sessionId === undefined) {
         return errorResult('结束会话必须提供 sessionId');
       }
@@ -143,6 +150,7 @@ async function handleSessionControl(
       if (!ended.ok) {
         return errorResult('结束 AI 协作会话失败', ended.failure);
       }
+      ctx.sessionOwnership?.release(sessionId);
       if (ctx.sessionId === sessionId) {
         delete ctx.sessionId;
         delete ctx.sessionRoot;
@@ -177,7 +185,24 @@ async function handleSessionControl(
         return errorResult('当前锁不允许通过协作接口强制解除', { description });
       }
 
-      await rm(lockFilePath(root), { force: true });
+      if (description.lock === null) {
+        return errorResult('当前锁文件无法解析，拒绝通过协作接口盲删', { description });
+      }
+      const released = await releaseLockIfMatches(root, description.lock);
+      if (!released) {
+        return errorResult('锁状态已变化，拒绝强制解锁', { description });
+      }
+      if (description.lock.sessionId !== undefined) {
+        ctx.sessionOwnership?.release(description.lock.sessionId);
+      }
+      if (
+        ctx.sessionId !== undefined &&
+        (ctx.sessionId === description.lock.sessionId ||
+          (ctx.sessionRoot !== undefined && sameResolvedPath(ctx.sessionRoot, root)))
+      ) {
+        delete ctx.sessionId;
+        delete ctx.sessionRoot;
+      }
       return okResult({
         removed: true,
         previousLock: description.lock,

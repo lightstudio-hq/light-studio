@@ -637,6 +637,8 @@ export interface ArtifactHistorySnapshot {
 export interface ScopeHashes {
   readonly content?: string;
   readonly assets?: string;
+  readonly project?: string;
+  readonly templates?: string;
   readonly theme?: string;
   readonly renderer?: string;
 }
@@ -880,7 +882,8 @@ function checkAddressValidity(input: CheckInput): Diagnostic[] {
       continue;
     }
     const owner = use.pageId === null ? undefined : pagesById.get(use.pageId);
-    if (reserved.has(use.slug) && owner?.kind !== 'home') {
+    const lowerSlug = use.slug.toLowerCase();
+    if (reserved.has(lowerSlug) && !(owner?.kind === 'home' && lowerSlug === 'index')) {
       diagnostics.push(
         emit('address.reserved_word', { slug: use.slug, reserved: use.slug }, target),
       );
@@ -1862,7 +1865,7 @@ function checkPublishArtifact(input: CheckInput): Diagnostic[] {
   const current = artifact.currentScopes;
   const manifest = artifact.manifestScopes;
   if (current !== undefined && manifest !== undefined) {
-    const scopeKeys = ['content', 'assets', 'theme', 'renderer'] as const;
+    const scopeKeys = ['content', 'assets', 'project', 'templates', 'theme', 'renderer'] as const;
     const changed: string[] = [];
     for (const key of scopeKeys) {
       if (current[key] !== manifest[key]) {

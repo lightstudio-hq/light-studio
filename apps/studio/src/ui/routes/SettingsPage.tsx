@@ -6,7 +6,7 @@
  * - 按 `useRuntimeContext().runtimeMode` 自动裁剪桌面端与自托管端条目，并严格接入 `.lock` 只读保护
  */
 import '../styles/culling-protection.css';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 import {
   Checkbox,
@@ -110,7 +110,7 @@ export interface UpdateCheckBridge {
 const UPDATE_URL_STORAGE_KEY = 'psb.settings.updateManifestUrl';
 
 /** 部署子路径校验（同步 core-schema `zBasePath`）。 */
-const BASE_PATH_PATTERN = /^(?:|\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)$/u;
+const BASE_PATH_PATTERN = /^(?:|(?:\/(?!(?:\.\.?)(?:\/|$))[A-Za-z0-9._~-]+)+)$/u;
 
 /** 「AI 协作」卡片需要的壳桥窄面（PsbDesktopBridge 结构上是它的超集）。 */
 export interface AiInstructionsBridge {
@@ -898,26 +898,48 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const [reapplySummary, setReapplySummary] = useState<string | null>(null);
   const [reapplyError, setReapplyError] = useState<string | null>(null);
 
+  const stateSeqRef = useRef(0);
   useEffect(() => {
     if (props.client === undefined) {
       return;
     }
     let alive = true;
-    void props.client.state().then((res) => {
-      if (!alive || !res.ok) {
+    const loadProjectState = (): void => {
+      if (props.client === undefined) {
         return;
       }
-      setLoadedMediaProtection(res.value.project.settings.mediaProtection);
-      setLoadedDefaultLightbox(res.value.project.settings.defaultLightbox === true);
-      if (res.value.project.settings.localeSwitcher !== undefined) {
-        setLoadedLocaleSwitcher(res.value.project.settings.localeSwitcher);
-      }
-      setLoadedAssets(res.value.assets ?? []);
-    });
+      const seq = ++stateSeqRef.current;
+      void props.client.state().then((res) => {
+        if (!alive || seq !== stateSeqRef.current || !res.ok) {
+          return;
+        }
+        setLoadedMediaProtection(res.value.project.settings.mediaProtection);
+        setLoadedDefaultLightbox(res.value.project.settings.defaultLightbox === true);
+        if (res.value.project.settings.localeSwitcher !== undefined) {
+          setLoadedLocaleSwitcher(res.value.project.settings.localeSwitcher);
+        }
+        setLoadedAssets(res.value.assets ?? []);
+      });
+    };
+    loadProjectState();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('psb:state-changed', loadProjectState);
+    }
     return () => {
       alive = false;
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('psb:state-changed', loadProjectState);
+      }
     };
   }, [props.client, props.restoreRevision]);
+
+  const refreshAssetsOnly = useCallback(async (): Promise<void> => {
+    if (props.client === undefined) return;
+    const res = await props.client.state().catch(() => null);
+    if (res !== null && res.ok) {
+      setLoadedAssets(res.value.assets ?? []);
+    }
+  }, [props.client]);
 
   const lastRestoreRevisionRef = useRef(props.restoreRevision);
   useEffect(() => {
@@ -984,6 +1006,20 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const baselineLocaleSwitcher = props.localeSwitcher ?? loadedLocaleSwitcher ?? 'header-dropdown';
   const currentLocaleSwitcher = editedLocaleSwitcher ?? baselineLocaleSwitcher;
 
+  const baselineProtection =
+    props.mediaProtection ?? loadedMediaProtection ?? DEFAULT_MEDIA_PROTECTION;
+  const currentProtection = editedProtection ?? baselineProtection;
+  const normalizedCurrentProtection = normalizeMediaProtection(currentProtection);
+  const protectionLogoMissing =
+    props.schemaVersion !== 1 &&
+    normalizedCurrentProtection.watermark.enabled &&
+    normalizedCurrentProtection.watermark.mode === 'logo' &&
+    !normalizedCurrentProtection.watermark.logoAssetId &&
+    !(
+      normalizedCurrentProtection.watermark.logoPath &&
+      normalizedCurrentProtection.watermark.logoPath.trim().length > 0
+    );
+
   const trimmedName = name.trim();
   const trimmedAuthor = author.trim();
   const nameEmpty = trimmedName === '';
@@ -991,7 +1027,11 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const localesInvalid =
     currentLocales.length === 0 || !currentLocales.includes(currentSourceLocale);
   const hasValidationError =
-    nameEmpty || basePathError !== null || localesInvalid || footerLinksValidation.hasError;
+    nameEmpty ||
+    basePathError !== null ||
+    localesInvalid ||
+    footerLinksValidation.hasError ||
+    protectionLogoMissing;
 
   const nameDirty = trimmedName !== props.site.name;
   const authorDirty = trimmedAuthor !== props.site.author;
@@ -1035,9 +1075,6 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       : 0;
   const themeDirty = themeDirtyCount > 0;
 
-  const baselineProtection =
-    props.mediaProtection ?? loadedMediaProtection ?? DEFAULT_MEDIA_PROTECTION;
-  const currentProtection = editedProtection ?? baselineProtection;
   const protectionDirty =
     props.schemaVersion !== 1 &&
     editedProtection !== null &&
@@ -1099,8 +1136,10 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     syncPortalThemes(normalized);
   };
 
+  const isV1 = props.schemaVersion === 1;
+
   const handleDiscard = (): void => {
-    if (readOnly || status === 'saving') {
+    if (readOnly || status === 'saving' || reapplyingProtection) {
       return;
     }
     setEditedName(null);
@@ -1122,7 +1161,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   };
 
   const handleSave = (): void => {
-    if (readOnly || status === 'saving' || dirtyCount === 0) {
+    if (readOnly || isV1 || status === 'saving' || reapplyingProtection || dirtyCount === 0) {
       return;
     }
     if (hasValidationError) {
@@ -1206,12 +1245,12 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   };
 
   const handleSaveAndReapplyProtection = async (): Promise<void> => {
-    if (readOnly || reapplyingProtection || props.schemaVersion === 1) {
+    if (readOnly || reapplyingProtection || status === 'saving' || props.schemaVersion === 1) {
       return;
     }
     setReapplyError(null);
     setReapplySummary(null);
-    if (siteDirty && hasValidationError) {
+    if (protectionLogoMissing || (siteDirty && hasValidationError)) {
       setStatus('failed');
       setFailureKind('schema');
       setReapplyError(errorKindLabels['schema']);
@@ -1523,7 +1562,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
             <button
               className="btn btn-sm btn-with-icon"
               data-psb="settings-discard"
-              disabled={readOnly || status === 'saving' || dirtyCount === 0}
+              disabled={
+                readOnly || isV1 || status === 'saving' || reapplyingProtection || dirtyCount === 0
+              }
               hidden={dirtyCount === 0 || readOnly}
               onClick={handleDiscard}
               type="button"
@@ -1535,7 +1576,14 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               className="btn btn-primary btn-sm btn-with-icon"
               data-psb="settings-save"
               data-testid="settings-save"
-              disabled={readOnly || status === 'saving' || dirtyCount === 0 || hasValidationError}
+              disabled={
+                readOnly ||
+                isV1 ||
+                status === 'saving' ||
+                reapplyingProtection ||
+                dirtyCount === 0 ||
+                hasValidationError
+              }
               onClick={handleSave}
               type="button"
             >
@@ -1650,7 +1698,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     aria-invalid={nameEmpty}
                     className="field-input"
                     data-testid="settings-site-name"
-                    disabled={readOnly || status === 'saving'}
+                    disabled={readOnly || isV1 || status === 'saving' || reapplyingProtection}
                     id="settings-site-name"
                     onChange={(event) => {
                       clearFeedback();
@@ -1677,7 +1725,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   <input
                     className="field-input"
                     data-testid="settings-site-author"
-                    disabled={readOnly || status === 'saving'}
+                    disabled={readOnly || isV1 || status === 'saving' || reapplyingProtection}
                     id="settings-site-author"
                     onChange={(event) => {
                       clearFeedback();
@@ -1700,13 +1748,13 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     aria-invalid={basePathError !== null}
                     className="field-input num"
                     data-testid="settings-base-path"
-                    disabled={readOnly || status === 'saving'}
+                    disabled={readOnly || isV1 || status === 'saving' || reapplyingProtection}
                     id="settings-base-path"
                     onChange={(event) => {
                       clearFeedback();
                       setEditedBasePath(event.target.value);
                     }}
-                    placeholder="/"
+                    placeholder="/photo"
                     value={basePath}
                   />
                   {basePathError !== null ? (
@@ -2176,7 +2224,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               {props.client !== undefined ? (
                 <AssetTrashSection
                   readOnly={readOnly}
-                  {...(props.onRestored === undefined ? {} : { onChanged: props.onRestored })}
+                  onChanged={() => {
+                    void refreshAssetsOnly();
+                  }}
                   {...(props.restoreRevision === undefined
                     ? {}
                     : { refreshKey: props.restoreRevision })}
@@ -2240,7 +2290,10 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     <div className="st-row-sub">{copy.accountPasswordSub}</div>
                   </div>
                   <div className="st-row-ctrl st-row-control">
-                    <span className="st-ro-text num">psb server reset-password</span>
+                    <span className="st-ro-text num">
+                      node apps/studio/scripts/server-password.mjs reset-password --project
+                      &lt;dir&gt;
+                    </span>
                   </div>
                 </div>
 
@@ -2524,7 +2577,11 @@ function BackupArchiveSection(props: {
           link.click();
           link.remove();
           if (typeof URL.revokeObjectURL === 'function') {
-            URL.revokeObjectURL(objectUrl);
+            const scheduleRevoke =
+              typeof window !== 'undefined' ? window.setTimeout.bind(window) : setTimeout;
+            scheduleRevoke(() => {
+              URL.revokeObjectURL(objectUrl);
+            }, 60_000);
           }
         }
         setReceipt({ fileName, bytes, createdAt });
@@ -2539,9 +2596,11 @@ function BackupArchiveSection(props: {
 
   const handleRestoreFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const picked = event.target.files?.item(0) ?? null;
+    event.currentTarget.value = '';
     setRestoreFile(picked);
     setConfirmReplace(false);
     setRestoreError(null);
+    setRestoreReceipt(null);
     setRestoreProgress(null);
   };
 
@@ -2575,6 +2634,7 @@ function BackupArchiveSection(props: {
       })
       .finally(() => {
         setRestoring(false);
+        setRestoreProgress(null);
       });
   };
 
@@ -2723,7 +2783,11 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
     if (typeof localStorage === 'undefined') {
       return '';
     }
-    return localStorage.getItem(UPDATE_URL_STORAGE_KEY) ?? '';
+    try {
+      return localStorage.getItem(UPDATE_URL_STORAGE_KEY) ?? '';
+    } catch {
+      return '';
+    }
   });
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<UpdateView>(null);
@@ -2775,7 +2839,11 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
             onChange={(event) => {
               setUrl(event.target.value);
               if (typeof localStorage !== 'undefined') {
-                localStorage.setItem(UPDATE_URL_STORAGE_KEY, event.target.value);
+                try {
+                  localStorage.setItem(UPDATE_URL_STORAGE_KEY, event.target.value);
+                } catch {
+                  // ignore storage quota/privacy errors
+                }
               }
             }}
             spellCheck={false}

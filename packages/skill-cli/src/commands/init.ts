@@ -88,7 +88,7 @@ const SITE_ROOT_AGENTS_MD = [
   '',
   '## 1. Read First',
   '',
-  '1. Read `.agents/skills/psb-site/SKILL.md` (or `.agents/skills/psb-site/SKILL.en.md`) before touching any file.',
+  '1. Read `.agents/skills/psb-site/SKILL.md` before touching any file.',
   '2. Read the single matching task card under `.agents/skills/psb-*/SKILL.md` for your task.',
   '3. If `.studio/TASTE.md` exists, align with the photographer’s spacing, tone, voice, and watermark preferences.',
   '',
@@ -166,7 +166,10 @@ const GITIGNORE_TEXT = [
   '.studio/',
   '.trash/',
   'dist/',
+  'exports/',
+  'checks/',
   'assets/originals/',
+  'assets/public/',
   '',
 ].join('\n');
 
@@ -566,7 +569,7 @@ async function writeSkeleton(
 
   if (init.assetsDir !== undefined) {
     progress(`导入素材：${init.assetsDir}`);
-    const result = await importAssets(ctx, init, root, trace);
+    const result = await importAssets(ctx, init, root, trace, global.quiet);
     if (result.assets.length > 0) {
       // 裸 JSON 数组：`project.ts` 的 `AssetSchema.array()` 读的就是这个形态（data-model.md §4）。
       const indexPath = join(root, 'content', ASSETS_FILE_NAME);
@@ -887,6 +890,7 @@ async function importAssets(
   init: InitArgs,
   root: string,
   trace: InitTrace,
+  quiet: boolean,
 ): Promise<{ assets: Asset[]; created: string[] }> {
   const sourceDir = init.assetsDir;
   if (sourceDir === undefined) {
@@ -895,6 +899,7 @@ async function importAssets(
 
   const assets: Asset[] = [];
   const created: string[] = [];
+  const seenSha = new Set<string>();
   const files = await listImageFiles(sourceDir);
   const importedAt = ctx.deps.now().toISOString();
 
@@ -902,7 +907,7 @@ async function importAssets(
     const meta = await readImageMeta(file).catch(() => null);
     if (meta === null) {
       // 扩展名像图片、内容读不出来：跳过而不是猜测（§5.1 只收能确定元数据的图）。
-      if (!ctx.deps.env['PSB_QUIET']) {
+      if (!quiet && !ctx.deps.env['PSB_QUIET']) {
         ctx.deps.stderr(`psb: init 跳过无法识别的图片：${file}\n`);
       }
       continue;
@@ -915,6 +920,9 @@ async function importAssets(
     }
 
     const sha256 = await sha256File(file);
+    if (seenSha.has(sha256)) {
+      continue;
+    }
     const originalRelative = `assets/originals/${sha256}${extension}`;
     const originalAbsolute = join(root, originalRelative.replaceAll('/', sep));
 
@@ -949,6 +957,7 @@ async function importAssets(
       continue;
     }
     assets.push(parsed.data);
+    seenSha.add(sha256);
   }
 
   return { assets, created };

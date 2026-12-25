@@ -620,6 +620,38 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
 
     setDeleteState({ collectionId: targetId, value: { phase: 'running' } });
 
+    // 删除前先检查页面引用（BUG-061）：避免先改了子合集父级或删掉部分子合集后，父合集却因被页面引用而失败留下半残状态。
+    const stateRes = await client.state().catch(() => null);
+    if (stateRes !== null && stateRes.ok && (stateRes.value.pages?.length ?? 0) > 0) {
+      const referencedPaths: string[] = [];
+      const hasCollectionRef = (value: unknown, ids: ReadonlySet<string>): boolean => {
+        if (typeof value !== 'object' || value === null) return false;
+        if (Array.isArray(value)) return value.some((item) => hasCollectionRef(item, ids));
+        const rec = value as Record<string, unknown>;
+        if (typeof rec['collectionId'] === 'string' && ids.has(rec['collectionId'])) {
+          return true;
+        }
+        return Object.values(rec).some((child) => hasCollectionRef(child, ids));
+      };
+      for (const page of stateRes.value.pages ?? []) {
+        const contentRes = await client.getPageContent(page.id).catch(() => null);
+        if (
+          contentRes !== null &&
+          contentRes.ok &&
+          hasCollectionRef(contentRes.value.frontmatter, removedSet)
+        ) {
+          referencedPaths.push(`content/pages/${page.id}.md`);
+        }
+      }
+      if (referencedPaths.length > 0) {
+        setDeleteState({
+          collectionId: targetId,
+          value: { phase: 'failed', errorKind: 'precondition', paths: referencedPaths },
+        });
+        return;
+      }
+    }
+
     const directChildren = collections.filter((c) => c.parentId === targetId);
     let mutatedAny = false;
 

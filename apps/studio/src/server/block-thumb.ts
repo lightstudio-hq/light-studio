@@ -94,6 +94,7 @@ export interface WebpDimensions {
 
 export interface ReadBlockThumbDimensionsOptions {
   readonly boundaryRoot: string;
+  readonly resolvedBoundaryRoot?: string | undefined;
   readonly versionDir: string;
   readonly variantPreview?: ThumbPreviewFields | undefined;
   readonly manifestPreview?: ThumbPreviewFields | undefined;
@@ -233,11 +234,12 @@ async function resolveSafeWebpFile(
   boundaryRoot: string,
   versionDir: string,
   candidates: readonly string[],
+  preResolvedBoundaryRoot?: string,
 ): Promise<{ readonly path: string; readonly mtimeMs: number; readonly size: number } | null> {
   let resolvedBoundary: string;
   let resolvedVersionDir: string;
   try {
-    resolvedBoundary = await realpath(boundaryRoot);
+    resolvedBoundary = preResolvedBoundaryRoot ?? (await realpath(boundaryRoot));
     resolvedVersionDir = await realpath(versionDir);
   } catch {
     return null;
@@ -307,7 +309,12 @@ export async function readBlockThumbDimensions(
     options.tone,
     options.variantId,
   );
-  const resolved = await resolveSafeWebpFile(options.boundaryRoot, options.versionDir, candidates);
+  const resolved = await resolveSafeWebpFile(
+    options.boundaryRoot,
+    options.versionDir,
+    candidates,
+    options.resolvedBoundaryRoot,
+  );
   if (resolved === null) {
     return null;
   }

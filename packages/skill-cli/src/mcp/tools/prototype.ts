@@ -17,6 +17,8 @@ import {
 } from '../../prototype/factory.js';
 import {
   assertNoServerRootOverride,
+  assertRemoteSessionOwnership,
+  boundSessionIdForRoot,
   effectiveDeps,
   errorResult,
   isServerMode,
@@ -272,6 +274,16 @@ export const PROTOTYPE_TOOL_ENTRIES: readonly McpToolEntry[] = [
       const version = optionalStr(args, 'version');
       const addToPageId = optionalStr(args, 'addToPageId');
 
+      const explicitSessionId =
+        typeof args['sessionId'] === 'string' && args['sessionId'].trim() !== ''
+          ? args['sessionId'].trim()
+          : undefined;
+      const ownershipError = assertRemoteSessionOwnership(ctx, explicitSessionId);
+      if (ownershipError !== null) {
+        return ownershipError;
+      }
+      const resolvedSessionId = explicitSessionId ?? boundSessionIdForRoot(ctx, root);
+
       const res = await promotePrototype(
         root,
         {
@@ -281,11 +293,7 @@ export const PROTOTYPE_TOOL_ENTRIES: readonly McpToolEntry[] = [
           ...(addToPageId === undefined ? {} : { addToPageId: addToPageId.trim() }),
           dryRun: args['dryRun'] === true,
           noCommit: args['noCommit'] === true,
-          ...(typeof args['sessionId'] === 'string' && args['sessionId'].trim() !== ''
-            ? { sessionId: args['sessionId'].trim() }
-            : ctx.sessionId === undefined
-              ? {}
-              : { sessionId: ctx.sessionId }),
+          ...(resolvedSessionId === undefined ? {} : { sessionId: resolvedSessionId }),
         },
         deps,
       );

@@ -18,7 +18,13 @@
 export type { MediaErrorCode, MediaErrorOptions } from './errors.js';
 
 // 见 docs/specs/data-model.md §4 / §13、docs/adr/0098（原图元数据与 RAW 枚举）
-export type { ImageFormat, ImageMeta, Orientation, RawImageFormat } from './meta.js';
+export type {
+  ImageFormat,
+  ImageMeta,
+  Orientation,
+  RawImageFormat,
+  ReadImageMetaOptions,
+} from './meta.js';
 
 // 见 docs/adr/0098 D-294（HEIC 容器探测、元数据与 RGBA 解码结果）
 export type { DecodedHeicRgba, HeicMeta, IsobmffBrand } from './heic.js';
@@ -27,7 +33,12 @@ export type { DecodedHeicRgba, HeicMeta, IsobmffBrand } from './heic.js';
 export type { RawPreviewResult } from './raw.js';
 
 // 见 docs/specs/data-model.md §4、docs/adr/0094 D-283（EXIF 摘要与参数项）
-export type { ExifParamItem, ExifSummary, ExtractedImageExif } from './exif.js';
+export type {
+  ExifParamItem,
+  ExifSummary,
+  ExtractImageExifOptions,
+  ExtractedImageExif,
+} from './exif.js';
 
 // 见 docs/specs/build-output.md §7、docs/adr/0104 D-305（派生格式、命名口径、旋转角度与编码参数）
 export type {

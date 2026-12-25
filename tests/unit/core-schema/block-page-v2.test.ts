@@ -137,9 +137,15 @@ describe('W16 block/page schema', () => {
       'mailto:not-an-email',
       'tel:abc',
       'tel:',
+      'https://beian.mps.gov.cn/#/query/webSearch?code=',
+      'https://beian.mps.gov.cn/#/query/webSearch?code=abc',
     ]) {
       expect(isSafeExternalUrl(bad), bad).toBe(false);
       expect(LinkTargetSchema.safeParse({ type: 'external', url: bad }).success, bad).toBe(false);
     }
+    expect(
+      isSafeExternalUrl('https://beian.mps.gov.cn/#/query/webSearch?code=11010002000001'),
+    ).toBe(true);
+    expect(isSafeExternalUrl('https://beian.mps.gov.cn/')).toBe(true);
   });
 });

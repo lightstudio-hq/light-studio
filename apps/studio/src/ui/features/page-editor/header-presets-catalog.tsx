@@ -560,7 +560,7 @@ function renderThumbGeometry(thumb: string): ReactElement {
     case 'watermark':
       return (
         <>
-          <rect x="16" y="8" width="72" height="24" rx="2" fill="rgba(221,194,142,0.12)" />
+          <rect x="16" y="8" width="72" height="24" rx="2" fill="var(--psb-accent-dim)" />
           <rect x="10" y="17" width="54" height="8" rx="1" fill={INK} />
           <rect x="10" y="28" width="36" height="3" rx="1" fill={GOLD} />
         </>
@@ -591,7 +591,7 @@ function renderThumbGeometry(thumb: string): ReactElement {
             width="92"
             height="20"
             rx="1"
-            fill="rgba(255,255,255,0.06)"
+            fill="var(--psb-hover-subtle)"
             stroke={LINE}
           />
           <rect x="12" y="17" width="46" height="6" rx="1" fill={INK} />
@@ -664,7 +664,7 @@ function renderThumbGeometry(thumb: string): ReactElement {
     case 'backdrop':
       return (
         <>
-          <rect x="6" y="16" width="92" height="14" rx="1" fill="rgba(221,194,142,0.22)" />
+          <rect x="6" y="16" width="92" height="14" rx="1" fill="var(--psb-accent-dim)" />
           <rect x="14" y="12" width="62" height="12" rx="1" fill={INK} />
         </>
       );
@@ -703,9 +703,17 @@ function renderThumbGeometry(thumb: string): ReactElement {
     case 'inverted':
       return (
         <>
-          <rect x="6" y="8" width="92" height="28" rx="2" fill={GOLD} />
-          <rect x="14" y="15" width="54" height="8" rx="1" fill="#14120e" />
-          <rect x="14" y="26" width="32" height="3" rx="1" fill="rgba(20,18,14,0.65)" />
+          <rect x="6" y="8" width="92" height="28" rx="2" fill="var(--psb-accent-solid)" />
+          <rect x="14" y="15" width="54" height="8" rx="1" fill="var(--psb-accent-ink)" />
+          <rect
+            x="14"
+            y="26"
+            width="32"
+            height="3"
+            rx="1"
+            fill="var(--psb-accent-ink)"
+            fillOpacity={0.85}
+          />
         </>
       );
     case 'split-serif':

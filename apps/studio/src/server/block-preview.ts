@@ -15,6 +15,7 @@ import {
   ExactVersionSchema,
   PageCompositionSchema,
   SiteButtonKitIdSchema,
+  SiteFooterLinksSchema,
   type Asset,
   type AssetArtifactFile,
   type Binding,
@@ -1482,9 +1483,10 @@ function applyProposalItemToPreviewState(state: PreviewSiteState, item: Proposal
           if (patch['footerLinks'].length === 0) {
             delete nextSite.footerLinks;
           } else {
-            nextSite.footerLinks = structuredClone(
-              patch['footerLinks'],
-            ) as ProjectV2['site']['footerLinks'];
+            const parsedLinks = SiteFooterLinksSchema.safeParse(patch['footerLinks']);
+            if (parsedLinks.success) {
+              nextSite.footerLinks = structuredClone(parsedLinks.data);
+            }
           }
         }
         state.project = {

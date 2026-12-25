@@ -34,7 +34,6 @@
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises';
 import { join, relative, sep } from 'node:path';
 import type { Asset } from '@psb/core-schema';
-import { PageV2Schema } from '@psb/core-schema';
 
 import { errorMessage, renameWithRetry, writeTextAtomic } from './atomic.js';
 import { canonicalJson } from './canonical.js';
@@ -336,6 +335,36 @@ function outcomeOf(
   };
 }
 
+async function ensureManifestHealthy(root: string): Promise<TrashManifestEntry[]> {
+  const existing = await readTrashManifest(root);
+  if (existing === null) {
+    throw new Error(`trash manifest is corrupt: ${trashManifestPath(root)}`);
+  }
+  return existing;
+}
+
+async function readOptionalFileUtf8(
+  absPath: string,
+): Promise<{ readonly existed: boolean; readonly content: string | null }> {
+  try {
+    return { existed: true, content: await readFile(absPath, 'utf8') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      return { existed: false, content: null };
+    }
+    throw error;
+  }
+}
+
+async function restoreOptionalFileUtf8(
+  absPath: string,
+  snapshot: { readonly existed: boolean; readonly content: string | null },
+): Promise<void> {
+  if (snapshot.existed && snapshot.content !== null) {
+    await writeTextAtomic(absPath, snapshot.content).catch(() => undefined);
+  }
+}
+
 /**
  * 删作品（ADR-0037 §2.3 ④）：文件移入 `.trash/content/works/`；仍被页面 `fixed`
  * 引用时拒绝（解除引用后重试）；成功时从所属合集 `workIds` 移除并记入 `detached`；
@@ -402,7 +431,12 @@ export async function moveWorkToTrash(root: string, input: TrashInput): Promise<
     landingTargetId = owningCollections[0]?.id ?? null;
   }
 
-  // —— 动盘（顺序见文件头注释）：先补 .gitignore（失败即整体失败，还没删任何东西）——
+  // —— 前置健康检查：先确认 manifest 未损坏，再动盘 ——
+  await ensureManifestHealthy(root);
+  const collectionsFile = collectionsFilePath(root);
+  const prevCollections =
+    owningCollections.length > 0 ? await readOptionalFileUtf8(collectionsFile) : null;
+
   const gitignoreChanged = await ensureTrashGitignoreLine(root);
   const changedPaths: string[] = [];
   if (gitignoreChanged) {
@@ -428,16 +462,17 @@ export async function moveWorkToTrash(root: string, input: TrashInput): Promise<
         : entry.raw,
     );
     try {
-      await writeTextAtomic(collectionsFilePath(root), canonicalJson(remaining));
+      await writeTextAtomic(collectionsFile, canonicalJson(remaining));
     } catch (error) {
+      await renameWithRetry(targetFile, sourceFile).catch(() => undefined);
       return {
         ok: false,
         reason: 'unreadable',
-        path: toPosix(relative(root, collectionsFilePath(root))),
+        path: toPosix(relative(root, collectionsFile)),
         ...detail(error),
       };
     }
-    changedPaths.push(toPosix(relative(root, collectionsFilePath(root))));
+    changedPaths.push(toPosix(relative(root, collectionsFile)));
   }
 
   const trashRelative = toPosix(relative(root, targetFile));
@@ -460,7 +495,15 @@ export async function moveWorkToTrash(root: string, input: TrashInput): Promise<
     { kind: 'origin', targetId: landingTargetId },
     changedPaths,
   );
-  await appendTrashManifest(root, entryOf(outcome.record));
+  try {
+    await appendTrashManifest(root, entryOf(outcome.record));
+  } catch (error) {
+    if (prevCollections !== null) {
+      await restoreOptionalFileUtf8(collectionsFile, prevCollections);
+    }
+    await renameWithRetry(targetFile, sourceFile).catch(() => undefined);
+    throw error;
+  }
   return { ok: true, record: outcome.record };
 }
 
@@ -514,7 +557,10 @@ export async function moveCollectionToTrash(
     };
   }
 
-  // —— 动盘：先补 .gitignore，再落快照（原条目原样），最后改正本 ——
+  // —— 前置健康检查：先确认 manifest 未损坏，再动盘 ——
+  await ensureManifestHealthy(root);
+  const prevCollections = await readOptionalFileUtf8(collectionsFile);
+
   const gitignoreChanged = await ensureTrashGitignoreLine(root);
   const changedPaths: string[] = [];
   if (gitignoreChanged) {
@@ -523,6 +569,7 @@ export async function moveCollectionToTrash(
 
   const trashDir = trashContentEntityPath(root, 'collections');
   const snapshotFile = join(trashDir, `${input.id}.json`);
+  const prevSnapshot = await readOptionalFileUtf8(snapshotFile);
   try {
     await mkdir(trashDir, { recursive: true });
     await writeTextAtomic(snapshotFile, canonicalJson(target.raw));
@@ -539,6 +586,11 @@ export async function moveCollectionToTrash(
       ),
     );
   } catch (error) {
+    await restoreOptionalFileUtf8(snapshotFile, prevSnapshot);
+    if (!prevSnapshot.existed) {
+      const { unlink } = await import('node:fs/promises');
+      await unlink(snapshotFile).catch(() => undefined);
+    }
     return { ok: false, reason: 'unreadable', path: collectionsRelative, ...detail(error) };
   }
   changedPaths.push(collectionsRelative);
@@ -562,7 +614,18 @@ export async function moveCollectionToTrash(
     { kind: 'origin', targetId: target.parentId },
     changedPaths,
   );
-  await appendTrashManifest(root, entryOf(outcome.record));
+  try {
+    await appendTrashManifest(root, entryOf(outcome.record));
+  } catch (error) {
+    await restoreOptionalFileUtf8(collectionsFile, prevCollections);
+    if (prevSnapshot.existed) {
+      await restoreOptionalFileUtf8(snapshotFile, prevSnapshot);
+    } else {
+      const { unlink } = await import('node:fs/promises');
+      await unlink(snapshotFile).catch(() => undefined);
+    }
+    throw error;
+  }
   return { ok: true, record: outcome.record };
 }
 
@@ -620,7 +683,11 @@ export async function movePageToTrash(root: string, input: TrashInput): Promise<
     }
   });
 
-  // —— 动盘：先补 .gitignore，再移文件，再写 `project.json` ——
+  // —— 前置健康检查：先确认 manifest 未损坏，再动盘 ——
+  await ensureManifestHealthy(root);
+  const projectFile = projectFilePath(root);
+  const prevProject = navigationSlots.length > 0 ? await readOptionalFileUtf8(projectFile) : null;
+
   const gitignoreChanged = await ensureTrashGitignoreLine(root);
   const changedPaths: string[] = [];
   if (gitignoreChanged) {
@@ -643,14 +710,15 @@ export async function movePageToTrash(root: string, input: TrashInput): Promise<
       if (project.schemaVersion === 2) await writeProjectV2(root, { ...project, navigation });
       else await writeProject(root, { ...project, navigation });
     } catch (error) {
+      await renameWithRetry(targetFile, sourceFile).catch(() => undefined);
       return {
         ok: false,
         reason: 'unreadable',
-        path: toPosix(relative(root, projectFilePath(root))),
+        path: toPosix(relative(root, projectFile)),
         ...detail(error),
       };
     }
-    changedPaths.push(toPosix(relative(root, projectFilePath(root))));
+    changedPaths.push(toPosix(relative(root, projectFile)));
   }
 
   const references: TrashReferences = {
@@ -672,7 +740,15 @@ export async function movePageToTrash(root: string, input: TrashInput): Promise<
     { kind: 'withdrawn-page' },
     changedPaths,
   );
-  await appendTrashManifest(root, entryOf(outcome.record));
+  try {
+    await appendTrashManifest(root, entryOf(outcome.record));
+  } catch (error) {
+    if (prevProject !== null) {
+      await restoreOptionalFileUtf8(projectFile, prevProject);
+    }
+    await renameWithRetry(targetFile, sourceFile).catch(() => undefined);
+    throw error;
+  }
   return { ok: true, record: outcome.record };
 }
 
@@ -725,23 +801,75 @@ async function scanPages(root: string): Promise<ScannedPage[]> {
     const fixedWorkIds: string[] = [];
     const followCollectionIds: string[] = [];
     const catalogPageTargets: string[] = [];
-    const blockPage = PageV2Schema.safeParse(front);
-    if (blockPage.success) {
-      for (const block of blockPage.data.layout.blocks)
-        for (const binding of Object.values(block.bindings)) {
-          if (binding.type === 'collection') followCollectionIds.push(binding.collectionId);
-          if (binding.type === 'works') fixedWorkIds.push(...binding.workIds);
-          if (binding.type === 'entity-field' && binding.id !== undefined) {
-            if (binding.entity === 'work') fixedWorkIds.push(binding.id);
-            if (binding.entity === 'page') catalogPageTargets.push(binding.id);
+    const layout = map['layout'];
+    if (typeof layout === 'object' && layout !== null && !Array.isArray(layout)) {
+      const blocks = (layout as Record<string, unknown>)['blocks'];
+      if (Array.isArray(blocks)) {
+        for (const block of blocks) {
+          if (typeof block !== 'object' || block === null || Array.isArray(block)) {
+            continue;
           }
-          if (binding.type === 'links')
-            for (const { target } of binding.entries) {
-              if (target.type === 'work') fixedWorkIds.push(target.workId);
-              else if (target.type === 'page' || target.type === 'block-anchor')
-                catalogPageTargets.push(target.pageId);
+          const blockMap = block as Record<string, unknown>;
+          const bindings = blockMap['bindings'];
+          if (typeof bindings === 'object' && bindings !== null && !Array.isArray(bindings)) {
+            for (const binding of Object.values(bindings as Record<string, unknown>)) {
+              if (typeof binding !== 'object' || binding === null || Array.isArray(binding)) {
+                continue;
+              }
+              const b = binding as Record<string, unknown>;
+              if (b['type'] === 'collection' && typeof b['collectionId'] === 'string') {
+                followCollectionIds.push(b['collectionId']);
+              } else if (b['type'] === 'works' && Array.isArray(b['workIds'])) {
+                fixedWorkIds.push(
+                  ...b['workIds'].filter((wid): wid is string => typeof wid === 'string'),
+                );
+              } else if (b['type'] === 'entity-field' && typeof b['id'] === 'string') {
+                if (b['entity'] === 'work') fixedWorkIds.push(b['id']);
+                if (b['entity'] === 'page') catalogPageTargets.push(b['id']);
+              } else if (b['type'] === 'links' && Array.isArray(b['entries'])) {
+                for (const entry of b['entries']) {
+                  if (typeof entry !== 'object' || entry === null) continue;
+                  const target = (entry as Record<string, unknown>)['target'];
+                  if (typeof target !== 'object' || target === null) continue;
+                  const t = target as Record<string, unknown>;
+                  if (t['type'] === 'work' && typeof t['workId'] === 'string') {
+                    fixedWorkIds.push(t['workId']);
+                  } else if (
+                    (t['type'] === 'page' || t['type'] === 'block-anchor') &&
+                    typeof t['pageId'] === 'string'
+                  ) {
+                    catalogPageTargets.push(t['pageId']);
+                  }
+                }
+              }
             }
+          }
+          const blockLink = blockMap['blockLink'];
+          if (typeof blockLink === 'object' && blockLink !== null && !Array.isArray(blockLink)) {
+            const linkTarget = (blockLink as Record<string, unknown>)['target'];
+            if (typeof linkTarget === 'object' && linkTarget !== null) {
+              const t = linkTarget as Record<string, unknown>;
+              if (t['type'] === 'work' && typeof t['workId'] === 'string') {
+                fixedWorkIds.push(t['workId']);
+              } else if (
+                (t['type'] === 'page' || t['type'] === 'block-anchor') &&
+                typeof t['pageId'] === 'string'
+              ) {
+                catalogPageTargets.push(t['pageId']);
+              }
+            }
+          }
+          if (
+            blockMap['source'] === 'system' &&
+            blockMap['blockId'] === 'system.legacy-module' &&
+            typeof blockMap['legacyPayload'] === 'object' &&
+            blockMap['legacyPayload'] !== null &&
+            !Array.isArray(blockMap['legacyPayload'])
+          ) {
+            modules.push(blockMap['legacyPayload']);
+          }
         }
+      }
     }
     for (const module of modules) {
       if (typeof module !== 'object' || module === null) {

@@ -200,6 +200,9 @@ describe('§3.1 全局参数', () => {
     const rooted = expectInvocation(['check', '--root', 'C:/work/other']);
     expect(isAbsolute(rooted.global.root)).toBe(true);
     expectUsage(['check', '--root', '']);
+    // 省略 --root 也必须校验 cwd 长度与 Windows 保留名（AUD-152）
+    expect(isFailure(parseInvocation(['check'], 'C:/work/' + 'a'.repeat(245)))).toBe(true);
+    expect(isFailure(parseInvocation(['check'], 'C:/work/CON'))).toBe(true);
   });
 });
 

@@ -25,6 +25,7 @@ import {
   readPageDocuments,
   readProjectDocument,
   readSchemaVersion,
+  writeFrontMatter,
 } from '@psb/project-io';
 import {
   blockResourceView,
@@ -220,10 +221,17 @@ export async function loadBlockSource(
       scope: 'project',
       sha256: sha256Hex(new TextEncoder().encode(canonicalJson(document.value.rawDocument))),
     },
-    ...content.value.sourceFiles,
+    ...content.value.sourceFiles.filter((file) => file.path !== 'project.json'),
     ...documents.map((page) => ({
       path: relative(root, page.path).replaceAll('\\', '/'),
-      sha256: sha256Hex(new TextEncoder().encode(page.rawText.replace(/\r\n?/gu, '\n'))),
+      sha256: sha256Hex(
+        new TextEncoder().encode(
+          (page.kind === 'v2' && options.pageOverride?.id === page.value.id
+            ? writeFrontMatter(options.pageOverride, page.body)
+            : page.rawText
+          ).replace(/\r\n?/gu, '\n'),
+        ),
+      ),
       scope: 'content' as const,
     })),
   ];

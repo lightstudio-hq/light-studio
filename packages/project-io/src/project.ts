@@ -90,7 +90,7 @@ function requireLocalizedString(value: unknown, path: string, field: string): Lo
  * `site.basePath`：缺省按空串（老项目文件不写这个字段）；一旦写了就必须符合 `zBasePath`
  * 的形状——空串，或以 `/` 开头、不以 `/` 结尾的路径段序列（ADR-0016 / D-068）。
  */
-const BASE_PATH_PATTERN = /^(?:|\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)$/;
+const BASE_PATH_PATTERN = /^(?:|(?:\/(?!(?:\.\.?)(?:\/|$))[A-Za-z0-9._~-]+)+)$/;
 
 function parseBasePath(value: unknown, path: string): string {
   if (value === undefined) {

@@ -10,8 +10,8 @@
  * 仍然是 token（跨源页面拿不到 .studio/session.json 里的值）。
  */
 
-import { randomBytes } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { IncomingHttpHeaders } from 'node:http';
@@ -23,12 +23,21 @@ export function generateToken(): string {
   return randomBytes(24).toString('hex');
 }
 
-/** 写 `<项目>/.studio/session.json`；目录不存在就建（`.studio` 归本服务所有）。 */
+/** 写 `<项目>/.studio/session.json`；目录不存在就建（`.studio` 归本服务所有），权限收紧至 0600。 */
 export async function writeSessionFile(root: string, record: SessionRecord): Promise<string> {
   const dir = join(root, '.studio');
   await mkdir(dir, { recursive: true });
   const file = join(dir, 'session.json');
-  await writeFile(file, JSON.stringify(record), 'utf8');
+  const tmpFile = join(dir, `.session.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    await writeFile(tmpFile, JSON.stringify(record), { encoding: 'utf8', mode: 0o600 });
+    await chmod(tmpFile, 0o600).catch(() => undefined);
+    await rename(tmpFile, file);
+    await chmod(file, 0o600).catch(() => undefined);
+  } catch (error) {
+    await rm(tmpFile, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return file;
 }
 
@@ -66,14 +75,23 @@ export function isLoopbackOrigin(origin: string): boolean {
  */
 export function checkAuth(headers: IncomingHttpHeaders, token: string): TransportFailure | null {
   const supplied = headers['x-psb-token'];
-  if (typeof supplied !== 'string' || supplied !== token) {
+  if (typeof supplied !== 'string' || token.length === 0) {
+    return {
+      status: 401,
+      body: { ok: false, errorKind: 'precondition', reason: 'token' },
+    };
+  }
+  const suppliedBuf = Buffer.from(supplied, 'utf8');
+  const expectedBuf = Buffer.from(token, 'utf8');
+  if (suppliedBuf.length !== expectedBuf.length || !timingSafeEqual(suppliedBuf, expectedBuf)) {
     return {
       status: 401,
       body: { ok: false, errorKind: 'precondition', reason: 'token' },
     };
   }
 
-  if (headers['sec-fetch-site'] === 'cross-site') {
+  const secFetchSite = headers['sec-fetch-site'];
+  if (secFetchSite !== undefined && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     return {
       status: 403,
       body: { ok: false, errorKind: 'precondition', reason: 'origin' },

@@ -8,7 +8,12 @@ import {
   isValidInstanceId,
   type AdaptationContext,
 } from './adaptation-utils.js';
-import { namespacedProperty, rewriteCssValue } from './css-values.js';
+import {
+  decodeCssEscapes,
+  decodedAtRuleName,
+  namespacedProperty,
+  rewriteCssValue,
+} from './css-values.js';
 
 export interface ScopeCssOptions extends AdaptationContext {
   readonly instanceId: string;
@@ -359,9 +364,12 @@ function canResolveRootInherit(root: Root): boolean {
       rootDeclarations.push(item);
       if (
         selectorInfo.rootKinds.has('body') &&
-        declaration.value.trim().toLowerCase() === 'inherit'
+        decodeCssEscapes(declaration.value).trim().toLowerCase() === 'inherit'
       ) {
-        if (!selectorInfo.bodyOnly || declaration.prop.toLowerCase() !== 'line-height')
+        if (
+          !selectorInfo.bodyOnly ||
+          decodeCssEscapes(declaration.prop).toLowerCase() !== 'line-height'
+        )
           unsupported = true;
         else bodyInherits.push(item);
       }
@@ -373,7 +381,7 @@ function canResolveRootInherit(root: Root): boolean {
   for (const body of bodyInherits) {
     const related = rootDeclarations.filter((candidate) => {
       if (candidate.declaration === body.declaration) return false;
-      const property = candidate.declaration.prop.toLowerCase();
+      const property = decodeCssEscapes(candidate.declaration.prop).toLowerCase();
       return property === 'line-height' || property === 'font' || property === 'all';
     });
     if (related.length !== 1) return false;
@@ -382,9 +390,11 @@ function canResolveRootInherit(root: Root): boolean {
       candidate === undefined ||
       candidate.hasComplexRoot ||
       candidate.context !== body.context ||
-      candidate.declaration.prop.toLowerCase() !== 'line-height' ||
+      decodeCssEscapes(candidate.declaration.prop).toLowerCase() !== 'line-height' ||
       (!candidate.rootKinds.has('html') && !candidate.rootKinds.has('root')) ||
-      !/^(?:normal|(?:\d+(?:\.\d+)?|\.\d+))$/iu.test(candidate.declaration.value.trim())
+      !/^(?:normal|(?:\d+(?:\.\d+)?|\.\d+))$/iu.test(
+        decodeCssEscapes(candidate.declaration.value).trim(),
+      )
     )
       return false;
     body.declaration.value = candidate.declaration.value;
@@ -401,7 +411,7 @@ function transformAtRules(
   let failed = false;
 
   root.walkAtRules((atRule: AtRule) => {
-    const name = atRule.name.toLowerCase();
+    const name = decodedAtRuleName(atRule);
     if (!SUPPORTED_AT_RULES.has(name) || (name === 'layer' && atRule.params.trim() === '')) {
       failed = true;
       return;
@@ -502,8 +512,8 @@ export function scopeCss(css: string, options: ScopeCssOptions): Result<ScopedCs
   let missingFragment = false;
   root.walkDecls((declaration) => {
     if (
-      declaration.prop.toLowerCase() === 'position' &&
-      declaration.value.trim().toLowerCase() === 'fixed'
+      decodeCssEscapes(declaration.prop).toLowerCase() === 'position' &&
+      decodeCssEscapes(declaration.value).trim().toLowerCase() === 'fixed'
     )
       unsafeFixed = true;
     if (declaration.prop.startsWith('--'))
@@ -610,7 +620,7 @@ export function inspectCssScope(
   const fontFamilies = new Map<string, string>();
 
   root.walkAtRules((atRule: AtRule) => {
-    const name = atRule.name.toLowerCase();
+    const name = decodedAtRuleName(atRule);
     const pos = posOfNode(atRule);
     if (name === 'import') {
       diagnostics.push({
@@ -631,7 +641,7 @@ export function inspectCssScope(
     if (!SUPPORTED_AT_RULES.has(name) || (name === 'layer' && atRule.params.trim() === '')) {
       diagnostics.push({
         reason: 'at-rule-unsupported',
-        detail: `unsupported @${atRule.name} rule`,
+        detail: `unsupported @${name} rule`,
         ...pos,
       });
       return;
@@ -695,8 +705,8 @@ export function inspectCssScope(
   root.walkDecls((declaration) => {
     const pos = posOfNode(declaration);
     if (
-      declaration.prop.toLowerCase() === 'position' &&
-      declaration.value.trim().toLowerCase() === 'fixed'
+      decodeCssEscapes(declaration.prop).toLowerCase() === 'position' &&
+      decodeCssEscapes(declaration.value).trim().toLowerCase() === 'fixed'
     ) {
       diagnostics.push({
         reason: 'position-fixed',

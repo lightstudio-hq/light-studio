@@ -19,7 +19,7 @@ version: 4
 - "Disable right-click / drag saving on my gallery."
 
 ## 我怎么干
-1. **先读当前保护配置**：通过 `psb://site/overview` 或 `psb content list` 了解站点版本与素材情况；v2 站点支持内建 `settings.mediaProtection` 无损保护三件套（均默认关闭，按需开启）。
+1. **先读当前保护配置**：通过 `psb://site/overview` 或 `project.json` 了解站点版本与保护配置（`psb content list` 仅列作品、合集与页面，素材 ID 请查 `content/assets.json`）；v2 站点支持内建 `settings.mediaProtection` 无损保护三件套（均默认关闭，按需开启）。
 2. **三项内建无损保护（原片 100% 只读）**：
    - **可见水印（`watermark`）**：支持文字水印或透明 PNG 徽标，支持五角位/居中、透明度、缩放比例与安全边距；
    - **相机 EXIF 画廊底框（`exifFrame`）**：支持纸白或深墨底色、底框比例及相机/镜头/曝光/年份/标题/作者字段勾选；**严禁读取或渲染 GPS 经纬度**；

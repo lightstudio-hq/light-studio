@@ -18,6 +18,7 @@ interface PasswordCopy {
   readonly errRequired: string;
   readonly errMismatch: string;
   readonly errInvalidCurrent: string;
+  readonly errInvalidInput: string;
   readonly errLocked: string;
   readonly errHttpsRequired: string;
   readonly errGeneric: string;
@@ -35,6 +36,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errRequired: '请完整填写所有密码项',
     errMismatch: '两次输入的新密码不一致',
     errInvalidCurrent: '当前密码不正确',
+    errInvalidInput: '密码格式或长度无效，请检查后重试',
     errLocked: '尝试失败次数过多，请稍后再试',
     errHttpsRequired: '修改密码需通过 HTTPS 安全连接或本机访问',
     errGeneric: '更新密码失败',
@@ -50,6 +52,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errRequired: '請完整填寫所有密碼欄位',
     errMismatch: '兩次輸入的新密碼不一致',
     errInvalidCurrent: '目前密碼不正確',
+    errInvalidInput: '密碼格式或長度無效，請檢查後重試',
     errLocked: '嘗試失敗次數過多，請稍後再試',
     errHttpsRequired: '修改密碼需透過 HTTPS 安全連線或本機存取',
     errGeneric: '更新密碼失敗',
@@ -65,6 +68,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errRequired: 'Fill in all password fields',
     errMismatch: 'New passwords do not match',
     errInvalidCurrent: 'Current password is incorrect',
+    errInvalidInput: 'Invalid password format or length. Please check and retry.',
     errLocked: 'Too many failed attempts. Try again later.',
     errHttpsRequired: 'Changing password requires HTTPS or localhost access',
     errGeneric: 'Failed to update password',
@@ -80,6 +84,7 @@ const PASSWORD_COPY: Readonly<Record<Locale, PasswordCopy>> = {
     errRequired: 'すべての項目を入力してください',
     errMismatch: '新しいパスワードが一致しません',
     errInvalidCurrent: '現在のパスワードが正しくありません',
+    errInvalidInput: 'パスワードの形式または長さが無効です',
     errLocked: '失敗回数が多すぎます。しばらくしてから再試行してください',
     errHttpsRequired: 'パスワード変更には HTTPS 接続またはローカルアクセスが必要です',
     errGeneric: 'パスワードの更新に失敗しました',
@@ -130,6 +135,8 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
         setErrorText(copy.errLocked);
       } else if (reason === 'https-required') {
         setErrorText(copy.errHttpsRequired);
+      } else if (result.errorKind === 'usage') {
+        setErrorText(copy.errInvalidInput);
       } else {
         setErrorText(copy.errGeneric);
       }

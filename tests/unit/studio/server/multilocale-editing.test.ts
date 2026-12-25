@@ -357,5 +357,25 @@ describe('R2-B 服务端多语言写入：site.locales / sourceLocale / footer �
       expect(sCol?.nameLocalized).toEqual({ 'zh-CN': '山野合集新', en: 'Wild Trails' });
       expect(sPage?.titleLocalized).toEqual({ 'zh-CN': '主页', en: 'Home' });
     }
+
+    // 清空源语言单帧附注必须同步删除旧 sceneNotes（AUD-164）
+    const clearSourceNote = await service.save({
+      kind: 'work',
+      id: ID_WORK_SERIES,
+      patch: {
+        sceneNotesLocalized: {
+          [ID_ASSET_1]: { 'zh-CN': '   ', en: 'Morning Frame' },
+        },
+      },
+    });
+    expect(clearSourceNote.ok).toBe(true);
+    const workAfterClear = readFrontMatter(
+      await readFile(join(root, 'content', 'works', `${ID_WORK_SERIES}.md`), 'utf8'),
+    ) as {
+      sceneNotes?: Record<string, string>;
+      sceneNotesLocalized?: Record<string, Record<string, string>>;
+    };
+    expect(workAfterClear.sceneNotes?.[ID_ASSET_1]).toBeUndefined();
+    expect(workAfterClear.sceneNotesLocalized?.[ID_ASSET_1]).toEqual({ en: 'Morning Frame' });
   });
 });

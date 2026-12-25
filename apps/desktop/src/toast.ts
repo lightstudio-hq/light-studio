@@ -18,9 +18,17 @@ function escapeXmlText(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-export function buildToastXml(title: string, body: string): string {
+export interface ToastOptions {
+  readonly useProtocolActivation?: boolean;
+}
+
+export function buildToastXml(title: string, body: string, options: ToastOptions = {}): string {
+  const useProtocol = options.useProtocolActivation !== false;
+  const openTag = useProtocol
+    ? `<toast launch="${BUILD_DONE_LAUNCH_URL}" activationType="protocol">`
+    : '<toast>';
   return (
-    `<toast launch="${BUILD_DONE_LAUNCH_URL}" activationType="protocol">` +
+    openTag +
     '<visual><binding template="ToastGeneric">' +
     `<text>${escapeXmlText(title)}</text>` +
     `<text>${escapeXmlText(body)}</text>` +
@@ -28,7 +36,10 @@ export function buildToastXml(title: string, body: string): string {
   );
 }
 
-export function buildBuildDoneToast(locale: DesktopLocale = DEFAULT_DESKTOP_LOCALE): {
+export function buildBuildDoneToast(
+  locale: DesktopLocale = DEFAULT_DESKTOP_LOCALE,
+  options: ToastOptions = {},
+): {
   readonly title: string;
   readonly body: string;
   readonly xml: string;
@@ -37,6 +48,6 @@ export function buildBuildDoneToast(locale: DesktopLocale = DEFAULT_DESKTOP_LOCA
   return {
     title,
     body,
-    xml: buildToastXml(title, body),
+    xml: buildToastXml(title, body, options),
   };
 }

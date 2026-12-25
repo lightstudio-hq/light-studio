@@ -22,7 +22,7 @@ version: 4
 
 ### 1. 先读档案，再做只读体检
 - 先调 MCP `psb_get_deployments` 读取 `.studio/deployments.json`。原地更新沿用原平台、项目或桶、正式网址和 `basePath`。多条记录无法确定目标时先问用户。只查历史到此为止，线上排障直接做第 4 步的只读巡检。
-- 首发或更新先确认 `psb verify` 通过，正式产物 `dist/<locale>/` 完整且最新。缺失或过期交给 `psb-publish` 本地构建，检查报错交给 `psb-fix`。
+- 首发或更新时若已有正式产物 `dist/<locale>/`，先确认 `psb verify` 通过且产物最新；首次尚未构建或产物过期时先交给 `psb-publish` 本地构建发布，检查报错交给 `psb-fix`。
 - 运行 `psb deploy-check --platform <平台>` 或 MCP `psb_deploy_check`，不传网址，不写盘、不取锁。平台未定时用 `generic`，有预期子路径时加 `--base-path`。核对 `preDeploy` 中的文件总数、最大文件、布局和路径，检查 `_headers` 是否有重复星号。逐项看 `items`，有错误先停，按平台限制选择通道。
 - 仅体检到此为止。仅导出时直接执行第 3 步的导出操作，无需登录托管平台。
 
@@ -42,16 +42,16 @@ version: 4
 - Windows 凭据保存依赖系统 `keyring`。跨盘读取报 `ENOTSUP` 时改在同盘解压或使用原包。多语言图片缓存规则用单星号 `/:locale/assets/*`。
 
 **GitHub Pages（`github-pages`）**
-- 推送前分别核实目标仓库写入权与 Pages 配置权，组织成员身份不能证明有权限。项目站的站点配置与构建 `basePath` 都要对齐 `/repo-name`，用 `psb deploy-check --platform github-pages --base-path /repo-name` 核对。
+- 推送前分别核实目标仓库写入权与 Pages 配置权，组织成员身份不能证明有权限。默认 `basePath` 留空（`""`）会生成相对链接，部署到 `username.github.io/repo-name/` 子路径仓库也能正常跳转与加载图片；仅当明确希望产出 `/repo-name/...` 绝对路径前缀时，才将站点配置与构建 `basePath` 对齐 `/repo-name`，并用 `psb deploy-check --platform github-pages --base-path /repo-name` 核对。
 - 确认 Pages 发布分支和目录。专用发布仓库先查 `git status --short`，有改动就停。保留 `.git/`，将旧导出移到仓外备份，再复制新包内容。核对增删清单，确保旧指纹图片已删除，避免叠加残留引发 `git revert` 冲突。提交并推送到发布分支，记录提交号，等 Actions 成功。回退时撤销对应提交再推送。
 
 **阿里云 OSS（`alibaba-oss`）**
 - 引导用户开启静态网站子目录首页（`SupportSubDir: true`），避免语言目录 404。绑定自定义域名并配置 CNAME，避免默认桶域名返回 `Content-Disposition: attachment` 导致下载。
-- 使用 ossutil 2.4.0。确认仅同步专用发布目录且已备份，覆盖时用 `aliyun ossutil sync` 加 `--delete` 清理废弃图片。每次同步后用 `aliyun ossutil set-props` 分别设置 `*.html` 为 `no-cache`、`*/assets/*` 为 `public, max-age=31536000, immutable`。回退时用保留的旧包重复同步和缓存设置。
+- 使用 ossutil 2.4.0。确认仅同步专用发布目录且已备份，覆盖时用 `aliyun ossutil sync` 加 `--delete` 清理废弃图片。每次同步后用 `aliyun ossutil set-props` 分别设置 `*.html` 为 `no-cache`、单语言平铺 `assets/*` 与多语言 `*/assets/*`（`--include "assets/*" --include "*/assets/*"`）为 `public, max-age=31536000, immutable`。回退时用保留的旧包重复同步和缓存设置。
 
 **腾讯云 COS（`tencent-cos`）与 EdgeOne Pages**
 - COS 静态网站：在 `~/.cos.yaml` 的 `buckets` 下显式填写 `endpoint`（如 `cos.ap-shanghai.myqcloud.com`），否则 `coscli sync` 报 `endpoint is missing`。绑定自有域名（`Type=WEBSITE`）并挂载免费 SSL 证书（子账号申请证书需手动添加 `_dnsauth.<子域>` TXT 校验，域名与证书绑定存在 3–30 分钟生效延迟），通过 `put_bucket_website` 的 `RedirectAllRequestsTo: {Protocol: https}` 开启 HTTP→HTTPS `301`。
-- 同步与响应头：用 `coscli sync <导出目录> cos://<桶名>/ -r --delete --routines 8 --disable-log`（注意 `--delete` 会交互确认 `Y/N`）。因 `coscli sync` 默认把 `.avif`/`.mjs` 标成 `application/octet-stream` 且不写 `Cache-Control`，每次同步/回退后用 `cos-python-sdk-v5` 的 `copy_object(..., CopyStatus="Replaced")` 修正 `.avif`（`image/avif`）、`.mjs`（`text/javascript; charset=utf-8`）并将 `*.html` 设为 `no-cache`、`*/assets/*` 设为 `public, max-age=31536000, immutable`。
+- 同步与响应头：用 `coscli sync <导出目录> cos://<桶名>/ -r --delete --routines 8 --disable-log`（注意 `--delete` 会交互确认 `Y/N`）。因 `coscli sync` 默认把 `.avif`/`.mjs` 标成 `application/octet-stream` 且不写 `Cache-Control`，每次同步/回退后用 `cos-python-sdk-v5` 的 `copy_object(..., CopyStatus="Replaced")` 修正 `.avif`（`image/avif`）、`.mjs`（`text/javascript; charset=utf-8`）并将 `*.html` 设为 `no-cache`、单语言平铺 `assets/*` 与多语言 `*/assets/*` 设为 `public, max-age=31536000, immutable`。
 - EdgeOne Pages（Makers）：在仓库外临时目录放置 `edgeone.json`（覆盖 `/*.mjs`、`/*.avif`、`/*.webp`、`/*.css` 的正确 `Content-Type` 与 `public, max-age=31536000, immutable`，以及 `/*.html` 的 `no-cache`），经 `edgeone validate` 通过后执行 `edgeone makers deploy <导出目录> -n <项目名> -e production -a chinese-mainland`（或 `global`）。CLI 临时域名（`*.edgeone.cool`）带 `eo_token` 且会注入 `unified.js` 触发 CSP 提示；在控制台绑定自有域名（自动写入 `edgeonereclaim.<子域>` TXT 与 `CNAME`）并部署免费 SSL 证书后即可无口令 HTTPS 直连、彻底消除 `unified.js` 注入并通过 `psb deploy-check --platform generic` 巡检。CLI 回退通过重推保留的旧包完成。
 - 若本机开启全局/TUN Fake-IP 代理（解析出 `198.18.0.x`），`psb deploy-check` 会安全拦截（`live.ssrf_blocked`），请对中国大陆域名设为直连或在无代理网络复检。
 

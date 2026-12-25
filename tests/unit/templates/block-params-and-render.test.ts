@@ -335,4 +335,56 @@ describe('templates resolveParams defaults & prepareBlockMarkup rendering', () =
     expect(preparedOverride.value.css).toContain('var(--blk-m03b-psb-custom)');
     expect(preparedOverride.value.css).toContain('var(--psb-ink)');
   });
+
+  it('按条目序号精确绑定 img 元数据：同图双条目及单条目双 img 互不串位', () => {
+    const dualImgBundle = makeBundle({
+      html: '<section class="grid">{{#items}}<article><img class="a" src="{{item.image}}" alt="{{item.title}}" /><img class="b" src="{{item.image}}" alt="" /></article>{{/items}}</section>',
+      css: '.grid { display: grid; }',
+    });
+    const rendered = prepareBlockMarkup(dualImgBundle, {
+      instanceId: 'blk-aud183',
+      lightbox: true,
+      items: [
+        {
+          image: 'assets/same.webp',
+          alt: 'First',
+          title: 'First',
+          width: 1000,
+          height: 800,
+          caption: 'First Caption',
+        },
+        {
+          image: 'assets/same.webp',
+          alt: 'Second',
+          title: 'Second',
+          width: 2000,
+          height: 1200,
+          caption: 'Second Caption',
+          focalPoint: { x: 0.2, y: 0.8 },
+        },
+      ],
+    });
+    expect(rendered.ok).toBe(true);
+    if (!rendered.ok) return;
+    expect(rendered.value.html).not.toContain('PSBITEMIMG');
+    const articles = rendered.value.html.split(/<article\b[^>]*>/u).slice(1);
+    expect(articles).toHaveLength(2);
+    const firstImgs = articles[0]!.match(/<img[^>]+>/gu) ?? [];
+    const secondImgs = articles[1]!.match(/<img[^>]+>/gu) ?? [];
+    expect(firstImgs).toHaveLength(2);
+    expect(secondImgs).toHaveLength(2);
+    for (const tag of firstImgs) {
+      expect(tag).toContain('src="assets/same.webp"');
+      expect(tag).toContain('width="1000"');
+      expect(tag).toContain('height="800"');
+      expect(tag).toContain('data-psb-lb-caption="First Caption"');
+    }
+    for (const tag of secondImgs) {
+      expect(tag).toContain('src="assets/same.webp"');
+      expect(tag).toContain('width="2000"');
+      expect(tag).toContain('height="1200"');
+      expect(tag).toContain('data-psb-lb-caption="Second Caption"');
+      expect(tag).toContain('object-position:20% 80%');
+    }
+  });
 });

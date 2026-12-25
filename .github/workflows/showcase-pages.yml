@@ -40,6 +40,19 @@ jobs:
       - name: Build showcase demo sites
         run: node scripts/build-showcase-pages.mjs --out _showcase --work-dir tests/.tmp/showcase-work
 
+      - name: Verify showcase artifact integrity
+        run: |
+          node --input-type=module -e "
+            import { existsSync, readFileSync } from 'node:fs';
+            for (const f of ['_showcase/.nojekyll', '_showcase/_headers', '_showcase/index.html', '_showcase/swiss-editorial/index.html', '_showcase/soft-minimal/index.html']) {
+              if (!existsSync(f)) throw new Error('Missing showcase file: ' + f);
+            }
+            const headers = readFileSync('_showcase/_headers', 'utf8');
+            if (!headers.includes('Content-Security-Policy:')) throw new Error('Missing CSP in _headers');
+            if (!headers.includes('X-Frame-Options:')) throw new Error('Missing X-Frame-Options in _headers');
+            if (/^\/\*\/.*assets/m.test(headers)) throw new Error('Invalid double-wildcard rule in _headers');
+          "
+
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:

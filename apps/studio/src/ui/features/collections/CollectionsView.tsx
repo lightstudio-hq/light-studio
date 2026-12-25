@@ -489,6 +489,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
   const [renameModalOpen, setRenameModalOpen] = useState(false);
   const [renameLocale, setRenameLocale] = useState<string>(props.sourceLocale ?? 'zh-CN');
   const [reparentModalOpen, setReparentModalOpen] = useState(false);
+  const [submittedReparentTarget, setSubmittedReparentTarget] = useState<string | null>(null);
   const sourceLocale = props.sourceLocale ?? 'zh-CN';
   const siteLocales =
     props.locales !== undefined && props.locales.length > 0 ? props.locales : [sourceLocale];
@@ -530,12 +531,16 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
   const [prevOpSaving, setPrevOpSaving] = useState(props.opSaving);
   if (prevOpSaving !== props.opSaving) {
     setPrevOpSaving(props.opSaving);
-    if (prevOpSaving && !props.opSaving && props.outcome?.kind === 'saved') {
-      setRenameModalOpen(false);
-      setReparentModalOpen(false);
-      if (reparentModalOpen && props.reparentDraft !== '') {
-        expandParentIfCollapsed(props.reparentDraft);
+    if (prevOpSaving && !props.opSaving) {
+      if (props.outcome?.kind === 'saved') {
+        setRenameModalOpen(false);
+        setReparentModalOpen(false);
+        const expandTarget = submittedReparentTarget ?? props.reparentDraft;
+        if (reparentModalOpen && expandTarget !== '') {
+          expandParentIfCollapsed(expandTarget);
+        }
       }
+      setSubmittedReparentTarget(null);
     }
   }
 
@@ -1063,20 +1068,23 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
     if (selected === null) {
       return null;
     }
+    const descIdSet = descendantIds(allCollections, selected.id);
+    const descendantCollections = allCollections.filter((col) => descIdSet.has(col.id));
+    const directChildIdSet = new Set(directChildren.map((child) => child.id));
     const directIds = selected.workIds;
     const seen = new Set<string>(directIds);
     const summaryItems: {
       readonly workId: string;
-      readonly belongSubs: readonly (typeof directChildren)[number][];
+      readonly belongSubs: readonly (typeof allCollections)[number][];
     }[] = [];
 
-    for (const sub of directChildren) {
+    for (const sub of descendantCollections) {
       for (const wid of sub.workIds) {
         if (seen.has(wid)) {
           continue;
         }
         seen.add(wid);
-        const belongSubs = directChildren.filter((child) => child.workIds.includes(wid));
+        const belongSubs = descendantCollections.filter((child) => child.workIds.includes(wid));
         summaryItems.push({ workId: wid, belongSubs });
       }
     }
@@ -1162,7 +1170,13 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                           <button
                             className="col-mini-tag"
                             key={sc.id}
-                            onClick={() => setSubFilter(sc.id)}
+                            onClick={() => {
+                              if (directChildIdSet.has(sc.id)) {
+                                setSubFilter(sc.id);
+                              } else {
+                                props.onSelect(sc.id);
+                              }
+                            }}
                             type="button"
                           >
                             {sc.name}
@@ -1990,7 +2004,10 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             className="btn btn-primary"
             data-psb="collection-reparent"
             disabled={!canReparent || props.opSaving}
-            onClick={props.onReparent}
+            onClick={() => {
+              setSubmittedReparentTarget(props.reparentDraft);
+              props.onReparent();
+            }}
             type="button"
           >
             {props.opSaving ? text.saving : text.reparent}

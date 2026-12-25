@@ -135,8 +135,8 @@
 }
 
 .tl-tab-btn.is-active {
-  background: var(--psb-accent);
-  border-color: var(--psb-accent);
+  background: var(--psb-accent-solid);
+  border-color: var(--psb-accent-solid);
   color: var(--psb-accent-ink, #ffffff);
   font-weight: 600;
 }
@@ -184,15 +184,15 @@
 }
 
 .tl-btn-primary {
-  background: var(--psb-accent);
-  border-color: var(--psb-accent);
+  background: var(--psb-accent-solid);
+  border-color: var(--psb-accent-solid);
   color: var(--psb-accent-ink, #ffffff);
   font-weight: 600;
 }
 
 .tl-btn-primary:hover:not(:disabled) {
-  filter: brightness(1.06);
-  background: var(--psb-accent);
+  background: var(--psb-accent-solid-hover);
+  border-color: var(--psb-accent-solid-hover);
 }
 
 .tl-btn-secondary {
@@ -233,14 +233,14 @@
 }
 
 .tl-icon-btn.is-active {
-  background: var(--psb-accent);
-  border-color: var(--psb-accent);
+  background: var(--psb-accent-solid);
+  border-color: var(--psb-accent-solid);
   color: var(--psb-accent-ink, #ffffff);
 }
 
 .tl-icon-btn.is-favorited {
-  color: #e06377;
-  border-color: rgba(224, 99, 119, 0.5);
+  color: var(--psb-danger);
+  border-color: var(--psb-danger-line);
 }
 
 /* Multi-dimensional Facet Panel */
@@ -365,8 +365,8 @@
 }
 
 .tl-facet-pill.is-active {
-  background: var(--psb-accent);
-  border-color: var(--psb-accent);
+  background: var(--psb-accent-solid);
+  border-color: var(--psb-accent-solid);
   color: var(--psb-accent-ink, #ffffff);
   font-weight: 600;
 }
@@ -610,7 +610,7 @@
   height: 32px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(18, 18, 17, 0.72);
+  background: rgba(18, 18, 17, 0.84);
   color: #f4f1ea;
   cursor: pointer;
   transition:
@@ -625,8 +625,8 @@
 }
 
 .tl-fav-float.is-favorited {
-  color: #ff6b81;
-  border-color: rgba(255, 107, 129, 0.6);
+  color: #ff8599;
+  border-color: rgba(255, 133, 153, 0.65);
 }
 
 .tl-card-body {
@@ -869,8 +869,8 @@
 }
 
 .tl-pill-btn.is-active {
-  background: var(--psb-accent);
-  border-color: var(--psb-accent);
+  background: var(--psb-accent-solid);
+  border-color: var(--psb-accent-solid);
   color: var(--psb-accent-ink, #ffffff);
   font-weight: 600;
 }
@@ -1065,7 +1065,7 @@
 }
 
 .tl-field-hint.is-error {
-  color: #e26b6b;
+  color: var(--psb-danger);
 }
 
 .tl-placement-fieldset {
@@ -1128,8 +1128,8 @@
 }
 
 .tl-tier-tab.is-active {
-  background: var(--psb-accent);
-  border-color: var(--psb-accent);
+  background: var(--psb-accent-solid);
+  border-color: var(--psb-accent-solid);
   color: var(--psb-accent-ink, #ffffff);
   font-weight: 600;
 }

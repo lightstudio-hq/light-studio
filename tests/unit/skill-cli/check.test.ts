@@ -8,7 +8,7 @@
  * 等价性用例比较的是两次 stdout，只忽略 `command` 与 `durationMs`。
  */
 
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -297,5 +297,40 @@ describe('§5.2 发布级升级呈现（ADR-0053 wouldBlock）', () => {
 
     const publish = await invoke(['check', '--root', dir, '--level', 'publish'], dir);
     expect('wouldBlock' in (publish.json.value ?? {})).toBe(true);
+  });
+
+  it('BUG-011：损坏/空 manifest、篡改产物、缺失 HTML 与 --only CHK-12 均如实失败', async () => {
+    // 1. 缺产物时 --only CHK-12 报 stale 并退出 1
+    const missingDir = await project('check-only-chk12-missing');
+    const onlyMissing = await invoke(
+      ['check', '--root', missingDir, '--only', 'CHK-12'],
+      missingDir,
+    );
+    expect(onlyMissing.code).toBe(1);
+    expect(conclusionsOf(onlyMissing.json).find((c) => c.ruleId === 'CHK-12')?.verdict).toBe(
+      'stale',
+    );
+
+    // 2. 损坏/空 manifest 报 build.asset_hash_mismatch 并退出 1
+    const dir = await typicalProject('check-corrupt-and-tampered');
+    expect((await invoke(['build', '--root', dir], dir)).code).toBe(0);
+    const okPublish = await invoke(['check', '--root', dir, '--level', 'publish'], dir);
+    expect(okPublish.code).toBe(0);
+
+    const manifestPath = join(dir, 'dist', 'zh-CN', 'site-manifest.json');
+    const origManifest = readFileSync(manifestPath, 'utf8');
+    writeFileSync(manifestPath, '{broken', 'utf8');
+    const corrupt = await invoke(['check', '--root', dir, '--level', 'publish'], dir);
+    expect(corrupt.code).toBe(1);
+    expect(corrupt.json.diagnostics?.map((d) => d.code)).toContain('build.asset_hash_mismatch');
+
+    // 3. 恢复 manifest，但篡改 HTML 页面字节
+    writeFileSync(manifestPath, origManifest, 'utf8');
+    const indexPath = join(dir, 'dist', 'zh-CN', 'index.html');
+    const origHtml = readFileSync(indexPath, 'utf8');
+    writeFileSync(indexPath, `${origHtml}<!-- tampered -->`, 'utf8');
+    const tampered = await invoke(['check', '--root', dir, '--level', 'publish'], dir);
+    expect(tampered.code).toBe(1);
+    expect(tampered.json.diagnostics?.map((d) => d.code)).toContain('build.asset_hash_mismatch');
   });
 });

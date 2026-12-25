@@ -26,7 +26,7 @@ version: 4
    - 删除前先用 `psb content show` 检查页面引用；有引用先改引用，再删。
    - 删除必须经过用户明确确认，一次只删一个；CLI 用 `psb content work delete` 或 `psb content collection delete`（移入 `.trash/`，不自动清空）。
    - 已移入 `.trash/` 的作品、合集、页面与原片，用户均可在 Studio「设置 → 目录与备份 → 回收站」查看、一键恢复或单条二次确认彻底删除；CLI 永不提供永久清空回收站命令。
-4. **安全把关提醒**：默认 `tiered` 策略下，删除作品/合集/页面或批量调整会自动生成提案（`.studio/ai-proposals/`），待用户在 Studio 确认后再应用。
+4. **安全把关提醒**：仅 **MCP 通道**在默认 `tiered`（或 `staging`）策略下，删除作品/合集/页面或批量调整会自动生成提案（`.studio/ai-proposals/`），待用户在 Studio 确认后再应用；**直接调用 CLI**（`psb content work delete` / `psb content collection delete`）不读取提案策略、不走提案箱，经用户确认后直接移入 `.trash/` 并写入历史（可在 Studio 回收站恢复）。
 
 ## 我不干什么
 - 不新建实体（→ `psb-new`）、不改导航与标题文字（→ `psb-copy`）、不改页面视觉和模块布局（→ `psb-compose` / `psb-home`）。

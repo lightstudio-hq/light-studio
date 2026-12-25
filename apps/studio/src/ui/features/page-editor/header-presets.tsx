@@ -67,9 +67,11 @@ export function HeaderPresetPicker(props: {
   readonly locale: string;
   readonly uiLang?: Locale;
   readonly label?: string;
+  readonly disabled?: boolean;
   readonly onChange: (presetId: string) => void;
 }): ReactElement {
   useUiLanguage();
+  const disabled = props.disabled === true;
   const lang = props.uiLang ?? resolveLocale(props.locale);
   const pt = pickText(HEADER_PICKER_TEXT, lang);
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -109,14 +111,19 @@ export function HeaderPresetPicker(props: {
           type="button"
           className="psb-button psb-button--sm"
           data-psb="header-preset-open"
-          onClick={() => setDialogOpen(true)}
+          disabled={disabled}
+          onClick={() => {
+            if (!disabled) {
+              setDialogOpen(true);
+            }
+          }}
         >
           {pt.choosePreset}
         </button>
       </div>
 
       <SideDialog
-        open={dialogOpen}
+        open={dialogOpen && !disabled}
         onClose={() => setDialogOpen(false)}
         title={props.label ?? pt.dialogTitle}
         closeLabel={pt.close}

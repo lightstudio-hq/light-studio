@@ -21,7 +21,7 @@ version: 4
 ## 我怎么干
 1. **新建站点**：使用 `psb init --root .`（可配 `--name`、`--author`、`--source-locale`、`--locales`、`--site-template`、`--assets`；参数跑 `psb --help`）。`psb init` 会建出 v2 骨架，幂等写入站点根 `AGENTS.md` 与 `.agents/skills/`（19 套建站技能卡），并生成初始提交。
 2. **新建作品/合集骨架**：
-   - 先读 `psb content list` 或 MCP `psb_query_library` / `psb_list_pages_and_collections`，确认素材 ID 与现有结构。
+   - 先读 `psb content list`（仅列作品、合集与页面，不含素材）确认现有结构；素材 ID 请调 MCP `psb_query_library` / `psb_list_assets_and_works` 或直接读取 `content/assets.json`。
    - CLI 用 `psb content work create` 与 `psb content collection create` 一次建一个实体；MCP 场景下优先用 `psb_create_work` / `psb_manage_collection` / `psb_upsert_works_and_collections`（含合集关联与封面设置）。
    - 若通过 CLI 补充归属或父子关系，用 `psb link set`（仅限作品归属/合集父子/导航槽，不手改文件）。
 3. **提醒补名字**：建完立刻提醒用户定名与写简介，占位名不算完成内容。

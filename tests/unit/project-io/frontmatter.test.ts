@@ -71,4 +71,10 @@ describe('writeFrontMatter', () => {
   it('正文前多余空行只留一个分隔空行', () => {
     expect(writeFrontMatter({ a: 1 }, '\n\n正文')).toBe('---\na: 1\n---\n\n正文');
   });
+
+  it('闭合分隔线必须独立成行，不把 ---foo 误判为结束', () => {
+    const text = '---\ntitle: 测试\n---foo\n---\n\n正文\n';
+    expect(readFrontMatter(text)).toBeNull();
+    expect(readFrontMatter('---\na: 1\n---')).toEqual({ a: 1 });
+  });
 });

@@ -96,6 +96,20 @@ async function checkRootPairs(root, failures) {
   return pairCount;
 }
 
+function extractFrontmatterVersion(markdown) {
+  const normalized = markdown.replace(/^\uFEFF/u, '').replace(/\r\n/gu, '\n');
+  const match = /^---\n([\s\S]*?)\n---(?:\n|$)/u.exec(normalized);
+  if (match === null) {
+    return null;
+  }
+  const versionMatch = /^version:\s*(.+?)\s*$/mu.exec(match[1]);
+  if (versionMatch === null) {
+    return null;
+  }
+  const value = versionMatch[1].trim();
+  return value.length > 0 ? value : null;
+}
+
 async function checkSkillPairs(root, failures) {
   const skillsRel = '.agents/skills';
   const skillsDir = path.join(root, ...skillsRel.split('/'));
@@ -112,18 +126,22 @@ async function checkSkillPairs(root, failures) {
   for (const dir of subdirs) {
     const zhRel = `${skillsRel}/${dir.name}/SKILL.md`;
     const enRel = `${skillsRel}/${dir.name}/SKILL.en.md`;
-    const zhOk = await checkNonEmptyMarkdown(
-      path.join(skillsDir, dir.name, 'SKILL.md'),
-      zhRel,
-      failures,
-    );
-    const enOk = await checkNonEmptyMarkdown(
-      path.join(skillsDir, dir.name, 'SKILL.en.md'),
-      enRel,
-      failures,
-    );
+    const zhPath = path.join(skillsDir, dir.name, 'SKILL.md');
+    const enPath = path.join(skillsDir, dir.name, 'SKILL.en.md');
+    const zhOk = await checkNonEmptyMarkdown(zhPath, zhRel, failures);
+    const enOk = await checkNonEmptyMarkdown(enPath, enRel, failures);
     if (zhOk && enOk) {
-      pairCount += 1;
+      const zhVersion = extractFrontmatterVersion(await readFile(zhPath, 'utf8'));
+      const enVersion = extractFrontmatterVersion(await readFile(enPath, 'utf8'));
+      if (zhVersion === null || enVersion === null) {
+        failures.push(
+          `技能卡前置元数据缺少 version 字段：${zhRel}=${zhVersion ?? '缺失'}，${enRel}=${enVersion ?? '缺失'}`,
+        );
+      } else if (zhVersion !== enVersion) {
+        failures.push(`技能卡双语版本不一致：${zhRel} (${zhVersion}) !== ${enRel} (${enVersion})`);
+      } else {
+        pairCount += 1;
+      }
     }
   }
 

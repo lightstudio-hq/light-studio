@@ -12,7 +12,9 @@ import { existsSync } from 'node:fs';
 
 import { assertCommitMessage } from './commit-message.js';
 import { indexLockConflictDiagnostic } from './diagnostics.js';
+import { GitServiceError } from './errors.js';
 import { resolveCommitIdentity, type CommitIdentity } from './identity.js';
+import { verifyOwnRepository } from './repo-guard.js';
 import { gitIndexLockPath, runGit, throwForFailure } from './run.js';
 import type { CommitEntry, CommitResult, GitStatus, Result } from './types.js';
 
@@ -87,8 +89,25 @@ function parseStatusHeader(header: string): ParsedHeader {
  * 用 `--porcelain=v1 -z`：路径不被引号包裹、中文不用八进制转义，空格与换行的文件名都能
  * 原样读出（`core.quotepath=false` 已在 run.ts 统一加过）。
  */
+async function ensureOwnRepository(root: string, args: readonly string[]): Promise<void> {
+  const checked = await verifyOwnRepository(root);
+  if (!checked.ok) {
+    if (checked.reason === 'no-repository') {
+      throw new GitServiceError('not-a-repository', `不是站点自有 Git 仓库：${checked.detail}`, {
+        command: args,
+        stderr: checked.stderr,
+      });
+    }
+    throw new GitServiceError('git-failed', checked.detail, {
+      command: args,
+      stderr: checked.stderr,
+    });
+  }
+}
+
 export async function gitStatus(root: string): Promise<Result<GitStatus>> {
   const args = ['status', '--porcelain=v1', '--branch', '--untracked-files=all', '-z'];
+  await ensureOwnRepository(root, args);
   const result = await runGit(root, args);
   if (result.exitCode !== 0) throw throwForFailure(args, result);
 
@@ -109,9 +128,15 @@ export async function gitStatus(root: string): Promise<Result<GitStatus>> {
 
     collectStatusEntry(record, staged, unstaged, untracked);
 
-    // 重命名/复制在 -z 里是两条记录：第二条是原路径，不属于独立条目。
+    // 重命名/复制在 -z 里是两条记录：重命名需把原路径也记入 staged（复制原路径未改）。
     const indexStatus = record[0];
-    if (indexStatus === 'R' || indexStatus === 'C') index += 1;
+    if (indexStatus === 'R' || indexStatus === 'C') {
+      const oldPath = records[index + 1] ?? '';
+      if (indexStatus === 'R' && oldPath !== '' && !staged.includes(oldPath)) {
+        staged.push(oldPath);
+      }
+      index += 1;
+    }
   }
 
   return {
@@ -133,6 +158,7 @@ export async function gitStatus(root: string): Promise<Result<GitStatus>> {
  */
 export async function gitAdd(root: string, paths: readonly string[]): Promise<Result<void>> {
   const args = paths.length === 0 ? ['add', '--all'] : ['add', '--', ...paths];
+  await ensureOwnRepository(root, args);
   const result = await runGit(root, args);
   if (result.exitCode !== 0) throw throwForFailure(args, result);
   return { ok: true, value: undefined };
@@ -155,6 +181,7 @@ export async function gitCommit(
   input: { message: string; paths?: readonly string[]; identity?: CommitIdentity },
 ): Promise<Result<CommitResult>> {
   assertCommitMessage(input.message);
+  await ensureOwnRepository(root, ['commit']);
 
   const lockPath = gitIndexLockPath(root);
   if (existsSync(lockPath)) {
@@ -226,6 +253,7 @@ export async function gitLog(
   }
 
   const args = ['log', `--max-count=${limit}`, '--format=%H%x1f%s%x1f%an%x1f%aI', '-z'];
+  await ensureOwnRepository(root, args);
   const result = await runGit(root, args);
   if (result.exitCode !== 0) {
     if (isUnbornBranch(result.stderr)) return { ok: true, value: [] };
@@ -247,6 +275,7 @@ export async function gitDiff(
   if (input.staged === true) args.push('--cached');
   if (input.path !== undefined) args.push('--', input.path);
 
+  await ensureOwnRepository(root, args);
   const result = await runGit(root, args);
   if (result.exitCode !== 0) throw throwForFailure(args, result);
   return { ok: true, value: result.stdout };

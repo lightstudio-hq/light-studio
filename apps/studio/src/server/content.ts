@@ -726,7 +726,7 @@ export async function assignTopic(
             .map((asset) => [asset.id, asset]),
         );
         const active = works.filter((work) => !work.withdrawn);
-        if (input.mode === 'works' && ids.some((id) => !active.some((work) => work.id === id)))
+        if (input.mode === 'works' && ids.some((id) => !works.some((work) => work.id === id)))
           return failureOf({
             errorKind: 'precondition',
             precondition: { reason: 'not-found', path: 'content/works' },
@@ -2555,14 +2555,21 @@ async function setHomePageInsideLock(
     }
     await writeProjectDocument(root, parsedProject.data);
   } catch (error) {
-    // 补偿：把已写文件按原字节覆盖恢复（同锁内）；恢复失败升级 env 并如实报，
-    // 不伪造成功也不留半切换（PLAN §7.3）。
-    for (const entry of written) {
+    // 补偿：按逆序尽力恢复全部已写文件（同锁内），避免首个恢复报错中断后续文件恢复。
+    const recoveryErrors: unknown[] = [];
+    for (const entry of [...written].reverse()) {
       try {
         await writeTextAtomic(entry.file, entry.original);
       } catch (restoreError) {
-        return ioFailure(restoreError);
+        recoveryErrors.push(restoreError);
       }
+    }
+    if (recoveryErrors.length > 0) {
+      return ioFailure(
+        new Error('首页切换失败，部分文件恢复未完成', {
+          cause: new AggregateError([error, ...recoveryErrors]),
+        }),
+      );
     }
     return ioFailure(error);
   }
@@ -3128,24 +3135,40 @@ export async function removeWorksFromCollection(
 /** —— POST /api/media-protection/reapply：按当前配置重绘 assets/public 派生图（原片只读不改）—— */
 export async function reapplyProjectMediaProtection(
   root: string | null,
+  deps: Pick<ImportDeps, 'appVersion'>,
 ): Promise<ContentResult<ReapplyProtectionSummary>> {
   if (root === null) {
     return preconditionFailure('not-a-project');
   }
-  const document = await readProjectDocument(root);
-  if (!document.ok || document.value.kind !== 'v2') {
+  const initialDoc = await readProjectDocument(root);
+  if (!initialDoc.ok || initialDoc.value.kind !== 'v2') {
     return preconditionFailure('invalid-state', PROJECT_FILE_NAME);
   }
-  try {
-    const content = await loadContentTolerant(root, { skipPages: true });
-    const summary = await ensureProjectProtectedVariants(
-      root,
-      document.value.value,
-      content.value.assets,
-      content.value.works,
-    );
-    return { ok: true, value: summary };
-  } catch (error) {
-    return ioFailure(error);
+  const outcome = await withWriteLock(
+    root,
+    { appVersion: deps.appVersion },
+    { waitSeconds: 0, purpose: 'block-project' },
+    async (): Promise<ContentResult<ReapplyProtectionSummary>> => {
+      const document = await readProjectDocument(root);
+      if (!document.ok || document.value.kind !== 'v2') {
+        return preconditionFailure('invalid-state', PROJECT_FILE_NAME);
+      }
+      try {
+        const content = await loadContentTolerant(root, { skipPages: true });
+        const summary = await ensureProjectProtectedVariants(
+          root,
+          document.value.value,
+          content.value.assets,
+          content.value.works,
+        );
+        return { ok: true, value: summary };
+      } catch (error) {
+        return ioFailure(error);
+      }
+    },
+  );
+  if (!outcome.ok) {
+    return failureOf(outcome.failure);
   }
+  return outcome.value;
 }

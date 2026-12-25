@@ -5,9 +5,11 @@ import {
   CloseIcon,
   ColumnsIcon,
   DesktopIcon,
+  ESCAPE_LAYER_PRIORITY,
   FileTextIcon,
   MobileIcon,
   SplitDiffIcon,
+  useEscapeLayer,
 } from '@psb/ui-kit';
 
 import '../../styles/proposals.css';
@@ -314,6 +316,19 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     () => props.initialPreview ?? null,
   );
   const [loadingList, setLoadingList] = useState<boolean>(false);
+  const [initialListSettled, setInitialListSettled] = useState<boolean>(
+    () => props.initialProposals !== undefined,
+  );
+  const listSeqRef = useRef<number>(0);
+  const aliveRef = useRef<boolean>(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+  const effectiveLoadingList =
+    loadingList || (isOpen && props.initialProposals === undefined && !initialListSettled);
   const [resolvedPreviewKey, setResolvedPreviewKey] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -351,10 +366,15 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   }, [activeProposal, selectedByProposal]);
 
   const loadList = useCallback(async (): Promise<void> => {
+    const seq = ++listSeqRef.current;
     setLoadingList(true);
     setErrorText(null);
     const res = await client.listProposals();
+    if (!aliveRef.current || listSeqRef.current !== seq) {
+      return;
+    }
     setLoadingList(false);
+    setInitialListSettled(true);
     if (!res.ok) {
       setErrorText(formatFailureMessage(res, copy));
       return;
@@ -384,21 +404,10 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   }, [client, copy]);
 
   const onCloseCallback = props.onClose;
-  useEffect(() => {
-    if (!isOpen || onCloseCallback === undefined || typeof window === 'undefined') {
-      return;
-    }
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !event.defaultPrevented) {
-        event.preventDefault();
-        onCloseCallback();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [isOpen, onCloseCallback]);
+  useEscapeLayer(isOpen && onCloseCallback !== undefined, ESCAPE_LAYER_PRIORITY.overlay, () => {
+    onCloseCallback?.();
+    return true;
+  });
 
   useEffect(() => {
     if (!isOpen || props.initialProposals !== undefined || typeof window === 'undefined') {
@@ -419,14 +428,15 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     if (!isOpen || props.initialProposals !== undefined) {
       return;
     }
-    let cancelled = false;
+    const seq = ++listSeqRef.current;
     void client
       .listProposals()
       .then((res) => {
-        if (cancelled) {
+        if (!aliveRef.current || listSeqRef.current !== seq) {
           return;
         }
         setLoadingList(false);
+        setInitialListSettled(true);
         if (!res.ok) {
           setErrorText(formatFailureMessage(res, copyRef.current));
           return;
@@ -451,12 +461,13 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
         });
       })
       .catch(() => {
-        if (!cancelled) {
+        if (aliveRef.current && listSeqRef.current === seq) {
           setLoadingList(false);
+          setInitialListSettled(true);
         }
       });
     return () => {
-      cancelled = true;
+      listSeqRef.current += 1;
     };
   }, [client, isOpen, props.initialProposals]);
 
@@ -592,7 +603,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               type="button"
               className="psb-proposals-btn psb-proposals-btn--sm"
               onClick={() => void loadList()}
-              disabled={loadingList || submitting}
+              disabled={effectiveLoadingList || submitting}
               data-psb="proposals-refresh"
             >
               <span>{copy.refreshBtn}</span>

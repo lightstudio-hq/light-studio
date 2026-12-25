@@ -230,6 +230,7 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
         <h4 className="psb-site-theme-label">{text.radiusTierLabel}</h4>
         <div className="psb-theme-segmented-wrap" data-psb="site-theme-radius">
           <SegmentedControl<SiteRadiusTierIdView>
+            disabled={props.disabled === true}
             label={text.radiusTierLabel}
             onChange={(next) => {
               update('radiusTier', next);
@@ -297,6 +298,7 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
         <h4 className="psb-site-theme-label">{text.scalePresetLabel}</h4>
         <div className="psb-theme-segmented-wrap" data-psb="site-theme-scale">
           <SegmentedControl<SiteScalePresetIdView>
+            disabled={props.disabled === true}
             label={text.scalePresetLabel}
             onChange={(next) => {
               update('scalePreset', next);

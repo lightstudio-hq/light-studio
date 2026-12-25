@@ -97,11 +97,15 @@ function rewritePathArgs(argv) {
   const out = [...argv];
   for (let index = 0; index < out.length; index += 1) {
     const isPathOption =
-      out[index] === '--root' || (command === 'init' && out[index] === '--assets');
+      out[index] === '--root' ||
+      (command === 'init' && out[index] === '--assets') ||
+      (command === 'export' && out[index] === '--out') ||
+      (command === 'link' && out[index] === '--modules');
     if (isPathOption) {
       const value = out[index + 1];
-      if (value !== undefined) {
+      if (value !== undefined && !value.startsWith('--')) {
         out[index + 1] = toInvocationPath(value);
+        index += 1;
       }
     }
   }

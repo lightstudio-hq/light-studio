@@ -134,14 +134,11 @@ export function namespaceHtml(html: string, options: NamespaceHtmlOptions): Resu
         hasUnsupportedStylesheet = true;
       }
     }
+    if (node.attrs !== undefined) {
+      const nextAttrs = node.attrs.filter((attribute) => !/^on[a-z]+$/iu.test(attribute.name));
+      node.attrs = nextAttrs;
+    }
     for (const attribute of node.attrs ?? []) {
-      if (/^on[a-z]+$/iu.test(attribute.name)) {
-        const attributes = node.attrs ?? [];
-        const index = attributes.indexOf(attribute);
-        if (index >= 0) attributes.splice(index, 1);
-        continue;
-      }
-
       if (attribute.name === 'id') {
         attribute.value = idMap.get(attribute.value) ?? attribute.value;
         continue;
