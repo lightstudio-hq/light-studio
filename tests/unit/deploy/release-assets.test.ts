@@ -235,6 +235,10 @@ describe('build-showcase-pages.mjs 运行时产物验证', () => {
         expect(existsSync(target), rel).toBe(true);
         expect(readFileSync(target, 'utf8').trim().length, `${rel} non-empty`).toBeGreaterThan(0);
       }
+      const headers = readFileSync(join(outDir, '_headers'), 'utf8');
+      expect(headers).toContain('Content-Security-Policy:');
+      expect(headers).toContain('X-Frame-Options: DENY');
+      expect(headers).not.toMatch(/^\/\*\/.*assets/mu);
       const indexHtml = readFileSync(join(outDir, 'index.html'), 'utf8');
       expect(indexHtml).toContain('./swiss-editorial/');
       expect(indexHtml).toContain('./soft-minimal/');

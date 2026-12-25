@@ -17,17 +17,16 @@ import { join } from 'node:path';
 const root = process.cwd();
 const outDir = mkdtempSync(join(tmpdir(), 'psb-perf-'));
 const resultPath = join(outDir, 'result.json');
-const pnpm = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
+const vitestBin = join(root, 'node_modules', 'vitest', 'vitest.mjs');
 
 const run = spawnSync(
-  pnpm,
-  ['exec', 'vitest', 'run', '--config', 'scripts/measure.vitest.config.mjs'],
+  process.execPath,
+  [vitestBin, 'run', '--config', 'scripts/measure.vitest.config.mjs'],
   {
     cwd: root,
     stdio: 'inherit',
     env: { ...process.env, PERF_RESULT: resultPath },
-    // Windows 上 `pnpm` 是 .cmd 垫片，`shell: false` 起不来。
-    shell: process.platform === 'win32',
+    shell: false,
   },
 );
 

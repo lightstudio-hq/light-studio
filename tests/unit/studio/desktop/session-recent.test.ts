@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   addRecent,
+  isSameProjectRoot,
   parseRecentFile,
   parseWindowBounds,
   RECENT_LIMIT,
@@ -93,5 +94,12 @@ describe('parseRecentFile / parseWindowBounds（坏形状安全降级，不抛�
         JSON.stringify({ x: '0', y: 0, width: 1200, height: 800, maximized: false }),
       ),
     ).toBeNull();
+  });
+
+  it('isSameProjectRoot 在 Windows 下忽略盘符与路径大小写和尾斜杠', () => {
+    expect(isSameProjectRoot('E:\\Sites\\Demo\\', 'e:\\sites\\demo', 'win32')).toBe(true);
+    expect(isSameProjectRoot('E:\\Sites\\Demo', 'E:\\Sites\\Other', 'win32')).toBe(false);
+    expect(isSameProjectRoot('/srv/sites/Demo/', '/srv/sites/Demo', 'linux')).toBe(true);
+    expect(isSameProjectRoot('/srv/sites/Demo', '/srv/sites/demo', 'linux')).toBe(false);
   });
 });

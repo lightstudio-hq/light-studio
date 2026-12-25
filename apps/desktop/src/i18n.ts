@@ -263,6 +263,7 @@ export interface DesktopMessages {
     readonly versionUnsupported: string;
     readonly schemaFailed: string;
     readonly internalError: string;
+    readonly usageInvalid: string;
     readonly initFailed: (errorKind: string) => string;
     readonly missingProjectJson: string;
     readonly projectJsonNotObject: string;
@@ -522,6 +523,7 @@ const ZH_CN_MESSAGES: DesktopMessages = {
     versionUnsupported: '目标文件夹里的项目格式版本高于当前应用支持的版本，无法新建。',
     schemaFailed: '初始化写出的项目格式校验失败，站点未建成。',
     internalError: '初始化内部错误，站点未建成。',
+    usageInvalid: '新建站点参数无效，请检查站点名称、语言或目录设置后重试。',
     initFailed: (errorKind) => `初始化失败（${errorKind}），站点未建成。`,
     missingProjectJson: '缺少可读的 project.json',
     projectJsonNotObject: 'project.json 不是 JSON 对象',
@@ -789,6 +791,7 @@ const ZH_TW_MESSAGES: DesktopMessages = {
     versionUnsupported: '目標資料夾內的專案格式版本高於目前應用程式支援的版本，無法新建。',
     schemaFailed: '初始化寫出的專案格式校驗失敗，網站未建成。',
     internalError: '初始化發生內部錯誤，網站未建成。',
+    usageInvalid: '新建網站參數無效，請檢查網站名稱、語言或目錄設定後重試。',
     initFailed: (errorKind) => `初始化失敗（${errorKind}），網站未建成。`,
     missingProjectJson: '缺少可讀取的 project.json',
     projectJsonNotObject: 'project.json 不是 JSON 物件',
@@ -1070,6 +1073,8 @@ const EN_MESSAGES: DesktopMessages = {
       'The target folder uses a project schema version newer than this app supports.',
     schemaFailed: 'Project schema validation failed after initialization. Site was not created.',
     internalError: 'Internal error during initialization. Site was not created.',
+    usageInvalid:
+      'Invalid site creation parameters. Check the site name, language, or folder settings and try again.',
     initFailed: (errorKind) => `Initialization failed (${errorKind}). Site was not created.`,
     missingProjectJson: 'Missing readable project.json',
     projectJsonNotObject: 'project.json is not a JSON object',
@@ -1367,6 +1372,8 @@ const JA_MESSAGES: DesktopMessages = {
       '対象フォルダーのプロジェクト形式バージョンが、現在のアプリでサポートされているバージョンより新しいため作成できません。',
     schemaFailed: '初期化後のプロジェクトスキーマ検証に失敗しました。サイトは作成されていません。',
     internalError: '初期化中に内部エラーが発生しました。サイトは作成されていません。',
+    usageInvalid:
+      'サイト作成のパラメータが無効です。サイト名・言語・フォルダ設定を確認して再試行してください。',
     initFailed: (errorKind) => `初期化に失敗しました（${errorKind}）。サイトは作成されていません。`,
     missingProjectJson: '読み取り可能な project.json がありません',
     projectJsonNotObject: 'project.json が JSON オブジェクトではありません',

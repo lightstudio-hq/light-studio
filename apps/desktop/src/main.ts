@@ -98,6 +98,7 @@ import {
 } from './services.js';
 import {
   addRecent,
+  isSameProjectRoot,
   readRecentFile,
   readWindowBounds,
   removeRecent,
@@ -694,7 +695,7 @@ function failStartup(error: unknown): void {
 }
 
 /** 开发路径（D-145）：serve.mjs + Vite dev，两棵子进程都看护。 */
-async function startDevSession(projectRoot: string): Promise<StartedSession> {
+async function startDevSession(projectRoot: string, attachWatch = true): Promise<StartedSession> {
   const locale = getActiveLocale();
   const bridge = await ensureOffscreenCaptureServer();
   const captureEnv = bridge === null ? undefined : { url: bridge.url, token: bridge.token };
@@ -704,7 +705,9 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
     locale,
     captureEnv,
   );
-  watchForCrash(api, 'apiService');
+  if (attachWatch) {
+    watchForCrash(api, 'apiService');
+  }
   let ui: Awaited<ReturnType<typeof startUiWithRetry>>;
   try {
     ui = await startUiWithRetry(
@@ -723,7 +726,9 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
     }
     throw error;
   }
-  watchForCrash(ui.child, 'uiProcess');
+  if (attachWatch) {
+    watchForCrash(ui.child, 'uiProcess');
+  }
   return {
     api,
     ui: ui.child,
@@ -734,7 +739,10 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
 }
 
 /** 安装包路径（S4）：只起 resources/kernel，界面也由它提供，不再依赖 pnpm。 */
-async function startPackagedSession(projectRoot: string): Promise<StartedSession> {
+async function startPackagedSession(
+  projectRoot: string,
+  attachWatch = true,
+): Promise<StartedSession> {
   const locale = getActiveLocale();
   const bridge = await ensureOffscreenCaptureServer();
   const captureEnv = bridge === null ? undefined : { url: bridge.url, token: bridge.token };
@@ -745,7 +753,9 @@ async function startPackagedSession(projectRoot: string): Promise<StartedSession
     locale,
     captureEnv,
   );
-  watchForCrash(api, 'kernelProcess');
+  if (attachWatch) {
+    watchForCrash(api, 'kernelProcess');
+  }
   return {
     api,
     ui: null,
@@ -993,7 +1003,7 @@ async function switchProject(
   }
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
   const fromLauncher = launcherWindow !== null && senderWindow === launcherWindow;
-  if (!fromLauncher && state.projectRoot !== null && resolve(state.projectRoot) === abs) {
+  if (!fromLauncher && state.projectRoot !== null && isSameProjectRoot(state.projectRoot, abs)) {
     showMainWindow();
     return { ok: true };
   }
@@ -1549,14 +1559,127 @@ async function openSiteFromLauncher(
   return await enterSessionFromLauncher(root);
 }
 
-/** 启动页两条路径的收尾：若已有主会话先停旧树与旧窗；会话成功才销毁启动页。 */
+function killProcessPair(
+  pair: { readonly api: ChildProcess; readonly ui: ChildProcess | null } | null,
+): void {
+  if (pair === null) {
+    return;
+  }
+  for (const child of [pair.api, pair.ui]) {
+    if (child !== null && child.pid !== undefined) {
+      killTree(child.pid);
+    }
+  }
+}
+
+/** 启动页两条路径的收尾：同站短路；先起新后端、建新窗成功后再停旧树与旧窗，失败保留旧会话。 */
 async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult> {
-  const previousRoot = state.projectRoot;
-  if (running !== null) {
-    stopRunning();
-    session = null;
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win !== launcherWindow && !win.isDestroyed()) {
+  if (
+    running !== null &&
+    state.projectRoot !== null &&
+    isSameProjectRoot(state.projectRoot, root)
+  ) {
+    closeLauncher();
+    showMainWindow();
+    return { ok: true, projectRoot: root };
+  }
+  if (booting) {
+    const m = getDesktopMessages(getActiveLocale());
+    return {
+      ok: false,
+      canceled: false,
+      code: 'editor-start-failed',
+      message: m.launcherErrors.editorStartFailed(root, m.errors.bootAlreadyRunning),
+    };
+  }
+  booting = true;
+  let started: StartedSession | null = null;
+  let nextSiteName: string | null;
+  try {
+    try {
+      started = isPackagedRuntime()
+        ? await startPackagedSession(root, false)
+        : await startDevSession(root, false);
+      if (isPackagedRuntime()) {
+        await openProjectOnServer(started.uiUrl, started.token, root);
+      }
+      nextSiteName = await readSiteDisplayName(root);
+    } catch (error: unknown) {
+      if (started !== null) {
+        killProcessPair({ api: started.api, ui: started.ui });
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        canceled: false,
+        code: 'editor-start-failed',
+        message: getDesktopMessages(getActiveLocale()).launcherErrors.editorStartFailed(
+          root,
+          detail,
+        ),
+      };
+    }
+
+    const prevRunning = running;
+    const prevSession = session;
+    const prevRoot = state.projectRoot;
+    const prevSiteName = activeSiteName;
+    const prevWindows = BrowserWindow.getAllWindows().filter(
+      (win) => win !== launcherWindow && !win.isDestroyed(),
+    );
+
+    const nextGeneration = generation + 1;
+    generation = nextGeneration;
+    running = { api: started.api, ui: started.ui };
+    state.projectRoot = root;
+    activeSiteName = nextSiteName;
+    session = {
+      root,
+      apiPort: started.apiPort,
+      token: started.token,
+      uiUrl: started.uiUrl,
+    };
+    if (isPackagedRuntime()) {
+      installPreviewToken(started.apiPort, started.token);
+    }
+
+    try {
+      await createMainWindowWithBounds(started.uiUrl);
+    } catch (error: unknown) {
+      generation += 1;
+      running = prevRunning;
+      state.projectRoot = prevRoot;
+      activeSiteName = prevSiteName;
+      session = prevSession;
+      if (isPackagedRuntime() && prevSession !== null) {
+        installPreviewToken(prevSession.apiPort, prevSession.token);
+      }
+      if (prevRunning !== null) {
+        watchForCrash(prevRunning.api, isPackagedRuntime() ? 'kernelProcess' : 'apiService');
+        if (prevRunning.ui !== null) {
+          watchForCrash(prevRunning.ui, 'uiProcess');
+        }
+      }
+      killProcessPair({ api: started.api, ui: started.ui });
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        canceled: false,
+        code: 'editor-start-failed',
+        message: getDesktopMessages(getActiveLocale()).launcherErrors.editorStartFailed(
+          root,
+          detail,
+        ),
+      };
+    }
+
+    watchForCrash(started.api, isPackagedRuntime() ? 'kernelProcess' : 'apiService');
+    if (started.ui !== null) {
+      watchForCrash(started.ui, 'uiProcess');
+    }
+
+    for (const win of prevWindows) {
+      if (!win.isDestroyed()) {
         if (!win.isMinimized()) {
           const maximized = win.isMaximized();
           const rect = maximized ? win.getNormalBounds() : win.getBounds();
@@ -1571,23 +1694,14 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
         win.destroy();
       }
     }
+    killProcessPair(prevRunning);
+    createTray();
+    void recordRecent(root).then(() => refreshTrayMenu());
+    closeLauncher();
+    return { ok: true, projectRoot: root };
+  } finally {
+    booting = false;
   }
-  try {
-    await startSession(root);
-  } catch (error: unknown) {
-    stopRunning();
-    session = null;
-    state.projectRoot = previousRoot;
-    const detail = error instanceof Error ? error.message : String(error);
-    return {
-      ok: false,
-      canceled: false,
-      code: 'editor-start-failed',
-      message: getDesktopMessages(getActiveLocale()).launcherErrors.editorStartFailed(root, detail),
-    };
-  }
-  closeLauncher();
-  return { ok: true, projectRoot: root };
 }
 
 /**
@@ -1681,14 +1795,7 @@ function watchForCrash(
 /** 杀当前两棵树并使它们的崩溃监听失效（重启与退出共用）。 */
 function stopRunning(): void {
   generation += 1;
-  if (running === null) {
-    return;
-  }
-  for (const child of [running.api, running.ui]) {
-    if (child !== null && child.pid !== undefined) {
-      killTree(child.pid);
-    }
-  }
+  killProcessPair(running);
   running = null;
 }
 

@@ -24,6 +24,7 @@ import { DEFAULT_DESKTOP_LOCALE, getDesktopMessages, type DesktopLocale } from '
 const MAX_CAPTURE_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_VIEWPORTS_PER_REQUEST = 8;
 const MAX_FULL_PAGE_HEIGHT = 4096;
+const MAX_VIEWPORT_SCALED_PIXELS = 24_000_000;
 const MAX_CONSOLE_ERRORS = 20;
 const OFFSCREEN_ISOLATED_WORLD_ID = 9473;
 
@@ -289,12 +290,18 @@ export function validateCapturePayload(
       typeof dprRaw === 'number' && Number.isFinite(dprRaw)
         ? Math.max(1, Math.min(3, dprRaw))
         : undefined;
+    const roundedWidth = Math.round(width);
+    const roundedHeight = Math.round(height);
+    const effDpr = deviceScaleFactor ?? 1;
+    if (roundedWidth * roundedHeight * effDpr * effDpr > MAX_VIEWPORT_SCALED_PIXELS) {
+      return { ok: false, error: m.viewportSizeOutOfRange(name) };
+    }
     const toneRaw = vp['tone'];
     const tone = toneRaw === 'dark' || toneRaw === 'light' ? toneRaw : undefined;
     viewports.push({
       name,
-      width: Math.round(width),
-      height: Math.round(height),
+      width: roundedWidth,
+      height: roundedHeight,
       ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
       ...(typeof vp['fullPage'] === 'boolean' ? { fullPage: vp['fullPage'] } : {}),
       ...(tone === undefined ? {} : { tone }),
@@ -700,7 +707,7 @@ export async function startOffscreenCaptureServer(
   getLocale: () => DesktopLocale = () => DEFAULT_DESKTOP_LOCALE,
 ): Promise<OffscreenCaptureServer> {
   const token = randomBytes(24).toString('hex');
-  const renderedHtmlRoutes = new Map<string, Buffer>();
+  const renderedHtmlRoutes = new Map<string, { readonly html: Buffer; readonly csp: string }>();
   let serverPort = 0;
   let captureQueue: Promise<void> = Promise.resolve();
   let sharedCaptureSession: Session | null = null;
@@ -776,25 +783,42 @@ export async function startOffscreenCaptureServer(
     const captureSession = getCaptureSession();
     const renderServerOrigin = `http://127.0.0.1:${String(serverPort)}`;
 
+    const { navigationOrigins, requestOrigins } = resolveCaptureAllowedOrigins(
+      request.target,
+      renderServerOrigin,
+    );
+    currentAllowedOrigins = requestOrigins;
     const firstVp = request.viewports[0]!;
     let routeKey: string | null = null;
     let targetUrl: string;
     if (request.target.kind === 'url') {
       targetUrl = request.target.url;
     } else {
+      const originList = [...requestOrigins].join(' ');
+      const csp = [
+        "default-src 'none'",
+        `script-src ${originList} 'unsafe-inline'`,
+        `style-src ${originList} 'unsafe-inline'`,
+        `img-src ${originList} data: blob:`,
+        `font-src ${originList} data:`,
+        `media-src ${originList} data: blob:`,
+        `connect-src ${originList}`,
+        `base-uri ${originList}`,
+        "form-action 'none'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "frame-ancestors 'none'",
+      ].join('; ');
       routeKey = `/__render/${reqId}`;
-      renderedHtmlRoutes.set(
-        routeKey,
-        Buffer.from(injectBaseTagIfLoopback(request.target.html, request.target.baseUrl), 'utf8'),
-      );
+      renderedHtmlRoutes.set(routeKey, {
+        html: Buffer.from(
+          injectBaseTagIfLoopback(request.target.html, request.target.baseUrl),
+          'utf8',
+        ),
+        csp,
+      });
       targetUrl = `${renderServerOrigin}${routeKey}`;
     }
-
-    const { navigationOrigins, requestOrigins } = resolveCaptureAllowedOrigins(
-      request.target,
-      renderServerOrigin,
-    );
-    currentAllowedOrigins = requestOrigins;
     const exactMainUrl = request.target.kind === 'html' ? new URL(targetUrl).href : undefined;
 
     const win = new BrowserWindow({
@@ -908,12 +932,17 @@ export async function startOffscreenCaptureServer(
           }
 
           if (vp.fullPage === true) {
+            const maxHeightForPixels = Math.max(
+              vp.height,
+              Math.floor(MAX_VIEWPORT_SCALED_PIXELS / (vp.width * dpr * dpr)),
+            );
+            const effectiveMaxFullPageHeight = Math.min(MAX_FULL_PAGE_HEIGHT, maxHeightForPixels);
             const measuredHeight = (await withDeadline(
               win.webContents.executeJavaScriptInIsolatedWorld(
                 OFFSCREEN_ISOLATED_WORLD_ID,
                 [
                   {
-                    code: `Math.min(${String(MAX_FULL_PAGE_HEIGHT)}, Math.max(${String(vp.height)}, Math.ceil(document.documentElement?.scrollHeight || 0)))`,
+                    code: `Math.min(${String(effectiveMaxFullPageHeight)}, Math.max(${String(vp.height)}, Math.ceil(document.documentElement?.scrollHeight || 0)))`,
                   },
                 ],
                 true,
@@ -1073,18 +1102,20 @@ export async function startOffscreenCaptureServer(
   const server: HttpServer = createHttpServer((req, res) => {
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     if (req.method === 'GET' && pathname.startsWith('/__render/')) {
-      const htmlBytes = renderedHtmlRoutes.get(pathname);
-      if (htmlBytes === undefined) {
+      const route = renderedHtmlRoutes.get(pathname);
+      if (route === undefined) {
         res.writeHead(404);
         res.end('Not Found');
         return;
       }
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
-        'content-length': String(htmlBytes.byteLength),
+        'content-length': String(route.html.byteLength),
         'cache-control': 'no-store',
+        'content-security-policy': route.csp,
+        'x-content-type-options': 'nosniff',
       });
-      res.end(htmlBytes);
+      res.end(route.html);
       return;
     }
 
@@ -1137,11 +1168,14 @@ export async function startOffscreenCaptureServer(
     port: serverPort,
     close: () =>
       new Promise<void>((resolveClose) => {
+        renderedHtmlRoutes.clear();
+        currentAllowedOrigins = null;
         if (sharedCaptureSession !== null) {
           sharedCaptureSession.webRequest.onBeforeRequest(null);
           sharedCaptureSession = null;
         }
         server.close(() => resolveClose());
+        server.closeAllConnections?.();
       }),
   };
 }

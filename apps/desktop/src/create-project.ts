@@ -23,7 +23,7 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { readdir, readFile, rm, rmdir, stat } from 'node:fs/promises';
 import { hostname } from 'node:os';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import {
   DEFAULT_DESKTOP_LOCALE,
@@ -545,6 +545,11 @@ export function mapInitFailure(
         code: 'schema',
         message: m.schemaFailed,
       };
+    case 'usage':
+      return {
+        code: 'usage',
+        message: m.usageInvalid,
+      };
     case 'internal':
       return {
         code: 'internal',
@@ -766,6 +771,7 @@ export async function runCreateSite(input: RunCreateSiteInput): Promise<CreateSi
   const outcome = await waitForChild(child, Math.max(0, timeoutMs - (Date.now() - spawnStartedAt)));
 
   if (outcome.kind === 'error') {
+    await process.finish(true, TERMINATE_WAIT_MS).catch(() => false);
     return {
       ok: false,
       canceled: false,
@@ -821,6 +827,7 @@ export async function runCreateSite(input: RunCreateSiteInput): Promise<CreateSi
       }
       return { ok: true, projectRoot: input.root };
     }
+    await process.finish(false, TERMINATE_WAIT_MS).catch(() => false);
     return {
       ok: false,
       canceled: false,
@@ -1091,10 +1098,29 @@ function runGitCapture(
   cwd: string,
   gitCommand: string,
 ): Promise<{ readonly code: number | null; readonly stdout: string }> {
+  const resolvedCwd = resolve(cwd);
+  const ceiling = dirname(resolvedCwd);
+  const env: NodeJS.ProcessEnv = {
+    ...sanitizedSpawnEnv(),
+    ...(ceiling !== resolvedCwd ? { GIT_CEILING_DIRECTORIES: ceiling } : {}),
+  };
+  const safeArgs = [
+    '-c',
+    'core.quotepath=false',
+    '-c',
+    'core.fsmonitor=false',
+    '-c',
+    'core.sshCommand=false',
+    '-c',
+    'core.hooksPath=',
+    '-c',
+    'diff.external=',
+    ...args,
+  ];
   return new Promise((resolveRun) => {
-    const child = spawn(gitCommand, [...args], {
-      cwd,
-      env: sanitizedSpawnEnv(),
+    const child = spawn(gitCommand, safeArgs, {
+      cwd: resolvedCwd,
+      env,
       stdio: ['ignore', 'pipe', 'ignore'],
       windowsHide: true,
     });
