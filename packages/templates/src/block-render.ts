@@ -640,6 +640,10 @@ export function prepareBlockMarkup(
   while (collisionCorpus.includes(slotPrefix)) {
     slotPrefix += 'X';
   }
+  let itemImagePrefix = 'PSBITEMIMG';
+  while (collisionCorpus.includes(itemImagePrefix)) {
+    itemImagePrefix += 'X';
+  }
   const stampDeferredInstanceAttr = (renderedHtml: string): string => {
     if (renderedHtml === '') return '';
     const fragment = parseFragment(renderedHtml) as unknown as HtmlNode;
@@ -795,7 +799,11 @@ export function prepareBlockMarkup(
           value = item[marker.field] ?? '';
           break;
       }
-      output += substituteSlice(cursor, marker.start) + escapeBlockText(value);
+      const renderedValue =
+        marker.field === 'image' && index !== undefined
+          ? `${itemImagePrefix}_${String(index)}_END`
+          : escapeBlockText(value);
+      output += substituteSlice(cursor, marker.start) + renderedValue;
       cursor = marker.end;
     }
     return output + substituteSlice(cursor, endOffset);
@@ -940,6 +948,15 @@ export function prepareBlockMarkup(
       itemByImageUrl.set(item.image, item);
     }
   }
+  const itemImageExactRe = new RegExp(`^${itemImagePrefix}_(\\d+)_END$`);
+  const itemImageTokenRe = new RegExp(`${itemImagePrefix}_(\\d+)_END`, 'g');
+  const restoreItemImageTokens = (input: string): string =>
+    input.includes(itemImagePrefix)
+      ? input.replace(itemImageTokenRe, (_token, rawIndex: string) => {
+          const matched = options.items[Number(rawIndex)];
+          return matched?.image ?? '';
+        })
+      : input;
   const fragment = parseFragment(hydratedHtml);
   if (hasNestedInteractiveNode(fragment)) {
     return invalid('index.html', 'nested-interactive');
@@ -952,6 +969,13 @@ export function prepareBlockMarkup(
     { readonly srcset: string; readonly sizes: string }
   >();
   const walk = (node: HtmlNode): void => {
+    if (
+      node.nodeName === '#text' &&
+      typeof node.value === 'string' &&
+      node.value.includes(itemImagePrefix)
+    ) {
+      node.value = restoreItemImageTokens(node.value);
+    }
     if (node.tagName === 'main') {
       node.tagName = 'div';
       node.nodeName = 'div';
@@ -991,7 +1015,24 @@ export function prepareBlockMarkup(
           trimmedStyle === '' ? paramStyleDecls : `${trimmedStyle};${paramStyleDecls}`;
       }
     }
+    let exactMatchedItem: BlockRenderItem | undefined;
     for (const attribute of node.attrs ?? []) {
+      if (node.tagName === 'img' && attribute.name === 'src') {
+        const exactMatch = itemImageExactRe.exec(attribute.value);
+        if (exactMatch !== null) {
+          const matched = options.items[Number(exactMatch[1])];
+          if (matched !== undefined) {
+            exactMatchedItem = matched;
+            attribute.value = matched.image;
+          } else {
+            attribute.value = '';
+          }
+        } else if (attribute.value.includes(itemImagePrefix)) {
+          attribute.value = restoreItemImageTokens(attribute.value);
+        }
+      } else if (attribute.value.includes(itemImagePrefix)) {
+        attribute.value = restoreItemImageTokens(attribute.value);
+      }
       if (
         attribute.name.startsWith('on') ||
         ['srcdoc', 'srcset', 'action', 'formaction'].includes(attribute.name)
@@ -1024,7 +1065,8 @@ export function prepareBlockMarkup(
     }
     if (node.tagName === 'img') {
       const srcAttr = node.attrs?.find((attribute) => attribute.name === 'src');
-      const matchedItem = srcAttr === undefined ? undefined : itemByImageUrl.get(srcAttr.value);
+      const matchedItem =
+        exactMatchedItem ?? (srcAttr === undefined ? undefined : itemByImageUrl.get(srcAttr.value));
       if (matchedItem !== undefined) {
         const attrs = (node.attrs ??= []);
         if (

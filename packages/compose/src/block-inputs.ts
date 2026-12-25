@@ -201,9 +201,13 @@ export function resolveFooterLinks(
     if (trimmed === '') {
       continue;
     }
+    const trimmedUrl = typeof item.url === 'string' ? item.url.trim() : '';
+    if (!isSafeExternalUrl(trimmedUrl)) {
+      continue;
+    }
     resolved.push({
       label: trimmed,
-      url: item.url,
+      url: trimmedUrl,
       icon: item.icon ?? 'none',
     });
   }

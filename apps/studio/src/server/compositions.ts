@@ -71,7 +71,7 @@ export async function withUserCompositions(
         recipe,
       });
     }
-    return { ok: true, value: { families } };
+    return { ok: true, value: { ...catalog, families } };
   } catch (error) {
     return ioFailure(error);
   }

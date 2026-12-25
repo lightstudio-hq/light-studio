@@ -161,6 +161,9 @@ function formatShutter(tags: Record<string, unknown>): string | null {
     return `${formatNumberTrimmed(seconds)}s`;
   }
   const denominator = Math.round(1 / seconds);
+  if (!Number.isSafeInteger(denominator)) {
+    return null;
+  }
   if (denominator >= 2 && (seconds < 0.5 || Math.abs(1 / denominator - seconds) / seconds < 0.02)) {
     return `1/${denominator}s`;
   }
