@@ -883,37 +883,39 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
               </code>
             </div>
 
-            <div className="pub-export-actions">
-              <button
-                className="btn btn-sm btn-with-icon pub-export-btn"
-                data-testid="check-export-site"
-                disabled={running || props.checkExport.status === 'running'}
-                onClick={props.onCheckExport}
-                type="button"
-              >
-                <CheckCircleIcon size={15} />
-                <span>
-                  {props.checkExport.status === 'running' ? text.checkingExport : text.checkExport}
-                </span>
-              </button>
-              <button
-                className="btn btn-sm btn-with-icon pub-export-btn pub-export-btn-primary"
-                data-psb="export-zip"
-                data-testid="export-zip"
-                disabled={readOnly || running || props.exportState.status === 'running'}
-                onClick={props.onExport}
-                type="button"
-              >
-                <PackageIcon size={15} />
-                {props.exportState.status === 'running'
-                  ? exportText.exporting
-                  : exportText.exportZip}
-              </button>
-            </div>
-
             {props.isServerMode === true ? (
               <p className="pub-muted-note">{stepText.backupHintServer}</p>
-            ) : null}
+            ) : (
+              <div className="pub-export-actions">
+                <button
+                  className="btn btn-sm btn-with-icon pub-export-btn"
+                  data-testid="check-export-site"
+                  disabled={running || props.checkExport.status === 'running'}
+                  onClick={props.onCheckExport}
+                  type="button"
+                >
+                  <CheckCircleIcon size={15} />
+                  <span>
+                    {props.checkExport.status === 'running'
+                      ? text.checkingExport
+                      : text.checkExport}
+                  </span>
+                </button>
+                <button
+                  className="btn btn-sm btn-with-icon pub-export-btn pub-export-btn-primary"
+                  data-psb="export-zip"
+                  data-testid="export-zip"
+                  disabled={readOnly || running || props.exportState.status === 'running'}
+                  onClick={props.onExport}
+                  type="button"
+                >
+                  <PackageIcon size={15} />
+                  {props.exportState.status === 'running'
+                    ? exportText.exporting
+                    : exportText.exportZip}
+                </button>
+              </div>
+            )}
 
             <ExportResult
               canReveal={props.canReveal}

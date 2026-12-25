@@ -83,6 +83,8 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
   const listenHost = runtimeMode === 'server' ? (options.host ?? '127.0.0.1') : '127.0.0.1';
   const token = authMode === 'desktop-token' ? generateToken() : '';
 
+  const hubRef: { current: EventHub | null } = { current: null };
+  let reconcileSseInFlight = false;
   const serverAuth =
     authMode === 'server-session'
       ? new ServerAuthManager({
@@ -97,6 +99,17 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
           ...(options.authFailDelaysMs === undefined
             ? {}
             : { authFailDelaysMs: options.authFailDelaysMs }),
+          onSessionsRevoked: (event) => {
+            const currentHub = hubRef.current;
+            if (currentHub === null) {
+              return;
+            }
+            if (event.kind === 'single') {
+              currentHub.closeBySid(event.sid);
+            } else {
+              currentHub.closeAllAuthenticated(event.exceptSid);
+            }
+          },
         })
       : undefined;
 
@@ -149,7 +162,27 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
       : undefined;
   const lifecycleMutex = new ServerLifecycleMutex();
 
-  const hub = new EventHub();
+  const reconcileSseSessions = (): void => {
+    if (serverAuth === undefined || reconcileSseInFlight) {
+      return;
+    }
+    const currentHub = hubRef.current;
+    if (currentHub === null || currentHub.size === 0) {
+      return;
+    }
+    reconcileSseInFlight = true;
+    void serverAuth
+      .getActiveSessionIds()
+      .then((activeSids) => {
+        currentHub.syncActiveSessions(activeSids);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        reconcileSseInFlight = false;
+      });
+  };
+  const hub = new EventHub({ onHeartbeat: reconcileSseSessions });
+  hubRef.current = hub;
   const media = new MediaSession();
   const blockPreviewAssets = new BlockPreviewAssetStore();
   const deployTaskRegistry = new DeployTaskRegistry();
@@ -162,6 +195,7 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
     () => {
       collabSync.scheduleSync();
     },
+    reconcileSseSessions,
   );
   const service = new StudioService({
     appVersion: options.appVersion ?? SERVICE_APP_VERSION,
@@ -211,10 +245,13 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
       throw new Error(`自托管根目录非空且缺少 project.json，拒绝启动：${root}`);
     }
     if (dirState === 'project') {
-      // 已有站点：启动即内部打开并钉死唯一项目根目录（ADR-0097）。
+      // 已有站点：启动即内部打开并钉死唯一项目根目录（ADR-0097）；
+      // 若 project.json 损坏，降级为恢复模式启动 /admin/，允许站长在线上传备份恢复。
       const opened = await service.open(root);
       if (!opened.ok) {
-        throw new Error(`自托管模式打开项目失败（${root}）：${opened.errorKind}`);
+        process.stderr.write(
+          `light-studio: 自托管模式打开项目失败（${root}）：${opened.errorKind}；已进入恢复模式，请访问 ${uiBasePrefix} 上传备份恢复。\n`,
+        );
       }
     } else {
       // 空目录或仅含 `.studio`：允许进入首次建站向导或备份恢复流程。

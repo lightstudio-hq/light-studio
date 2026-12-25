@@ -16,10 +16,24 @@ import type { StudioEvent } from './types.js';
 
 const HEARTBEAT_MS = 15_000;
 const MAX_SSE_CLIENTS = 64;
+const MAX_SSE_BUFFER_BYTES = 256 * 1024;
+
+export interface SseClientMeta {
+  readonly sid?: string;
+}
+
+export interface EventHubOptions {
+  readonly onHeartbeat?: () => void;
+}
 
 export class EventHub {
-  private readonly clients = new Set<ServerResponse>();
+  private readonly clients = new Map<ServerResponse, SseClientMeta>();
   private heartbeat: NodeJS.Timeout | null = null;
+  private readonly onHeartbeat: (() => void) | undefined;
+
+  constructor(options?: EventHubOptions) {
+    this.onHeartbeat = options?.onHeartbeat;
+  }
 
   /** 当前连接数（测试用来等订阅生效）。 */
   get size(): number {
@@ -31,7 +45,7 @@ export class EventHub {
   }
 
   /** 响应头已由路由写好；这里只登记并挂断开清理。 */
-  add(res: ServerResponse): boolean {
+  add(res: ServerResponse, meta: SseClientMeta = {}): boolean {
     if (this.clients.size >= MAX_SSE_CLIENTS) {
       return false;
     }
@@ -41,7 +55,7 @@ export class EventHub {
     res.on('close', () => {
       this.remove(res);
     });
-    this.clients.add(res);
+    this.clients.set(res, meta);
     if (this.heartbeat === null) {
       this.heartbeat = setInterval(() => this.ping(), HEARTBEAT_MS);
       this.heartbeat.unref();
@@ -51,9 +65,12 @@ export class EventHub {
 
   broadcast(event: StudioEvent): void {
     const frame = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
-    for (const res of [...this.clients]) {
-      if (res.destroyed || res.writableEnded) {
+    for (const res of [...this.clients.keys()]) {
+      if (res.destroyed || res.writableEnded || res.writableLength > MAX_SSE_BUFFER_BYTES) {
         this.remove(res);
+        if (!res.destroyed) {
+          res.destroy();
+        }
         continue;
       }
       try {
@@ -64,20 +81,86 @@ export class EventHub {
     }
   }
 
+  /** 断开指定 sid 的全部 SSE 连接（登出时立即生效）。 */
+  closeBySid(sid: string): number {
+    let closed = 0;
+    for (const [res, meta] of [...this.clients.entries()]) {
+      if (meta.sid === sid) {
+        this.teardownClient(res);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  /** 断开除 exceptSid 外全部带会话标识的 SSE 连接（改密/外部重置口令时生效）。 */
+  closeAllAuthenticated(exceptSid?: string): number {
+    let closed = 0;
+    for (const [res, meta] of [...this.clients.entries()]) {
+      if (meta.sid !== undefined && meta.sid !== exceptSid) {
+        this.teardownClient(res);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  /** 对账当前有效会话集合，关闭已吊销/过期的 SSE 连接。 */
+  syncActiveSessions(activeSids: ReadonlySet<string>): number {
+    let closed = 0;
+    for (const [res, meta] of [...this.clients.entries()]) {
+      if (meta.sid !== undefined && !activeSids.has(meta.sid)) {
+        this.teardownClient(res);
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
   /** 关服务时用：断开所有订阅者并停掉心跳。 */
   closeAll(): void {
     if (this.heartbeat !== null) {
       clearInterval(this.heartbeat);
       this.heartbeat = null;
     }
-    for (const res of [...this.clients]) {
+    for (const res of [...this.clients.keys()]) {
       res.destroy();
     }
     this.clients.clear();
   }
 
+  private teardownClient(res: ServerResponse): void {
+    this.remove(res);
+    if (res.destroyed) {
+      return;
+    }
+    if (res.writableLength > 0 || res.writableEnded) {
+      res.destroy();
+      return;
+    }
+    try {
+      res.end();
+      const timer = setTimeout(() => {
+        if (!res.destroyed) {
+          res.destroy();
+        }
+      }, 100);
+      timer.unref();
+    } catch {
+      res.destroy();
+    }
+  }
+
   private ping(): void {
-    for (const res of [...this.clients]) {
+    this.onHeartbeat?.();
+    for (const res of [...this.clients.keys()]) {
+      if (res.destroyed || res.writableEnded || res.writableLength > MAX_SSE_BUFFER_BYTES) {
+        this.remove(res);
+        if (!res.destroyed) {
+          res.destroy();
+        }
+        continue;
+      }
       try {
         res.write(': ping\n\n');
       } catch {

@@ -402,7 +402,15 @@ export async function syncReleaseToWebRoot(
 
     // 复制主语言产物到发布槽位根
     const primaryDist = join(projectRoot, 'dist', primaryLocale);
-    for (const entry of await readdir(primaryDist)) {
+    const primaryEntries = await readdir(primaryDist);
+    const primaryEntryLower = new Set(primaryEntries.map((name) => name.toLowerCase()));
+    for (const locale of secondaryLocales) {
+      if (!/^[A-Za-z0-9-]+$/u.test(locale) || primaryEntryLower.has(locale.toLowerCase())) {
+        await rm(stagingDir, { recursive: true, force: true }).catch(() => undefined);
+        return { ok: false, errorKind: 'precondition' };
+      }
+    }
+    for (const entry of primaryEntries) {
       await cp(join(primaryDist, entry), join(stagingDir, entry), { recursive: true });
     }
 
@@ -430,10 +438,8 @@ export async function syncReleaseToWebRoot(
     await rename(stagingDir, finalDir);
     await fsyncDirBestEffort(releasesRoot);
 
-    // 阶段 3：原子切换 current 符号链接
-    await linkAdapter.swapCurrent(webRoot, `${RELEASES_DIR}/${publishId}`);
-
-    // 维护 releases.json 并只留最近 K 个版本（始终保留刚上线的当前版本）
+    // 阶段 3：原子切换 current 符号链接（写入 releases.json 失败时恢复旧链接，防止状态分叉）
+    const previousLinkTarget = await linkAdapter.readCurrent(webRoot).catch(() => null);
     const existingIndex = await readReleasesIndex(webRoot);
     const deduped = existingIndex.releases.filter((item) => item.publishId !== publishId);
     const updated: WebReleaseEntry[] = [
@@ -451,11 +457,23 @@ export async function syncReleaseToWebRoot(
     const pruned = updated.slice(0, prunedCount);
     const retained = updated.slice(prunedCount);
 
-    await writeReleasesIndexAtomic(webRoot, {
-      version: 1,
-      currentPublishId: publishId,
-      releases: retained,
-    });
+    await linkAdapter.swapCurrent(webRoot, `${RELEASES_DIR}/${publishId}`);
+    try {
+      await writeReleasesIndexAtomic(webRoot, {
+        version: 1,
+        currentPublishId: publishId,
+        releases: retained,
+      });
+    } catch (indexError) {
+      if (previousLinkTarget !== null) {
+        await linkAdapter.swapCurrent(webRoot, previousLinkTarget).catch(() => undefined);
+      } else {
+        await rm(join(webRoot, CURRENT_LINK_NAME), { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+      }
+      throw indexError;
+    }
 
     for (const oldEntry of pruned) {
       await rm(join(releasesRoot, oldEntry.publishId), { recursive: true, force: true }).catch(
@@ -563,13 +581,25 @@ export async function rollbackWebRelease(
     });
   }
 
+  const previousLinkTarget = await linkAdapter.readCurrent(webRoot).catch(() => null);
   try {
     await linkAdapter.swapCurrent(webRoot, `${RELEASES_DIR}/${targetEntry.publishId}`);
-    await writeReleasesIndexAtomic(webRoot, {
-      version: 1,
-      currentPublishId: targetEntry.publishId,
-      releases: index.releases,
-    });
+    try {
+      await writeReleasesIndexAtomic(webRoot, {
+        version: 1,
+        currentPublishId: targetEntry.publishId,
+        releases: index.releases,
+      });
+    } catch (indexError) {
+      if (previousLinkTarget !== null) {
+        await linkAdapter.swapCurrent(webRoot, previousLinkTarget).catch(() => undefined);
+      } else {
+        await rm(join(webRoot, CURRENT_LINK_NAME), { recursive: true, force: true }).catch(
+          () => undefined,
+        );
+      }
+      throw indexError;
+    }
   } catch (error) {
     return ioFailure(error);
   }

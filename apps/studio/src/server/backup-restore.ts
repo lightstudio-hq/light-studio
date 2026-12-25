@@ -25,10 +25,12 @@ import { APP_GIT_IDENTITY, formatCommitMessage, gitCommit, gitInit } from '@psb/
 import {
   ensureProjectLayout,
   isProjectRoot,
+  readLockInfo,
   readProjectDocument,
   renameWithRetry,
+  withProjectLock,
 } from '@psb/project-io';
-import { withWriteLock } from '@psb/skill-cli';
+import { toLockSnapshot } from '@psb/skill-cli';
 
 import {
   BACKUP_ALLOWED_DIR_PREFIXES,
@@ -681,6 +683,7 @@ export class BackupRestoreManager {
   private readonly orphanMaxAgeMs: number;
   private readonly committing = new Set<string>();
   private readonly activeChunkWrites = new Map<string, number>();
+  private initChain: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: BackupRestoreManagerOptions) {
     this.maxRestoreArchiveBytes =
@@ -778,61 +781,72 @@ export class BackupRestoreManager {
       });
     }
 
-    const baseDir = restoreUploadsDirPath(options.root);
-    const active = await inspectActiveSessionDirs(
-      baseDir,
-      (dir) => this.readSessionMeta(dir),
-      this.orphanMaxAgeMs,
-      this.options.now().getTime(),
-    );
-    if (active.count >= MAX_ACTIVE_RESTORE_SESSIONS) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'upload-session-limit' },
-      });
-    }
+    return this.runInitSerialized(async () => {
+      const baseDir = restoreUploadsDirPath(options.root);
+      const active = await inspectActiveSessionDirs(
+        baseDir,
+        (dir) => this.readSessionMeta(dir),
+        this.orphanMaxAgeMs,
+        this.options.now().getTime(),
+      );
+      if (active.count >= MAX_ACTIVE_RESTORE_SESSIONS) {
+        return failureOf({
+          errorKind: 'precondition',
+          precondition: { reason: 'upload-session-limit' },
+        });
+      }
 
-    await mkdir(options.root, { recursive: true });
-    let availableBytes: number;
-    try {
-      availableBytes = await this.getAvailableDiskBytes(options.root);
-    } catch (error) {
-      return ioFailure(error);
-    }
-    const minRequired = Math.max(bytes * 3, MIN_RESTORE_RESERVE_DISK_BYTES);
-    if (availableBytes - active.reservedBytes - bytes < minRequired) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'insufficient-disk-space' },
-      });
-    }
+      await mkdir(options.root, { recursive: true });
+      let availableBytes: number;
+      try {
+        availableBytes = await this.getAvailableDiskBytes(options.root);
+      } catch (error) {
+        return ioFailure(error);
+      }
+      const minRequired = Math.max(bytes * 3, MIN_RESTORE_RESERVE_DISK_BYTES);
+      if (availableBytes - active.reservedBytes - bytes < minRequired) {
+        return failureOf({
+          errorKind: 'precondition',
+          precondition: { reason: 'insufficient-disk-space' },
+        });
+      }
 
-    const restoreId = randomBytes(16).toString('hex');
-    const nowMs = this.options.now().getTime();
-    const sessionDir = join(baseDir, restoreId);
-    await mkdir(sessionDir, { recursive: true });
-    const meta: RestoreSessionMeta = {
-      version: 1,
-      status: 'uploading',
-      restoreId,
-      fileName,
-      bytes,
-      chunkSize,
-      totalChunks,
-      ...(normalizedSha === undefined ? {} : { sha256: normalizedSha }),
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-    };
-    await writeJsonAtomic(join(sessionDir, 'meta.json'), meta);
-
-    return {
-      ok: true,
-      value: {
+      const restoreId = randomBytes(16).toString('hex');
+      const nowMs = this.options.now().getTime();
+      const sessionDir = join(baseDir, restoreId);
+      await mkdir(sessionDir, { recursive: true });
+      const meta: RestoreSessionMeta = {
+        version: 1,
+        status: 'uploading',
         restoreId,
+        fileName,
+        bytes,
         chunkSize,
-        maxConcurrency: RESTORE_MAX_CONCURRENCY,
-      },
-    };
+        totalChunks,
+        ...(normalizedSha === undefined ? {} : { sha256: normalizedSha }),
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+      await writeJsonAtomic(join(sessionDir, 'meta.json'), meta);
+
+      return {
+        ok: true,
+        value: {
+          restoreId,
+          chunkSize,
+          maxConcurrency: RESTORE_MAX_CONCURRENCY,
+        },
+      };
+    });
+  }
+
+  private runInitSerialized<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.initChain.then(task, task);
+    this.initChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   async writeChunk(
@@ -993,13 +1007,10 @@ export class BackupRestoreManager {
         await mkdir(options.root, { recursive: true });
         this.options.onBeforeSwap?.();
         try {
-          const lockOptions = hasExisting
-            ? ({ waitSeconds: 0, purpose: 'block-project' } as const)
-            : ({ waitSeconds: 0 } as const);
-          const locked = await withWriteLock(
+          // 恢复时旧 project.json 可能已损坏，直接用原子 .lock 互斥（staged v2 已严格校验），避免被旧版本门死锁。
+          const locked = await withProjectLock(
             options.root,
-            { appVersion: options.service.appVersion },
-            lockOptions,
+            { appVersion: options.service.appVersion, mode: 'process' },
             async (): Promise<ServiceResult<BackupRestoreCommitPayload>> => {
               await mkdir(prevDir, { recursive: true });
               const movedToPrev: string[] = [];
@@ -1108,11 +1119,32 @@ export class BackupRestoreManager {
                     }
                   }
                   if (trackPaths.length > 0) {
-                    const commitMsg = formatCommitMessage({
-                      command: 'restore',
-                      summary: `从备份归档重建历史（${siteName}）`,
-                      details: { files: restoredFiles },
-                    });
+                    const sanitizedSiteName = siteName
+                      .replace(/[\r\n\t]+/gu, ' ')
+                      .replace(/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2})?(?:\.\d+)?Z?/gu, '')
+                      .replace(/\b\d{2}:\d{2}:\d{2}\b/gu, '')
+                      .replace(
+                        /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu,
+                        '',
+                      )
+                      .trim();
+                    let commitMsg: string;
+                    try {
+                      commitMsg = formatCommitMessage({
+                        command: 'restore',
+                        summary:
+                          sanitizedSiteName.length > 0
+                            ? `从备份归档重建历史（${sanitizedSiteName}）`
+                            : '从备份归档重建历史',
+                        details: { files: restoredFiles },
+                      });
+                    } catch {
+                      commitMsg = formatCommitMessage({
+                        command: 'restore',
+                        summary: '从备份归档重建历史',
+                        details: { files: restoredFiles },
+                      });
+                    }
                     const commitRes = await gitCommit(options.root, {
                       message: commitMsg,
                       paths: trackPaths,
@@ -1154,7 +1186,15 @@ export class BackupRestoreManager {
           );
 
           if (!locked.ok) {
-            return failureOf(locked.failure);
+            const lockRead = await readLockInfo(options.root).catch(() => null);
+            return failureOf({
+              errorKind: 'locked',
+              lock:
+                lockRead !== null && lockRead.ok && lockRead.value !== null
+                  ? toLockSnapshot(lockRead.value)
+                  : null,
+              lockReadable: lockRead !== null && lockRead.ok && lockRead.value !== null,
+            });
           }
           const inner = locked.value;
           if (!inner.ok) {

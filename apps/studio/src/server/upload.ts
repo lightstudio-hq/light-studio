@@ -90,6 +90,22 @@ const ALLOWED_DECODED_FORMATS = new Set<ImageMeta['format']>([
   ...RAW_IMAGE_FORMATS,
 ]);
 
+const FORMAT_MIME: Readonly<Record<ImageMeta['format'], string>> = {
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  webp: 'image/webp',
+  tiff: 'image/tiff',
+  heic: 'image/heic',
+  dng: 'image/x-adobe-dng',
+  cr2: 'image/x-canon-cr2',
+  cr3: 'image/x-canon-cr3',
+  nef: 'image/x-nikon-nef',
+  arw: 'image/x-sony-arw',
+  raf: 'image/x-fuji-raf',
+  orf: 'image/x-olympus-orf',
+  rw2: 'image/x-panasonic-rw2',
+};
+
 const VERIFY_DECODE_WIDTH = 128;
 
 function isMediaDecodeFailure(failure: ImportResult<unknown>): boolean {
@@ -192,6 +208,7 @@ export class UploadManager {
   private readonly getAvailableDiskBytes: (dir: string) => Promise<number>;
   private readonly orphanMaxAgeMs: number;
   private readonly committing = new Set<string>();
+  private initChain: Promise<void> = Promise.resolve();
   private readonly activeChunkWrites = new Map<string, number>();
 
   constructor(private readonly options: UploadManagerOptions) {
@@ -285,66 +302,77 @@ export class UploadManager {
       }
     }
 
-    const active = await this.inspectActiveSessions(root);
-    if (active.count >= MAX_ACTIVE_UPLOAD_SESSIONS) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'upload-session-limit' },
-      });
-    }
-
-    if (this.maxStorageBytes !== undefined) {
-      const usedBytes = await computeProjectUsedBytes(root);
-      if (usedBytes + active.reservedBytes + bytes > this.maxStorageBytes) {
+    return this.runInitSerialized(async () => {
+      const active = await this.inspectActiveSessions(root);
+      if (active.count >= MAX_ACTIVE_UPLOAD_SESSIONS) {
         return failureOf({
           errorKind: 'precondition',
-          precondition: { reason: 'storage-quota-exceeded' },
+          precondition: { reason: 'upload-session-limit' },
         });
       }
-    }
 
-    let availableBytes: number;
-    try {
-      availableBytes = await this.getAvailableDiskBytes(root);
-    } catch (error) {
-      return ioFailure(error);
-    }
-    if (availableBytes - active.reservedBytes - bytes < MIN_FREE_DISK_BYTES) {
-      return failureOf({
-        errorKind: 'precondition',
-        precondition: { reason: 'insufficient-disk-space' },
-      });
-    }
+      if (this.maxStorageBytes !== undefined) {
+        const usedBytes = await computeProjectUsedBytes(root);
+        if (usedBytes + active.reservedBytes + bytes > this.maxStorageBytes) {
+          return failureOf({
+            errorKind: 'precondition',
+            precondition: { reason: 'storage-quota-exceeded' },
+          });
+        }
+      }
 
-    const uploadId = randomBytes(16).toString('hex');
-    const nowMs = this.options.now().getTime();
-    const sessionDir = join(uploadsDirPath(root), uploadId);
-    await mkdir(sessionDir, { recursive: true });
-    const meta: UploadSessionMeta = {
-      version: 1,
-      status: 'uploading',
-      uploadId,
-      fileName,
-      ext,
-      mime: expectedMime,
-      bytes,
-      chunkSize,
-      totalChunks,
-      ...(normalizedSha === undefined ? {} : { sha256: normalizedSha }),
-      createdAtMs: nowMs,
-      updatedAtMs: nowMs,
-    };
-    await writeJsonAtomic(join(sessionDir, 'meta.json'), meta);
+      let availableBytes: number;
+      try {
+        availableBytes = await this.getAvailableDiskBytes(root);
+      } catch (error) {
+        return ioFailure(error);
+      }
+      if (availableBytes - active.reservedBytes - bytes < MIN_FREE_DISK_BYTES) {
+        return failureOf({
+          errorKind: 'precondition',
+          precondition: { reason: 'insufficient-disk-space' },
+        });
+      }
 
-    return {
-      ok: true,
-      value: {
-        status: 'ready',
+      const uploadId = randomBytes(16).toString('hex');
+      const nowMs = this.options.now().getTime();
+      const sessionDir = join(uploadsDirPath(root), uploadId);
+      await mkdir(sessionDir, { recursive: true });
+      const meta: UploadSessionMeta = {
+        version: 1,
+        status: 'uploading',
         uploadId,
+        fileName,
+        ext,
+        mime: expectedMime,
+        bytes,
         chunkSize,
-        maxConcurrency: UPLOAD_MAX_CONCURRENCY,
-      },
-    };
+        totalChunks,
+        ...(normalizedSha === undefined ? {} : { sha256: normalizedSha }),
+        createdAtMs: nowMs,
+        updatedAtMs: nowMs,
+      };
+      await writeJsonAtomic(join(sessionDir, 'meta.json'), meta);
+
+      return {
+        ok: true,
+        value: {
+          status: 'ready',
+          uploadId,
+          chunkSize,
+          maxConcurrency: UPLOAD_MAX_CONCURRENCY,
+        },
+      };
+    });
+  }
+
+  private runInitSerialized<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.initChain.then(task, task);
+    this.initChain = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
   }
 
   async writeChunk(
@@ -443,7 +471,10 @@ export class UploadManager {
           precondition: { reason: 'invalid-image' },
         });
       }
-      if (!ALLOWED_DECODED_FORMATS.has(decodedMeta.format)) {
+      if (
+        !ALLOWED_DECODED_FORMATS.has(decodedMeta.format) ||
+        FORMAT_MIME[decodedMeta.format] !== meta.mime
+      ) {
         return failureOf({
           errorKind: 'precondition',
           precondition: { reason: 'invalid-image' },

@@ -73,6 +73,11 @@ export interface ServerAuthOptions {
   readonly initPasswordHash?: string;
   readonly sessionTtlMs?: number;
   readonly authFailDelaysMs?: readonly number[];
+  readonly onSessionsRevoked?: (
+    event:
+      | { readonly kind: 'single'; readonly sid: string }
+      | { readonly kind: 'all'; readonly exceptSid?: string },
+  ) => void;
 }
 
 export interface AuthActionResponse {
@@ -509,9 +514,10 @@ export class ServerAuthManager {
     return (await this.readAuthRecord()) !== null;
   }
 
-  /** 校验来路：禁止 `cross-site` 与非白名单 `Origin`。 */
+  /** 校验来路：仅允许 `same-origin`/`none`（或无头非浏览器省略）与白名单 `Origin`。 */
   checkOriginForServer(headers: IncomingHttpHeaders): TransportFailure | null {
-    if (headers['sec-fetch-site'] === 'cross-site') {
+    const secFetchSite = headers['sec-fetch-site'];
+    if (secFetchSite !== undefined && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
       return {
         status: 403,
         body: {
@@ -911,13 +917,14 @@ export class ServerAuthManager {
           sessions: nextSessions,
         } satisfies SessionsFileRecord);
         await this.readSessionsRecord();
+        this.options.onSessionsRevoked?.({ kind: 'single', sid: session.sid });
       }
       const remoteAddr = req.socket?.remoteAddress;
       const trustedProxy = remoteAddr !== undefined && isTrustedProxyPeer(remoteAddr);
       const secureFlag = trustedProxy
         ? headerFirstToken(req.headers['x-forwarded-proto'])?.toLowerCase() === 'https'
         : Boolean((req.socket as { encrypted?: boolean } | undefined)?.encrypted);
-      const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax${
+      const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/api; HttpOnly; SameSite=Lax${
         secureFlag ? '; Secure' : ''
       }; Max-Age=0`;
       return {
@@ -1079,6 +1086,7 @@ export class ServerAuthManager {
           cookieSecurity.secure,
           true,
         );
+        this.options.onSessionsRevoked?.({ kind: 'all' });
         return {
           response: {
             status: 200,
@@ -1128,9 +1136,26 @@ export class ServerAuthManager {
     await this.readSessionsRecord();
 
     const tokenValue = signSessionCookieValue(view, credential.sessionSecretHex);
-    return `${SESSION_COOKIE_NAME}=${tokenValue}; Path=/; HttpOnly; SameSite=Lax${
+    return `${SESSION_COOKIE_NAME}=${tokenValue}; Path=/api; HttpOnly; SameSite=Lax${
       secure ? '; Secure' : ''
     }; Max-Age=${ttlSec}`;
+  }
+
+  /** 返回当前未吊销、未过期的有效会话 sid 集合（供 SSE 旁路对账）。 */
+  async getActiveSessionIds(): Promise<ReadonlySet<string>> {
+    const auth = await this.readAuthRecord();
+    if (auth === null) {
+      return new Set();
+    }
+    const sessions = await this.readSessionsRecord();
+    const nowSec = Math.floor(this.options.now().getTime() / 1000);
+    const active = new Set<string>();
+    for (const entry of sessions.sessions) {
+      if (entry.revoked !== true && entry.exp > nowSec) {
+        active.add(entry.sid);
+      }
+    }
+    return active;
   }
 
   private resolveCookieSecurity(
@@ -1334,8 +1359,12 @@ export class ServerAuthManager {
         this.cachedAuthStamp = null;
         return null;
       }
+      const prevSecret = this.cachedAuth?.sessionSecretHex ?? null;
       this.cachedAuth = raw;
       this.cachedAuthStamp = { ino: info.ino, mtimeMs: info.mtimeMs, size: info.size };
+      if (prevSecret !== null && prevSecret !== raw.sessionSecretHex) {
+        this.options.onSessionsRevoked?.({ kind: 'all' });
+      }
       return raw;
     } catch {
       this.cachedAuth = null;

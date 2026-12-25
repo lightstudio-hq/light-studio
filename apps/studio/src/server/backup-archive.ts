@@ -10,14 +10,14 @@
  *   零第三方依赖、不写多余的服务器磁盘临时归档副本。
  */
 
-import { createReadStream } from 'node:fs';
+import { createReadStream, type ReadStream } from 'node:fs';
 import { lstat, readdir, realpath, stat } from 'node:fs/promises';
 import type { ServerResponse } from 'node:http';
 import { isAbsolute, join, relative } from 'node:path';
 import { createGzip } from 'node:zlib';
 
-import { readProjectDocument, readLockInfo } from '@psb/project-io';
-import { toLockSnapshot } from '@psb/skill-cli';
+import { readProjectDocument } from '@psb/project-io';
+import { withWriteLock } from '@psb/skill-cli';
 
 import {
   BACKUP_FORMAL_DIRS,
@@ -25,7 +25,7 @@ import {
   BACKUP_OPTIONAL_GIT_DIR,
 } from './backup-manifest.js';
 import { sendEnvelope, usageFailure } from './http.js';
-import { ioFailure, preconditionFailure } from './state.js';
+import { failureOf, ioFailure, preconditionFailure } from './state.js';
 
 const TAR_BLOCK_SIZE = 512;
 
@@ -39,6 +39,7 @@ interface ArchiveEntry {
 
 export interface BackupArchiveOptions {
   readonly includeGit?: boolean;
+  readonly appVersion?: string;
   readonly now: () => Date;
 }
 
@@ -241,6 +242,10 @@ function paddingBufferFor(size: number): Buffer | null {
 }
 
 async function writeChunkToStream(stream: NodeJS.WritableStream, chunk: Buffer): Promise<void> {
+  const state = stream as { readonly destroyed?: boolean; readonly writableEnded?: boolean };
+  if (state.destroyed === true || state.writableEnded === true) {
+    throw new Error('Stream closed before write');
+  }
   if (stream.write(chunk)) {
     return;
   }
@@ -309,108 +314,178 @@ export async function streamProjectBackupArchive(
     return;
   }
 
-  // 一致性保护：若项目写锁正被占用，先按标准 locked 信封返回，避免打包半写中间态。
-  const lockInfo = await readLockInfo(root);
-  if (!lockInfo.ok || lockInfo.value !== null) {
-    sendEnvelope(res, {
-      ok: false,
-      errorKind: 'locked',
-      lock: lockInfo.ok && lockInfo.value !== null ? toLockSnapshot(lockInfo.value) : null,
-      lockReadable: lockInfo.ok && lockInfo.value !== null,
-    });
-    return;
-  }
-
-  let entries: ArchiveEntry[];
-  try {
-    entries = await collectBackupEntries(root, includeGit);
-  } catch (error) {
-    sendEnvelope(res, ioFailure(error));
-    return;
-  }
-
-  const nowDate = options.now();
-  const fileName = `psb-project-backup-${stampOf(nowDate)}.tar.gz`;
-  res.writeHead(200, {
-    'content-type': 'application/gzip',
-    'content-disposition': `attachment; filename="${fileName}"`,
-    'cache-control': 'no-store',
-    'x-psb-backup-filename': fileName,
-    'x-psb-backup-created-at': nowDate.toISOString(),
-  });
-
-  const gzip = createGzip();
-  gzip.pipe(res);
-
-  const gzipFinished = new Promise<void>((resolveDone, rejectDone) => {
-    res.once('error', rejectDone);
-    gzip.once('error', rejectDone);
-    res.once('finish', resolveDone);
-    res.once('close', resolveDone);
-  });
-
-  try {
-    let entryIndex = 0;
-    for (const entry of entries) {
-      entryIndex += 1;
-      let headerName = entry.archivePath;
-      if (needsPaxHeader(entry.archivePath)) {
-        const paxData = formatPaxRecord('path', entry.archivePath);
-        const paxHeader = makeUstarHeader({
-          name: `PaxHeaders.0/${String(entryIndex)}`,
-          mode: 0o644,
-          size: paxData.length,
-          mtimeSec: entry.mtimeSec,
-          typeflag: 'x',
-        });
-        await writeChunkToStream(gzip, paxHeader);
-        await writeChunkToStream(gzip, paxData);
-        const paxPad = paddingBufferFor(paxData.length);
-        if (paxPad !== null) {
-          await writeChunkToStream(gzip, paxPad);
-        }
-        headerName = safeAsciiFallbackName(entry.archivePath, entryIndex);
+  // 一致性保护：在写锁内完成条目扫描与流式归档，避免并发写造成半写中间态或文件截断；
+  // gzip pipe 使用 { end: false }，确保锁先释放再向客户端发送 HTTP EOF，消除释放竞态。
+  let shouldEndResponse = false;
+  const lockOptions =
+    projectDoc.value.kind === 'v2'
+      ? ({ waitSeconds: 0, purpose: 'block-project' } as const)
+      : ({ waitSeconds: 0 } as const);
+  const locked = await withWriteLock(
+    root,
+    { appVersion: options.appVersion ?? '0.0.0' },
+    lockOptions,
+    async () => {
+      let entries: ArchiveEntry[];
+      try {
+        entries = await collectBackupEntries(root, includeGit);
+      } catch (error) {
+        sendEnvelope(res, ioFailure(error));
+        return;
       }
 
-      const header = makeUstarHeader({
-        name: headerName,
-        mode: entry.type === 'dir' ? 0o755 : 0o644,
-        size: entry.size,
-        mtimeSec: entry.mtimeSec,
-        typeflag: entry.type === 'dir' ? '5' : '0',
+      const nowDate = options.now();
+      const fileName = `psb-project-backup-${stampOf(nowDate)}.tar.gz`;
+      res.writeHead(200, {
+        'content-type': 'application/gzip',
+        'content-disposition': `attachment; filename="${fileName}"`,
+        'cache-control': 'no-store',
+        'x-psb-backup-filename': fileName,
+        'x-psb-backup-created-at': nowDate.toISOString(),
       });
-      await writeChunkToStream(gzip, header);
 
-      if (entry.type === 'file' && entry.size > 0) {
-        let remaining = entry.size;
-        for await (const rawChunk of createReadStream(entry.absPath)) {
-          const buf =
-            typeof rawChunk === 'string'
-              ? Buffer.from(rawChunk, 'utf8')
-              : Buffer.from(rawChunk as Uint8Array);
-          if (remaining <= 0) {
-            break;
+      const gzip = createGzip();
+      gzip.pipe(res, { end: false });
+
+      let activeReadStream: ReadStream | null = null;
+      let aborted = false;
+      const onResClose = (): void => {
+        if (!res.writableFinished) {
+          aborted = true;
+          activeReadStream?.destroy();
+          gzip.destroy(new Error('Client disconnected'));
+        }
+      };
+      res.once('close', onResClose);
+
+      let onGzipError: ((err: Error) => void) | undefined;
+      let onResError: ((err: Error) => void) | undefined;
+      let onGzipEnd: (() => void) | undefined;
+      let onResCloseDone: (() => void) | undefined;
+      const gzipEnded = new Promise<void>((resolveDone, rejectDone) => {
+        onGzipError = rejectDone;
+        onResError = rejectDone;
+        onGzipEnd = resolveDone;
+        onResCloseDone = resolveDone;
+        gzip.once('error', onGzipError);
+        res.once('error', onResError);
+        gzip.once('end', onGzipEnd);
+        res.once('close', onResCloseDone);
+      });
+      // 防止写入循环提前抛错时触发未处理的 Promise rejection
+      void gzipEnded.catch(() => undefined);
+
+      try {
+        let entryIndex = 0;
+        for (const entry of entries) {
+          if (aborted) {
+            throw new Error('Client disconnected');
           }
-          const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
-          await writeChunkToStream(gzip, slice);
-          remaining -= slice.length;
-        }
-        if (remaining > 0) {
-          await writeChunkToStream(gzip, Buffer.alloc(remaining, 0));
-        }
-        const pad = paddingBufferFor(entry.size);
-        if (pad !== null) {
-          await writeChunkToStream(gzip, pad);
-        }
-      }
-    }
+          entryIndex += 1;
+          let headerName = entry.archivePath;
+          if (needsPaxHeader(entry.archivePath)) {
+            const paxData = formatPaxRecord('path', entry.archivePath);
+            const paxHeader = makeUstarHeader({
+              name: `PaxHeaders.0/${String(entryIndex)}`,
+              mode: 0o644,
+              size: paxData.length,
+              mtimeSec: entry.mtimeSec,
+              typeflag: 'x',
+            });
+            await writeChunkToStream(gzip, paxHeader);
+            await writeChunkToStream(gzip, paxData);
+            const paxPad = paddingBufferFor(paxData.length);
+            if (paxPad !== null) {
+              await writeChunkToStream(gzip, paxPad);
+            }
+            headerName = safeAsciiFallbackName(entry.archivePath, entryIndex);
+          }
 
-    await writeChunkToStream(gzip, Buffer.alloc(TAR_BLOCK_SIZE * 2, 0));
-    gzip.end();
-    await gzipFinished;
-  } catch {
-    gzip.destroy();
-    res.destroy();
+          const header = makeUstarHeader({
+            name: headerName,
+            mode: entry.type === 'dir' ? 0o755 : 0o644,
+            size: entry.size,
+            mtimeSec: entry.mtimeSec,
+            typeflag: entry.type === 'dir' ? '5' : '0',
+          });
+          await writeChunkToStream(gzip, header);
+
+          if (entry.type === 'file' && entry.size > 0) {
+            let remaining = entry.size;
+            const fileStream = createReadStream(entry.absPath);
+            activeReadStream = fileStream;
+            try {
+              for await (const rawChunk of fileStream) {
+                if (aborted) {
+                  throw new Error('Client disconnected');
+                }
+                const buf =
+                  typeof rawChunk === 'string'
+                    ? Buffer.from(rawChunk, 'utf8')
+                    : Buffer.from(rawChunk as Uint8Array);
+                if (remaining <= 0) {
+                  break;
+                }
+                const slice = buf.length > remaining ? buf.subarray(0, remaining) : buf;
+                await writeChunkToStream(gzip, slice);
+                remaining -= slice.length;
+              }
+            } finally {
+              activeReadStream = null;
+              if (!fileStream.destroyed) {
+                fileStream.destroy();
+              }
+            }
+            if (remaining > 0) {
+              throw new Error(
+                `Backup source file truncated during archiving: ${entry.archivePath}`,
+              );
+            }
+            const pad = paddingBufferFor(entry.size);
+            if (pad !== null) {
+              await writeChunkToStream(gzip, pad);
+            }
+          }
+        }
+
+        if (aborted) {
+          throw new Error('Client disconnected');
+        }
+        await writeChunkToStream(gzip, Buffer.alloc(TAR_BLOCK_SIZE * 2, 0));
+        gzip.end();
+        await gzipEnded;
+        if (!aborted && !res.destroyed) {
+          shouldEndResponse = true;
+        }
+      } catch {
+        gzip.destroy();
+        res.destroy();
+      } finally {
+        if (onGzipError !== undefined) gzip.off('error', onGzipError);
+        if (onResError !== undefined) res.off('error', onResError);
+        if (onGzipEnd !== undefined) gzip.off('end', onGzipEnd);
+        if (onResCloseDone !== undefined) res.off('close', onResCloseDone);
+        res.off('close', onResClose);
+      }
+    },
+  );
+  if (!locked.ok) {
+    sendEnvelope(res, failureOf(locked.failure));
+    return;
+  }
+  if (shouldEndResponse && !res.writableEnded && !res.destroyed) {
+    await new Promise<void>((resolveDone) => {
+      const done = (): void => {
+        res.off('finish', done);
+        res.off('close', done);
+        res.off('error', done);
+        resolveDone();
+      };
+      res.once('finish', done);
+      res.once('close', done);
+      res.once('error', done);
+      res.end();
+    });
   }
 }
 

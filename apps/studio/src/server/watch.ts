@@ -38,6 +38,7 @@ export class ProjectWatcher {
     private readonly onChange: (path: string) => void,
     private readonly now: () => number = Date.now,
     private readonly onCollabChange?: (path: string) => void,
+    private readonly onAuthChange?: () => void,
   ) {}
 
   start(root: string): void {
@@ -87,6 +88,9 @@ export class ProjectWatcher {
       return;
     }
     const relative = filename.split('\\').join('/').replace(/^\.\//u, '');
+    if (isAuthWatchedPath(relative)) {
+      this.onAuthChange?.();
+    }
     if (isCollabWatchedPath(relative)) {
       this.onCollabChange?.(relative);
     }
@@ -138,6 +142,13 @@ export class ProjectWatcher {
     }
     this.onChange(relative);
   }
+}
+
+function isAuthWatchedPath(relative: string): boolean {
+  if (relative.endsWith('.tmp') || relative.includes('.tmp.')) {
+    return false;
+  }
+  return relative === '.studio/auth.json' || relative === '.studio/sessions.json';
 }
 
 /**

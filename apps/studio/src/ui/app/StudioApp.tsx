@@ -122,6 +122,7 @@ interface AuthBootState {
   readonly authMode: AuthModeView;
   readonly initialized: boolean;
   readonly projectInitialized: boolean;
+  readonly projectCorrupt?: boolean;
   readonly authenticated: boolean;
   readonly setupCodeRequired: boolean;
   readonly lockRetryAfterSec?: number;
@@ -551,6 +552,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
           authMode: status.authMode,
           initialized: status.initialized,
           projectInitialized: status.projectInitialized !== false,
+          ...(status.projectCorrupt === true ? { projectCorrupt: true } : {}),
           authenticated: status.authMode === 'server-session' ? status.authenticated : true,
           setupCodeRequired: status.setupCodeRequired,
           ...(status.lockRetryAfterSec === undefined
@@ -1409,6 +1411,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                   client={client}
                   onLogout={handleLogout}
                   onProjectReady={handleProjectReady}
+                  {...(authBoot.projectCorrupt === true ? { projectCorrupt: true } : {})}
                 />
               ) : (
                 <AppShell

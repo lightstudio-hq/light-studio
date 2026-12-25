@@ -18,7 +18,7 @@
 ## 2. 信封
 
 成功：`{ ok: true, value: <载荷> }`；失败：`{ ok: false, errorKind, diagnostics? }`。
-`errorKind` 取值与 `skill-commands.md` §3.4 一致（`usage` / `precondition` / `schema` / `diagnostics` / `readonly` / `locked` / `env` / `internal` / `version`）。HTTP 状态码：业务失败统一 `200`（界面按 `errorKind` 分支），仅鉴权/路由错误用 `401/403/404`。
+`errorKind` 取值与 `skill-commands.md` §3.4 一致（`usage` / `precondition` / `schema` / `diagnostics` / `readonly` / `locked` / `env` / `internal` / `version`）。HTTP 状态码：业务失败统一 `200`（界面按 `errorKind` 分支），仅鉴权/路由错误用 `401/403/404`，请求体超过 `1 MiB` 上限时返回 `413` 并附 `Connection: close`。
 
 ## 3. 路由
 
@@ -135,7 +135,7 @@
 - **服务配置选项（`StudioServerOptions`）**：扩展可选字段 `runtimeMode?: 'desktop' | 'server'`、`authMode?: 'desktop-token' | 'server-session'`、`adminOrigin?: string`、`uiBasePrefix?: string`（默认 `/admin/`）、`webRoot?: string`、`keepReleases?: number`（默认 `3`）、`maxUploadFileBytes?: number`（默认 `104857600` 即 `100 MiB`）、`maxStorageBytes?: number`、`maxRestoreArchiveBytes?: number`（默认 `536870912` 即 `512 MiB`）、`maxRestoreExtractedBytes?: number`（默认 `2147483648` 即 `2 GiB`）、`setupCode?: string`。
 - **空目录冷启动探测**：在 `runtimeMode === 'server'` 下，若 `PSB_PROJECT_ROOT` 尚不存在、为空目录或仅含 `.studio/`（尚未建站），服务端允许正常启动并将 `service.root` 保持 `null`（`/api/auth/status` 返回 `projectInitialized: false`），等待站长在浏览器 `/admin/` 引导建站或上传 `.tar.gz` 备份包恢复；若目录指向普通文件或非空杂乱目录（非合法项目且存在 `.studio/` 以外的条目），仍明确拒绝启动并退出。
 - **同域路径与代理**：Node 进程仍绑定 `127.0.0.1`（或容器私有桥接），由 Nginx/Caddy 负责 HTTPS 终结与将 `/` 指向 `PSB_WEB_ROOT/current`，同时将 `location ^~ /admin/` 与 `location ^~ /api/` 透传至 Studio 服务；启动即钉死单一 `PSB_PROJECT_ROOT`。
-- **会话与来源校验（`server-session`）**：除 `/api/health`、`GET /api/auth/status`、`POST /api/auth/setup`、`POST /api/auth/login` 豁免白名单外，其余 `/api/*`（含 `/api/preview/*`、`/api/events`、`/api/asset/*`）均校验 `HttpOnly; SameSite=Lax`（公网 HTTPS 附 `Secure`）签名 Cookie `psb_session`，缺失或已吊销返回 `401 { ok: false, errorKind: 'precondition', reason: 'session' }`；跨站 `Sec-Fetch-Site === 'cross-site'` 或 `Origin` 不在 `PSB_ADMIN_ORIGIN` 白名单返回 `403 { ok: false, errorKind: 'precondition', reason: 'origin' }`。
+- **会话与来源校验（`server-session`）**：除 `/api/health`、`GET /api/auth/status`、`POST /api/auth/setup`、`POST /api/auth/login` 豁免白名单外，其余 `/api/*`（含 `/api/preview/*`、`/api/events`、`/api/asset/*`）均校验 `HttpOnly; SameSite=Lax; Path=/api`（公网 HTTPS 附 `Secure`）签名 Cookie `psb_session`，缺失或已吊销返回 `401 { ok: false, errorKind: 'precondition', reason: 'session' }`；出现 `Sec-Fetch-Site` 且不为 `same-origin`/`none`（含 `cross-site` 与 `same-site`），或 `Origin` 不在 `PSB_ADMIN_ORIGIN` 白名单，均返回 `403 { ok: false, errorKind: 'precondition', reason: 'origin' }`。
 
 ### 6.2 自托管新增 HTTP 路由
 
@@ -167,7 +167,8 @@
 4. `POST /api/import/apply`
 5. `GET /api/import/thumb/:sha`
 6. `POST /api/mcp/apply`
-7. `GET / POST /api/deploy/*`（第 2 期桌面端多平台一键同步接口，见 §7）
+7. `POST /api/export` 与 `POST /api/check-export`（仅本机导出至宿主目录；自托管模式请使用 `POST /api/backup/archive`）
+8. `GET / POST /api/deploy/*`（第 2 期桌面端多平台一键同步接口，见 §7）
 
 ### 6.4 HEIC 与相机 RAW 轻量上传及预览约定（ADR-0098 / D-295～D-296）
 

@@ -637,7 +637,7 @@ describe('阶段 6 三步发布层次与自托管版本回切', () => {
       }),
     );
     expect(serverOut).not.toContain('data-psb="export-reveal"');
-    expect(serverOut).toContain('data-psb="export-zip"');
+    expect(serverOut).not.toContain('data-psb="export-zip"');
     expect(serverOut).toContain('data-psb="publish-rollback-panel"');
     expect(serverOut).toContain('data-psb="publish-rollback-btn"');
     expect(serverOut).toContain('切回上一发布版本');

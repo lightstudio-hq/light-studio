@@ -9,6 +9,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 
+import { isProjectRoot } from '@psb/project-io';
 import { createMcpServer } from '@psb/skill-cli';
 
 import { checkAuth, checkBinaryChunkCsrf, isJsonWriteRequest, normalizeOrigin } from './auth.js';
@@ -138,7 +139,11 @@ import { handleTasteRoutes } from './routes-ai/taste-routes.js';
 import type { AiRouteContext, AiRouteHandler } from './routes-ai/types.js';
 
 /** 事件流订阅：`/api/events`（token 照查——EventSource 带不了头，客户端用 fetch 流）。 */
-function openEventStream(res: ServerResponse, hub: EventHub): void {
+function openEventStream(
+  res: ServerResponse,
+  hub: EventHub,
+  meta?: { readonly sid?: string },
+): void {
   if (hub.isFull) {
     const payload = JSON.stringify({
       ok: false,
@@ -159,7 +164,7 @@ function openEventStream(res: ServerResponse, hub: EventHub): void {
     'x-accel-buffering': 'no',
   });
   res.write('retry: 3000\n\n');
-  hub.add(res);
+  hub.add(res, meta);
 }
 
 export interface RouterDeps {
@@ -201,6 +206,8 @@ function isDesktopOnlyRoute(pathname: string): boolean {
     pathname === '/api/open' ||
     pathname === '/api/import/scan' ||
     pathname === '/api/import/apply' ||
+    pathname === '/api/export' ||
+    pathname === '/api/check-export' ||
     pathname === '/api/mcp/apply' ||
     pathname === '/api/deploy' ||
     pathname.startsWith('/api/deploy/') ||
@@ -468,6 +475,18 @@ export async function handleRequest(
       sendTransportFailure(res, notFound(`${method} ${pathname}`));
       return;
     }
+    if (authMode === 'server-session' && deps.serverAuth !== undefined) {
+      const session = await deps.serverAuth.authenticateRequest(req);
+      if (session === null) {
+        sendTransportFailure(res, {
+          status: 401,
+          body: { ok: false, errorKind: 'precondition', reason: 'session' },
+        });
+        return;
+      }
+      openEventStream(res, deps.hub, { sid: session.sid });
+      return;
+    }
     openEventStream(res, deps.hub);
     return;
   }
@@ -492,6 +511,9 @@ export async function handleRequest(
         'content-type': contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy':
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; connect-src 'none'; base-uri 'self'",
       });
       res.end(bytes);
     },
@@ -1392,13 +1414,19 @@ export async function handleRequest(
     case '/api/auth/status':
       await respondRead(res, method, pathname, async () => {
         if (authMode === 'server-session' && deps.serverAuth !== undefined) {
+          const authStatus = await deps.serverAuth.getStatus(
+            req,
+            runtimeMode,
+            runtimeMode === 'server' ? deps.service.root !== null : undefined,
+          );
+          const projectCorrupt =
+            runtimeMode === 'server' &&
+            deps.service.root === null &&
+            deps.pinnedProjectRoot !== undefined &&
+            (await isProjectRoot(deps.pinnedProjectRoot));
           sendEnvelope(res, {
             ok: true,
-            value: await deps.serverAuth.getStatus(
-              req,
-              runtimeMode,
-              runtimeMode === 'server' ? deps.service.root !== null : undefined,
-            ),
+            value: projectCorrupt ? { ...authStatus, projectCorrupt: true } : authStatus,
           });
           return;
         }
@@ -1550,6 +1578,7 @@ export async function handleRequest(
     case '/api/backup/archive':
       await respondWrite(res, req, method, pathname, async (body) => {
         await streamProjectBackupArchive(res, deps.service.root, body, {
+          appVersion: deps.service.appVersion,
           now: deps.service.importDeps.now,
         });
       });
@@ -1597,7 +1626,7 @@ export async function handleRequest(
             res,
             await restoreManager.initRestore({
               root: targetRoot,
-              hasProject: deps.service.root !== null,
+              hasProject: deps.service.root !== null || (await isProjectRoot(targetRoot)),
               runningTaskKind:
                 deps.service.runningTaskKind === 'build' ||
                 deps.service.runningTaskKind === 'publish'
@@ -2184,7 +2213,10 @@ export async function handleRequest(
           sendEnvelope(res, usageFailure('body', '{} 或省略', describeType(body)));
           return;
         }
-        sendEnvelope(res, await reapplyProjectMediaProtection(deps.service.root));
+        sendEnvelope(
+          res,
+          await reapplyProjectMediaProtection(deps.service.root, deps.service.importDeps),
+        );
       });
       return;
     case '/api/content/assets/batch':
@@ -2842,7 +2874,11 @@ async function respondWrite(
   }
   const body = await readJsonBody(req);
   if (!body.ok) {
-    sendEnvelope(res, usageFailure('body', 'application/json', body.reason));
+    sendEnvelope(
+      res,
+      usageFailure('body', 'application/json', body.reason),
+      body.reason === 'too-large' ? 413 : 200,
+    );
     return;
   }
   await handle(body.value);
@@ -2973,6 +3009,7 @@ function sendRawJson(
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'content-length': String(Buffer.byteLength(payload)),
+    ...(status === 413 ? { connection: 'close' } : {}),
     ...(extraHeaders ?? {}),
   });
   res.end(payload);

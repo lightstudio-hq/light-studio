@@ -28,6 +28,7 @@ import { formatBytes } from '../features/import/import-model.js';
 
 export interface ServerOnboardingGateProps {
   readonly client: StudioClient;
+  readonly projectCorrupt?: boolean;
   readonly onProjectReady: () => void;
   readonly onLogout: () => Promise<void>;
 }
@@ -43,7 +44,9 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
   const fileInputId = useId();
 
   const [theme, setTheme] = useState<OnboardingTheme>(() => readOnboardingTheme());
-  const [tab, setTab] = useState<OnboardingTab>('create');
+  const [tab, setTab] = useState<OnboardingTab>(
+    props.projectCorrupt === true ? 'restore' : 'create',
+  );
   const [siteName, setSiteName] = useState(authText.siteNameDefault);
   const [siteNameTouched, setSiteNameTouched] = useState(false);
   const [prevLang, setPrevLang] = useState(lang);
@@ -163,7 +166,7 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
     setErrorText(null);
     setProgress(null);
     void uploadAndRestoreBackup(props.client, selectedFile, {
-      confirmReplace: false,
+      confirmReplace: props.projectCorrupt === true,
       onProgress: (next) => {
         setProgress(next);
       },

@@ -10,7 +10,7 @@
  * 仍然是 token（跨源页面拿不到 .studio/session.json 里的值）。
  */
 
-import { randomBytes } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -66,14 +66,23 @@ export function isLoopbackOrigin(origin: string): boolean {
  */
 export function checkAuth(headers: IncomingHttpHeaders, token: string): TransportFailure | null {
   const supplied = headers['x-psb-token'];
-  if (typeof supplied !== 'string' || supplied !== token) {
+  if (typeof supplied !== 'string' || token.length === 0) {
+    return {
+      status: 401,
+      body: { ok: false, errorKind: 'precondition', reason: 'token' },
+    };
+  }
+  const suppliedBuf = Buffer.from(supplied, 'utf8');
+  const expectedBuf = Buffer.from(token, 'utf8');
+  if (suppliedBuf.length !== expectedBuf.length || !timingSafeEqual(suppliedBuf, expectedBuf)) {
     return {
       status: 401,
       body: { ok: false, errorKind: 'precondition', reason: 'token' },
     };
   }
 
-  if (headers['sec-fetch-site'] === 'cross-site') {
+  const secFetchSite = headers['sec-fetch-site'];
+  if (secFetchSite !== undefined && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
     return {
       status: 403,
       body: { ok: false, errorKind: 'precondition', reason: 'origin' },
