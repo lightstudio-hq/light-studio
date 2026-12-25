@@ -79,7 +79,7 @@ sources:
 
 3. **批量修正 MIME 类型与缓存响应头**：
    - 实测 `coscli sync` 刚上传完时，`.avif` 和 `.mjs` 默认 `Content-Type` 会变成 `application/octet-stream`，且所有文件均无 `Cache-Control`（COS 不读取包内 `_headers`）。
-   - 用 `cos-python-sdk-v5` 对桶内对象执行一次 `copy_object(..., CopyStatus='Replaced')`（**注意该 SDK 参数名是 `CopyStatus='Replaced'`，不是 `MetadataDirective`**），统一修正 MIME 并拆分缓存策略：`*.html` 设为 `no-cache`，`*/assets/*` 设为 `public, max-age=31536000, immutable`：
+   - 用 `cos-python-sdk-v5` 对桶内对象执行一次 `copy_object(..., CopyStatus='Replaced')`（**注意该 SDK 参数名是 `CopyStatus='Replaced'`，不是 `MetadataDirective`**），统一修正 MIME 并拆分缓存策略：`*.html` 设为 `no-cache`，单语言平铺 `assets/*` 与多语言 `*/assets/*`（判定 `key.startswith("assets/") or "/assets/" in key`）均设为 `public, max-age=31536000, immutable`：
 
    ```python
    MIME_MAP = {

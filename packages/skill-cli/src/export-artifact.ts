@@ -75,16 +75,26 @@ export function productionV2Manifest(value: unknown): FormalLocale['manifest'] |
 
 /**
  * 枚举 dist 下的正式语言目录：非点开头一级目录，须含 production v2 清单。
+ * 若传入 allowedLocales，则在读盘前按站点当前语言列表过滤，忽略删除语言后遗留的旧目录。
  * 坏 JSON 是 dist 状态异常（invalid-state），无 manifest 的杂目录跳过。
  */
-export async function formalLocaleDirectories(distRoot: string): Promise<FormalLocaleResult> {
+export async function formalLocaleDirectories(
+  distRoot: string,
+  allowedLocales?: readonly string[],
+): Promise<FormalLocaleResult> {
   let entries;
   try {
     entries = await readdir(distRoot, { withFileTypes: true });
   } catch (error) {
     return { ok: false, failure: envFailure(error) };
   }
-  const candidates = entries.filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'));
+  const allowSet = allowedLocales === undefined ? null : new Set(allowedLocales);
+  const candidates = entries.filter(
+    (entry) =>
+      entry.isDirectory() &&
+      !entry.name.startsWith('.') &&
+      (allowSet === null || allowSet.has(entry.name)),
+  );
   const accepted: FormalLocale[] = [];
   for (const candidate of candidates) {
     const manifestPath = join(distRoot, candidate.name, MANIFEST_FILE);

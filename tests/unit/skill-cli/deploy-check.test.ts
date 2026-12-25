@@ -338,6 +338,52 @@ describe('psb deploy-check 线上公网无缓存巡检', () => {
     expect(val.items.some((i) => i.code === 'live.asset_short_cache')).toBe(true);
   });
 
+  it('tencent-cos 检出短缓存告警；meta refresh 属性反序与单引号、语言入口异常与缺失图片 MIME 均能识别（AUD-153 / AUD-158）', async () => {
+    const { baseUrl } = await startTestServer((req, res) => {
+      if (req.url === '/') {
+        res.writeHead(200, {
+          'Content-Type': 'text/html; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(
+          `<!doctype html><html><head><meta content="0; url='./zh-CN/index.html'" http-equiv="refresh"></head><body></body></html>`,
+        );
+        return;
+      }
+      if (req.url === '/zh-CN/index.html') {
+        res.writeHead(200, {
+          'Content-Type': 'text/plain',
+          'Cache-Control': 'public, max-age=31536000, immutable',
+        });
+        res.end('<!doctype html><html><body><img src="assets/shot.webp" alt="x"></body></html>');
+        return;
+      }
+      if (req.url === '/zh-CN/assets/shot.webp') {
+        res.writeHead(200, {
+          'Cache-Control': 'public, max-age=60',
+        });
+        res.end(Buffer.from('webp-bytes'));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    const outcome = await runDeployCheck(
+      { cwd: process.cwd(), deps: makeDeps(process.cwd()).deps, json: true },
+      {
+        global: { root: process.cwd(), waitSeconds: 0, noCommit: false, quiet: true },
+        deployCheck: { platform: 'tencent-cos', url: `${baseUrl}/`, timeoutMs: 5000 },
+      },
+      { blockPrivateNetwork: false },
+    );
+    const val = outcome.value as DeployCheckValue;
+    expect(val.items.some((i) => i.code === 'live.locale_content_type')).toBe(true);
+    expect(val.items.some((i) => i.code === 'live.html_long_cache')).toBe(true);
+    expect(val.items.some((i) => i.code === 'live.asset_mime')).toBe(true);
+    expect(val.items.some((i) => i.code === 'live.asset_short_cache')).toBe(true);
+  });
+
   it('不可达网址优雅返回 live.unreachable 错误而不崩溃', async () => {
     const srv = await startTestServer((_, res) => {
       res.end('ok');

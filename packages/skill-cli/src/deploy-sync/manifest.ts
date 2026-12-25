@@ -201,7 +201,7 @@ export async function collectDeployReadyBundle(
     return { ok: false, failure: preconditionError('dist-missing', DIST_DIR) };
   }
 
-  const formal = await formalLocaleDirectories(distRoot);
+  const formal = await formalLocaleDirectories(distRoot, project.site.locales);
   if (!formal.ok) {
     return { ok: false, failure: formal.failure };
   }
@@ -288,9 +288,12 @@ export async function collectDeployReadyBundle(
   let totalBytes = 0;
   let maxFileBytes = 0;
   let maxFilePath = '';
+  const headersBytes = fileMap.get('_headers');
+  const headersText = headersBytes ? new TextDecoder().decode(headersBytes) : defaultHeaders;
 
   for (const filePath of sortedPaths) {
     const bytes = fileMap.get(filePath)!;
+    fileMap.delete(filePath);
     totalBytes += bytes.byteLength;
     if (bytes.byteLength >= maxFileBytes) {
       maxFileBytes = bytes.byteLength;
@@ -304,9 +307,7 @@ export async function collectDeployReadyBundle(
       cacheControl: cacheControlForPath(filePath),
     });
   }
-
-  const headersBytes = fileMap.get('_headers');
-  const headersText = headersBytes ? new TextDecoder().decode(headersBytes) : defaultHeaders;
+  fileMap.clear();
 
   const rawBase = project.site.basePath.trim();
   const basePath =

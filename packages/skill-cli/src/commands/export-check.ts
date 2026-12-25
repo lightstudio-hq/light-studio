@@ -115,7 +115,12 @@ export async function checkExportedSite(
       return failed(preconditionError('dist-missing', DIST_DIR));
     return failed(envFailure(error));
   }
-  const formal = await formalLocaleDirectories(distRoot);
+  const projectDoc = await readProjectDocument(root);
+  const allowedLocales =
+    projectDoc.ok && projectDoc.value.kind === 'v2'
+      ? projectDoc.value.value.site.locales
+      : undefined;
+  const formal = await formalLocaleDirectories(distRoot, allowedLocales);
   if (!formal.ok) return failed(formal.failure);
   if (formal.locales.length === 0) return failed(preconditionError('dist-missing', DIST_DIR));
 
@@ -126,11 +131,7 @@ export async function checkExportedSite(
     return failed(envFailure(error));
   }
 
-  const projectDoc = await readProjectDocument(root);
-  const projectMultiLocale =
-    projectDoc.ok && projectDoc.value.kind === 'v2'
-      ? projectDoc.value.value.site.locales.length > 1
-      : false;
+  const projectMultiLocale = allowedLocales !== undefined ? allowedLocales.length > 1 : false;
   const isMultiLocale = formal.locales.length > 1 || projectMultiLocale;
 
   const artifacts: ExportSiteArtifact[] = [];

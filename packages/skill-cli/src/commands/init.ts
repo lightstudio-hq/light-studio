@@ -569,7 +569,7 @@ async function writeSkeleton(
 
   if (init.assetsDir !== undefined) {
     progress(`导入素材：${init.assetsDir}`);
-    const result = await importAssets(ctx, init, root, trace);
+    const result = await importAssets(ctx, init, root, trace, global.quiet);
     if (result.assets.length > 0) {
       // 裸 JSON 数组：`project.ts` 的 `AssetSchema.array()` 读的就是这个形态（data-model.md §4）。
       const indexPath = join(root, 'content', ASSETS_FILE_NAME);
@@ -890,6 +890,7 @@ async function importAssets(
   init: InitArgs,
   root: string,
   trace: InitTrace,
+  quiet: boolean,
 ): Promise<{ assets: Asset[]; created: string[] }> {
   const sourceDir = init.assetsDir;
   if (sourceDir === undefined) {
@@ -906,7 +907,7 @@ async function importAssets(
     const meta = await readImageMeta(file).catch(() => null);
     if (meta === null) {
       // 扩展名像图片、内容读不出来：跳过而不是猜测（§5.1 只收能确定元数据的图）。
-      if (!ctx.deps.env['PSB_QUIET']) {
+      if (!quiet && !ctx.deps.env['PSB_QUIET']) {
         ctx.deps.stderr(`psb: init 跳过无法识别的图片：${file}\n`);
       }
       continue;

@@ -329,6 +329,10 @@ describe('deploy-sync 受管差量防误删、快照留存与目标配置脱敏'
     expect(debugText).not.toContain('AK1');
     expect(debugText).not.toContain('SUPER_SECRET_OSS_KEY');
     expect(debugText).not.toContain(rawSig);
+    expect(debugText).toContain('[REDACTED]');
+    // 1~3 字符短密钥只按非字母数字边界脱敏，不误伤普通英文单词或 [REDACTED]
+    const red = sanitizeSecretText('key=ab about [REDACTED] AK1', ['ab', 'R', 'AK1']);
+    expect(red).toBe('key=[REDACTED] about [REDACTED] [REDACTED]');
   });
 
   it('快照按 (platform, targetKey) 分组保留上限，且存在损坏发布记录时 GC fail-closed 不删任何 blob', async () => {

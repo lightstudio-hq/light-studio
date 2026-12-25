@@ -195,13 +195,21 @@ export function isDeployDebugEnabled(
   return raw === '1' || raw === 'true';
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+}
+
 export function sanitizeSecretText(text: string, secrets: readonly string[] = []): string {
   let cleaned = text;
-  for (const secret of secrets) {
-    const trimmed = secret.trim();
-    if (trimmed.length >= 4) {
-      cleaned = cleaned.replaceAll(trimmed, '[REDACTED]');
-    }
+  const uniqueSecrets = [
+    ...new Set(secrets.map((secret) => secret.trim()).filter((secret) => secret.length > 0)),
+  ].sort((a, b) => b.length - a.length);
+  if (uniqueSecrets.length > 0) {
+    const patterns = uniqueSecrets.map((secret) => {
+      const escaped = escapeRegExp(secret);
+      return secret.length >= 4 ? escaped : `(?<![A-Za-z0-9])${escaped}(?![A-Za-z0-9])`;
+    });
+    cleaned = cleaned.replaceAll(new RegExp(patterns.join('|'), 'gu'), '[REDACTED]');
   }
   cleaned = cleaned
     .replaceAll(/Bearer\s+[A-Za-z0-9._~+/=-]{6,}/giu, 'Bearer [REDACTED]')

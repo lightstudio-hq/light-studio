@@ -46,7 +46,12 @@ import {
 } from '../export-artifact.js';
 import { preconditionError, usageError, versionError } from '../errors.js';
 import { buildCloudflareHeaders, buildMultiLocaleGatewayHtml } from '../export-scaffold.js';
-import { dosDateTimeOf, createZip, type ZipEntryInput } from '../zip.js';
+import {
+  assertSafeZipEntryName,
+  dosDateTimeOf,
+  writeZipToHandle,
+  type ZipStreamSource,
+} from '../zip.js';
 import { failed, succeeded, type CommandContext, type CommandOutcome } from '../types.js';
 
 export async function runExport(
@@ -88,7 +93,7 @@ export async function runExport(
   }
 
   // —— 正式产物判定（只读）：非点开头一级目录且含 production v2 manifest ——
-  const formal = await formalLocaleDirectories(distRoot);
+  const formal = await formalLocaleDirectories(distRoot, project.site.locales);
   if (!formal.ok) {
     return failed(formal.failure);
   }
@@ -167,11 +172,15 @@ export async function runExport(
   }
 
   const { dosDate, dosTime } = dosDateTimeOf(ctx.deps.now());
-  const entries: ZipEntryInput[] = [];
+  const sources: ZipStreamSource[] = [];
   const entryNames = new Set<string>();
   for (const file of files) {
-    const data = new Uint8Array(await readFile(file.path));
-    entries.push({ name: file.name, data, dosDate, dosTime });
+    sources.push({
+      name: file.name,
+      readData: async () => new Uint8Array(await readFile(file.path)),
+      dosDate,
+      dosTime,
+    });
     entryNames.add(file.name);
   }
 
@@ -180,7 +189,12 @@ export async function runExport(
       return;
     }
     const data = typeof content === 'string' ? new TextEncoder().encode(content) : content;
-    entries.push({ name, data, dosDate, dosTime });
+    sources.push({
+      name,
+      readData: () => Promise.resolve(data),
+      dosDate,
+      dosTime,
+    });
     entryNames.add(name);
   };
 
@@ -207,9 +221,13 @@ export async function runExport(
     addScaffoldEntry('robots.txt', 'User-agent: *\nAllow: /\n');
   }
 
-  let archive;
   try {
-    archive = createZip(entries);
+    if (sources.length > 0xffff) {
+      throw new Error('zip: too many entries');
+    }
+    for (const source of sources) {
+      assertSafeZipEntryName(source.name);
+    }
   } catch (error) {
     return failed(envFailure(error));
   }
@@ -234,8 +252,9 @@ export async function runExport(
     }
     return failed(envFailure(error));
   }
+  let archive: { readonly entries: number; readonly bytes: number };
   try {
-    await fd.writeFile(archive.bytes);
+    archive = await writeZipToHandle(fd, sources);
   } catch (error) {
     await fd.close().catch(() => undefined);
     // 只清理自己创建的残片：此刻 fd 由本进程以 wx 创建成功，目标属于本写入者。
@@ -250,7 +269,7 @@ export async function runExport(
   return succeeded({
     out: input.exportArgs.out,
     files: archive.entries,
-    bytes: archive.bytes.byteLength,
+    bytes: archive.bytes,
   });
 }
 

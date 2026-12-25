@@ -109,7 +109,10 @@ async function cfJson<T>(
 
 function resolveProductionUrl(target: CloudflarePagesTarget, subdomain?: string): string {
   if (target.customDomain !== undefined && target.customDomain.trim() !== '') {
-    return `https://${target.customDomain.trim().replace(/^https?:\/\//iu, '')}`;
+    return `https://${target.customDomain
+      .trim()
+      .replace(/^https?:\/\//iu, '')
+      .replace(/\/+$/u, '')}`;
   }
   if (subdomain !== undefined && subdomain.trim() !== '') {
     return subdomain.includes('.') ? `https://${subdomain}` : `https://${subdomain}.pages.dev`;
@@ -151,12 +154,15 @@ async function verifyProjectAndUrl(
   target: CloudflarePagesTarget,
   creds: CloudflarePagesCredentials,
   options: CloudflareProviderOptions,
-): Promise<{ readonly resolvedUrl: string }> {
+): Promise<{ readonly resolvedUrl: string; readonly productionBranch?: string }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiBase = (options.apiBaseUrl ?? DEFAULT_CF_API).replace(/\/+$/u, '');
   const accountId = encodeURIComponent(target.accountId.trim());
   const projectName = encodeURIComponent(target.projectName.trim());
-  const projectInfo = await cfJson<{ readonly subdomain?: string }>(
+  const projectInfo = await cfJson<{
+    readonly subdomain?: string;
+    readonly production_branch?: string;
+  }>(
     fetchImpl,
     `${apiBase}/accounts/${accountId}/pages/projects/${projectName}`,
     creds.apiToken,
@@ -164,8 +170,10 @@ async function verifyProjectAndUrl(
     { method: 'GET' },
     retryOptsOf(options),
   );
+  const productionBranch = projectInfo?.production_branch?.trim();
   return {
     resolvedUrl: resolveProductionUrl(target, projectInfo?.subdomain),
+    ...(productionBranch ? { productionBranch } : {}),
   };
 }
 
@@ -230,6 +238,7 @@ async function getUploadJwtAndMissing(
 ): Promise<{
   readonly uploadJwt: string;
   readonly resolvedUrl: string;
+  readonly productionBranch?: string;
   readonly manifest: Record<string, string>;
   readonly hashByPath: Map<string, string>;
   readonly missingHashes: Set<string>;
@@ -240,7 +249,20 @@ async function getUploadJwtAndMissing(
   const projectName = encodeURIComponent(target.projectName.trim());
   const secrets = [creds.apiToken];
 
-  const { resolvedUrl } = await verifyProjectAndUrl(target, creds, options);
+  const { resolvedUrl, productionBranch } = await verifyProjectAndUrl(target, creds, options);
+  const trimmedBranch = target.branch.trim();
+  if (productionBranch !== undefined && trimmedBranch !== '') {
+    if (target.environment === 'production' && trimmedBranch !== productionBranch) {
+      throw new Error(
+        `表单保存的分支（${trimmedBranch}）与 Cloudflare 项目的生产分支（${productionBranch}）不一致，继续上传会落到预览环境而非生产环境。`,
+      );
+    }
+    if (target.environment === 'preview' && trimmedBranch === productionBranch) {
+      throw new Error(
+        `预览环境不能使用 Cloudflare 项目的生产分支（${productionBranch}），否则会覆盖线上生产站点。`,
+      );
+    }
+  }
   const tokenResp = await cfJson<{ readonly jwt?: string }>(
     fetchImpl,
     `${apiBase}/accounts/${accountId}/pages/projects/${projectName}/upload-token`,
@@ -290,7 +312,14 @@ async function getUploadJwtAndMissing(
     }
   }
 
-  return { uploadJwt, resolvedUrl, manifest, hashByPath, missingHashes };
+  return {
+    uploadJwt,
+    resolvedUrl,
+    ...(productionBranch === undefined ? {} : { productionBranch }),
+    manifest,
+    hashByPath,
+    missingHashes,
+  };
 }
 
 export async function planCloudflarePages(
@@ -511,8 +540,9 @@ export async function syncCloudflarePages(
   onProgress?.({ phase: 'poll', done: 0, total: 1 });
   const form = new FormData();
   form.set('manifest', JSON.stringify(manifest));
-  if (target.environment === 'preview' && target.branch.trim() !== '') {
-    form.set('branch', target.branch.trim());
+  const trimmedBranch = target.branch.trim();
+  if (trimmedBranch !== '') {
+    form.set('branch', trimmedBranch);
   }
 
   const created = await cfJson<{ readonly id?: string; readonly url?: string }>(
@@ -567,6 +597,15 @@ export async function rollbackCloudflarePages(
   options: CloudflareProviderOptions = {},
   onProgress?: (p: DeploySyncProgress) => void,
 ): Promise<{ readonly url: string; readonly remoteDeploymentId: string }> {
+  if (target.environment === 'preview') {
+    throw new Error(
+      'Cloudflare Pages 仅支持对生产环境（production）部署执行退回，不支持预览环境（preview）。',
+    );
+  }
+  const trimmedDeploymentId = deploymentId.trim();
+  if (trimmedDeploymentId === '') {
+    throw new Error('缺少需要退回的 Cloudflare Pages 部署编号。');
+  }
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiBase = (options.apiBaseUrl ?? DEFAULT_CF_API).replace(/\/+$/u, '');
   const accountId = encodeURIComponent(target.accountId.trim());
@@ -578,13 +617,13 @@ export async function rollbackCloudflarePages(
   onProgress?.({ phase: 'poll', done: 0, total: 1 });
   const result = await cfJson<{ readonly id?: string; readonly url?: string }>(
     fetchImpl,
-    `${apiBase}/accounts/${accountId}/pages/projects/${projectName}/deployments/${encodeURIComponent(deploymentId.trim())}/rollback`,
+    `${apiBase}/accounts/${accountId}/pages/projects/${projectName}/deployments/${encodeURIComponent(trimmedDeploymentId)}/rollback`,
     creds.apiToken,
     secrets,
     { method: 'POST' },
     retryOptsOf(options, { maxRetries: 0 }),
   );
-  const activeId = result?.id?.trim() || deploymentId.trim();
+  const activeId = result?.id?.trim() || trimmedDeploymentId;
   await pollCloudflareDeployment(
     fetchImpl,
     apiBase,

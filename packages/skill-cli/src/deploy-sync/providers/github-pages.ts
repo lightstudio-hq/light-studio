@@ -58,7 +58,10 @@ function fromRepoPath(publishDir: '/' | '/docs', repoPath: string): string | nul
 
 function resolveGitHubPagesUrl(target: GitHubPagesTarget, pagesApiUrl?: string): string {
   if (target.customDomain !== undefined && target.customDomain.trim() !== '') {
-    return `https://${target.customDomain.trim().replace(/^https?:\/\//iu, '')}`;
+    return `https://${target.customDomain
+      .trim()
+      .replace(/^https?:\/\//iu, '')
+      .replace(/\/+$/u, '')}`;
   }
   if (pagesApiUrl !== undefined && pagesApiUrl.trim() !== '') {
     return pagesApiUrl.trim().replace(/\/+$/u, '');

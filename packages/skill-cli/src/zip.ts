@@ -10,6 +10,7 @@
  * 注释。UTF-8 名字标志（bit 11）恒置位——Windows 下中文路径的产物名不乱码。
  */
 
+import type { FileHandle } from 'node:fs/promises';
 import { deflateRawSync } from 'node:zlib';
 
 /** CRC-32 查表（IEEE 802.3 多项式，ZIP 规定值）。 */
@@ -81,6 +82,118 @@ class ByteWriter {
     }
     return out;
   }
+
+  writeInto(target: Uint8Array, startOffset: number): number {
+    let offset = startOffset;
+    for (const chunk of this.chunks) {
+      target.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return offset;
+  }
+}
+
+const PRECOMPRESSED_ZIP_EXT_RE = /\.(?:avif|webp|jpe?g|png|woff2|gz|zip)$/iu;
+const MAX_ZIP32_UINT32 = 0xffffffff;
+
+function writeLocalHeader(
+  writer: ByteWriter,
+  method: number,
+  dosTime: number,
+  dosDate: number,
+  crc: number,
+  compressedSize: number,
+  uncompressedSize: number,
+  nameBytes: Uint8Array,
+): void {
+  writer.u32(0x04034b50);
+  writer.u16(20);
+  writer.u16(0x0800);
+  writer.u16(method);
+  writer.u16(dosTime);
+  writer.u16(dosDate);
+  writer.u32(crc);
+  writer.u32(compressedSize);
+  writer.u32(uncompressedSize);
+  writer.u16(nameBytes.length);
+  writer.u16(0);
+  writer.raw(nameBytes);
+}
+
+function writeCentralHeader(
+  central: ByteWriter,
+  method: number,
+  dosTime: number,
+  dosDate: number,
+  crc: number,
+  compressedSize: number,
+  uncompressedSize: number,
+  nameBytes: Uint8Array,
+  offset: number,
+): void {
+  central.u32(0x02014b50);
+  central.u16(20);
+  central.u16(20);
+  central.u16(0x0800);
+  central.u16(method);
+  central.u16(dosTime);
+  central.u16(dosDate);
+  central.u32(crc);
+  central.u32(compressedSize);
+  central.u32(uncompressedSize);
+  central.u16(nameBytes.length);
+  central.u16(0);
+  central.u16(0);
+  central.u16(0);
+  central.u16(0);
+  central.u32(0);
+  central.u32(offset);
+  central.raw(nameBytes);
+}
+
+function buildEocd(count: number, centralSize: number, centralOffset: number): ByteWriter {
+  const eocd = new ByteWriter();
+  eocd.u32(0x06054b50);
+  eocd.u16(0);
+  eocd.u16(0);
+  eocd.u16(count);
+  eocd.u16(count);
+  eocd.u32(centralSize);
+  eocd.u32(centralOffset);
+  eocd.u16(0);
+  return eocd;
+}
+
+function encodeZipPayload(
+  name: string,
+  data: Uint8Array,
+): { readonly payload: Uint8Array; readonly method: number } {
+  if (data.length === 0 || PRECOMPRESSED_ZIP_EXT_RE.test(name)) {
+    return { payload: data, method: 0 };
+  }
+  const deflated = deflateRawSync(data);
+  if (deflated.length < data.length) {
+    return { payload: deflated, method: 8 };
+  }
+  return { payload: data, method: 0 };
+}
+
+async function writeAllToHandle(fd: FileHandle, data: Uint8Array): Promise<void> {
+  let written = 0;
+  while (written < data.byteLength) {
+    const result = await fd.write(data, written, data.byteLength - written);
+    if (result.bytesWritten <= 0) {
+      throw new Error('zip: short write to output handle');
+    }
+    written += result.bytesWritten;
+  }
+}
+
+export interface ZipStreamSource {
+  readonly name: string;
+  readonly readData: () => Promise<Uint8Array>;
+  readonly dosDate: number;
+  readonly dosTime: number;
 }
 
 export interface ZipEntryInput {
@@ -105,73 +218,144 @@ export function createZip(entries: readonly ZipEntryInput[]): ZipArchive {
     throw new Error('zip: too many entries');
   }
 
+  const encoder = new TextEncoder();
   const body = new ByteWriter();
   const central = new ByteWriter();
   let count = 0;
 
   for (const entry of entries) {
     const safeName = assertSafeName(entry.name);
-    const nameBytes = new TextEncoder().encode(safeName);
+    const nameBytes = encoder.encode(safeName);
     const crc = crc32(entry.data);
-    // 小文件 deflate 可能反而变大：变大就退回仅存储（method 0）。
-    const deflated = entry.data.length > 0 ? deflateRawSync(entry.data) : new Uint8Array();
-    const useDeflate = entry.data.length > 0 && deflated.length < entry.data.length;
-    const payload = useDeflate ? deflated : entry.data;
-    const method = useDeflate ? 8 : 0;
+    const { payload, method } = encodeZipPayload(safeName, entry.data);
     const offset = body.byteLength;
+    if (
+      offset > MAX_ZIP32_UINT32 ||
+      payload.length > MAX_ZIP32_UINT32 ||
+      entry.data.length > MAX_ZIP32_UINT32
+    ) {
+      throw new Error('zip: archive exceeds 4 GiB ZIP32 limit');
+    }
 
-    // —— 本地文件头 ——
-    body.u32(0x04034b50);
-    body.u16(20); // version needed
-    body.u16(0x0800); // flags: UTF-8 名字
-    body.u16(method);
-    body.u16(entry.dosTime);
-    body.u16(entry.dosDate);
-    body.u32(crc);
-    body.u32(payload.length);
-    body.u32(entry.data.length);
-    body.u16(nameBytes.length);
-    body.u16(0); // extra length
-    body.raw(nameBytes);
+    writeLocalHeader(
+      body,
+      method,
+      entry.dosTime,
+      entry.dosDate,
+      crc,
+      payload.length,
+      entry.data.length,
+      nameBytes,
+    );
     body.raw(payload);
 
-    // —— 中央目录 ——
-    central.u32(0x02014b50);
-    central.u16(20); // version made by（保留 FAT/MS-DOS 值，跨平台最稳）
-    central.u16(20); // version needed
-    central.u16(0x0800);
-    central.u16(method);
-    central.u16(entry.dosTime);
-    central.u16(entry.dosDate);
-    central.u32(crc);
-    central.u32(payload.length);
-    central.u32(entry.data.length);
-    central.u16(nameBytes.length);
-    central.u16(0); // extra
-    central.u16(0); // comment
-    central.u16(0); // disk number start
-    central.u16(0); // internal attrs
-    central.u32(0); // external attrs
-    central.u32(offset);
-    central.raw(nameBytes);
+    writeCentralHeader(
+      central,
+      method,
+      entry.dosTime,
+      entry.dosDate,
+      crc,
+      payload.length,
+      entry.data.length,
+      nameBytes,
+      offset,
+    );
 
     count += 1;
   }
 
-  const eocd = new ByteWriter();
-  eocd.u32(0x06054b50);
-  eocd.u16(0); // disk
-  eocd.u16(0); // central dir disk
-  eocd.u16(count);
-  eocd.u16(count);
-  eocd.u32(central.byteLength);
-  eocd.u32(body.byteLength);
-  eocd.u16(0); // comment length
+  if (body.byteLength > MAX_ZIP32_UINT32 || central.byteLength > MAX_ZIP32_UINT32) {
+    throw new Error('zip: archive exceeds 4 GiB ZIP32 limit');
+  }
+  const eocd = buildEocd(count, central.byteLength, body.byteLength);
+  const totalBytes = body.byteLength + central.byteLength + eocd.byteLength;
+  const out = new Uint8Array(totalBytes);
+  let pos = body.writeInto(out, 0);
+  pos = central.writeInto(out, pos);
+  eocd.writeInto(out, pos);
 
   return {
-    bytes: new ByteWriter().raw(body.concat()).raw(central.concat()).raw(eocd.concat()).concat(),
+    bytes: out,
     entries: count,
   };
+}
+
+/** 逐条读取并流式写入 FileHandle，避免导出大画廊时把所有文件同时驻留在内存中。 */
+export async function writeZipToHandle(
+  fd: FileHandle,
+  sources: readonly ZipStreamSource[],
+): Promise<{ readonly entries: number; readonly bytes: number }> {
+  if (sources.length > 0xffff) {
+    throw new Error('zip: too many entries');
+  }
+  const safeNames = sources.map((source) => assertSafeName(source.name));
+  const encoder = new TextEncoder();
+  const central = new ByteWriter();
+  let offset = 0;
+
+  for (let index = 0; index < sources.length; index += 1) {
+    const source = sources[index]!;
+    const safeName = safeNames[index]!;
+    const nameBytes = encoder.encode(safeName);
+    const data = await source.readData();
+    const crc = crc32(data);
+    const { payload, method } = encodeZipPayload(safeName, data);
+    const localWriter = new ByteWriter();
+    writeLocalHeader(
+      localWriter,
+      method,
+      source.dosTime,
+      source.dosDate,
+      crc,
+      payload.length,
+      data.length,
+      nameBytes,
+    );
+    const localBytes = localWriter.concat();
+    if (
+      offset > MAX_ZIP32_UINT32 ||
+      payload.length > MAX_ZIP32_UINT32 ||
+      data.length > MAX_ZIP32_UINT32 ||
+      offset + localBytes.byteLength + payload.byteLength > MAX_ZIP32_UINT32
+    ) {
+      throw new Error('zip: archive exceeds 4 GiB ZIP32 limit');
+    }
+
+    await writeAllToHandle(fd, localBytes);
+    if (payload.byteLength > 0) {
+      await writeAllToHandle(fd, payload);
+    }
+
+    writeCentralHeader(
+      central,
+      method,
+      source.dosTime,
+      source.dosDate,
+      crc,
+      payload.length,
+      data.length,
+      nameBytes,
+      offset,
+    );
+    offset += localBytes.byteLength + payload.byteLength;
+  }
+
+  if (offset > MAX_ZIP32_UINT32 || central.byteLength > MAX_ZIP32_UINT32) {
+    throw new Error('zip: archive exceeds 4 GiB ZIP32 limit');
+  }
+  const centralBytes = central.concat();
+  const eocdBytes = buildEocd(sources.length, centralBytes.byteLength, offset).concat();
+  await writeAllToHandle(fd, centralBytes);
+  await writeAllToHandle(fd, eocdBytes);
+
+  return {
+    entries: sources.length,
+    bytes: offset + centralBytes.byteLength + eocdBytes.byteLength,
+  };
+}
+
+export function assertSafeZipEntryName(name: string): string {
+  return assertSafeName(name);
 }
 
 function assertSafeName(name: string): string {

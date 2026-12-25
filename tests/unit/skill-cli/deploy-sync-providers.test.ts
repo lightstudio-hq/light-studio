@@ -212,6 +212,20 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     );
     expect(rolled.ok).toBe(true);
     expect(rollbackCalledIds).toEqual(['dep-v1']);
+
+    // preview 环境不支持回退，必须在发请求前被拒绝（AUD-155）
+    const previewRollback = await rollbackDeploySync(
+      root,
+      ctx,
+      {
+        target: { ...target, branch: 'preview', environment: 'preview' as const },
+        credentials: creds,
+        remoteDeploymentId: 'dep-prev',
+      },
+      opts,
+    );
+    expect(previewRollback.ok).toBe(false);
+    expect(rollbackCalledIds).toEqual(['dep-v1']);
   });
 
   it('GitHub Pages：校验 push 权限、仅清理受管旧文件且完整保留 README.md 与 CNAME，并支持正向提交退回', async () => {

@@ -472,10 +472,18 @@ function validateHttpUrl(raw: string): URL | null {
 }
 
 function findLocaleEntryTarget(html: string): string | null {
-  const metaRefresh =
-    /<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'\s>]+)/iu.exec(html);
-  if (metaRefresh?.[1] !== undefined && metaRefresh[1].trim() !== '') {
-    return metaRefresh[1].trim();
+  for (const metaMatch of html.matchAll(/<meta\b[^>]*>/giu)) {
+    const tag = metaMatch[0];
+    if (!/\bhttp-equiv\s*=\s*(?:"refresh"|'refresh'|refresh(?:\s|>|\/))/iu.test(tag)) {
+      continue;
+    }
+    const contentMatch = /\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/iu.exec(tag);
+    const content = contentMatch?.[1] ?? contentMatch?.[2] ?? '';
+    const urlMatch = /\burl\s*=\s*(?:'([^']+)'|"([^"]+)"|([^;\s]+))/iu.exec(content);
+    const rawTarget = (urlMatch?.[1] ?? urlMatch?.[2] ?? urlMatch?.[3] ?? '').trim();
+    if (rawTarget !== '') {
+      return rawTarget;
+    }
   }
   const gatewayLink = /<a[^>]+href=["'](\.?\/?[a-z]{2}(?:-[A-Za-z]{2,4})?\/index\.html)["']/iu.exec(
     html,
@@ -783,7 +791,7 @@ async function runPreDeployCheck(
     return { ok: false, failure: preconditionError('dist-missing', DIST_DIR) };
   }
 
-  const formal = await formalLocaleDirectories(distRoot);
+  const formal = await formalLocaleDirectories(distRoot, project.site.locales);
   if (!formal.ok) {
     return { ok: false, failure: formal.failure };
   }
@@ -1179,6 +1187,30 @@ async function runLiveProbe(
               message: '语言首页返回了下载附件头部，请改用自定义域名访问。',
             });
           }
+          if (localeEntry.contentType === null || !/text\/html/iu.test(localeEntry.contentType)) {
+            items.push({
+              code: 'live.locale_content_type',
+              severity: 'warning',
+              scope: 'live',
+              target: `${resolvedLocaleUrl} (${localeEntry.contentType ?? '未设置'})`,
+              message: `语言首页内容类型可能异常（当前为 ${localeEntry.contentType ?? '未设置'}，预期 text/html），浏览器可能无法正常渲染网页。`,
+            });
+          }
+          const localeMaxAge = parseMaxAgeSeconds(localeEntry.cacheControl);
+          if (
+            localeEntry.cacheControl !== null &&
+            (/immutable/iu.test(localeEntry.cacheControl) ||
+              (localeMaxAge !== null && localeMaxAge > 3_600))
+          ) {
+            items.push({
+              code: 'live.html_long_cache',
+              severity: 'warning',
+              scope: 'live',
+              target: `${resolvedLocaleUrl} (${localeEntry.cacheControl})`,
+              message: '语言首页 HTML 缓存时间过长，后续发版时访客可能仍看到旧版页面。',
+              action: '建议为 *.html 设置 Cache-Control: no-cache。',
+            });
+          }
           if (localeFetch.bodyText !== undefined && localeFetch.bodyText.length > 0) {
             inspectionHtml = localeFetch.bodyText;
             inspectionBaseUrl = localeEntry.finalUrl ?? resolvedLocaleUrl;
@@ -1233,18 +1265,23 @@ async function runLiveProbe(
         }
         const expectedMime = /\.avif(?:\?|$)/iu.test(sampleAssetUrl) ? 'image/avif' : 'image/webp';
         if (
-          sampleAsset.contentType !== null &&
+          sampleAsset.contentType === null ||
           !sampleAsset.contentType.toLowerCase().includes(expectedMime)
         ) {
+          const shownMime = sampleAsset.contentType ?? '未设置';
           items.push({
             code: 'live.asset_mime',
             severity: 'error',
             scope: 'live',
-            target: `${sampleAssetUrl} (${sampleAsset.contentType})`,
-            message: `图片资源类型识别不正确（当前为 ${sampleAsset.contentType}，应包含 ${expectedMime}），部分浏览器可能无法显示照片。`,
+            target: `${sampleAssetUrl} (${shownMime})`,
+            message: `图片资源类型识别不正确（当前为 ${shownMime}，应包含 ${expectedMime}），部分浏览器可能无法显示照片。`,
           });
         }
-        if (args.platform === 'cloudflare-pages' || args.platform === 'alibaba-oss') {
+        if (
+          args.platform === 'cloudflare-pages' ||
+          args.platform === 'alibaba-oss' ||
+          args.platform === 'tencent-cos'
+        ) {
           const maxAge = parseMaxAgeSeconds(sampleAsset.cacheControl);
           const hasImmutable =
             sampleAsset.cacheControl !== null && /immutable/iu.test(sampleAsset.cacheControl);
@@ -1257,8 +1294,10 @@ async function runLiveProbe(
               message: `抽查到的图片缓存时间偏短或未开永久缓存（当前：${sampleAsset.cacheControl ?? '未设置'}），回访时可能重复下载图片。`,
               action:
                 args.platform === 'cloudflare-pages'
-                  ? '检查站点根目录 _headers 是否包含 /:locale/assets/* 的长缓存规则，并确认没有 /*/assets/* 这类双星号失效写法。'
-                  : '在阿里云 OSS 上用 ossutil set-props 为 */assets/* 补设 public, max-age=31536000, immutable。',
+                  ? '检查站点根目录 _headers 是否包含 /assets/*（单语言平铺）或 /:locale/assets/*（多语言）的长缓存规则，并确认没有 /*/assets/* 这类双星号失效写法。'
+                  : args.platform === 'alibaba-oss'
+                    ? '在阿里云 OSS 上用 ossutil set-props 同时为 assets/* 与 */assets/* 补设 public, max-age=31536000, immutable。'
+                    : '在腾讯云 COS 上为单语言平铺 assets/* 与多语言 */assets/* 补设 Cache-Control: public, max-age=31536000, immutable。',
             });
           }
         }
