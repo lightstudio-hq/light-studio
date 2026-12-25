@@ -43,12 +43,14 @@ import {
   buildThemeTokensSnapshot,
   computeFileSha256,
   computeManifestDigest,
+  decodeCssEscapes,
   inspectCssScope,
   loadBlock,
   loadProjectBlock,
   loadStyleFamily,
   sanitizePrototypeCss,
   sanitizePrototypeFragmentHtml,
+  scanPrototypeHtmlTags,
   validateCustomBlockScript,
   type BlockInput,
   type BlockManifest,
@@ -256,35 +258,6 @@ function buildStarterDataJson(title: string): string {
 export type PrototypeFactoryResult<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly failure: CliFailure };
 
-interface ScannedHtmlTag {
-  readonly tagName: string;
-  readonly attrs: readonly { readonly name: string; readonly value: string }[];
-  readonly line: number;
-}
-
-function scanHtmlTags(html: string): readonly ScannedHtmlTag[] {
-  const tags: ScannedHtmlTag[] = [];
-  const cleaned = html.replace(/<!--[\s\S]*?-->/gu, (comment) => comment.replace(/[^\n]/gu, ' '));
-  const tagRe = /<\s*([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+[^<>]*?)?)\s*\/?>/gu;
-  for (const match of cleaned.matchAll(tagRe)) {
-    const tagName = (match[1] ?? '').toLowerCase();
-    const attrText = match[2] ?? '';
-    const line = cleaned.slice(0, match.index ?? 0).split('\n').length;
-    const attrs: Array<{ readonly name: string; readonly value: string }> = [];
-    const attrRe =
-      /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/gu;
-    for (const attrMatch of attrText.matchAll(attrRe)) {
-      const name = attrMatch[1] ?? '';
-      const value = attrMatch[2] ?? attrMatch[3] ?? attrMatch[4] ?? '';
-      if (name !== '') {
-        attrs.push({ name, value });
-      }
-    }
-    tags.push({ tagName, attrs, line });
-  }
-  return tags;
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -338,8 +311,9 @@ function isAllowedCssUrlValue(raw: string): boolean {
 }
 
 function hasExternalCssUrl(value: string): boolean {
+  const decoded = decodeCssEscapes(value);
   const fnRe = /(?:url|image-set|-webkit-image-set|image|src)\s*\(([^)]*)\)/giu;
-  for (const match of value.matchAll(fnRe)) {
+  for (const match of decoded.matchAll(fnRe)) {
     const inner = (match[1] ?? '').trim();
     if (inner === '') continue;
     const stripped = inner.replace(/^["']|["']$/gu, '').trim();
@@ -1088,7 +1062,7 @@ export async function checkPrototype(
       column: 1,
     });
   } else {
-    const tags = scanHtmlTags(html);
+    const tags = scanPrototypeHtmlTags(html);
     for (const tag of tags) {
       if (FORBIDDEN_HTML_TAGS.has(tag.tagName)) {
         issues.push({
@@ -1141,15 +1115,33 @@ export async function checkPrototype(
         if (attrName === 'id' && attr.value !== '') {
           idMap.set(attr.value, `psb-p-${attr.value}`);
         }
-        if (attrName === 'style' && hasExternalCssUrl(attr.value)) {
-          issues.push({
-            source: 'html',
-            code: 'html.remote_style_url',
-            severity: 'error',
-            message: '行内 style 禁止外部 url() 资源',
-            file: 'fragment.html',
-            line: tag.line,
+        if (attrName === 'style') {
+          if (hasExternalCssUrl(attr.value)) {
+            issues.push({
+              source: 'html',
+              code: 'html.remote_style_url',
+              severity: 'error',
+              message: '行内 style 禁止外部 url() 资源',
+              file: 'fragment.html',
+              line: tag.line,
+            });
+          }
+          const inlineScope = inspectCssScope(`a{${attr.value}}`, {
+            allowFontFace: false,
+            idMap,
           });
+          if (!inlineScope.ok) {
+            for (const diag of inlineScope.diagnostics) {
+              issues.push({
+                source: 'html',
+                code: `html.style_${diag.reason}`,
+                severity: 'error',
+                message: `行内 style 违规：${diag.detail}`,
+                file: 'fragment.html',
+                line: tag.line,
+              });
+            }
+          }
         }
       }
     }

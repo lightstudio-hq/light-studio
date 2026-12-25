@@ -71,4 +71,18 @@ describe('namespaceHtml', () => {
     expect(result.value.html).toContain('data-psb-root="instance-a"');
     expect(result.value.html).not.toContain('data-psb-decoration');
   });
+
+  it('一次移除多个相邻 on* 事件属性且不跳过后续属性', () => {
+    const result = namespaceHtml(
+      '<button id="act" onclick="a()" onmouseover="b()" onload="c()">ok</button>',
+      { ...context, instanceId: 'instance-a' },
+    );
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.html).not.toContain('onclick');
+    expect(result.value.html).not.toContain('onmouseover');
+    expect(result.value.html).not.toContain('onload');
+    expect(result.value.html).toContain('id="instance-a--act"');
+  });
 });

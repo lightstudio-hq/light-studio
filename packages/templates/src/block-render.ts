@@ -16,6 +16,7 @@ import type { BlockBundle } from './block-load.js';
 import { reinstanceBlock } from './reinstance-block.js';
 import { adaptBlock } from './adapt-block.js';
 import { parseBlockContentMarkers } from './block-markers.js';
+import { decodeCssEscapes, decodedAtRuleName } from './css-values.js';
 import { renderHeadingLockupHtml } from './theme-catalog.js';
 import type { Result } from './types.js';
 
@@ -867,7 +868,7 @@ export function prepareBlockMarkup(
     const localDeclared = new Set(declaredCustomProps);
     collectDeclaredCustomProps(parsed, localDeclared);
     parsed.walkAtRules((rule) => {
-      if (rule.name.toLowerCase() === 'import') failed = true;
+      if (decodedAtRuleName(rule) === 'import') failed = true;
     });
     parsed.walkRules((rule) => {
       rule.selector = selectorParser((selectors) => {
@@ -884,6 +885,18 @@ export function prepareBlockMarkup(
       }).processSync(rule.selector);
     });
     parsed.walkDecls((declaration) => {
+      if (declaration.value.includes('\\')) {
+        const decodedValue = valueParser(decodeCssEscapes(declaration.value));
+        decodedValue.walk((node) => {
+          if (node.type !== 'function') return undefined;
+          const fn = node.value.toLowerCase();
+          if (['url', 'image-set', '-webkit-image-set', 'image', 'src'].includes(fn)) {
+            failed = true;
+            return false;
+          }
+          return undefined;
+        });
+      }
       const value = valueParser(declaration.value);
       value.walk((node) => {
         if (node.type === 'function' && node.value.toLowerCase() === 'var') {
@@ -991,9 +1004,15 @@ export function prepareBlockMarkup(
         } else if (!attribute.value.startsWith('#')) {
           const stripped = stripControlAndWhitespace(attribute.value);
           if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(stripped)) {
+            const allowStaticExternalAnchor =
+              node.tagName === 'a' &&
+              attribute.name === 'href' &&
+              isSafeExternalUrl(attribute.value);
             if (
               !isSafeExternalUrl(attribute.value) ||
-              (!links.has(attribute.value) && !richTextLinks.has(attribute.value))
+              (!allowStaticExternalAnchor &&
+                !links.has(attribute.value) &&
+                !richTextLinks.has(attribute.value))
             ) {
               failed = true;
             }

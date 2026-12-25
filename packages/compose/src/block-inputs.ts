@@ -545,8 +545,7 @@ function collectionWorks(
     workIds: collection.withdrawn ? [] : collection.workIds,
     withdrawn: collection.withdrawn,
   });
-  if (collection.withdrawn) return [];
-  context.dependencies.consume('collection', collectionId);
+  if (!collection.withdrawn) context.dependencies.consume('collection', collectionId);
   const children = includeDescendants
     ? context.snapshot.collections
         .filter((candidate) => candidate.parentId === collectionId)

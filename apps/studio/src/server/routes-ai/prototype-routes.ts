@@ -232,7 +232,9 @@ function renderPrototypeFragmentHtml(options: {
     resolvedItems
       .map((item) =>
         inner.replace(/\{\{([A-Za-z0-9_.-]+)\}\}/gu, (_m2, key: string) => {
-          const val = item[key];
+          const normalizedKey = key.startsWith('item.') ? key.slice('item.'.length) : key;
+          if (!Object.hasOwn(item, normalizedKey)) return '';
+          const val = item[normalizedKey];
           if (typeof val === 'string') return escapeHtml(val);
           return '';
         }),

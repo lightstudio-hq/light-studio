@@ -489,7 +489,7 @@ export function validateCustomBlockScript(
   } else {
     bytes = input;
     try {
-      source = new TextDecoder('utf-8', { fatal: true }).decode(input);
+      source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(input);
     } catch {
       return {
         ok: false,

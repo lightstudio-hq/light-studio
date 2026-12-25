@@ -6,7 +6,15 @@
 
 import { parseFragment, serialize, type DefaultTreeAdapterMap } from 'parse5';
 
+import { decodeCssEscapes } from './css-values.js';
+
 type HtmlNode = DefaultTreeAdapterMap['node'];
+
+export interface ScannedHtmlTag {
+  readonly tagName: string;
+  readonly attrs: readonly { readonly name: string; readonly value: string }[];
+  readonly line: number;
+}
 
 const FORBIDDEN_ELEMENTS = new Set([
   'script',
@@ -131,16 +139,49 @@ export function sanitizePrototypeFragmentHtml(
 }
 
 /**
- * 清洗即将内联进 `<style>` 标签的原型 CSS：转义 `</style` 并拦截外网 `url(...)` 与 `@import`。
+ * 使用 `parse5` 扫描原型 HTML 标签、属性与起始行号（覆盖 `<template>` 内容，替代易绕过的正则）。
+ */
+export function scanPrototypeHtmlTags(html: string): readonly ScannedHtmlTag[] {
+  const fragment = parseFragment(html, { sourceCodeLocationInfo: true });
+  const tags: ScannedHtmlTag[] = [];
+  const visit = (node: HtmlNode): void => {
+    if ('tagName' in node) {
+      tags.push({
+        tagName: node.tagName.toLowerCase(),
+        attrs: (node.attrs ?? []).map((attr) => ({ name: attr.name, value: attr.value })),
+        line: node.sourceCodeLocation?.startLine ?? 1,
+      });
+      if (node.tagName.toLowerCase() === 'template' && 'content' in node) {
+        visit(node.content);
+      }
+    }
+    if ('childNodes' in node && Array.isArray(node.childNodes)) {
+      for (const child of node.childNodes) {
+        visit(child);
+      }
+    }
+  };
+  visit(fragment);
+  return tags;
+}
+
+/**
+ * 清洗即将内联进 `<style>` 标签的原型 CSS：转义 `</style` 并拦截（含反斜杠转义后的）外网 `url(...)` 与 `@import`。
  */
 export function sanitizePrototypeCss(css: string): string {
-  return css
+  const decoded = decodeCssEscapes(css);
+  const working =
+    /<\/style|@import\b|(?:url|image-set|-webkit-image-set|image|src)\s*\(/iu.test(decoded) &&
+    decoded !== css
+      ? decoded
+      : css;
+  return working
     .replace(/<\/style/giu, '<\\/style')
     .replace(/@import\b[^;]*;?/giu, '')
     .replace(
       /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)/giu,
       (full, d?: string, s?: string, u?: string) => {
-        const raw = (d ?? s ?? u ?? '').trim();
+        const raw = decodeCssEscapes((d ?? s ?? u ?? '').trim()).trim();
         if (raw === '' || raw.startsWith('#')) {
           return full;
         }
