@@ -31,6 +31,7 @@ export interface ServerOnboardingGateProps {
   readonly projectCorrupt?: boolean;
   readonly onProjectReady: () => void;
   readonly onLogout: () => Promise<void>;
+  readonly onThemeChange?: (next: OnboardingTheme) => void;
 }
 
 type OnboardingTab = 'create' | 'restore';
@@ -68,6 +69,7 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
     const next: OnboardingTheme = theme === 'light' ? 'dark' : 'light';
     setTheme(next);
     applyOnboardingTheme(next);
+    props.onThemeChange?.(next);
   };
 
   const switchTab = (next: OnboardingTab): void => {

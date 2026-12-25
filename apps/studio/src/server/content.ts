@@ -726,7 +726,7 @@ export async function assignTopic(
             .map((asset) => [asset.id, asset]),
         );
         const active = works.filter((work) => !work.withdrawn);
-        if (input.mode === 'works' && ids.some((id) => !active.some((work) => work.id === id)))
+        if (input.mode === 'works' && ids.some((id) => !works.some((work) => work.id === id)))
           return failureOf({
             errorKind: 'precondition',
             precondition: { reason: 'not-found', path: 'content/works' },

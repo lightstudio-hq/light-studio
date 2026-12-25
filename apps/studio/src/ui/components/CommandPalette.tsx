@@ -4,11 +4,13 @@
  * - 支持方向键选择、回车跳转、Esc 关闭与四语界标；
  * - 跳转复用 hash 路由，自动触发 `BEFORE_ROUTE_CHANGE` 守卫。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactElement } from 'react';
+import { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage } from '../app/messages.js';
 import type { CollectionSummaryView, PageSummaryView, WorkSummaryView } from '../data/types.js';
+import { useDialogFocus } from '../hooks/use-dialog-focus.js';
 import {
   buildCommandPaletteItems,
   filterCommandPaletteItems,
@@ -29,12 +31,29 @@ export interface CommandPaletteProps {
 export function CommandPalette(props: CommandPaletteProps): ReactElement | null {
   const lang = useUiLanguage();
   const copy = pickText(PALETTE_COPY, lang);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
-  const prevOpenRef = useRef(false);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [prevOpen, setPrevOpen] = useState(props.open);
+  if (prevOpen !== props.open) {
+    setPrevOpen(props.open);
+    setQuery('');
+    setActiveIndex(0);
+  }
+  useDialogFocus(dialogRef, props.open);
+
+  const handleClose = useCallback((): void => {
+    setQuery('');
+    setActiveIndex(0);
+    props.onClose();
+  }, [props]);
+
+  useEscapeLayer(props.open, ESCAPE_LAYER_PRIORITY.modal, () => {
+    handleClose();
+    return true;
+  });
 
   const includeProposals = props.onOpenProposals !== undefined;
   const allItems = useMemo(
@@ -50,28 +69,6 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
   );
   const filtered = useMemo(() => filterCommandPaletteItems(allItems, query), [allItems, query]);
   const effectiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
-
-  useEffect(() => {
-    const wasOpen = prevOpenRef.current;
-    prevOpenRef.current = props.open;
-    if (props.open && !wasOpen) {
-      returnFocusRef.current =
-        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      setQuery('');
-      setActiveIndex(0);
-      inputRef.current?.focus();
-    } else if (!props.open && wasOpen) {
-      setQuery('');
-      setActiveIndex(0);
-      const target = returnFocusRef.current;
-      returnFocusRef.current = null;
-      if (target !== null && target.isConnected) {
-        target.focus();
-      }
-    }
-  }, [props.open]);
 
   useEffect(() => {
     if (!props.open) {
@@ -102,18 +99,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
     props.onNavigate(item.hash);
   };
 
-  const handleClose = (): void => {
-    setQuery('');
-    setActiveIndex(0);
-    props.onClose();
-  };
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      handleClose();
-      return;
-    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (filtered.length > 0) {
@@ -154,7 +140,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
       onKeyDown={handleKeyDown}
       role="dialog"
     >
-      <div className="psb-cmdk-panel">
+      <div className="psb-cmdk-panel" ref={dialogRef}>
         <div className="psb-cmdk-head">
           <input
             aria-label={copy.placeholder}

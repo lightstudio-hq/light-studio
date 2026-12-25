@@ -136,11 +136,17 @@ describe('MediaHostPage 宿主页签', () => {
     const libraryHtml = renderToStaticMarkup(
       withImageStore(createElement(MediaHostPage, { ...baseProps, activeTab: 'library' })),
     );
-    expect(libraryHtml).toContain('data-media-kind="raw"');
-    expect(libraryHtml).toMatch(/aria-selected="true"[^>]*data-psb="media-tab-raw"/u);
+    expect(libraryHtml).toContain('data-media-kind="all"');
+    expect(libraryHtml).toMatch(/aria-selected="true"[^>]*data-psb="media-tab-all"/u);
     expect(libraryHtml).toContain('data-psb="library-rescan-exif"');
     expect(libraryHtml).toContain('data-psb="media-import-link"');
-    expect(libraryHtml).toMatch(/data-psb="media-filter-status"[^>]*disabled=""/u);
+
+    const rawHtml = renderToStaticMarkup(
+      withImageStore(createElement(MediaHostPage, { ...baseProps, activeTab: 'raw' })),
+    );
+    expect(rawHtml).toContain('data-media-kind="raw"');
+    expect(rawHtml).toMatch(/aria-selected="true"[^>]*data-psb="media-tab-raw"/u);
+    expect(rawHtml).toMatch(/data-psb="media-filter-status"[^>]*disabled=""/u);
   });
 });
 

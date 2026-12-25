@@ -420,27 +420,42 @@ export function SeriesEditorPage(props: SeriesEditorPageProps): ReactElement {
   );
 
   const onDissolve = useCallback((): void => {
-    if (readOnly || state.status !== 'ready' || state.dissolve.phase !== 'armed') {
+    if (
+      readOnly ||
+      state.status !== 'ready' ||
+      (state.dissolve.phase !== 'armed' && state.dissolve.phase !== 'failed')
+    ) {
       return;
     }
     patchReady((current) => ({
       ...current,
       dissolve: { phase: 'running' } satisfies DissolveState,
     }));
-    void client.deleteWork(props.workId).then((result) => {
-      if (result.ok) {
-        props.onDissolved?.(props.workId);
-        return;
-      }
-      patchReady((current) => ({
-        ...current,
-        dissolve: {
-          phase: 'failed',
-          errorKind: result.errorKind,
-          ...(result.paths === undefined ? {} : { paths: result.paths }),
-        } satisfies DissolveState,
-      }));
-    });
+    void client
+      .deleteWork(props.workId)
+      .then((result) => {
+        if (result.ok) {
+          props.onDissolved?.(props.workId);
+          return;
+        }
+        patchReady((current) => ({
+          ...current,
+          dissolve: {
+            phase: 'failed',
+            errorKind: result.errorKind,
+            ...(result.paths === undefined ? {} : { paths: result.paths }),
+          } satisfies DissolveState,
+        }));
+      })
+      .catch(() => {
+        patchReady((current) => ({
+          ...current,
+          dissolve: {
+            phase: 'failed',
+            errorKind: 'env',
+          } satisfies DissolveState,
+        }));
+      });
   }, [client, patchReady, props, readOnly, state]);
 
   const mergedAssets = useMemo((): readonly SeriesAssetInfo[] => {

@@ -313,7 +313,14 @@ export interface StudioClient {
    * 订阅构建事件流（`/api/events`，SSE）。返回取消函数；连接失败不抛，
    * 界面照旧可用（只是退回手动刷新）。EventSource 带不了 `x-psb-token`，走 fetch 流。
    */
-  subscribe(onEvent: (event: BuildEvent) => void): () => void;
+  subscribe(
+    onEvent: (event: BuildEvent) => void,
+    options?: {
+      readonly onStatusChange?: (status: 'connected' | 'reconnecting' | 'disconnected') => void;
+      readonly initialRetryMs?: number;
+      readonly maxRetryMs?: number;
+    },
+  ): () => void;
   /** 扫描一个目录，列出可导入的照片候选（只读，studio-http.md §3）。 */
   importScan(input: { directory: string }): Promise<ApiResult<ImportScanPayload>>;
   /** 把选中的候选导入项目（复制原件、写 assets.json 并记录正式历史；只导照片）。 */
@@ -771,48 +778,116 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
       }
       return { buildId, builtAt };
     },
-    subscribe(onEvent) {
+    subscribe(onEvent, options) {
       const controller = new AbortController();
+      const initialRetryMs = options?.initialRetryMs ?? 1000;
+      const maxRetryMs = options?.maxRetryMs ?? 30_000;
+      let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+      const waitBackoff = (delayMs: number): Promise<boolean> =>
+        new Promise<boolean>((resolveWait) => {
+          if (controller.signal.aborted) {
+            resolveWait(false);
+            return;
+          }
+          const onAbort = (): void => {
+            if (reconnectTimer !== null) {
+              clearTimeout(reconnectTimer);
+              reconnectTimer = null;
+            }
+            resolveWait(false);
+          };
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            controller.signal.removeEventListener('abort', onAbort);
+            resolveWait(!controller.signal.aborted);
+          }, delayMs);
+          (reconnectTimer as { unref?: () => void }).unref?.();
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+        });
+
       void (async () => {
         const headers = new Headers({ accept: 'text/event-stream' });
         if (token !== undefined) {
           headers.set('x-psb-token', token);
         }
-        try {
-          const response = await doFetch('/api/events', {
-            credentials: 'same-origin',
-            headers,
-            signal: controller.signal,
-          });
-          if (!response.ok || response.body === null) {
-            return;
-          }
-          const reader = response.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-          for (;;) {
-            const chunk = await reader.read();
-            if (chunk.done) {
+        let retryMs = initialRetryMs;
+        let hasConnected = false;
+        while (!controller.signal.aborted) {
+          try {
+            const response = await doFetch('/api/events', {
+              credentials: 'same-origin',
+              headers,
+              signal: controller.signal,
+            });
+            if (response.status === 401 || response.status === 403) {
+              if (response.status === 401) {
+                try {
+                  const errBody = (await response.json()) as {
+                    readonly precondition?: { readonly reason?: string };
+                    readonly reason?: string;
+                  };
+                  if (
+                    (errBody?.precondition?.reason === 'session' ||
+                      errBody?.reason === 'session') &&
+                    typeof window !== 'undefined'
+                  ) {
+                    window.dispatchEvent(new Event('psb:session-expired'));
+                  }
+                } catch {
+                  // ignore non-JSON 401 bodies
+                }
+              }
+              options?.onStatusChange?.('disconnected');
               return;
             }
-            buffer += decoder.decode(chunk.value, { stream: true });
-            let boundary = buffer.indexOf('\n\n');
-            while (boundary >= 0) {
-              const frame = buffer.slice(0, boundary);
-              buffer = buffer.slice(boundary + 2);
-              const event = parseSseFrame(frame);
-              if (event !== null) {
-                onEvent(event);
+            if (!response.ok || response.body === null) {
+              throw new Error(`SSE HTTP ${String(response.status)}`);
+            }
+            retryMs = initialRetryMs;
+            hasConnected = true;
+            options?.onStatusChange?.('connected');
+            const reader = response.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            for (;;) {
+              const chunk = await reader.read();
+              if (chunk.done) {
+                break;
               }
-              boundary = buffer.indexOf('\n\n');
+              buffer += decoder.decode(chunk.value, { stream: true });
+              let boundary = buffer.indexOf('\n\n');
+              while (boundary >= 0) {
+                const frame = buffer.slice(0, boundary);
+                buffer = buffer.slice(boundary + 2);
+                const event = parseSseFrame(frame);
+                if (event !== null) {
+                  onEvent(event);
+                }
+                boundary = buffer.indexOf('\n\n');
+              }
+            }
+          } catch {
+            if (controller.signal.aborted) {
+              return;
             }
           }
-        } catch {
-          // abort（组件卸载）或网络中断：只进不吵，界面保留最后一次已知状态。
+          if (controller.signal.aborted) {
+            return;
+          }
+          options?.onStatusChange?.(hasConnected ? 'reconnecting' : 'disconnected');
+          const shouldContinue = await waitBackoff(retryMs);
+          if (!shouldContinue) {
+            return;
+          }
+          retryMs = Math.min(maxRetryMs, retryMs * 2);
         }
       })();
       return () => {
         controller.abort();
+        if (reconnectTimer !== null) {
+          clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
       };
     },
   };

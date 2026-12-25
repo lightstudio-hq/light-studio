@@ -54,6 +54,45 @@ describe('StudioClient.subscribe', () => {
       unsubscribe();
     }).not.toThrow();
   });
+
+  it('断线后按退避间隔重连，遇到 401 停止重连并汇报 disconnected', async () => {
+    let attempts = 0;
+    const statuses: string[] = [];
+    const fetchImpl = (() => {
+      attempts += 1;
+      if (attempts === 1) {
+        return Promise.resolve(
+          new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.close();
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'text/event-stream' } },
+          ),
+        );
+      }
+      return Promise.resolve(
+        new Response(JSON.stringify({ ok: false, precondition: { reason: 'session' } }), {
+          status: 401,
+          headers: { 'content-type': 'application/json' },
+        }),
+      );
+    }) as unknown as typeof fetch;
+
+    const client = createHttpClient({ fetchImpl, token: 'tok' });
+    const unsubscribe = client.subscribe(() => undefined, {
+      initialRetryMs: 10,
+      maxRetryMs: 20,
+      onStatusChange: (status) => {
+        statuses.push(status);
+      },
+    });
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    unsubscribe();
+    expect(attempts).toBe(2);
+    expect(statuses).toEqual(['connected', 'reconnecting', 'disconnected']);
+  });
 });
 
 describe('createHttpClient 自托管与 Stage 4 接口', () => {
