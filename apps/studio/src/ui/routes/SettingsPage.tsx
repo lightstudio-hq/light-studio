@@ -110,7 +110,7 @@ export interface UpdateCheckBridge {
 const UPDATE_URL_STORAGE_KEY = 'psb.settings.updateManifestUrl';
 
 /** 部署子路径校验（同步 core-schema `zBasePath`）。 */
-const BASE_PATH_PATTERN = /^(?:|\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)$/u;
+const BASE_PATH_PATTERN = /^(?:|(?:\/(?!(?:\.\.?)(?:\/|$))[A-Za-z0-9._~-]+)+)$/u;
 
 /** 「AI 协作」卡片需要的壳桥窄面（PsbDesktopBridge 结构上是它的超集）。 */
 export interface AiInstructionsBridge {

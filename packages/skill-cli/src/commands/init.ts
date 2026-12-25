@@ -898,6 +898,7 @@ async function importAssets(
 
   const assets: Asset[] = [];
   const created: string[] = [];
+  const seenSha = new Set<string>();
   const files = await listImageFiles(sourceDir);
   const importedAt = ctx.deps.now().toISOString();
 
@@ -918,6 +919,9 @@ async function importAssets(
     }
 
     const sha256 = await sha256File(file);
+    if (seenSha.has(sha256)) {
+      continue;
+    }
     const originalRelative = `assets/originals/${sha256}${extension}`;
     const originalAbsolute = join(root, originalRelative.replaceAll('/', sep));
 
@@ -952,6 +956,7 @@ async function importAssets(
       continue;
     }
     assets.push(parsed.data);
+    seenSha.add(sha256);
   }
 
   return { assets, created };

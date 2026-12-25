@@ -154,6 +154,20 @@ async function listUnmergedConflictPaths(root: string): Promise<readonly string[
   return [...paths].sort();
 }
 
+function collectPathsToStage(status: {
+  readonly unstaged: readonly string[];
+  readonly untracked: readonly string[];
+}): readonly string[] {
+  const unique = new Set<string>();
+  for (const item of [...status.unstaged, ...status.untracked]) {
+    const posix = item.split('\\').join('/');
+    if (!isExcludedInternalPath(posix)) {
+      unique.add(posix);
+    }
+  }
+  return [...unique].sort();
+}
+
 function collectDirtyHumanPaths(status: {
   readonly staged: readonly string[];
   readonly unstaged: readonly string[];
@@ -230,6 +244,7 @@ export async function preTakeoverCleanup(
     }
 
     const pathsToCommit = collectDirtyHumanPaths(status.value);
+    const pathsToStage = collectPathsToStage(status.value);
     if (pathsToCommit.length === 0) {
       return {
         ok: true,
@@ -242,7 +257,10 @@ export async function preTakeoverCleanup(
       summary: 'human: pre-ai handoff checkpoint',
     });
     const service = createGitService(root);
-    const committed = await service.commit({ message, paths: pathsToCommit });
+    const committed = await service.commit({
+      message,
+      ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
+    });
     if (!committed.ok) {
       return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
     }
@@ -446,13 +464,17 @@ export async function finishAiSession(
         return { ok: false, failure: envError({ reason: 'git-nonzero' }) };
       }
       const pathsToCommit = collectDirtyHumanPaths(status.value);
+      const pathsToStage = collectPathsToStage(status.value);
       if (pathsToCommit.length > 0) {
         const message = formatCommitMessage({
           command: 'session',
           summary: options.summary ?? 'ai: complete session edits',
         });
         const service = createGitService(root);
-        const committed = await service.commit({ message, paths: pathsToCommit });
+        const committed = await service.commit({
+          message,
+          ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
+        });
         if (!committed.ok) {
           return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
         }

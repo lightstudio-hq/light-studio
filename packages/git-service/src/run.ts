@@ -16,8 +16,8 @@
  *   自己的 `GIT_INDEX_FILE`）。
  */
 
-import { statSync } from 'node:fs';
-import { join } from 'node:path';
+import { realpathSync, statSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 
 import { execa } from 'execa';
 
@@ -97,14 +97,35 @@ export function resolveGitExecutable(env: NodeJS.ProcessEnv = process.env): Reso
   return { command: 'git', bundled: false };
 }
 
-/** 净化继承环境：剔除外部 Git 定位/身份变量，并统一关掉交互提示。 */
+/** 净化继承环境：剔除外部 Git 定位/身份变量，并统一关掉交互提示与本地化输出。 */
 export function sanitizeGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
   const sanitized: NodeJS.ProcessEnv = { ...env };
   for (const key of EXTERNAL_GIT_ENV_KEYS) {
     delete sanitized[key];
   }
   sanitized['GIT_TERMINAL_PROMPT'] = '0';
+  sanitized['LC_ALL'] = 'C';
+  sanitized['LANG'] = 'C';
+  delete sanitized['LANGUAGE'];
   return sanitized;
+}
+
+function realpathOrResolve(target: string): string {
+  try {
+    return realpathSync.native(target);
+  } catch {
+    return resolve(target);
+  }
+}
+
+export function sameRealPath(left: string, right: string): boolean {
+  try {
+    const a = realpathSync.native(left);
+    const b = realpathSync.native(right);
+    return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+  } catch {
+    return false;
+  }
 }
 
 /** 仓库索引锁的路径（`<root>/.git/index.lock`）。 */
@@ -140,6 +161,10 @@ export async function runGit(
   argv.push(...args);
 
   const git = resolveGitExecutable({ ...process.env, ...options.env });
+  const resolvedRoot = realpathOrResolve(root);
+  const ceiling = dirname(resolvedRoot);
+  const ceilingEnv: NodeJS.ProcessEnv =
+    ceiling !== resolvedRoot ? { GIT_CEILING_DIRECTORIES: ceiling } : {};
 
   try {
     const result = await execa(git.command, argv, {
@@ -148,9 +173,9 @@ export async function runGit(
       shell: false,
       reject: false,
       // extendEnv:false + 显式 env：继承面只包含净化后的 process.env；
-      // options.env 里显式给的 GIT_INDEX_FILE 等仍能生效（隔离提交依赖它）。
+      // 默认把 GIT_CEILING_DIRECTORIES 钉在项目父目录，options.env 仍可显式覆盖。
       extendEnv: false,
-      env: { ...sanitizeGitEnv(process.env), ...options.env },
+      env: { ...sanitizeGitEnv(process.env), ...ceilingEnv, ...options.env },
       windowsHide: true,
       stripFinalNewline: false,
       ...(options.input === undefined ? {} : { input: options.input }),

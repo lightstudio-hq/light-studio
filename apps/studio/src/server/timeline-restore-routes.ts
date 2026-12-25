@@ -14,7 +14,7 @@ import type { AiRouteContext } from './routes-ai/types.js';
 import { failureOf, ioFailure, preconditionFailure } from './state.js';
 import type { StudioEnvelope, StudioFailure } from './types.js';
 
-const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/iu;
+const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/iu;
 const sharedRestoreQueue = createGitQueue();
 
 function customPrecondition(reason: string, path?: string): StudioFailure {
@@ -73,7 +73,7 @@ export async function handleTimelineRestoreRoutes(ctx: AiRouteContext): Promise<
         return;
       }
       if (!COMMIT_HASH_PATTERN.test(commit)) {
-        sendEnvelope(ctx.res, usageFailure('commit', '7-40 hex commit hash', commit), 400);
+        sendEnvelope(ctx.res, usageFailure('commit', '7-64 hex commit hash', commit), 400);
         return;
       }
       try {
@@ -123,7 +123,7 @@ export async function handleTimelineRestoreRoutes(ctx: AiRouteContext): Promise<
           ctx.res,
           usageFailure(
             'commit',
-            '7-40 hex commit hash',
+            '7-64 hex commit hash',
             typeof commit === 'string' ? commit : ctx.describeType(commit),
           ),
           400,
@@ -156,7 +156,7 @@ export async function handleTimelineRestoreRoutes(ctx: AiRouteContext): Promise<
               case 'invalid-commit':
                 return {
                   ok: false,
-                  failure: usageFailure('commit', '7-40 hex commit hash', commit),
+                  failure: usageFailure('commit', '7-64 hex commit hash', commit),
                 };
               case 'commit-not-found':
                 return { ok: false, failure: customPrecondition('not-found', commit) };
@@ -173,7 +173,16 @@ export async function handleTimelineRestoreRoutes(ctx: AiRouteContext): Promise<
               case 'not-a-repository':
               case 'unborn-head':
               case 'git-failed':
-                return { ok: false, failure: ioFailure(new Error(restored.detail)) };
+                return {
+                  ok: false,
+                  failure: ioFailure(
+                    new Error(
+                      restored.snapshotCommitId
+                        ? `${restored.detail} (snapshot: ${restored.snapshotCommitId})`
+                        : restored.detail,
+                    ),
+                  ),
+                };
             }
           }
           return {

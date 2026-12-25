@@ -38,7 +38,7 @@ export const zDisplayText = (max: number) =>
  */
 export const zBasePath = z
   .string()
-  .regex(/^(?:|\/[A-Za-z0-9._~-]+(?:\/[A-Za-z0-9._~-]+)*)$/, 'basePath');
+  .regex(/^(?:|(?:\/(?!(?:\.\.?)(?:\/|$))[A-Za-z0-9._~-]+)+)$/, 'basePath');
 
 /**
  * 按语言存的一份内容。缺某语言时渲染层回退到 `site.sourceLocale`，

@@ -391,6 +391,10 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
               .map((item) => item.split('\\').join('/'))
               .filter((item) => !isExcludedInternalGitPath(item))
               .sort();
+            const pathsToStage = [...new Set([...status.value.unstaged, ...status.value.untracked])]
+              .map((item) => item.split('\\').join('/'))
+              .filter((item) => !isExcludedInternalGitPath(item))
+              .sort();
             if (dirtyPaths.length > 0) {
               const message = formatCommitMessage({
                 command: 'session',
@@ -399,7 +403,10 @@ async function handleCollabUnlock(ctx: AiRouteContext): Promise<boolean> {
                   : 'human: crash recovery checkpoint',
               });
               const git = createGitService(root);
-              const committed = await git.commit({ message, paths: dirtyPaths });
+              const committed = await git.commit({
+                message,
+                ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
+              });
               if (!committed.ok) {
                 sendEnvelope(ctx.res, {
                   ok: false,

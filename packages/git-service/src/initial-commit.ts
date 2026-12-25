@@ -191,7 +191,8 @@ async function verifyCandidate(
   oid: string,
   input: InitialCommitInput,
 ): Promise<CandidateTree> {
-  const object = await runGit(root, ['cat-file', '-p', oid]);
+  const envOpt = input.env === undefined ? {} : { env: input.env };
+  const object = await runGit(root, ['cat-file', '-p', oid], envOpt);
   if (object.exitCode !== 0) throw new CandidateRejected('无法读取候选提交的内容');
 
   const headerEnd = object.stdout.indexOf('\n\n');
@@ -217,7 +218,7 @@ async function verifyCandidate(
     }
   }
 
-  const tree = await runGit(root, ['ls-tree', '-r', '-z', oid]);
+  const tree = await runGit(root, ['ls-tree', '-r', '-z', oid], envOpt);
   if (tree.exitCode !== 0) throw new CandidateRejected('无法读取候选提交的文件清单');
   const entries = parseTree(tree.stdout);
   const expected = new Set(input.paths);
@@ -941,6 +942,7 @@ async function attemptInitialCommit(
       tree = await verifyCandidate(root, candidateOid, input);
       await (input.inspectWorktree?.() ?? Promise.resolve());
     } catch (error) {
+      if (error instanceof GitServiceError && error.reason === 'git-not-found') throw error;
       if (error instanceof CandidateRejected) return rejected(error.message, '');
       return rejected(error instanceof Error ? error.message : String(error), '');
     }
@@ -1046,6 +1048,13 @@ async function attemptInitialCommit(
       detail: index.detail,
     };
   } catch (error) {
+    if (
+      error instanceof GitServiceError &&
+      error.reason === 'git-not-found' &&
+      stage !== 'promoted'
+    ) {
+      throw error;
+    }
     const message = error instanceof Error ? error.message : String(error);
     if (stage === 'promoted') {
       return {
