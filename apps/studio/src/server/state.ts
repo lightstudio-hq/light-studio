@@ -431,6 +431,7 @@ export class StudioService {
   /** —— POST /api/open —— */
   async open(
     rawRoot: string,
+    options?: { readonly preserveRevision?: boolean },
   ): Promise<ServiceResult<{ root: string; project: unknown; counts: ProjectCounts }>> {
     const root = resolve(rawRoot);
     if (!(await isProjectRoot(root))) {
@@ -442,7 +443,9 @@ export class StudioService {
       return loaded;
     }
     this.activeRoot = root;
-    this.revision = 0;
+    if (options?.preserveRevision !== true) {
+      this.revision = 0;
+    }
     return { ok: true, value: layersPayload(loaded.value.layers, root) };
   }
 
@@ -912,6 +915,9 @@ export class StudioService {
                     ...entry,
                     label: cleanedLabel,
                   };
+                  if (typeof normalizedEntry['url'] === 'string') {
+                    normalizedEntry['url'] = normalizedEntry['url'].trim();
+                  }
                   if (normalizedEntry['icon'] === undefined || normalizedEntry['icon'] === 'none') {
                     delete normalizedEntry['icon'];
                   }
@@ -2247,8 +2253,31 @@ function syncSceneNotesWithLocalized(options: {
   const { sourceLocale, existing, patch, merged } = options;
   if ('sceneNotesLocalized' in patch) {
     const raw = patch['sceneNotesLocalized'];
+    const existingLocalized = isPlainRecord(existing['sceneNotesLocalized'])
+      ? existing['sceneNotesLocalized']
+      : null;
     if (raw === null || raw === undefined) {
       delete merged['sceneNotesLocalized'];
+      if (!('sceneNotes' in patch) && existingLocalized !== null) {
+        const nextNotes: Record<string, string> = {};
+        if (isPlainRecord(existing['sceneNotes'])) {
+          for (const [assetId, val] of Object.entries(existing['sceneNotes'])) {
+            if (typeof val === 'string') {
+              nextNotes[assetId] = val;
+            }
+          }
+        }
+        for (const [assetId, prevLocMap] of Object.entries(existingLocalized)) {
+          if (
+            isPlainRecord(prevLocMap) &&
+            typeof prevLocMap[sourceLocale] === 'string' &&
+            prevLocMap[sourceLocale].trim() !== ''
+          ) {
+            delete nextNotes[assetId];
+          }
+        }
+        merged['sceneNotes'] = nextNotes;
+      }
       return;
     }
     if (!isPlainRecord(raw)) {
@@ -2288,10 +2317,27 @@ function syncSceneNotesWithLocalized(options: {
           }
         }
       }
-      for (const [assetId, locMap] of Object.entries(cleanedAll)) {
-        const sourceVal = locMap[sourceLocale];
+      for (const [assetId, locMap] of Object.entries(raw)) {
+        if (!isPlainRecord(locMap) || !(sourceLocale in locMap)) {
+          continue;
+        }
+        const sourceVal = cleanedAll[assetId]?.[sourceLocale];
         if (sourceVal !== undefined && sourceVal !== '') {
           nextNotes[assetId] = sourceVal;
+        } else {
+          delete nextNotes[assetId];
+        }
+      }
+      if (existingLocalized !== null) {
+        for (const [assetId, prevLocMap] of Object.entries(existingLocalized)) {
+          if (
+            isPlainRecord(prevLocMap) &&
+            typeof prevLocMap[sourceLocale] === 'string' &&
+            prevLocMap[sourceLocale].trim() !== '' &&
+            cleanedAll[assetId]?.[sourceLocale] === undefined
+          ) {
+            delete nextNotes[assetId];
+          }
         }
       }
       merged['sceneNotes'] = nextNotes;

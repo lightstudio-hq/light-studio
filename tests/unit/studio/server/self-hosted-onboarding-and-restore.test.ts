@@ -283,6 +283,26 @@ describe('自托管第一批：空目录冷启动、网页向导建站与分片�
     expect(badJson.errorKind).toBe('usage');
     expect(existsSync(join(root1, '.studio', 'auth.json'))).toBe(false);
 
+    // 预置目录占住 auth.json 使写凭据必然失败：此时不得留下未设密码的 project.json（AUD-167）
+    const authBlocker = join(root1, '.studio', 'auth.json');
+    await mkdir(authBlocker, { recursive: true });
+    const failWriteSetup = await fetch(`${server1.url}/api/auth/setup`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: ADMIN_ORIGIN,
+        'x-forwarded-proto': 'https',
+      },
+      body: JSON.stringify({
+        password: 'pass-batch1',
+        setupCode: 'BOOT-01',
+        siteInit: { name: 'Should Not Land', siteTemplate: 'swiss-exhibition-chronicle' },
+      }),
+    });
+    expect(((await failWriteSetup.json()) as { ok: boolean }).ok).toBe(false);
+    expect(existsSync(join(root1, 'project.json'))).toBe(false);
+    await rm(authBlocker, { recursive: true, force: true });
+
     // 重试合法 siteInit：一次完成设密 + 建站 + 首提交 + 签发会话
     const okSetup = await fetch(`${server1.url}/api/auth/setup`, {
       method: 'POST',

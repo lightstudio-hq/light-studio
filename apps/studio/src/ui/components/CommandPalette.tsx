@@ -4,7 +4,7 @@
  * - 支持方向键选择、回车跳转、Esc 关闭与四语界标；
  * - 跳转复用 hash 路由，自动触发 `BEFORE_ROUTE_CHANGE` 守卫。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactElement } from 'react';
 import { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from '@psb/ui-kit';
 
@@ -34,6 +34,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const listboxId = useId();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
   const [prevOpen, setPrevOpen] = useState(props.open);
@@ -143,6 +144,12 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
       <div className="psb-cmdk-panel" ref={dialogRef}>
         <div className="psb-cmdk-head">
           <input
+            aria-activedescendant={
+              filtered.length > 0 ? `${listboxId}-opt-${String(effectiveIndex)}` : undefined
+            }
+            aria-autocomplete="list"
+            aria-controls={filtered.length > 0 ? listboxId : undefined}
+            aria-expanded={filtered.length > 0}
             aria-label={copy.placeholder}
             className="psb-cmdk-input"
             data-psb="command-palette-input"
@@ -152,6 +159,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
             }}
             placeholder={copy.placeholder}
             ref={inputRef}
+            role="combobox"
             type="search"
             value={query}
           />
@@ -170,23 +178,27 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
           </div>
         ) : (
           <ul
+            aria-label={copy.title}
             className="psb-cmdk-list"
             data-psb="command-palette-list"
+            id={listboxId}
             ref={listRef}
             role="listbox"
           >
             {filtered.map((item, idx) => (
-              <li key={item.id} role="option" aria-selected={idx === effectiveIndex}>
-                <button
-                  className="psb-cmdk-item-btn"
-                  data-active={idx === effectiveIndex ? 'true' : 'false'}
-                  data-psb={`cmdk-item-${item.id}`}
-                  onClick={() => choose(item)}
-                  type="button"
-                >
-                  <span>{item.label}</span>
-                  <span className="psb-cmdk-kind">{copy.kindLabels[item.kind]}</span>
-                </button>
+              <li
+                aria-selected={idx === effectiveIndex}
+                className="psb-cmdk-item-btn"
+                data-active={idx === effectiveIndex ? 'true' : 'false'}
+                data-psb={`cmdk-item-${item.id}`}
+                id={`${listboxId}-opt-${String(idx)}`}
+                key={item.id}
+                onClick={() => choose(item)}
+                onMouseDown={(event) => event.preventDefault()}
+                role="option"
+              >
+                <span>{item.label}</span>
+                <span className="psb-cmdk-kind">{copy.kindLabels[item.kind]}</span>
               </li>
             ))}
           </ul>

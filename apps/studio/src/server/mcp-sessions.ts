@@ -200,6 +200,16 @@ export class RemoteMcpSessionStore {
     }
   }
 
+  /** 仅清空已建立的 MCP 会话缓存（如整站备份恢复后），绝不动在途写队列与解锁门控。 */
+  clearSessions(): void {
+    for (const entry of this.sessions.values()) {
+      entry.server.clearBoundSessionId();
+    }
+    this.sessions.clear();
+    this.defaultSessionIdByToken.clear();
+    this.sessionOwnership.clear();
+  }
+
   clear(): void {
     this.sessions.clear();
     this.defaultSessionIdByToken.clear();

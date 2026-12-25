@@ -140,11 +140,16 @@ export async function createStudioServer(options: StudioServerOptions): Promise<
           now,
           onBeforeSwap: () => {
             watcher.stop();
+            collabSync.stop();
           },
-          onAfterSwap: () => {
+          onAfterSwap: async (_restoredRoot, restored) => {
+            if (restored) {
+              getRemoteMcpSessionStore(service).clearSessions();
+            }
             if (service.root !== null) {
               watcher.start(service.root);
             }
+            await collabSync.syncNow();
           },
           ...(options.maxRestoreArchiveBytes === undefined
             ? {}

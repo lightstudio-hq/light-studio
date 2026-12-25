@@ -11,7 +11,7 @@
  */
 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { IncomingHttpHeaders } from 'node:http';
@@ -23,12 +23,21 @@ export function generateToken(): string {
   return randomBytes(24).toString('hex');
 }
 
-/** 写 `<项目>/.studio/session.json`；目录不存在就建（`.studio` 归本服务所有）。 */
+/** 写 `<项目>/.studio/session.json`；目录不存在就建（`.studio` 归本服务所有），权限收紧至 0600。 */
 export async function writeSessionFile(root: string, record: SessionRecord): Promise<string> {
   const dir = join(root, '.studio');
   await mkdir(dir, { recursive: true });
   const file = join(dir, 'session.json');
-  await writeFile(file, JSON.stringify(record), 'utf8');
+  const tmpFile = join(dir, `.session.${process.pid}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    await writeFile(tmpFile, JSON.stringify(record), { encoding: 'utf8', mode: 0o600 });
+    await chmod(tmpFile, 0o600).catch(() => undefined);
+    await rename(tmpFile, file);
+    await chmod(file, 0o600).catch(() => undefined);
+  } catch (error) {
+    await rm(tmpFile, { force: true }).catch(() => undefined);
+    throw error;
+  }
   return file;
 }
 

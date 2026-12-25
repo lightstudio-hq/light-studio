@@ -161,6 +161,9 @@ describe('R2-A 组件渲染与纯逻辑', () => {
       }),
     );
     expect(opened).toContain('data-psb="command-palette"');
+    expect(opened).toContain('role="combobox"');
+    expect(opened).toContain('aria-activedescendant=');
+    expect(opened).not.toMatch(/role="option"[^>]*><button/u);
     expect(opened).toContain('晨雾西湖');
     expect(opened).toContain('首页作品集');
     expect(opened).toContain('江南纪实');
@@ -222,5 +225,8 @@ describe('R2-A 组件渲染与纯逻辑', () => {
     expect(serverHtml).toContain('data-psb="settings-backup-card"');
     expect(serverHtml).toContain('data-psb="settings-restore-section"');
     expect(serverHtml).toContain('data-psb="settings-change-password"');
+    expect(serverHtml).toContain('node apps/studio/scripts/server-password.mjs reset-password');
+    expect(serverHtml).not.toContain('psb server reset-password');
+    expect(serverHtml).toContain('placeholder="/photo"');
   });
 });

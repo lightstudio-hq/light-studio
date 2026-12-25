@@ -105,7 +105,7 @@ export interface BackupRestoreManagerOptions {
   readonly getAvailableDiskBytes?: (dir: string) => Promise<number>;
   readonly orphanMaxAgeMs?: number;
   readonly onBeforeSwap?: () => void;
-  readonly onAfterSwap?: (root: string) => void;
+  readonly onAfterSwap?: (root: string, restored: boolean) => void | Promise<void>;
 }
 
 class RestoreValidationError extends Error {
@@ -1006,6 +1006,7 @@ export class BackupRestoreManager {
 
         await mkdir(options.root, { recursive: true });
         this.options.onBeforeSwap?.();
+        let restoreSucceeded = false;
         try {
           // 恢复时旧 project.json 可能已损坏，直接用原子 .lock 互斥（staged v2 已严格校验），避免被旧版本门死锁。
           const locked = await withProjectLock(
@@ -1158,7 +1159,7 @@ export class BackupRestoreManager {
                   gitRestored = false;
                 }
 
-                const opened = await options.service.open(options.root);
+                const opened = await options.service.open(options.root, { preserveRevision: true });
                 if (!opened.ok) {
                   return await finishRollback(opened);
                 }
@@ -1209,9 +1210,10 @@ export class BackupRestoreManager {
           }
           options.service.bumpRevision();
           options.hub.broadcast({ type: 'file.changed', path: 'project.json' });
+          restoreSucceeded = true;
           return inner;
         } finally {
-          this.options.onAfterSwap?.(options.root);
+          await this.options.onAfterSwap?.(options.root, restoreSucceeded);
         }
       });
     } finally {

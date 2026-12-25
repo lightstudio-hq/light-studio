@@ -150,6 +150,20 @@ export function createCollabClient(options: CollabClientOptions = {}): CollabCli
       return failure('env');
     }
     const body: unknown = await readJson(response);
+    if (
+      response.status === 401 &&
+      typeof window !== 'undefined' &&
+      typeof body === 'object' &&
+      body !== null
+    ) {
+      const rec = body as {
+        readonly reason?: unknown;
+        readonly precondition?: { readonly reason?: unknown };
+      };
+      if (rec.precondition?.reason === 'session' || rec.reason === 'session') {
+        window.dispatchEvent(new Event('psb:session-expired'));
+      }
+    }
     if (isEnvelope<T>(body)) {
       return body;
     }

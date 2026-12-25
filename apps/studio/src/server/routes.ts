@@ -1476,13 +1476,17 @@ export async function handleRequest(
         const lifecycleMutex = deps.lifecycleMutex;
         const beforeCommit =
           runtimeMode === 'server' && targetRoot !== undefined && lifecycleMutex !== undefined
-            ? async (siteInit: unknown): Promise<AuthActionResponse | null> => {
+            ? async (
+                siteInit: unknown,
+                writeAuth: () => Promise<void>,
+              ): Promise<AuthActionResponse | null> => {
                 const initResult = await initServerProject({
                   root: targetRoot,
                   input: siteInit,
                   service: deps.service,
                   hub: deps.hub,
                   mutex: lifecycleMutex,
+                  beforeMove: writeAuth,
                 });
                 if (initResult.ok) {
                   return null;

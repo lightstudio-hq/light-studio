@@ -1006,6 +1006,20 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const baselineLocaleSwitcher = props.localeSwitcher ?? loadedLocaleSwitcher ?? 'header-dropdown';
   const currentLocaleSwitcher = editedLocaleSwitcher ?? baselineLocaleSwitcher;
 
+  const baselineProtection =
+    props.mediaProtection ?? loadedMediaProtection ?? DEFAULT_MEDIA_PROTECTION;
+  const currentProtection = editedProtection ?? baselineProtection;
+  const normalizedCurrentProtection = normalizeMediaProtection(currentProtection);
+  const protectionLogoMissing =
+    props.schemaVersion !== 1 &&
+    normalizedCurrentProtection.watermark.enabled &&
+    normalizedCurrentProtection.watermark.mode === 'logo' &&
+    !normalizedCurrentProtection.watermark.logoAssetId &&
+    !(
+      normalizedCurrentProtection.watermark.logoPath &&
+      normalizedCurrentProtection.watermark.logoPath.trim().length > 0
+    );
+
   const trimmedName = name.trim();
   const trimmedAuthor = author.trim();
   const nameEmpty = trimmedName === '';
@@ -1013,7 +1027,11 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const localesInvalid =
     currentLocales.length === 0 || !currentLocales.includes(currentSourceLocale);
   const hasValidationError =
-    nameEmpty || basePathError !== null || localesInvalid || footerLinksValidation.hasError;
+    nameEmpty ||
+    basePathError !== null ||
+    localesInvalid ||
+    footerLinksValidation.hasError ||
+    protectionLogoMissing;
 
   const nameDirty = trimmedName !== props.site.name;
   const authorDirty = trimmedAuthor !== props.site.author;
@@ -1057,9 +1075,6 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       : 0;
   const themeDirty = themeDirtyCount > 0;
 
-  const baselineProtection =
-    props.mediaProtection ?? loadedMediaProtection ?? DEFAULT_MEDIA_PROTECTION;
-  const currentProtection = editedProtection ?? baselineProtection;
   const protectionDirty =
     props.schemaVersion !== 1 &&
     editedProtection !== null &&
@@ -1235,7 +1250,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     }
     setReapplyError(null);
     setReapplySummary(null);
-    if (siteDirty && hasValidationError) {
+    if (protectionLogoMissing || (siteDirty && hasValidationError)) {
       setStatus('failed');
       setFailureKind('schema');
       setReapplyError(errorKindLabels['schema']);
@@ -1739,7 +1754,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                       clearFeedback();
                       setEditedBasePath(event.target.value);
                     }}
-                    placeholder="/"
+                    placeholder="/photo"
                     value={basePath}
                   />
                   {basePathError !== null ? (
@@ -2275,7 +2290,10 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     <div className="st-row-sub">{copy.accountPasswordSub}</div>
                   </div>
                   <div className="st-row-ctrl st-row-control">
-                    <span className="st-ro-text num">psb server reset-password</span>
+                    <span className="st-ro-text num">
+                      node apps/studio/scripts/server-password.mjs reset-password --project
+                      &lt;dir&gt;
+                    </span>
                   </div>
                 </div>
 
@@ -2559,7 +2577,11 @@ function BackupArchiveSection(props: {
           link.click();
           link.remove();
           if (typeof URL.revokeObjectURL === 'function') {
-            URL.revokeObjectURL(objectUrl);
+            const scheduleRevoke =
+              typeof window !== 'undefined' ? window.setTimeout.bind(window) : setTimeout;
+            scheduleRevoke(() => {
+              URL.revokeObjectURL(objectUrl);
+            }, 60_000);
           }
         }
         setReceipt({ fileName, bytes, createdAt });
@@ -2574,9 +2596,11 @@ function BackupArchiveSection(props: {
 
   const handleRestoreFileChange = (event: ChangeEvent<HTMLInputElement>): void => {
     const picked = event.target.files?.item(0) ?? null;
+    event.currentTarget.value = '';
     setRestoreFile(picked);
     setConfirmReplace(false);
     setRestoreError(null);
+    setRestoreReceipt(null);
     setRestoreProgress(null);
   };
 
@@ -2610,6 +2634,7 @@ function BackupArchiveSection(props: {
       })
       .finally(() => {
         setRestoring(false);
+        setRestoreProgress(null);
       });
   };
 

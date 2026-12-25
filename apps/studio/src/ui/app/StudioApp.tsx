@@ -878,9 +878,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         setCollabStatus((previous) => ({
           ...previous,
           state: 'locked',
-          clientName: event.clientName ?? previous.clientName,
-          sessionId: event.sessionId ?? previous.sessionId,
-          startedAt: event.startedAt ?? previous.startedAt,
+          clientName: event.clientName || null,
+          sessionId: event.sessionId || null,
+          startedAt: event.startedAt || null,
           isRemoteSession,
           safeToForceUnlock: isRemoteSession,
         }));
@@ -1007,6 +1007,15 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     snapshot.data.lock !== null &&
     collabStatus.state === 'idle';
 
+  const prevTransientProcessLockRef = useRef(false);
+  useEffect(() => {
+    const wasLocked = prevTransientProcessLockRef.current;
+    prevTransientProcessLockRef.current = hasTransientProcessLock;
+    if (wasLocked && !hasTransientProcessLock && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('psb:state-changed'));
+    }
+  }, [hasTransientProcessLock]);
+
   useEffect(() => {
     if (!hasTransientProcessLock || typeof window === 'undefined') {
       return;
@@ -1016,7 +1025,6 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     }, 1500);
     return () => {
       window.clearInterval(timer);
-      window.dispatchEvent(new Event('psb:state-changed'));
     };
   }, [fetchSnapshot, hasTransientProcessLock]);
 
@@ -1056,7 +1064,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
           return;
         }
         if (event.type === 'task.done' && event.ok) {
-          void window.psbDesktop?.notifyBuildDone().catch(() => undefined);
+          void desktopBridge()
+            ?.notifyBuildDone()
+            .catch(() => undefined);
         }
         if (event.type === 'preview.ready') {
           refreshPreview();
@@ -1483,6 +1493,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const handleProjectRestored = useCallback((): void => {
     imageStore.clear();
     markPreviewStale();
+    buildTaskRef.current = null;
+    setBuild(initialBuildView);
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
@@ -2562,8 +2574,8 @@ function MainArea(props: {
             lang={data.project.site.sourceLocale}
             pages={data.pages ?? []}
             onBuildPreview={props.onBuild}
-            updateBridge={window.psbDesktop ?? null}
-            aiBridge={window.psbDesktop ?? null}
+            updateBridge={desktopBridge() ?? null}
+            aiBridge={desktopBridge() ?? null}
             readOnly={isAiTakeoverLocked}
             paramsEnabled={data.project.settings.params.enabled}
             defaultLightbox={data.project.settings.defaultLightbox === true}

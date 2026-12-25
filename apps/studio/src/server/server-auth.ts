@@ -684,7 +684,10 @@ export class ServerAuthManager {
     req: IncomingMessage,
     body: unknown,
     hooks?: {
-      readonly beforeCommit?: (siteInit: unknown) => Promise<AuthActionResponse | null>;
+      readonly beforeCommit?: (
+        siteInit: unknown,
+        writeAuth: () => Promise<void>,
+      ) => Promise<AuthActionResponse | null>;
     },
   ): Promise<AuthActionResponse> {
     const outcome = await this.runSetupSerialized(
@@ -788,17 +791,30 @@ export class ServerAuthManager {
           return { response: this.httpsRequiredResponse() };
         }
 
+        const nowDate = this.options.now();
+        const credential = await buildCredentialRecordAsync(password, nowDate.toISOString());
+        let authWritten = false;
+        const writeAuth = async (): Promise<void> => {
+          await writePrivateJsonAtomic(this.authFilePath, credential);
+          await this.readAuthRecord();
+          authWritten = true;
+        };
+
         if (siteInit !== undefined && hooks?.beforeCommit !== undefined) {
-          const preFailure = await hooks.beforeCommit(siteInit);
+          const preFailure = await hooks.beforeCommit(siteInit, writeAuth);
           if (preFailure !== null) {
+            if (authWritten) {
+              await rm(this.authFilePath, { force: true }).catch(() => undefined);
+              this.cachedAuth = null;
+              this.cachedAuthStamp = null;
+            }
             return { response: preFailure };
           }
         }
 
-        const nowDate = this.options.now();
-        const credential = await buildCredentialRecordAsync(password, nowDate.toISOString());
-        await writePrivateJsonAtomic(this.authFilePath, credential);
-        await this.readAuthRecord();
+        if (!authWritten) {
+          await writeAuth();
+        }
         this.resetFailureBuckets(ip);
 
         const cookieHeader = await this.issueSessionCookie(

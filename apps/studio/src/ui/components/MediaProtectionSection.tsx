@@ -1,6 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react';
 import { Checkbox, InlineAlert } from '@psb/ui-kit';
-import { interpolate, messages, useUiLanguage } from '../app/messages.js';
+import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../app/messages.js';
+
+const LOGO_MISSING_ALERT: Readonly<Record<Locale, string>> = {
+  'zh-CN': '已启用图片徽标水印，请先选择一张 PNG 素材后再保存或重绘。',
+  'zh-TW': '已啟用圖片徽標浮水印，請先選擇一張 PNG 素材後再儲存或重繪。',
+  en: 'Logo watermark is enabled. Select a PNG asset before saving or reapplying.',
+  ja: 'ロゴ透かしが有効です。保存または再適用する前に PNG 素材を選択してください。',
+};
 import { normalizeMediaProtection } from './media-protection-model.js';
 import type {
   AssetSummaryView,
@@ -61,9 +68,14 @@ export function MediaProtectionSection(props: {
   readonly onChange: (next: MediaProtectionSettingsView) => void;
   readonly onSaveAndReapply: () => void;
 }): ReactElement {
-  useUiLanguage();
+  const lang = useUiLanguage();
   const mp = messages.mediaProtection;
   const normalized = useMemo(() => normalizeMediaProtection(props.value), [props.value]);
+  const logoMissing =
+    normalized.watermark.enabled &&
+    normalized.watermark.mode === 'logo' &&
+    !normalized.watermark.logoAssetId &&
+    !(normalized.watermark.logoPath && normalized.watermark.logoPath.trim().length > 0);
   const sampleUrl = useSafeAssetImageUrl(props.sampleAsset?.id ?? null, 960);
   const logoPreviewUrl = useSafeAssetImageUrl(
     normalized.watermark.mode === 'logo' ? (normalized.watermark.logoAssetId ?? null) : null,
@@ -239,6 +251,7 @@ export function MediaProtectionSection(props: {
               </div>
               <div className="st-row-ctrl st-row-control">
                 <select
+                  aria-invalid={logoMissing}
                   className="field-select"
                   data-psb="protection-watermark-logo"
                   disabled={props.disabled}
@@ -257,6 +270,15 @@ export function MediaProtectionSection(props: {
                     </option>
                   ))}
                 </select>
+                {logoMissing ? (
+                  <div
+                    className="st-inline-err"
+                    data-psb="protection-logo-missing-err"
+                    role="alert"
+                  >
+                    {pickText(LOGO_MISSING_ALERT, lang)}
+                  </div>
+                ) : null}
               </div>
             </div>
           )}
@@ -607,11 +629,11 @@ export function MediaProtectionSection(props: {
                       objectFit: 'contain',
                     }}
                   />
-                ) : normalized.watermark.mode === 'logo' ? (
+                ) : normalized.watermark.mode === 'logo' && !logoMissing ? (
                   <span className="psb-protection-wm-logo-badge">
                     {normalized.watermark.text.trim() || 'PNG LOGO'}
                   </span>
-                ) : (
+                ) : normalized.watermark.mode === 'logo' ? null : (
                   normalized.watermark.text.trim() || mp.watermarkTextPlaceholder
                 )}
               </div>
@@ -644,7 +666,7 @@ export function MediaProtectionSection(props: {
           <button
             className="btn btn-primary btn-sm"
             data-psb="protection-reapply-btn"
-            disabled={props.disabled || props.reapplying}
+            disabled={props.disabled || props.reapplying || logoMissing}
             onClick={props.onSaveAndReapply}
             type="button"
           >

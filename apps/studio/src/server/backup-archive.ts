@@ -155,6 +155,8 @@ async function collectBackupEntries(root: string, includeGit: boolean): Promise<
   return entries;
 }
 
+export const MAX_USTAR_OCTAL_SIZE = 0o77777777777;
+
 function writeOctalField(buf: Buffer, offset: number, length: number, value: number): void {
   const digits = length - 1;
   const text = Math.max(0, Math.floor(value)).toString(8).padStart(digits, '0');
@@ -231,6 +233,60 @@ function safeAsciiFallbackName(archivePath: string, index: number): string {
   }
   const suffix = ascii.slice(-60);
   return `pax_${String(index)}/${suffix}`.slice(0, 99);
+}
+
+/** 构造单条 tar 条目所需的头部字节（超长/非 ASCII 路径或 ≥ 8 GiB 文件自动前置 PAX 扩展头）。 */
+export function buildTarEntryHeaders(
+  entry: {
+    readonly archivePath: string;
+    readonly type: 'file' | 'dir';
+    readonly size: number;
+    readonly mtimeSec: number;
+  },
+  entryIndex: number,
+): Buffer {
+  const needsPathPax = needsPaxHeader(entry.archivePath);
+  const needsSizePax = entry.type === 'file' && entry.size > MAX_USTAR_OCTAL_SIZE;
+  const safeMtimeSec = Math.min(Math.max(0, Math.floor(entry.mtimeSec)), MAX_USTAR_OCTAL_SIZE);
+  const chunks: Buffer[] = [];
+  let headerName = entry.archivePath;
+
+  if (needsPathPax || needsSizePax) {
+    const paxRecords: Buffer[] = [];
+    if (needsPathPax) {
+      paxRecords.push(formatPaxRecord('path', entry.archivePath));
+      headerName = safeAsciiFallbackName(entry.archivePath, entryIndex);
+    }
+    if (needsSizePax) {
+      paxRecords.push(formatPaxRecord('size', String(Math.floor(entry.size))));
+    }
+    const paxData = Buffer.concat(paxRecords);
+    chunks.push(
+      makeUstarHeader({
+        name: `PaxHeaders.0/${String(entryIndex)}`,
+        mode: 0o644,
+        size: paxData.length,
+        mtimeSec: safeMtimeSec,
+        typeflag: 'x',
+      }),
+    );
+    chunks.push(paxData);
+    const paxPad = paddingBufferFor(paxData.length);
+    if (paxPad !== null) {
+      chunks.push(paxPad);
+    }
+  }
+
+  chunks.push(
+    makeUstarHeader({
+      name: headerName,
+      mode: entry.type === 'dir' ? 0o755 : 0o644,
+      size: needsSizePax ? 0 : entry.size,
+      mtimeSec: safeMtimeSec,
+      typeflag: entry.type === 'dir' ? '5' : '0',
+    }),
+  );
+  return Buffer.concat(chunks);
 }
 
 function paddingBufferFor(size: number): Buffer | null {
@@ -382,33 +438,8 @@ export async function streamProjectBackupArchive(
             throw new Error('Client disconnected');
           }
           entryIndex += 1;
-          let headerName = entry.archivePath;
-          if (needsPaxHeader(entry.archivePath)) {
-            const paxData = formatPaxRecord('path', entry.archivePath);
-            const paxHeader = makeUstarHeader({
-              name: `PaxHeaders.0/${String(entryIndex)}`,
-              mode: 0o644,
-              size: paxData.length,
-              mtimeSec: entry.mtimeSec,
-              typeflag: 'x',
-            });
-            await writeChunkToStream(gzip, paxHeader);
-            await writeChunkToStream(gzip, paxData);
-            const paxPad = paddingBufferFor(paxData.length);
-            if (paxPad !== null) {
-              await writeChunkToStream(gzip, paxPad);
-            }
-            headerName = safeAsciiFallbackName(entry.archivePath, entryIndex);
-          }
-
-          const header = makeUstarHeader({
-            name: headerName,
-            mode: entry.type === 'dir' ? 0o755 : 0o644,
-            size: entry.size,
-            mtimeSec: entry.mtimeSec,
-            typeflag: entry.type === 'dir' ? '5' : '0',
-          });
-          await writeChunkToStream(gzip, header);
+          const headerBundle = buildTarEntryHeaders(entry, entryIndex);
+          await writeChunkToStream(gzip, headerBundle);
 
           if (entry.type === 'file' && entry.size > 0) {
             let remaining = entry.size;
@@ -500,6 +531,7 @@ export function parseTarArchive(tarBytes: Buffer): ParsedTarEntry[] {
   const result: ParsedTarEntry[] = [];
   let offset = 0;
   let nextPaxPath: string | null = null;
+  let nextPaxSize: number | null = null;
 
   while (offset + TAR_BLOCK_SIZE <= tarBytes.length) {
     const header = tarBytes.subarray(offset, offset + TAR_BLOCK_SIZE);
@@ -516,8 +548,9 @@ export function parseTarArchive(tarBytes: Buffer): ParsedTarEntry[] {
       .subarray(0, sizeNull >= 0 ? sizeNull : 12)
       .toString('ascii')
       .trim();
-    const size = sizeStr.length === 0 ? 0 : Number.parseInt(sizeStr, 8);
+    const rawSize = sizeStr.length === 0 ? 0 : Number.parseInt(sizeStr, 8);
     const typeChar = String.fromCharCode(header[156] ?? 0x30);
+    const size = typeChar === 'x' ? rawSize : (nextPaxSize ?? rawSize);
 
     const data = tarBytes.subarray(offset, offset + size);
     const blocks = Math.ceil(size / TAR_BLOCK_SIZE);
@@ -531,6 +564,11 @@ export function parseTarArchive(tarBytes: Buffer): ParsedTarEntry[] {
         const kv = line.slice(space + 1);
         if (kv.startsWith('path=')) {
           nextPaxPath = kv.slice('path='.length);
+        } else if (kv.startsWith('size=')) {
+          const parsedSize = Number(kv.slice('size='.length));
+          if (Number.isSafeInteger(parsedSize) && parsedSize >= 0) {
+            nextPaxSize = parsedSize;
+          }
         }
       }
       continue;
@@ -541,6 +579,7 @@ export function parseTarArchive(tarBytes: Buffer): ParsedTarEntry[] {
     const prefix = prefixRaw.subarray(0, prefixNull >= 0 ? prefixNull : 155).toString('utf8');
     const fullName = nextPaxPath ?? (prefix.length > 0 ? `${prefix}/${name}` : name);
     nextPaxPath = null;
+    nextPaxSize = null;
 
     result.push({
       path: fullName,
