@@ -209,12 +209,19 @@ describe('TemplateLibraryPage SSR rendering', () => {
     expect(html).toContain('data-psb="tpl-lib-tab-blocks"');
     expect(html).toContain('data-psb="tpl-lib-tab-custom"');
     expect(html).toContain('data-psb="tpl-facet-panel"');
+    expect(html).toContain('data-psb="tpl-fine-row"');
+    expect(html).toContain('data-psb="tpl-trait-row"');
     expect(html).toContain('data-psb="tpl-blocks-masonry"');
     expect(html).toMatch(/data-psb="tpl-tone-toggle"[\s\S]*?data-icon="sun"/u);
     expect(html).toContain('薄雾开场大屏');
     expect(html).toContain('添加到页面');
     expect(html).not.toContain('展厅');
     expect(html).not.toContain('纯净预览');
+
+    for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja'] as const) {
+      expect(TEMPLATE_LIBRARY_TABLES[locale].blocksTab.expandRow.length).toBeGreaterThan(0);
+      expect(TEMPLATE_LIBRARY_TABLES[locale].blocksTab.collapseRow.length).toBeGreaterThan(0);
+    }
   });
 
   it('renders sites, pages, and custom tabs cleanly and guards readOnly mode', () => {

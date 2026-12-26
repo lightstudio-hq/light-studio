@@ -96,6 +96,11 @@ import { AiHubPage } from '../features/ai-hub/AiHubPage.js';
 import { getAiHubCopy } from '../features/ai-hub/ai-hub-copy.js';
 import { ImportPage } from '../features/import/ImportPage.js';
 import { PageEditorPage } from '../features/page-editor/PageEditorPage.js';
+import {
+  attachEditorCatalogStateInvalidation,
+  invalidateEditorCatalog,
+  loadEditorCatalog,
+} from '../features/page-editor/editor-catalog-cache.js';
 import { ProposalsDrawer } from '../features/proposals/ProposalsDrawer.js';
 import { PrototypeLabPage } from '../features/prototype-lab/PrototypeLabPage.js';
 import { getPrototypeLabCopy } from '../features/prototype-lab/prototype-lab-copy.js';
@@ -530,6 +535,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   }, []);
 
   const imageStoreRef = useRef<ReturnType<typeof createImageStore> | null>(null);
+  const clientRef = useRef<StudioClient | null>(null);
 
   // S11：记住最近编辑的页面（发布面板「本页待处理」的过滤范围）。
   const [lastPageId, setLastPageId] = useState<string | null>(() => {
@@ -539,6 +545,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
 
   const resetWorkspaceSessionState = useCallback((): void => {
     imageStoreRef.current?.clear();
+    if (clientRef.current !== null) {
+      invalidateEditorCatalog(clientRef.current);
+    }
     if (collabRefreshTimerRef.current !== null) {
       clearTimeout(collabRefreshTimerRef.current);
       collabRefreshTimerRef.current = null;
@@ -614,6 +623,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   );
 
   const imageStore = useMemo(() => createImageStore(client), [client]);
+  useEffect(() => {
+    clientRef.current = client;
+  }, [client]);
   useEffect(() => {
     imageStoreRef.current = imageStore;
   }, [imageStore]);
@@ -997,6 +1009,52 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const previewLocale =
     snapshot.status === 'ready' ? snapshot.data.project.site.sourceLocale : DEFAULT_PREVIEW_LOCALE;
 
+  const projectRoot = snapshot.status === 'ready' ? snapshot.data.root : null;
+  const prevProjectRootRef = useRef<string | null>(null);
+
+  // 常驻监听全局 psb:state-changed，离开页面编辑器后在原型工坊/模板库/外部会话
+  // 改动自定义板块或组合配方时也能立即清掉目录缓存。
+  useEffect(() => attachEditorCatalogStateInvalidation(client), [client]);
+
+  // 项目切换或关闭时清空该客户端的全部目录缓存，防止跨站点私有板块串味。
+  useEffect(() => {
+    const previousRoot = prevProjectRootRef.current;
+    prevProjectRootRef.current = projectRoot;
+    if (previousRoot !== null && previousRoot !== projectRoot) {
+      invalidateEditorCatalog(client);
+    }
+  }, [client, projectRoot]);
+
+  const isV2ProjectReady =
+    canAccessWorkspace && snapshot.status === 'ready' && snapshot.data.project.schemaVersion === 2;
+
+  useEffect(() => {
+    if (!isV2ProjectReady || projectRoot === null || typeof window === 'undefined') {
+      return;
+    }
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const idleId = win.requestIdleCallback(
+        () => {
+          void loadEditorCatalog(client, { projectRoot });
+        },
+        { timeout: 1200 },
+      );
+      return () => {
+        win.cancelIdleCallback?.(idleId);
+      };
+    }
+    const timer = window.setTimeout(() => {
+      void loadEditorCatalog(client, { projectRoot });
+    }, 300);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [client, isV2ProjectReady, projectRoot]);
+
   const refreshPreview = useCallback((): void => {
     void client.probePreview(previewLocale).then(setPreview);
   }, [client, previewLocale]);
@@ -1262,6 +1320,17 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     };
   }, [canAccessWorkspace, route, snapshot, collabStatus.focusBlockId]);
 
+  // 切换主路由时将文档型页面的滚动画布复位到顶部，避免跨页残留滚距。
+  useEffect(() => {
+    if (typeof document === 'undefined') {
+      return;
+    }
+    const pageEl = document.querySelector<HTMLElement>('.psb-page');
+    if (pageEl !== null && pageEl.scrollTop > 0) {
+      pageEl.scrollTop = 0;
+    }
+  }, [route.page]);
+
   // 最近编辑页的标题从快照投影派生（快照刷新自动跟新）。
   const lastPageView = useMemo(() => {
     if (lastPageId === null) {
@@ -1475,6 +1544,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const handleProjectReady = useCallback((): void => {
     setTheme(readStoredTheme());
     imageStore.clear();
+    invalidateEditorCatalog(client);
     setSnapshot({ status: 'loading' });
     setTimeline({ status: 'loading' });
     setDiagnosticsRaw([]);
@@ -1488,10 +1558,11 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       projectInitialized: true,
       sessionExpired: false,
     }));
-  }, [imageStore]);
+  }, [client, imageStore]);
 
   const handleProjectRestored = useCallback((): void => {
     imageStore.clear();
+    invalidateEditorCatalog(client);
     markPreviewStale();
     buildTaskRef.current = null;
     setBuild(initialBuildView);
@@ -1501,7 +1572,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     setPreview({ state: 'unknown' });
     setRestoreRevision((prev) => prev + 1);
     void fetchSnapshot();
-  }, [fetchSnapshot, imageStore]);
+  }, [client, fetchSnapshot, imageStore]);
 
   const handleLogout = useCallback(async (): Promise<void> => {
     await rawClient.authLogout().catch(() => undefined);
@@ -2149,7 +2220,14 @@ function MainArea(props: {
   const [creatingStarterPage, setCreatingStarterPage] = useState(false);
   const [starterPageError, setStarterPageError] = useState<string | null>(null);
   if (props.snapshot.status === 'loading') {
-    return <p>{messages.app.loading}</p>;
+    return (
+      <div className="psb-editor-page psb-editor-page--loading">
+        <div className="psb-editor-loading" role="status" aria-live="polite">
+          <progress className="psb-editor-loading-spinner" aria-label={messages.app.loading} />
+          <p className="psb-editor-loading-text">{messages.app.loading}</p>
+        </div>
+      </div>
+    );
   }
   if (props.snapshot.status === 'error') {
     return (
@@ -2333,7 +2411,10 @@ function MainArea(props: {
           <PrototypeLabPage
             readOnly={isAiTakeoverLocked}
             onOpenProposals={props.onOpenProposals}
-            onSnapshotChanged={props.onWorkSaved}
+            onSnapshotChanged={() => {
+              invalidateEditorCatalog(props.client);
+              props.onWorkSaved();
+            }}
           />
         </>
       );
@@ -2426,6 +2507,7 @@ function MainArea(props: {
             activeTab={props.route.templateTab ?? 'blocks'}
             onTabChange={(tab) => navigateHash(templateLibraryHash(tab))}
             onRefreshState={() => {
+              invalidateEditorCatalog(props.client);
               props.onWorkSaved();
               markPreviewStale();
             }}
@@ -2532,11 +2614,19 @@ function MainArea(props: {
             </>
           ) : (
             <PageEditorPage
-              key={targetPageId}
+              key={`${data.root}:${targetPageId}`}
+              projectRoot={data.root}
               pageId={targetPageId}
               {...(data.project.site.styleFamily == null
                 ? {}
                 : { styleFamily: data.project.site.styleFamily })}
+              site={data.project.site}
+              {...(data.project.site.theme === undefined
+                ? {}
+                : { siteTheme: data.project.site.theme })}
+              navigation={data.project.navigation}
+              schemaVersion={data.project.schemaVersion}
+              lock={data.lock}
               sourceLocale={data.project.site.sourceLocale}
               locales={data.project.site.locales}
               addresses={data.project.addresses}

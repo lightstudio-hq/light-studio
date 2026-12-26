@@ -247,6 +247,7 @@ export async function readPageContent(
   options?: {
     readonly toolVersion?: string;
     readonly productionStyleFamilyRoots?: readonly string[];
+    readonly skipFallbackDigests?: boolean;
   },
 ): Promise<ContentResult<PageContent>> {
   const result = await readEntityContent(
@@ -256,7 +257,7 @@ export async function readPageContent(
     PAGES_REL_PREFIX,
     'docs/specs/data-model.md §6.2 的 Page frontmatter 映射',
   );
-  if (!result.ok || options?.toolVersion === undefined) {
+  if (!result.ok || options?.skipFallbackDigests === true || options?.toolVersion === undefined) {
     return result;
   }
   const fallbackDigests = await computePageFallbackDigests(root, rawId, {

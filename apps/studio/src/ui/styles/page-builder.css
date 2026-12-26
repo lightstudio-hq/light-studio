@@ -1828,3 +1828,177 @@
   font: inherit;
   font-size: 12px;
 }
+
+/* ------------------------------------------------- 居中弱化加载态（Modern Web Guidance spinner/motion） */
+
+@property --psb-spinner-arc-start {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@property --psb-spinner-arc-end {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 140deg;
+}
+
+@property --psb-spinner-dash-anim {
+  syntax: '*';
+  inherits: false;
+  initial-value:
+    ,
+    psb-progress-dash 2.8s ease-in-out infinite;
+}
+
+.psb-editor-page--loading,
+.psb-editor-page--status {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: min(60vh, 480px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 32px;
+}
+
+.psb-editor-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  max-width: 360px;
+  text-align: center;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .psb-editor-loading {
+    animation: psb-loading-fade-in 180ms cubic-bezier(0.23, 1, 0.32, 1) both;
+  }
+}
+
+progress.psb-editor-loading-spinner:indeterminate::-webkit-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.psb-editor-loading-spinner:indeterminate::-webkit-progress-value {
+  display: none;
+  background: none;
+}
+
+progress.psb-editor-loading-spinner:indeterminate::-moz-progress-bar {
+  display: none;
+  background: none;
+}
+
+progress.psb-editor-loading-spinner:indeterminate::slider-fill {
+  display: none;
+  background: none;
+}
+
+progress.psb-editor-loading-spinner:indeterminate {
+  --_from: calc(90deg + var(--psb-spinner-arc-start, 0deg));
+  --_to: calc(90deg + var(--psb-spinner-arc-end, 140deg));
+  --size: 22px;
+  --thickness: 1.75px;
+  --spinner-color: var(--text-dim, var(--psb-text-subtle));
+  --track-color: var(--line, rgba(255, 255, 255, 0.08));
+  --spinner-duration: 1.4s;
+  --_used-spinner-duration: var(--spinner-duration);
+
+  position: relative;
+  display: block;
+  width: var(--size);
+  height: var(--size);
+  border-radius: 50%;
+  appearance: none;
+  background: conic-gradient(
+      from var(--_from),
+      var(--spinner-color) calc(var(--_to) - var(--_from)),
+      transparent 0
+    )
+    var(--track-color);
+  animation: psb-progress-spin var(--_used-spinner-duration) linear infinite
+    var(--psb-spinner-dash-anim,);
+}
+
+@supports (background-clip: border-area) {
+  progress.psb-editor-loading-spinner:indeterminate {
+    background-clip: border-area;
+    border: var(--thickness) solid transparent;
+    background-origin: border-box;
+  }
+}
+
+@supports not (background-clip: border-area) {
+  progress.psb-editor-loading-spinner:indeterminate {
+    --clip-boundary: calc(100% - var(--thickness));
+    mask-image: radial-gradient(
+      farthest-side,
+      transparent var(--clip-boundary),
+      black var(--clip-boundary)
+    );
+    border: 0;
+  }
+}
+
+@media (forced-colors: active) {
+  progress.psb-editor-loading-spinner:indeterminate {
+    forced-color-adjust: none;
+    --spinner-color: CanvasText;
+    --track-color: Canvas;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  progress.psb-editor-loading-spinner:indeterminate {
+    --_used-spinner-duration: 6s;
+    --psb-spinner-dash-anim: ;
+    --psb-spinner-arc-end: 140deg;
+  }
+}
+
+.psb-editor-loading-text {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0.01em;
+  color: var(--text-dim, var(--psb-text-subtle));
+}
+
+@keyframes psb-loading-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes psb-progress-spin {
+  to {
+    rotate: 1turn;
+  }
+}
+
+@keyframes psb-progress-dash {
+  from {
+    --psb-spinner-arc-start: 0deg;
+    --psb-spinner-arc-end: 8deg;
+  }
+  50% {
+    --psb-spinner-arc-start: 96deg;
+    --psb-spinner-arc-end: 348deg;
+  }
+  to {
+    --psb-spinner-arc-start: 360deg;
+    --psb-spinner-arc-end: 368deg;
+  }
+}

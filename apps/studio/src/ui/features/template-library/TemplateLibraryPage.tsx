@@ -1,7 +1,16 @@
-import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  type ReactElement,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { pickLocalizedText } from '@psb/i18n';
 import {
   ArrowUpIcon,
+  ChevronDownIcon,
   CloseIcon,
   ConfirmDialog,
   EyeIcon,
@@ -182,6 +191,146 @@ function useContainerMasonryGeometry(
     Math.floor((containerWidth - MASONRY_GAP_PX * (columns - 1)) / columns),
   );
   return { columns, columnWidth };
+}
+
+interface ExpandableFacetRowProps {
+  readonly label: string;
+  readonly expandLabel: string;
+  readonly collapseLabel: string;
+  readonly rowDataPsb: string;
+  readonly toggleDataPsb: string;
+  readonly measureKey: string;
+  readonly activeKey: string;
+  readonly activeSelector?: string;
+  readonly children: ReactNode;
+}
+
+function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
+  const {
+    label,
+    expandLabel,
+    collapseLabel,
+    rowDataPsb,
+    toggleDataPsb,
+    measureKey,
+    activeKey,
+    activeSelector,
+    children,
+  } = props;
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [expanded, setExpanded] = useState<boolean>(false);
+  const [hasOverflow, setHasOverflow] = useState<boolean>(false);
+  const resolvedActiveSelector = activeSelector ?? '.tl-facet-pill.is-active';
+
+  const measureOverflow = useCallback((): void => {
+    const wrap = wrapRef.current;
+    const row = rowRef.current;
+    if (wrap === null || row === null || typeof window === 'undefined') return;
+    const wrapWidth = wrap.clientWidth;
+    if (wrapWidth <= 0) return;
+
+    const items = Array.from(row.children);
+    if (items.length <= 1) {
+      setHasOverflow(false);
+      return;
+    }
+
+    const style = window.getComputedStyle(row);
+    const colGap = Number.parseFloat(style.columnGap || style.gap || '6') || 6;
+    let totalWidth = 0;
+    for (const child of items) {
+      totalWidth += child.getBoundingClientRect().width;
+    }
+    totalWidth += colGap * (items.length - 1);
+    setHasOverflow(totalWidth > wrapWidth + 2);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const wrap = wrapRef.current;
+    if (wrap === null) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      measureOverflow();
+    });
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(() => {
+        measureOverflow();
+      });
+      observer.observe(wrap);
+    }
+
+    let cancelled = false;
+    const fontSet = typeof document !== 'undefined' ? document.fonts : undefined;
+    if (fontSet !== undefined && typeof fontSet.ready?.then === 'function') {
+      void fontSet.ready.then(() => {
+        if (!cancelled) {
+          measureOverflow();
+        }
+      });
+    }
+
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+    };
+  }, [measureOverflow, measureKey]);
+
+  useEffect(() => {
+    if (expanded || !hasOverflow) return;
+    const row = rowRef.current;
+    if (row === null) return;
+    const activeEl = row.querySelector<HTMLElement>(resolvedActiveSelector);
+    if (activeEl === null) return;
+    const rowRect = row.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    if (elRect.left < rowRect.left || elRect.right > rowRect.right - 28) {
+      const targetLeft = Math.max(
+        0,
+        activeEl.offsetLeft - Math.round((row.clientWidth - activeEl.offsetWidth) / 2),
+      );
+      if (typeof row.scrollTo === 'function') {
+        row.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      }
+    }
+  }, [expanded, hasOverflow, activeKey, resolvedActiveSelector]);
+
+  const showExpanded = expanded && hasOverflow;
+  const rowClassName = [
+    'tl-facet-row',
+    'tl-facet-row--expandable',
+    showExpanded ? 'is-expanded' : '',
+    hasOverflow ? 'is-overflowing' : '',
+  ]
+    .filter((token) => token !== '')
+    .join(' ');
+
+  return (
+    <div className={rowClassName} data-psb={rowDataPsb}>
+      <span className="tl-facet-label">{label}</span>
+      <div ref={wrapRef} className="tl-facet-track-wrap">
+        <div ref={rowRef} className="tl-pill-row">
+          {children}
+        </div>
+        {hasOverflow ? (
+          <button
+            type="button"
+            className="tl-row-expand-btn"
+            data-psb={toggleDataPsb}
+            aria-expanded={showExpanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            <span>{showExpanded ? collapseLabel : expandLabel}</span>
+            <ChevronDownIcon size={14} className="tl-row-expand-chevron" />
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
 }
 
 export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactElement {
@@ -1513,79 +1662,90 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       </div>
                     </div>
 
-                    <div className="tl-facet-row">
-                      <span className="tl-facet-label">{copy.blocksTab.fineRowLabel}</span>
-                      <div className="tl-pill-row">
+                    <ExpandableFacetRow
+                      label={copy.blocksTab.fineRowLabel}
+                      expandLabel={copy.blocksTab.expandRow}
+                      collapseLabel={copy.blocksTab.collapseRow}
+                      rowDataPsb="tpl-fine-row"
+                      toggleDataPsb="tpl-fine-expand-toggle"
+                      measureKey={`${uiLang}:${familyFilter}:${majorCategory}:${fineOptions.length}`}
+                      activeKey={fineCategory}
+                    >
+                      <button
+                        type="button"
+                        className={`tl-facet-pill ${fineCategory === 'all' ? 'is-active' : ''}`}
+                        data-psb="tpl-fine-all"
+                        onClick={() => {
+                          setFineCategory('all');
+                          setVisibleCount(BATCH_SIZE);
+                        }}
+                      >
+                        {copy.majors.all}
+                      </button>
+                      {fineOptions.map((opt) => (
                         <button
+                          key={opt.id}
                           type="button"
-                          className={`tl-facet-pill ${fineCategory === 'all' ? 'is-active' : ''}`}
-                          data-psb="tpl-fine-all"
+                          className={`tl-facet-pill ${fineCategory === opt.id ? 'is-active' : ''}`}
+                          data-psb={`tpl-fine-${opt.id}`}
                           onClick={() => {
-                            setFineCategory('all');
+                            setFineCategory(opt.id);
                             setVisibleCount(BATCH_SIZE);
                           }}
                         >
-                          {copy.majors.all}
+                          <span>{opt.label}</span>
+                          <span className="tl-pill-count">{opt.count}</span>
                         </button>
-                        {fineOptions.map((opt) => (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            className={`tl-facet-pill ${fineCategory === opt.id ? 'is-active' : ''}`}
-                            data-psb={`tpl-fine-${opt.id}`}
-                            onClick={() => {
-                              setFineCategory(opt.id);
-                              setVisibleCount(BATCH_SIZE);
-                            }}
-                          >
-                            <span>{opt.label}</span>
-                            <span className="tl-pill-count">{opt.count}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                      ))}
+                    </ExpandableFacetRow>
 
-                    <div className="tl-facet-row">
-                      <span className="tl-facet-label">{copy.blocksTab.traitRowLabel}</span>
-                      <div className="tl-pill-row">
-                        {PHOTO_TRAITS.map((trait) => (
-                          <button
-                            key={trait}
-                            type="button"
-                            className={`tl-facet-pill ${photoTrait === trait ? 'is-active' : ''}`}
-                            data-psb={`tpl-trait-${trait}`}
-                            onClick={() => {
-                              setPhotoTrait(trait);
-                              setVisibleCount(BATCH_SIZE);
-                            }}
-                          >
-                            {copy.traits[trait]}
-                          </button>
-                        ))}
+                    <ExpandableFacetRow
+                      label={copy.blocksTab.traitRowLabel}
+                      expandLabel={copy.blocksTab.expandRow}
+                      collapseLabel={copy.blocksTab.collapseRow}
+                      rowDataPsb="tpl-trait-row"
+                      toggleDataPsb="tpl-trait-expand-toggle"
+                      measureKey={`${uiLang}:${prefs.favoriteIds.length}:${prefs.recentIds.length}`}
+                      activeKey={`${photoTrait}:${onlyFavorites ? '1' : '0'}:${onlyRecent ? '1' : '0'}`}
+                      activeSelector='[data-psb^="tpl-trait-"].is-active'
+                    >
+                      {PHOTO_TRAITS.map((trait) => (
                         <button
+                          key={trait}
                           type="button"
-                          className={`tl-facet-pill ${onlyFavorites ? 'is-active' : ''}`}
-                          data-psb="tpl-filter-favorites"
+                          className={`tl-facet-pill ${photoTrait === trait ? 'is-active' : ''}`}
+                          data-psb={`tpl-trait-${trait}`}
                           onClick={() => {
-                            setOnlyFavorites((prev) => !prev);
+                            setPhotoTrait(trait);
                             setVisibleCount(BATCH_SIZE);
                           }}
                         >
-                          {copy.blocksTab.favoritesChip} ({prefs.favoriteIds.length})
+                          {copy.traits[trait]}
                         </button>
-                        <button
-                          type="button"
-                          className={`tl-facet-pill ${onlyRecent ? 'is-active' : ''}`}
-                          data-psb="tpl-filter-recent"
-                          onClick={() => {
-                            setOnlyRecent((prev) => !prev);
-                            setVisibleCount(BATCH_SIZE);
-                          }}
-                        >
-                          {copy.blocksTab.recentChip} ({prefs.recentIds.length})
-                        </button>
-                      </div>
-                    </div>
+                      ))}
+                      <button
+                        type="button"
+                        className={`tl-facet-pill ${onlyFavorites ? 'is-active' : ''}`}
+                        data-psb="tpl-filter-favorites"
+                        onClick={() => {
+                          setOnlyFavorites((prev) => !prev);
+                          setVisibleCount(BATCH_SIZE);
+                        }}
+                      >
+                        {copy.blocksTab.favoritesChip} ({prefs.favoriteIds.length})
+                      </button>
+                      <button
+                        type="button"
+                        className={`tl-facet-pill ${onlyRecent ? 'is-active' : ''}`}
+                        data-psb="tpl-filter-recent"
+                        onClick={() => {
+                          setOnlyRecent((prev) => !prev);
+                          setVisibleCount(BATCH_SIZE);
+                        }}
+                      >
+                        {copy.blocksTab.recentChip} ({prefs.recentIds.length})
+                      </button>
+                    </ExpandableFacetRow>
                   </div>
                 ) : null}
               </div>
