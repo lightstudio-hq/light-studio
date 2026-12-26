@@ -60,9 +60,20 @@ describe('AiHub 四语词典与组件渲染', () => {
       const uiTexts = [
         copy.navLabel,
         copy.pageTitle,
+        copy.pageSubtitle,
+        copy.pageSubtitleServer,
         copy.goPagesBtn,
         copy.safetyTitle,
+        copy.tierRecommendedBadge,
         copy.wizardTitle,
+        copy.promptGuide,
+        copy.promptGuideServer,
+        copy.desktopGuide,
+        copy.desktopManualGuide,
+        copy.cliGuide,
+        copy.bundleGuide,
+        copy.remoteGuide,
+        copy.tokensGuide,
         copy.copyPromptBtn,
         copy.writeConfigBtn,
         copy.copyConfigBtn,
@@ -70,6 +81,10 @@ describe('AiHub 四语词典与组件渲染', () => {
         copy.downloadBundleBtn,
         copy.tasteTitle,
         copy.tasteSaveBtn,
+        copy.bundleSummary,
+        ...copy.quickStepsDesktop.flatMap((s) => [s.num, s.text]),
+        ...copy.quickStepsServer.flatMap((s) => [s.num, s.text]),
+        ...Object.values(copy.tabBadges),
         copy.remoteTransportLabel,
         copy.remoteOriginUnsetWarning,
         copy.remoteConnectorGuide,
@@ -152,6 +167,9 @@ describe('AiHub 四语词典与组件渲染', () => {
     expect(html).toContain('data-psb="ai-tier-auto"');
     expect(html).toContain('data-psb="ai-tier-tiered"');
     expect(html).toContain('data-psb="ai-tier-staging"');
+    expect(html).toContain('data-psb="ai-hub-steps"');
+    expect(html).toContain('data-psb="ai-wizard-guide"');
+    expect(html).toContain('class="psb-ai-method-strip"');
     expect(html).toContain('data-psb="ai-wizard-tab-prompt"');
     expect(html).toContain(
       'aria-selected="true" class="psb-ai-seg-btn psb-ai-seg-btn--active" data-psb="ai-wizard-tab-prompt"',

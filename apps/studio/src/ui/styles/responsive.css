@@ -38,22 +38,23 @@
   }
 
   .psb-step {
-    border-right: none;
-    border-bottom: 1px solid var(--psb-line-soft);
-  }
-
-  .psb-step:last-child {
-    border-bottom: none;
+    border: 0;
   }
 }
 
-/* 1100–1199px 与桌面窄视口护栏：避免 L 形外壳与主工作区之间出现横向溢出。 */
-@media (max-width: 1199.5px) {
+/* 1100–1260px 与桌面窄视口护栏：避免 L 形外壳、编辑器顶栏与主工作区之间出现挤压或横向溢出。 */
+@media (max-width: 1260px) {
   .psb-topbar {
-    gap: 8px;
-    padding-left: 10px;
+    gap: 6px;
+    padding-inline: 10px;
   }
 
+  .psb-topbar-mode-tabs {
+    gap: 8px;
+  }
+}
+
+@media (max-width: 1199.5px) {
   .psb-page {
     max-width: 100%;
     overflow-x: clip;

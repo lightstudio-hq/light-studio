@@ -60,6 +60,8 @@ export interface TemplateLibraryCopy {
   readonly blocksTab: {
     readonly collapseFilters: string;
     readonly expandFilters: string;
+    readonly expandRow: string;
+    readonly collapseRow: string;
     readonly familyRowLabel: string;
     readonly majorRowLabel: string;
     readonly fineRowLabel: string;
@@ -241,6 +243,8 @@ const zhCN: TemplateLibraryCopy = {
   blocksTab: {
     collapseFilters: '收起筛选',
     expandFilters: '展开筛选',
+    expandRow: '展开全部',
+    collapseRow: '收起',
     familyRowLabel: '风格',
     majorRowLabel: '大类',
     fineRowLabel: '细类',
@@ -476,6 +480,8 @@ const zhTW: TemplateLibraryCopy = {
   blocksTab: {
     collapseFilters: '收起篩選',
     expandFilters: '展開篩選',
+    expandRow: '展開全部',
+    collapseRow: '收合',
     familyRowLabel: '風格',
     majorRowLabel: '大類',
     fineRowLabel: '細類',
@@ -714,6 +720,8 @@ const en: TemplateLibraryCopy = {
   blocksTab: {
     collapseFilters: 'Hide Filters',
     expandFilters: 'Show Filters',
+    expandRow: 'Show all',
+    collapseRow: 'Less',
     familyRowLabel: 'Style',
     majorRowLabel: 'Group',
     fineRowLabel: 'Category',
@@ -956,6 +964,8 @@ const ja: TemplateLibraryCopy = {
   blocksTab: {
     collapseFilters: '絞り込みを閉じる',
     expandFilters: '絞り込みを開く',
+    expandRow: 'すべて表示',
+    collapseRow: '折りたたむ',
     familyRowLabel: 'スタイル',
     majorRowLabel: '大分類',
     fineRowLabel: '詳細分類',

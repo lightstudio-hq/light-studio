@@ -1,6 +1,6 @@
 /**
- * 搭建器窄屏降抽屉（Wave 13 S1 → 1:1 原型抽屉适配）：
- * 视口宽 <1200px 时左右栏降为侧滑抽屉，画布常驻占满且 0 横向滚动条。
+ * 搭建器窄屏降抽屉（V3 Apple Pure-Interactive-Typography × Liquid Glass 侧滑抽屉适配）：
+ * 视口宽 <1200px 时左右栏降为侧滑浮层抽屉，画布常驻占满且 0 横向滚动条。
  */
 .psb-builder-grid[data-narrow='true'] {
   grid-template-columns: minmax(0, 1fr);
@@ -23,14 +23,66 @@
     overflow-x: hidden;
   }
 
+  .psb-block-editor .editor-left[data-open='true'],
+  .psb-block-editor .editor-right[data-open='true'] {
+    border: 0;
+    background: var(--psb-glass-fallback-bg, var(--psb-surface));
+    box-shadow: var(--psb-glass-shadow, var(--psb-shadow-overlay));
+  }
+
+  .psb-block-editor .editor-left[data-open='true'] {
+    width: min(312px, 88vw) !important;
+    border-radius: 0 var(--psb-radius-overlay, 20px) var(--psb-radius-overlay, 20px) 0;
+  }
+
+  .psb-block-editor .editor-right[data-open='true'] {
+    width: min(336px, 90vw) !important;
+    border-radius: var(--psb-radius-overlay, 20px) 0 0 var(--psb-radius-overlay, 20px);
+  }
+
+  @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+    .psb-block-editor .editor-left[data-open='true'],
+    .psb-block-editor .editor-right[data-open='true'] {
+      background: var(--psb-glass-bg-heavy, rgb(24 28 36 / 82%));
+      backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+      -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+      box-shadow: var(--psb-glass-shadow), var(--psb-glass-rim, var(--psb-glass-highlight));
+    }
+  }
+
+  .psb-block-editor .narrow-drawer-head {
+    min-height: 48px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--psb-line-soft);
+    background: transparent;
+  }
+
+  .psb-block-editor .narrow-drawer-head .icon-btn {
+    border: 0;
+    background: var(--psb-action-bg, transparent);
+    color: var(--psb-text-muted);
+    box-shadow: none;
+  }
+
   .psb-editor-top-left,
   .psb-editor-top-center,
   .psb-editor-top-save {
     gap: 4px;
   }
 
+  .psb-editor-top-center .ed-mode-tabs {
+    gap: 10px;
+  }
+
+  .psb-builder-switcher-wrap,
+  .ed-page-switcher,
+  .ed-page-switcher [data-psb='builder-page-switcher'] {
+    min-width: 80px;
+    flex-shrink: 0;
+  }
+
   .psb-editor-switcher-title {
-    max-width: 112px;
+    max-width: 100px;
   }
 
   .psb-editor-save-indicator {
@@ -40,5 +92,14 @@
   .preview-route-bar {
     flex-wrap: wrap;
     row-gap: 6px;
+  }
+}
+
+@media (max-width: 1199px) and (prefers-reduced-transparency: reduce) {
+  .psb-block-editor .editor-left[data-open='true'],
+  .psb-block-editor .editor-right[data-open='true'] {
+    background: var(--psb-glass-fallback-bg, var(--psb-surface));
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
   }
 }

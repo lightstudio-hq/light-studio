@@ -487,6 +487,10 @@ describe('PageEditorView（renderToStaticMarkup）', () => {
 
     const loading = renderView({ status: 'loading' });
     expect(loading).toContain(TEXT.loading);
+    expect(loading).toContain('data-psb="editor-loading"');
+    expect(loading).toContain('psb-editor-loading-spinner');
+    expect(loading).toContain('psb-sr-only');
+    expect(loading).not.toContain('data-psb="page-header"');
     expect(loading).not.toContain('<input');
   });
 

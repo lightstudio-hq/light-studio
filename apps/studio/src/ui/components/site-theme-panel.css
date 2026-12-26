@@ -1,73 +1,132 @@
 /*
- * 全站视觉外观五维编辑器样式（严格消费 --psb-* 暗房工作台令牌）。
+ * 全站视觉外观五维编辑器样式（V3 Apple Pure-Interactive-Typography 无框极简：开放式下划线页签 + 极轻色阶瓦片）。
+ * 严格保留全部 40 套 `.psb-theme-kit-preview[data-kit='...']` 按钮小样规则与 `.psb-theme-font-sample--serif`。
  */
 
 .psb-site-theme-panel {
   display: grid;
-  gap: 16px;
+  gap: 28px;
+  min-width: 0;
 }
 
 .psb-site-theme-panel[data-compact='true'] {
-  gap: 12px;
+  gap: 18px;
 }
 
 .psb-site-theme-group {
   display: grid;
-  gap: 8px;
+  gap: 12px;
+  min-width: 0;
 }
 
 .psb-site-theme-label {
   margin: 0;
   color: var(--psb-text-muted);
-  font-size: var(--psb-text-note);
-  font-weight: var(--psb-weight-medium);
+  font-size: 13.5px;
+  font-weight: var(--psb-weight-semibold, 600);
   line-height: var(--psb-leading-tight);
+  letter-spacing: 0.01em;
 }
 
 .psb-theme-swatch-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 12px;
 }
 
 .psb-theme-swatch-btn {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 38px;
-  padding: 6px 10px;
+  gap: 12px;
+  min-height: 52px;
+  padding: 14px 16px;
   color: var(--psb-text);
-  background-color: var(--psb-surface-raised);
-  border: 1px solid var(--psb-line);
-  border-radius: var(--psb-radius-sm);
+  background-color: rgb(255 255 255 / 3%);
+  border: 1.5px solid transparent;
+  border-radius: 16px;
   font-family: inherit;
-  font-size: var(--psb-text-note);
-  font-weight: var(--psb-weight-medium);
+  font-size: 14px;
+  font-weight: var(--psb-weight-medium, 500);
   text-align: left;
   cursor: pointer;
   transition:
-    background-color var(--psb-motion-fast) var(--psb-ease),
-    border-color var(--psb-motion-fast) var(--psb-ease),
-    color var(--psb-motion-fast) var(--psb-ease);
+    background-color var(--psb-motion-fast, 160ms)
+      var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    box-shadow var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--psb-motion-press, 100ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-.psb-theme-swatch-btn:hover:not(:disabled) {
-  background-color: var(--psb-hover);
-  border-color: var(--psb-line-strong);
+:root[data-theme='light'] .psb-theme-swatch-btn:not([aria-pressed='true']):not(.is-active),
+.psb-theme[data-theme='light'] .psb-theme-swatch-btn:not([aria-pressed='true']):not(.is-active),
+:root[data-theme='light'] .psb-theme-font-btn:not([aria-pressed='true']):not(.is-active),
+.psb-theme[data-theme='light'] .psb-theme-font-btn:not([aria-pressed='true']):not(.is-active),
+:root[data-theme='light'] .psb-theme-kit-btn:not([aria-pressed='true']):not(.is-active),
+.psb-theme[data-theme='light'] .psb-theme-kit-btn:not([aria-pressed='true']):not(.is-active) {
+  background-color: #f7f9fc;
+  border-color: transparent;
 }
 
-.psb-theme-swatch-btn[aria-pressed='true'] {
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-swatch-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active) {
+    background-color: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
+    box-shadow: none;
+  }
+
+  :root[data-theme='light']
+    .psb-theme-swatch-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active),
+  .psb-theme[data-theme='light']
+    .psb-theme-swatch-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active) {
+    background-color: #ffffff;
+    box-shadow:
+      0 4px 14px rgb(15 23 42 / 7%),
+      0 1px 2px rgb(15 23 42 / 4%);
+  }
+}
+
+.psb-theme-swatch-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.psb-theme-swatch-btn[aria-pressed='true'],
+.psb-theme-swatch-btn.is-active {
   color: var(--psb-accent);
-  background-color: var(--psb-accent-dim);
-  border-color: var(--psb-accent-line);
+  background-color: rgb(92 156 255 / 10%);
+  border-color: var(--psb-accent);
+  box-shadow: none;
+}
+
+:root[data-theme='light'] .psb-theme-swatch-btn[aria-pressed='true'],
+:root[data-theme='light'] .psb-theme-swatch-btn.is-active,
+.psb-theme[data-theme='light'] .psb-theme-swatch-btn[aria-pressed='true'],
+.psb-theme[data-theme='light'] .psb-theme-swatch-btn.is-active,
+:root[data-theme='light'] .psb-theme-font-btn[aria-pressed='true'],
+:root[data-theme='light'] .psb-theme-font-btn.is-active,
+.psb-theme[data-theme='light'] .psb-theme-font-btn[aria-pressed='true'],
+.psb-theme[data-theme='light'] .psb-theme-font-btn.is-active,
+:root[data-theme='light'] .psb-theme-kit-btn[aria-pressed='true'],
+:root[data-theme='light'] .psb-theme-kit-btn.is-active,
+.psb-theme[data-theme='light'] .psb-theme-kit-btn[aria-pressed='true'],
+.psb-theme[data-theme='light'] .psb-theme-kit-btn.is-active {
+  color: var(--psb-accent);
+  background-color: rgb(37 99 235 / 6%);
+  border-color: var(--psb-accent);
+  box-shadow: none;
 }
 
 .psb-theme-swatch-btn:focus-visible,
 .psb-theme-font-btn:focus-visible,
-.psb-theme-kit-tab:focus-visible,
 .psb-theme-kit-btn:focus-visible {
   outline: none;
   box-shadow: var(--psb-focus);
+}
+
+.psb-theme-kit-tab:focus-visible,
+.psb-theme-segmented-wrap .psb-segmented-option:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+  border-radius: 4px;
 }
 
 .psb-theme-swatch-chip {
@@ -75,15 +134,15 @@
   display: inline-grid;
   place-items: center;
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border: 1px solid var(--psb-line-strong);
-  border-radius: var(--psb-radius-sm);
+  border-radius: 8px;
 }
 
 .psb-theme-swatch-dot {
-  width: 8px;
-  height: 8px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
 }
 
@@ -98,46 +157,70 @@
 .psb-theme-font-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 12px;
 }
 
 .psb-site-theme-panel[data-compact='true'] .psb-theme-font-grid {
   grid-template-columns: 1fr;
+  gap: 8px;
 }
 
 .psb-theme-font-btn {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  padding: 8px 10px;
+  gap: 6px;
+  padding: 14px 16px;
   color: var(--psb-text);
-  background-color: var(--psb-surface-raised);
-  border: 1px solid var(--psb-line);
-  border-radius: var(--psb-radius-sm);
+  background-color: rgb(255 255 255 / 3%);
+  border: 1.5px solid transparent;
+  border-radius: 16px;
   font-family: inherit;
-  font-size: var(--psb-text-note);
+  font-size: 14px;
+  font-weight: var(--psb-weight-medium, 500);
   text-align: left;
   cursor: pointer;
   transition:
-    background-color var(--psb-motion-fast) var(--psb-ease),
-    border-color var(--psb-motion-fast) var(--psb-ease),
-    color var(--psb-motion-fast) var(--psb-ease);
+    background-color var(--psb-motion-fast, 160ms)
+      var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    box-shadow var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--psb-motion-press, 100ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-.psb-theme-font-btn:hover:not(:disabled) {
-  background-color: var(--psb-hover);
-  border-color: var(--psb-line-strong);
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-font-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active) {
+    background-color: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
+    box-shadow: none;
+  }
+
+  :root[data-theme='light']
+    .psb-theme-font-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active),
+  .psb-theme[data-theme='light']
+    .psb-theme-font-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active) {
+    background-color: #ffffff;
+    box-shadow:
+      0 4px 14px rgb(15 23 42 / 7%),
+      0 1px 2px rgb(15 23 42 / 4%);
+  }
 }
 
-.psb-theme-font-btn[aria-pressed='true'] {
+.psb-theme-font-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.psb-theme-font-btn[aria-pressed='true'],
+.psb-theme-font-btn.is-active {
   color: var(--psb-accent);
-  background-color: var(--psb-accent-dim);
-  border-color: var(--psb-accent-line);
+  background-color: rgb(92 156 255 / 10%);
+  border-color: var(--psb-accent);
+  box-shadow: none;
 }
 
 .psb-theme-font-sample {
-  font-size: 16px;
+  font-size: 20px;
+  font-weight: var(--psb-weight-semibold, 600);
   line-height: 1.2;
 }
 
@@ -153,15 +236,59 @@
   font-family: var(--psb-font-mono);
 }
 
+/* 圆角阶梯 / 字阶比例：开放式 Apple 文字页签（零灰色胶囊轨，激活态强调蓝文字 + 2px 底线） */
 .psb-theme-segmented-wrap {
   display: flex;
+  min-width: 0;
+}
+
+.psb-theme-segmented-wrap .psb-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  border-bottom: 1px solid var(--psb-line-soft);
+}
+
+.psb-site-theme-panel[data-compact='true'] .psb-theme-segmented-wrap .psb-segmented {
+  gap: 14px;
+}
+
+.psb-theme-segmented-wrap .psb-segmented-option {
+  min-height: 36px;
+  padding: 6px 2px 8px;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--psb-text-muted);
+  font-size: 14px;
+  font-weight: var(--psb-weight-medium, 500);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-segmented-wrap .psb-segmented-option:hover:not(:disabled):not([aria-pressed='true']) {
+    color: var(--psb-text);
+    background-color: transparent;
+  }
+}
+
+.psb-theme-segmented-wrap .psb-segmented-option[aria-pressed='true'] {
+  color: var(--psb-accent);
+  font-weight: var(--psb-weight-semibold, 600);
+  background-color: transparent;
+  box-shadow: inset 0 -2px 0 var(--psb-tab-indicator, var(--psb-accent));
 }
 
 .psb-theme-kit-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
 }
 
 .psb-theme-kit-current {
@@ -169,278 +296,190 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--psb-accent);
-  font-size: var(--psb-text-note);
-  font-weight: var(--psb-weight-medium);
+  font-size: 13.5px;
+  font-weight: var(--psb-weight-semibold, 600);
 }
 
+/* 按钮家族分组：开放式 Apple 文字页签（零灰色胶囊轨） */
 .psb-theme-kit-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-/* 10 | 墨滴相连（圆角阶梯 / 字阶比例：与 <SegmentedControl> 默认 ink-drop 深浅双主题干净协作） */
-.psb-theme-segmented-wrap .psb-segmented[data-fluid-mode='ink-drop'] {
   display: inline-flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  padding: 3px;
+  gap: 20px;
+  width: fit-content;
   max-width: 100%;
+  padding: 0;
   border: 0;
-  border-bottom: 0;
-  border-radius: var(--psb-radius-pill, 9999px);
-  background-color: var(--psb-fluid-ink-rail-bg);
-  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
-}
-
-.psb-site-theme-panel[data-compact='true']
-  .psb-theme-segmented-wrap
-  .psb-segmented[data-fluid-mode='ink-drop'] {
-  gap: 2px;
-  padding: 3px;
-}
-
-.psb-theme-segmented-wrap .psb-segmented[data-fluid-mode='ink-drop'] .psb-segmented-option {
-  min-height: 32px;
-  padding: 4px 14px;
-  border-radius: var(--psb-radius-pill, 9999px);
-}
-
-.psb-site-theme-panel[data-compact='true']
-  .psb-theme-segmented-wrap
-  .psb-segmented[data-fluid-mode='ink-drop']
-  .psb-segmented-option {
-  min-height: 30px;
-  padding: 4px 10px;
-  font-size: 13px;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .psb-theme-segmented-wrap
-    .psb-segmented[data-fluid-mode='ink-drop']
-    .psb-segmented-option:hover:not(:disabled):not([aria-pressed='true']) {
-    color: var(--psb-text);
-    background-color: var(--psb-hover-subtle);
-  }
-}
-
-.psb-theme-segmented-wrap
-  .psb-segmented[data-fluid-mode='ink-drop']
-  .psb-segmented-option[aria-pressed='true'] {
-  color: var(--psb-fluid-ink-fg);
-  background-color: var(--psb-fluid-ink-bg);
-  box-shadow: none;
-}
-
-.psb-theme-segmented-wrap
-  .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
-  .psb-segmented-option[data-fluid-active='true'] {
-  color: var(--psb-fluid-ink-fg);
+  border-radius: 0;
   background-color: transparent;
-  box-shadow: none;
+  border-bottom: 1px solid var(--psb-line-soft);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .psb-theme-segmented-wrap
-    .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
-    .psb-segmented-option[data-fluid-active='true']:hover {
-    color: var(--psb-fluid-ink-fg);
-    background-color: transparent;
-  }
-}
-
-.psb-theme-segmented-wrap
-  .psb-segmented[data-fluid-mode='ink-drop']
-  .psb-segmented-option:focus-visible,
-.psb-theme-segmented-wrap
-  .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
-  .psb-segmented-option[data-fluid-active='true']:focus-visible {
-  outline: none;
-  border-radius: var(--psb-radius-pill, 9999px);
-  box-shadow: var(--psb-focus);
+.psb-site-theme-panel[data-compact='true'] .psb-theme-kit-tabs {
+  gap: 14px;
 }
 
 .psb-theme-kit-tab {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  min-height: 28px;
-  padding: 3px 10px;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 2px 8px;
   color: var(--psb-text-muted);
-  background-color: var(--psb-surface-raised);
-  border: 1px solid var(--psb-line);
-  border-radius: var(--psb-radius-pill);
+  background-color: transparent;
+  border: 0;
+  border-radius: 0;
   font-family: inherit;
-  font-size: var(--psb-text-note);
-  font-weight: var(--psb-weight-medium);
+  font-size: 14px;
+  font-weight: var(--psb-weight-medium, 500);
   cursor: pointer;
   transition:
-    background-color var(--psb-motion-fast) var(--psb-ease),
-    border-color var(--psb-motion-fast) var(--psb-ease),
-    color var(--psb-motion-fast) var(--psb-ease);
+    color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    box-shadow var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--psb-motion-press, 100ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-.psb-theme-kit-tab:hover {
-  color: var(--psb-text);
-  background-color: var(--psb-hover);
-  border-color: var(--psb-line-strong);
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-kit-tab:hover:not([aria-pressed='true']) {
+    color: var(--psb-text);
+    background-color: transparent;
+  }
 }
 
-.psb-theme-kit-tab[aria-pressed='true'] {
+.psb-theme-kit-tab:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.psb-theme-kit-tab[aria-pressed='true'],
+.psb-theme-kit-tab.is-active {
   color: var(--psb-accent);
-  background-color: var(--psb-accent-dim);
-  border-color: var(--psb-accent-line);
+  font-weight: var(--psb-weight-semibold, 600);
+  background-color: transparent;
+  box-shadow: inset 0 -2px 0 var(--psb-tab-indicator, var(--psb-accent));
 }
 
 .psb-theme-kit-tab-count {
   font-family: var(--psb-font-mono);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  opacity: 0.72;
 }
 
-/* 01 | 伸缩标签胶囊（按钮家族 5 分类页签：SSR 回退与水合后 SVG 胶囊无缝衔接） */
-.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] {
-  gap: 4px;
-  padding: 2px;
-  border-bottom: 0;
-}
-
-.psb-site-theme-panel[data-compact='true'] .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] {
-  gap: 3px;
-}
-
-.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab {
-  min-height: 32px;
-  padding: 5px 12px;
-  border-color: transparent;
-  background-color: transparent;
-  border-radius: var(--psb-radius-pill, 9999px);
-}
-
-.psb-site-theme-panel[data-compact='true']
-  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill']
-  .psb-theme-kit-tab {
-  min-height: 30px;
-  padding: 4px 10px;
-  font-size: 13px;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill']
-    .psb-theme-kit-tab:hover:not([aria-pressed='true']) {
-    color: var(--psb-text);
-    background-color: var(--psb-hover-subtle);
-    border-color: transparent;
-  }
-}
-
-.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab[aria-pressed='true'],
-.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab.is-active {
-  color: var(--psb-fluid-stretch-fg);
-  background-color: var(--psb-fluid-stretch-bg);
-  border-color: transparent;
-  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
-}
-
-.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
-  .psb-theme-kit-tab[data-fluid-active='true'] {
-  color: var(--psb-fluid-stretch-fg);
-  background-color: transparent;
-  border-color: transparent;
-  box-shadow: none;
-}
-
-@media (hover: hover) and (pointer: fine) {
-  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
-    .psb-theme-kit-tab[data-fluid-active='true']:hover {
-    color: var(--psb-fluid-stretch-fg);
-    background-color: transparent;
-    border-color: transparent;
-  }
-}
-
-.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab:focus-visible,
-.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
-  .psb-theme-kit-tab[data-fluid-active='true']:focus-visible {
-  outline: none;
-  border-radius: var(--psb-radius-pill, 9999px);
-  box-shadow: var(--psb-focus);
+.psb-theme-kit-tab[aria-pressed='true'] .psb-theme-kit-tab-count,
+.psb-theme-kit-tab.is-active .psb-theme-kit-tab-count {
+  opacity: 1;
 }
 
 .psb-theme-kit-scroll {
   display: grid;
-  gap: 12px;
-  max-height: 440px;
+  gap: 18px;
+  max-height: 480px;
   overflow-y: auto;
-  padding: 2px 4px 4px 2px;
+  overscroll-behavior: contain;
+  padding: 2px 4px 6px 2px;
 }
 
 .psb-site-theme-panel[data-compact='true'] .psb-theme-kit-scroll {
-  max-height: 320px;
+  max-height: 340px;
+  gap: 14px;
 }
 
 .psb-theme-kit-section {
   display: grid;
-  gap: 6px;
+  gap: 10px;
 }
 
 .psb-theme-kit-section-title {
-  color: var(--psb-text-muted);
-  font-size: 11px;
-  font-weight: var(--psb-weight-medium);
-  letter-spacing: 0.04em;
-  padding-bottom: 4px;
-  border-bottom: 1px solid var(--psb-line);
+  color: var(--psb-text-subtle);
+  font-size: 13px;
+  font-weight: var(--psb-weight-semibold, 600);
+  letter-spacing: 0.01em;
+  margin-inline: 14px;
+  padding: 0 2px;
+  border-bottom: 0;
+}
+
+.psb-site-theme-panel[data-compact='true'] .psb-theme-kit-section-title {
+  margin-inline: 10px;
+  padding: 0 2px;
 }
 
 .psb-theme-kit-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(152px, 1fr));
+  gap: 12px;
 }
 
 .psb-site-theme-panel[data-compact='true'] .psb-theme-kit-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
 }
 
 .psb-theme-kit-btn {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 7px;
-  padding: 8px 9px;
+  gap: 10px;
+  padding: 14px 16px;
   color: var(--psb-text);
-  background-color: var(--psb-surface-raised);
-  border: 1px solid var(--psb-line);
-  border-radius: var(--psb-radius-sm);
+  background-color: rgb(255 255 255 / 3%);
+  border: 1.5px solid transparent;
+  border-radius: 14px;
   font-family: inherit;
-  font-size: var(--psb-text-note);
+  font-size: 14px;
+  font-weight: var(--psb-weight-medium, 500);
   text-align: left;
   cursor: pointer;
   transition:
-    background-color var(--psb-motion-fast) var(--psb-ease),
-    border-color var(--psb-motion-fast) var(--psb-ease),
-    color var(--psb-motion-fast) var(--psb-ease);
+    background-color var(--psb-motion-fast, 160ms)
+      var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    box-shadow var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--psb-motion-press, 100ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-.psb-theme-kit-btn:hover:not(:disabled) {
-  background-color: var(--psb-hover);
-  border-color: var(--psb-line-strong);
+.psb-site-theme-panel[data-compact='true'] .psb-theme-swatch-btn,
+.psb-site-theme-panel[data-compact='true'] .psb-theme-font-btn,
+.psb-site-theme-panel[data-compact='true'] .psb-theme-kit-btn {
+  padding: 10px 12px;
 }
 
-.psb-theme-kit-btn[aria-pressed='true'] {
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-kit-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active) {
+    background-color: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
+    box-shadow: none;
+  }
+
+  :root[data-theme='light']
+    .psb-theme-kit-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active),
+  .psb-theme[data-theme='light']
+    .psb-theme-kit-btn:hover:not(:disabled):not([aria-pressed='true']):not(.is-active) {
+    background-color: #ffffff;
+    box-shadow:
+      0 4px 14px rgb(15 23 42 / 7%),
+      0 1px 2px rgb(15 23 42 / 4%);
+  }
+}
+
+.psb-theme-kit-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.psb-theme-kit-btn[aria-pressed='true'],
+.psb-theme-kit-btn.is-active {
   color: var(--psb-accent);
-  background-color: var(--psb-accent-dim);
-  border-color: var(--psb-accent-line);
+  background-color: rgb(92 156 255 / 10%);
+  border-color: var(--psb-accent);
+  box-shadow: none;
 }
 
 .psb-theme-kit-stage {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 36px;
+  min-height: 40px;
   padding: 4px 2px;
 }
 
@@ -454,7 +493,7 @@
   gap: 4px;
   padding: 3px 10px;
   color: var(--psb-text);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.35;
   white-space: nowrap;
 }
@@ -952,4 +991,156 @@
 .psb-theme-kit-btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 10 | 墨滴相连（圆角阶梯 / 字阶比例：与 <SegmentedControl> 默认 ink-drop 深浅双主题干净协作） */
+.psb-theme-segmented-wrap .psb-segmented[data-fluid-mode='ink-drop'] {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  max-width: 100%;
+  border: 0;
+  border-bottom: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background-color: var(--psb-fluid-ink-rail-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.psb-site-theme-panel[data-compact='true']
+  .psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop'] {
+  gap: 2px;
+  padding: 3px;
+}
+
+.psb-theme-segmented-wrap .psb-segmented[data-fluid-mode='ink-drop'] .psb-segmented-option {
+  min-height: 32px;
+  padding: 4px 14px;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+.psb-site-theme-panel[data-compact='true']
+  .psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop']
+  .psb-segmented-option {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-segmented-wrap
+    .psb-segmented[data-fluid-mode='ink-drop']
+    .psb-segmented-option:hover:not(:disabled):not([aria-pressed='true']) {
+    color: var(--psb-text);
+    background-color: var(--psb-hover-subtle);
+  }
+}
+
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop']
+  .psb-segmented-option[aria-pressed='true'] {
+  color: var(--psb-fluid-ink-fg);
+  background-color: var(--psb-fluid-ink-bg);
+  box-shadow: none;
+}
+
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-segmented-option[data-fluid-active='true'] {
+  color: var(--psb-fluid-ink-fg);
+  background-color: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-segmented-wrap
+    .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .psb-segmented-option[data-fluid-active='true']:hover {
+    color: var(--psb-fluid-ink-fg);
+    background-color: transparent;
+  }
+}
+
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop']
+  .psb-segmented-option:focus-visible,
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-segmented-option[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+/* 01 | 伸缩标签胶囊（按钮家族 5 分类页签：SSR 回退与水合后 SVG 胶囊无缝衔接） */
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] {
+  gap: 4px;
+  padding: 2px;
+  border-bottom: 0;
+}
+
+.psb-site-theme-panel[data-compact='true'] .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] {
+  gap: 3px;
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab {
+  min-height: 32px;
+  padding: 5px 12px;
+  border-color: transparent;
+  background-color: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+.psb-site-theme-panel[data-compact='true']
+  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill']
+  .psb-theme-kit-tab {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill']
+    .psb-theme-kit-tab:hover:not([aria-pressed='true']) {
+    color: var(--psb-text);
+    background-color: var(--psb-hover-subtle);
+    border-color: transparent;
+  }
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab[aria-pressed='true'],
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab.is-active {
+  color: var(--psb-fluid-stretch-fg);
+  background-color: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-theme-kit-tab[data-fluid-active='true'] {
+  color: var(--psb-fluid-stretch-fg);
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .psb-theme-kit-tab[data-fluid-active='true']:hover {
+    color: var(--psb-fluid-stretch-fg);
+    background-color: transparent;
+    border-color: transparent;
+  }
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab:focus-visible,
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-theme-kit-tab[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
 }
