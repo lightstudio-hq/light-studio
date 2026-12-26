@@ -418,6 +418,24 @@
   max-width: none;
   margin-inline: 0;
   padding: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+}
+
+.psb-app-shell[data-flush='true']
+  .psb-page:has(
+    > .overview-wrap,
+    > .psb-block-editor,
+    > .psb-navigation-page,
+    > .media-browse-pane,
+    > .collections-wrap,
+    > .publish-wrap,
+    > .settings-layout,
+    > .main-pane,
+    > .ed-wrap,
+    > .psb-proposals-inline
+  ) {
   overflow: hidden;
 }
 

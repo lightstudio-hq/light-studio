@@ -1,4 +1,5 @@
-import { realpath } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { readdir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import type { Diagnostic } from '@psb/core-schema';
@@ -194,15 +195,86 @@ export async function readProductionFamily(
   return { ok: true, value: null };
 }
 
+async function statFingerprint(targetPath: string): Promise<string> {
+  try {
+    const info = await stat(targetPath);
+    return `${String(info.size)}:${String(info.mtimeMs)}`;
+  } catch {
+    return 'missing';
+  }
+}
+
+async function collectTreeFingerprints(
+  dirPath: string,
+  relPrefix: string,
+  records: string[],
+): Promise<void> {
+  let entries;
+  try {
+    entries = await readdir(dirPath, { withFileTypes: true });
+  } catch {
+    records.push(`${relPrefix}|missing`);
+    return;
+  }
+  await Promise.all(
+    entries.map(async (entry) => {
+      const name = String(entry.name);
+      if (name.startsWith('.') || name === 'node_modules') {
+        return;
+      }
+      const relPath = `${relPrefix}/${name}`;
+      const fullPath = join(dirPath, name);
+      if (entry.isDirectory()) {
+        await collectTreeFingerprints(fullPath, relPath, records);
+        return;
+      }
+      if (entry.isFile() || entry.isSymbolicLink()) {
+        try {
+          const info = await stat(fullPath);
+          if (info.isFile()) {
+            records.push(`${relPath}|${String(info.size)}|${String(info.mtimeMs)}`);
+          }
+        } catch {
+          records.push(`${relPath}|missing`);
+        }
+      }
+    }),
+  );
+}
+
+export async function computeFamilyRootsFingerprint(roots: readonly string[]): Promise<string> {
+  const parts = await Promise.all(
+    roots.map(async (root) => {
+      const records: string[] = [];
+      const [familyStat] = await Promise.all([
+        statFingerprint(join(root, 'family.json')),
+        collectTreeFingerprints(join(root, 'blocks'), 'blocks', records),
+        collectTreeFingerprints(join(root, 'compositions'), 'compositions', records),
+      ]);
+      records.push(`family.json|${familyStat}`);
+      records.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+      const hash = createHash('sha256');
+      for (const record of records) {
+        hash.update(record);
+        hash.update('\0');
+      }
+      return `${root}|${hash.digest('hex')}`;
+    }),
+  );
+  return parts.join('\n');
+}
+
 export async function withProjectBlocks(
   root: string | null,
   officialFamilyRoots: readonly string[],
   catalog: StudioCatalogValue,
+  precomputedOfficialBlockIds?: ReadonlySet<string>,
 ): Promise<StudioCatalogValue> {
   if (root === null) {
     return catalog;
   }
-  const officialBlockIds = await collectOfficialBlockIds(officialFamilyRoots);
+  const officialBlockIds =
+    precomputedOfficialBlockIds ?? (await collectOfficialBlockIds(officialFamilyRoots));
   const projectCatalog = await loadProjectBlocksCatalog(createProjectBlocksReader(root), {
     officialBlockIds,
   });

@@ -42,6 +42,89 @@
   color: var(--accent);
 }
 
+.overview-wrap .overview-left {
+  container-type: inline-size;
+}
+
+.overview-wrap .photo-contact-sheet {
+  display: block;
+  columns: 3;
+  column-gap: 12px;
+}
+
+.overview-wrap .sheet-masonry-item {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  margin-bottom: 12px;
+}
+
+.overview-wrap .sheet-tile {
+  position: static;
+  aspect-ratio: auto;
+  overflow: visible;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+
+.overview-wrap .sheet-tile-media {
+  position: relative;
+  display: block;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--r-sm, 4px);
+  border: 1px solid transparent;
+  background: var(--surface-lowest);
+  transition: border-color 120ms ease;
+}
+
+.overview-wrap .sheet-tile:hover {
+  border-color: transparent;
+}
+
+.overview-wrap .sheet-tile:hover .sheet-tile-media {
+  border-color: var(--gold-line);
+}
+
+.overview-wrap .sheet-tile:focus-visible {
+  outline: none;
+}
+
+.overview-wrap .sheet-tile:focus-visible .sheet-tile-media {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.overview-wrap .sheet-tile .sheet-tile-media img {
+  position: static;
+  inset: auto;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+@container (min-width: 1180px) {
+  .overview-wrap .photo-contact-sheet {
+    columns: 4;
+  }
+}
+
+@container (max-width: 539px) {
+  .overview-wrap .photo-contact-sheet {
+    columns: 2;
+  }
+}
+
+@container (max-width: 399px) {
+  .overview-wrap .photo-contact-sheet {
+    columns: 1;
+  }
+}
+
 .sheet-tile-placeholder {
   position: absolute;
   inset: 0;
@@ -137,27 +220,38 @@ dialog.lightbox-dialog .lb-fallback {
 }
 
 @media (max-width: 860px) {
-  .overview-wrap {
-    grid-template-columns: minmax(0, 1fr);
+  .psb-app-shell[data-flush='true'] .psb-page:has(> .overview-wrap) {
     overflow-y: auto;
+    overflow-x: hidden;
   }
 
-  .overview-left {
-    overflow-y: visible;
+  .psb-page > .overview-wrap {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    align-content: start;
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+  }
+
+  .overview-wrap .overview-left {
+    display: block;
+    height: auto;
+    min-height: auto;
+    overflow: visible;
     padding: 20px;
   }
 
-  .overview-right {
+  .overview-wrap .overview-right {
+    height: auto;
+    min-height: auto;
     border-left: 0;
     border-top: 1px solid var(--line-pane);
-    overflow-y: visible;
+    overflow: visible;
   }
 
-  .stat-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .photo-contact-sheet {
+  .overview-wrap .stat-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
