@@ -193,6 +193,8 @@
   background-color: transparent;
   opacity: 0;
   pointer-events: none;
+  transition: opacity var(--psb-motion-slow, 220ms)
+    var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
 .psb-app-shell[data-overlay-drawer='true'][data-drawer='open'] .psb-drawer-backdrop {
@@ -598,6 +600,15 @@
   z-index: var(--psb-z-backdrop);
   inset: 0;
   background-color: var(--psb-backdrop);
+  opacity: 1;
+  transition: opacity var(--psb-motion-slow, 220ms)
+    var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@starting-style {
+  .psb-side-dialog-backdrop {
+    opacity: 0;
+  }
 }
 
 .psb-side-dialog {
@@ -620,6 +631,51 @@
   box-shadow:
     var(--psb-glass-shadow, var(--psb-shadow-overlay)),
     var(--psb-glass-rim, var(--psb-glass-highlight));
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    transform var(--psb-motion-drawer, 320ms) var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity var(--psb-motion-slow, 220ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@starting-style {
+  .psb-side-dialog {
+    opacity: 0.92;
+    transform: translateX(100%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .psb-drawer,
+  .psb-app-shell[data-drawer='open'] .psb-drawer {
+    transform: none;
+    transition:
+      opacity var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+      visibility 0s linear var(--psb-motion-fast, 160ms);
+  }
+
+  .psb-drawer {
+    opacity: 0;
+  }
+
+  .psb-app-shell[data-drawer='open'] .psb-drawer {
+    opacity: 1;
+    transition: opacity var(--psb-motion-fast, 160ms)
+      var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  }
+
+  .psb-side-dialog {
+    transform: none;
+    transition: opacity var(--psb-motion-fast, 160ms)
+      var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+  }
+
+  @starting-style {
+    .psb-side-dialog {
+      opacity: 0;
+      transform: none;
+    }
+  }
 }
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

@@ -4,18 +4,23 @@
  */
 
 .overview-wrap {
-  grid-template-columns: minmax(0, 1fr) 312px;
+  --psb-rail-w: 312px;
+  grid-template-columns: minmax(0, 1fr) var(--psb-rail-w, 312px);
   background: var(--psb-bg, var(--surface-high));
+  transition: grid-template-columns var(--psb-motion-slow, 220ms)
+    var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1));
 }
 
 @media (max-width: 1240px) {
   .overview-wrap {
-    grid-template-columns: minmax(0, 1fr) 288px;
+    --psb-rail-w: 288px;
   }
 }
 
-.overview-wrap[data-right-collapsed='true'] {
-  grid-template-columns: minmax(0, 1fr);
+@media (min-width: 861px) {
+  .overview-wrap[data-right-collapsed='true'] {
+    grid-template-columns: minmax(0, 1fr) 0px;
+  }
 }
 
 .overview-wrap a.icon-btn,
@@ -551,9 +556,59 @@
 /* ===== 右侧「最近改动」静态实底侧栏（纯色阶分离，零硬分隔线，绝不加毛玻璃） ===== */
 
 .overview-wrap .overview-right {
+  box-sizing: border-box;
+  min-width: 0;
   background: var(--psb-surface, var(--surface));
   border-left: 0;
   padding: 32px 24px;
+  overflow-x: hidden;
+  opacity: 1;
+  transform: translateX(0);
+  visibility: visible;
+  transition:
+    padding-left var(--psb-motion-slow, 220ms)
+      var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+    padding-right var(--psb-motion-slow, 220ms)
+      var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+    opacity 190ms var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 35ms,
+    transform var(--psb-motion-slow, 220ms) var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+    visibility 0s linear 0s;
+}
+
+@media (min-width: 861px) {
+  .overview-wrap .overview-right > * {
+    min-width: calc(var(--psb-rail-w, 312px) - 48px);
+  }
+
+  .overview-wrap[data-right-collapsed='true'] .overview-right {
+    padding-left: 0;
+    padding-right: 0;
+    opacity: 0;
+    transform: translateX(14px);
+    visibility: hidden;
+    pointer-events: none;
+    overflow: hidden;
+    transition:
+      padding-left var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      padding-right var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      opacity 140ms var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+      transform var(--psb-motion-slow, 220ms) var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      visibility 0s linear var(--psb-motion-slow, 220ms);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overview-wrap,
+  .overview-wrap .overview-right {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .overview-wrap[data-right-collapsed='true'] .overview-right {
+    transform: none;
+  }
 }
 
 .overview-wrap .overview-right .section-name {
@@ -793,10 +848,47 @@ dialog.lightbox-dialog .lb-fallback {
   .overview-wrap .overview-right {
     height: auto;
     min-height: auto;
+    max-height: 2400px;
     border-left: 0;
     border-top: 1px solid var(--psb-line-soft, var(--line));
     padding: 24px 18px 40px;
-    overflow: visible;
+    overflow: hidden;
+    transition:
+      max-height var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      padding-top var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      padding-bottom var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      border-top-width var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      opacity 190ms var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 35ms,
+      visibility 0s linear 0s;
+  }
+
+  .overview-wrap[data-right-collapsed='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .overview-wrap[data-right-collapsed='true'] .overview-right {
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    border-top-width: 0;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      max-height var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      padding-top var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      padding-bottom var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      border-top-width var(--psb-motion-slow, 220ms)
+        var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+      opacity 140ms var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+      visibility 0s linear var(--psb-motion-slow, 220ms);
   }
 
   .overview-wrap .stat-strip,

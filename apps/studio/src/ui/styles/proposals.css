@@ -606,6 +606,7 @@
 
 .psb-proposals-nav-badge {
   margin-left: auto;
+  flex-shrink: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -619,6 +620,34 @@
   font-weight: var(--psb-weight-semibold, 600);
   font-variant-numeric: tabular-nums;
   line-height: 1;
+  opacity: 1;
+  transform: translateX(0);
+  transition:
+    opacity var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)) 40ms,
+    transform var(--psb-motion-slow, 220ms) var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+    visibility 0s linear 0s;
+}
+
+.psb-app-shell[data-sidebar-collapsed='true'] .psb-proposals-nav-badge {
+  opacity: 0;
+  transform: translateX(-6px);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 110ms var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--psb-motion-slow, 220ms) var(--psb-ease-drawer, cubic-bezier(0.32, 0.72, 0, 1)),
+    visibility 0s linear 110ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .psb-proposals-nav-badge {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+  }
+
+  .psb-app-shell[data-sidebar-collapsed='true'] .psb-proposals-nav-badge {
+    transform: none;
+  }
 }
 
 @media (max-width: 1180px) {
