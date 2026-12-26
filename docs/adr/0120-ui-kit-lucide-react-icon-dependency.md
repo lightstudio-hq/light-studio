@@ -1,9 +1,9 @@
 ---
 title: ADR-0120 在 @psb/ui-kit 引入纯图标库 lucide-react 并统一语义图标导出边界
 summary: 授权在 packages/ui-kit 引入零业务依赖的纯 SVG 图标库 lucide-react（ISC 许可）并对外封装语义化图标组件，统一工作台 24x24 网格与描边粗细，替换 201 处手写 SVG 与 Unicode 替代符号，明确不违背 D-007（不引入全能 UI 组件库）。
-status: accepted
+status: superseded
 date: 2026-12-21
-updated: 2026-12-21
+updated: 2026-12-24
 deciders:
   - Owner
 sources:
@@ -15,7 +15,7 @@ sources:
 
 # ADR-0120：在 `@psb/ui-kit` 引入纯图标库 `lucide-react` 并统一语义图标导出边界（D-321）
 
-- 状态：accepted
+- 状态：superseded（已由 [ADR-0123](0123-ui-kit-phosphor-icons-and-icon-governance.md) / `D-325` 取代）
 - 日期：2026-12-21
 - 决策编号：D-321
 

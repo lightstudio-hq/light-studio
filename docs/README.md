@@ -165,6 +165,7 @@ status: living
 - [ADR-0120 在 @psb/ui-kit 引入纯图标库 lucide-react 并统一语义图标导出边界](adr/0120-ui-kit-lucide-react-icon-dependency.md) —— 授权在 packages/ui-kit 引入零业务依赖的纯 SVG 图标库 lucide-react（ISC 许可）并对外封装语义化图标组件，统一工作台 24x24 网格与描边粗细，替换 201 处手写 SVG 与 Unicode 替代符号，明确不违背 D-007（不引入全能 UI 组件库）。
 - [ADR-0121 作品、合集与页面统一回收站恢复与永久清理契约](adr/0121-unified-content-trash-restore-and-purge.md) —— 延续 ADR-0038 与 ADR-0118，为已在 .trash/content/{works,collections,pages}/ 落盘的软删除作品、合集与页面补齐统一列表查询、受锁精准恢复、冲突修复/拦截、单条二次确认永久清理及构建期 restored 条目过滤，将 Studio 设置页升级为四类统一回收站，同时保持 CLI 禁清回收站红线不变。
 - [ADR-0122 站点页脚附加链接与可选离线公安备案徽标契约](adr/0122-site-footer-links-and-filing-badge.md) —— 为 ProjectV2.site 新增完全可选、向后兼容的 footerLinks 字段（最多 12 条，复用 SafeExternalUrlSchema 与多语言标签映射），并支持可选内置离线警徽 SVG（police-badge），全链贯通核心模型、编译摘要、公开站中性页脚渲染、Studio 持久化/预览/四语设置界面及 AI 提案通道，保持零外网与严格 CSP。
+- [ADR-0123 将 @psb/ui-kit 图标库升级为 @phosphor-icons/react 并建立全仓图标治理规范](adr/0123-ui-kit-phosphor-icons-and-icon-governance.md) —— 取代 ADR-0120（D-321），在 packages/ui-kit 引入 MIT 许可的 @phosphor-icons/react@2.1.10（强制按单图标 /dist/ssr/* 子路径导入以兼容 Vite treeshake: false），配套 8 枚 256×256 摄影定制 SVG、六档字重语义规范、偶数尺寸阶梯与跨表面（site-runtime、apps/desktop）统一路径。
 
 ## 开发与发布（dev/）
 

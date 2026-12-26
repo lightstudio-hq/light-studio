@@ -141,6 +141,12 @@
   --psb-page-pad-bottom: 40px;
   --psb-control-height: 36px;
   --psb-save-dock-height: 56px;
+  --psb-icon-xs: 12px;
+  --psb-icon-sm: 14px;
+  --psb-icon-md: 16px;
+  --psb-icon-lg: 20px;
+  --psb-icon-xl: 24px;
+  --psb-icon-2xl: 36px;
   --psb-icon: 16px;
   --psb-thumb-sm: 40px;
   --psb-thumb-md: 65px;

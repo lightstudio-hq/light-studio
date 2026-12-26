@@ -1,6 +1,20 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { DragEvent, FormEvent, KeyboardEvent, ReactElement } from 'react';
-import { BookmarkIcon, CloseIcon, LayersIcon } from '@psb/ui-kit';
+import {
+  BookmarkIcon,
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  FolderIcon,
+  HistoryRestoreIcon,
+  LayersIcon,
+  PhotoIcon,
+  PlusIcon,
+  SeriesIcon,
+  SwapIcon,
+  TrashIcon,
+  ZoomInIcon,
+} from '@psb/ui-kit';
 
 import {
   formatLocaleList,
@@ -22,18 +36,6 @@ import type {
 import { buildExifRows, fileNameOf, pickLocalizedText } from '../library/library-filter.js';
 import type { ExifDisplayFieldKey } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
-import {
-  IconArrowLeft,
-  IconCamera,
-  IconCheck,
-  IconChevronRight,
-  IconFolder,
-  IconFullscreen,
-  IconPlus,
-  IconSeriesStack,
-  IconSwapPhoto,
-  IconUndoArrow,
-} from '../library/u3-icons.js';
 import { moveMember } from '../series-editor/series-editor-model.js';
 import { CullingToolbar, type CullingPatch } from './CullingControls.js';
 import { FocalPointEditor, PhotoRotationBar } from './MediaAdjustmentControls.js';
@@ -794,7 +796,7 @@ function RawAssetInspector(props: {
               title={text.viewLargePhoto}
               type="button"
             >
-              <IconFullscreen size={14} />
+              <ZoomInIcon size={14} />
             </button>
             {props.canRevealInFolder ? (
               <button
@@ -805,7 +807,7 @@ function RawAssetInspector(props: {
                 title={messages.library.revealInFolder}
                 type="button"
               >
-                <IconFolder size={14} />
+                <FolderIcon size={14} />
               </button>
             ) : null}
           </div>
@@ -836,7 +838,7 @@ function RawAssetInspector(props: {
           style={{ width: '100%' }}
           type="button"
         >
-          <IconCamera size={14} />
+          <PhotoIcon size={14} />
           <span>{text.exhibitAsSingle}</span>
         </button>
       </div>
@@ -1583,7 +1585,7 @@ function WorkQuickInspector(props: {
                 title={text.swapPhoto}
                 type="button"
               >
-                <IconSwapPhoto size={14} />
+                <SwapIcon size={14} />
               </button>
             ) : null}
             {previewAsset !== null ? (
@@ -1595,7 +1597,7 @@ function WorkQuickInspector(props: {
                 title={text.viewLargePhoto}
                 type="button"
               >
-                <IconFullscreen size={14} />
+                <ZoomInIcon size={14} />
               </button>
             ) : null}
             {props.canRevealInFolder && previewAsset !== null ? (
@@ -1607,7 +1609,7 @@ function WorkQuickInspector(props: {
                 title={messages.library.revealInFolder}
                 type="button"
               >
-                <IconFolder size={14} />
+                <FolderIcon size={14} />
               </button>
             ) : null}
           </div>
@@ -1757,7 +1759,7 @@ function WorkQuickInspector(props: {
                     title={text.moveMemberEarlier}
                     type="button"
                   >
-                    <IconArrowLeft size={12} />
+                    <ChevronLeftIcon size={14} />
                   </button>
                   <button
                     aria-label={text.moveMemberLater}
@@ -1772,7 +1774,7 @@ function WorkQuickInspector(props: {
                     title={text.moveMemberLater}
                     type="button"
                   >
-                    <IconChevronRight size={12} />
+                    <ChevronRightIcon size={14} />
                   </button>
                 </div>
               </div>
@@ -1858,7 +1860,7 @@ function WorkQuickInspector(props: {
                     onClick={handleSaveMemberNote}
                     type="button"
                   >
-                    <IconCheck size={12} />
+                    <CheckIcon size={12} />
                     <span>{text.saveSceneNoteBtn}</span>
                   </button>
                 </div>
@@ -1884,7 +1886,7 @@ function WorkQuickInspector(props: {
             style={{ width: '100%' }}
             type="button"
           >
-            <IconSeriesStack size={14} />
+            <SeriesIcon size={14} />
             <span>{text.editSeriesAndPhotos}</span>
           </button>
         ) : null}
@@ -2066,7 +2068,7 @@ function WorkQuickInspector(props: {
                 }}
                 type="button"
               >
-                <IconPlus size={12} />
+                <PlusIcon size={12} />
                 <span>{text.addFieldBtn}</span>
               </button>
             </div>
@@ -2117,7 +2119,7 @@ function WorkQuickInspector(props: {
                       title={text.removeFieldBtn}
                       type="button"
                     >
-                      <CloseIcon size={16} />
+                      <TrashIcon size={14} />
                     </button>
                   </div>
                 ))}
@@ -2202,7 +2204,7 @@ function WorkQuickInspector(props: {
                   onClick={handleResetEdits}
                   type="button"
                 >
-                  <IconUndoArrow size={13} />
+                  <HistoryRestoreIcon size={14} />
                   <span>{text.undoEdits}</span>
                 </button>
                 <button

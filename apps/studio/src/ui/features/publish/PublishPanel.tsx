@@ -24,7 +24,8 @@ import {
   HistoryRestoreIcon,
   InlineAlert,
   PackageIcon,
-  PlayIcon,
+  PublishIcon,
+  SparklesIcon,
   Toast,
 } from '@psb/ui-kit';
 
@@ -774,7 +775,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                 onClick={props.onRecheck}
                 type="button"
               >
-                <ClipboardCheckIcon size={15} />
+                <ClipboardCheckIcon size={16} />
                 <span>{text.recheck}</span>
               </button>
             )}
@@ -799,7 +800,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                 onClick={props.onOpenConfirm}
                 type="button"
               >
-                <PlayIcon size={15} />
+                <PublishIcon size={16} />
                 <span>
                   {props.action.status === 'running'
                     ? interpolate(text.publishing, {
@@ -857,9 +858,9 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                     type="button"
                   >
                     {props.copiedPath === outputPathDisplay ? (
-                      <CheckIcon size={13} />
+                      <CheckIcon size={14} />
                     ) : (
-                      <CopyIcon size={13} />
+                      <CopyIcon size={14} />
                     )}
                     <span>{stepText.copyPathShort}</span>
                   </button>
@@ -872,7 +873,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                       }}
                       type="button"
                     >
-                      <FolderIcon size={13} />
+                      <FolderIcon size={14} />
                       <span>{text.revealFolder}</span>
                     </button>
                   ) : null}
@@ -894,7 +895,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                   onClick={props.onCheckExport}
                   type="button"
                 >
-                  <CheckCircleIcon size={15} />
+                  <CheckCircleIcon size={16} />
                   <span>
                     {props.checkExport.status === 'running'
                       ? text.checkingExport
@@ -909,7 +910,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                   onClick={props.onExport}
                   type="button"
                 >
-                  <PackageIcon size={15} />
+                  <PackageIcon size={16} />
                   {props.exportState.status === 'running'
                     ? exportText.exporting
                     : exportText.exportZip}
@@ -1072,7 +1073,7 @@ function RollbackPanel(props: {
           }}
           type="button"
         >
-          <HistoryRestoreIcon size={15} />
+          <HistoryRestoreIcon size={16} />
           <span>{rollbackRunning ? text.rollbackRunning : props.actionLabel}</span>
         </button>
       </div>
@@ -1231,7 +1232,7 @@ function ExportResult(props: {
             onClick={props.onPublish}
             type="button"
           >
-            <PlayIcon size={15} />
+            <PublishIcon size={16} />
             <span>{props.republishLabel}</span>
           </button>
         </div>
@@ -1255,7 +1256,7 @@ function ExportResult(props: {
               onClick={props.onPublish}
               type="button"
             >
-              <PlayIcon size={15} />
+              <PublishIcon size={16} />
               <span>{props.republishLabel}</span>
             </button>
           ) : null}
@@ -1283,7 +1284,7 @@ function ExportResult(props: {
                 }}
                 type="button"
               >
-                <FolderIcon size={13} />
+                <FolderIcon size={14} />
                 <span>{messages.publish.revealFolder}</span>
               </button>
             </div>
@@ -1303,7 +1304,7 @@ function ExportResult(props: {
                       data-psb="export-open-ai-hub"
                       href="#/ai"
                     >
-                      <ExternalLinkIcon size={14} />
+                      <SparklesIcon size={14} />
                       <span>{guide.askAi}</span>
                     </a>
                   </div>
@@ -1336,7 +1337,7 @@ function ExportResult(props: {
                       data-psb="export-open-ai-hub"
                       href="#/ai"
                     >
-                      <ExternalLinkIcon size={14} />
+                      <SparklesIcon size={14} />
                       <span>{guide.askAi}</span>
                     </a>
                   </div>
@@ -1374,7 +1375,7 @@ function CheckExportResult(props: {
             onClick={props.onPublish}
             type="button"
           >
-            <PlayIcon size={15} />
+            <PublishIcon size={16} />
             <span>{props.republishLabel}</span>
           </button>
         </div>
@@ -1408,7 +1409,7 @@ function CheckExportResult(props: {
                 onClick={props.onPublish}
                 type="button"
               >
-                <PlayIcon size={15} />
+                <PublishIcon size={16} />
                 <span>{props.republishLabel}</span>
               </button>
             </div>
@@ -1624,7 +1625,7 @@ function SuccessCard(props: PublishPanelViewProps): ReactElement {
             }}
             type="button"
           >
-            <FolderIcon size={13} />
+            <FolderIcon size={14} />
             <span>{text.revealFolder}</span>
           </button>
         </div>

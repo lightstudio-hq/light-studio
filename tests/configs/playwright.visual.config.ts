@@ -2,21 +2,20 @@
  * Playwright 的视觉回归配置（ADR-0047 / D-186；docs/dev/testing.md §4.7）。
  *
  * 与 e2e 分开：只跑 `tests/visual`，固定视口像素比对，不进 `pnpm check`。
- * - 夹具 `tests/fixtures/typical` → `tests/.tmp/visual-studio`，写在第一个
- *   webServer 的命令链里：配置模块会被 worker 再次求值，放顶层会删掉正在
- *   运行的服务刚写下的 `.studio/session.json`（e2e 踩过的坑）。
- * - 端口段（ADR-0049 / D-188）：主检出保持 4321 / 4322 不变；链接工作树由
- *   `tests/ports.ts` 按确定性规则派生进保留段 4520-4559（e2e +0/+1、视觉 +2/+3、
- *   预设台账 +4…+11），避开开发 4317 与本机 43xx 已知占用，根治跨工作树门禁
- *   端口互撞；`reuseExistingServer: false` 口径不变——端口被占时直接失败，
- *   不误连别的项目。
- * - B2 S0 起公开站基线：`tests/fixtures/typical` → `tests/.tmp/visual-site-<preset>`，
- *   经 `runBuild` 产出 `dist/<locale>/` 后由 `tests/visual/serve-site.mjs` 静态伺服。
- *   B2 T1 起按预设参数化（tests/visual/site-presets.ts 的 SITE_PRESETS 单一真相）：
- *   每预设一组「prepare（--preset <id>）+ serve + Playwright 项目」，端口随所在
- *   检出的端口段同段取值——主检出沿用历史台账 4326-4333（editorial-black 4326
- *   起 8 套顺延），链接工作树取派生段 +4…+11，台账口径见 site-presets.ts 头注。
- *   公开站无登录态，不需要令牌注入；对应 spec 只在 `site*` 项目里跑。
+ * - 早期 Studio 界面的 5 个旧视觉脚本（shell / pages / editors / site / preview.spec.ts）
+ *   及其 40 张基准图、`prepare-project.mjs` 已退役移除。
+ * - 默认 `pnpm test:visual` 只跑 `SITE_PRESETS` 对应的公开站视觉基线（`public-site.spec.ts`）：
+ *   ADR-0101（D-302）后 `SITE_PRESETS` 仅保留 `editorial-black`（项目名 `site`，主检出端口
+ *   `4326`，链接工作树仍沿用 `tests/ports.ts` 派生段 `+4…+11` 槽位，台账口径见
+ *   `tests/visual/site-presets.ts` 头注）；`tests/fixtures/typical` →
+ *   `tests/.tmp/visual-site-editorial-black`，经 `runBuild` 产出 `dist/<locale>/` 后由
+ *   `tests/visual/serve-site.mjs` 静态伺服，命令链挂在 `webServer` 中而非配置顶层（配置模块
+ *   会被 worker 再次求值，放顶层会与正在运行的服务争用文件）。
+ * - 专项范围开关：`PSB_VISUAL_SCOPE=block-review`（`block-pairing.spec.ts`）与
+ *   `PSB_VISUAL_SCOPE=block-runtime`（`block-composed.spec.ts` + `block-runtime-batch.spec.ts`）
+ *   保持独立运行；`block-editor.spec.ts`、`block-editor-cost.spec.ts`、`system-font-blocks.spec.ts`
+ *   各自使用 `tests/configs/playwright.*.visual.config.ts` 专用配置，不再混入默认 `pnpm test:visual`。
+ * - 端口冲突策略：`reuseExistingServer: false`，端口被占时直接失败，不误连别的项目。
  * - 只认 Windows 基线；跨机器字体 / 滚动条差异先查字体栈与视口，不抬阈值掩盖。
  */
 import { defineConfig, devices } from '@playwright/test';
@@ -31,18 +30,6 @@ const BLOCK_REVIEW_ONLY = process.env.PSB_VISUAL_SCOPE === 'block-review';
 const BLOCK_RUNTIME_ONLY = process.env.PSB_VISUAL_SCOPE === 'block-runtime';
 const BLOCK_ONLY = BLOCK_REVIEW_ONLY || BLOCK_RUNTIME_ONLY;
 const SITE_PRESETS = BLOCK_ONLY ? [] : (await import('../visual/site-presets.js')).SITE_PRESETS;
-const TEST_PORTS = BLOCK_ONLY
-  ? {
-      visualApi: 0,
-      visualUi: 0,
-      presetCapacity: 0,
-      presetPort: () => 0,
-    }
-  : (await import('../ports.js')).TEST_PORTS;
-const PROJECT_DIR = join(REPO_ROOT, 'tests', '.tmp', 'visual-studio');
-const API_PORT = TEST_PORTS.visualApi;
-const UI_PORT = TEST_PORTS.visualUi;
-const UI_ORIGIN = `http://127.0.0.1:${String(UI_PORT)}`;
 
 /** 公开站项目命名：editorial-black 沿用 S0 起的项目名 `site`，其余 `site-<id>`。 */
 const SITE_PROJECT_NAMES: Readonly<Record<string, string>> = {
@@ -65,27 +52,16 @@ const siteWebServers = SITE_PRESETS.map((preset) => ({
   stderr: 'pipe' as const,
 }));
 
-const defaultProjects = [
-  {
-    name: 'chromium',
-    testIgnore: /(?:public-site|block-editor)\.spec\.ts/,
-    use: {
-      ...devices['Desktop Chrome'],
-      viewport: { width: 1366, height: 900 },
-      deviceScaleFactor: 1,
-    },
+const defaultProjects = SITE_PRESETS.map((preset) => ({
+  name: siteProjectName(preset.id),
+  testMatch: /public-site\.spec\.ts/,
+  use: {
+    ...devices['Desktop Chrome'],
+    viewport: { width: 1366, height: 900 },
+    deviceScaleFactor: 1,
+    sitePreset: { id: preset.id, port: preset.port },
   },
-  ...SITE_PRESETS.map((preset) => ({
-    name: siteProjectName(preset.id),
-    testMatch: /public-site\.spec\.ts/,
-    use: {
-      ...devices['Desktop Chrome'],
-      viewport: { width: 1366, height: 900 },
-      deviceScaleFactor: 1,
-      sitePreset: { id: preset.id, port: preset.port },
-    },
-  })),
-];
+}));
 
 export default defineConfig<SitePresetFixtures>({
   testDir: '../visual',
@@ -106,7 +82,6 @@ export default defineConfig<SitePresetFixtures>({
   retries: 0,
   reporter: process.env.CI === undefined ? 'list' : 'github',
   use: {
-    baseURL: UI_ORIGIN,
     viewport: { width: 1366, height: 900 },
     deviceScaleFactor: 1,
     locale: 'zh-CN',
@@ -130,32 +105,5 @@ export default defineConfig<SitePresetFixtures>({
         },
       ]
     : defaultProjects,
-  ...(BLOCK_ONLY
-    ? {}
-    : {
-        webServer: [
-          {
-            command: `node tests/visual/prepare-project.mjs && node apps/studio/scripts/serve.mjs --project "${PROJECT_DIR}" --port ${String(API_PORT)}`,
-            cwd: REPO_ROOT,
-            // health 需要令牌，裸请求是 401；Playwright 把 400–403 也当「服务已就绪」。
-            url: `http://127.0.0.1:${String(API_PORT)}/api/health`,
-            reuseExistingServer: false,
-            timeout: 240_000,
-            stdout: 'ignore',
-            stderr: 'pipe',
-          },
-          {
-            command: `pnpm --filter @psb/studio dev --port ${String(UI_PORT)}`,
-            cwd: REPO_ROOT,
-            url: UI_ORIGIN,
-            env: {
-              PSB_STUDIO_PROJECT: PROJECT_DIR,
-              PSB_STUDIO_PORT: String(API_PORT),
-            },
-            reuseExistingServer: false,
-            timeout: 240_000,
-          },
-          ...siteWebServers,
-        ],
-      }),
+  ...(BLOCK_ONLY ? {} : { webServer: siteWebServers }),
 });

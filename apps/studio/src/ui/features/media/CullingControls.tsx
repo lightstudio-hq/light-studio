@@ -73,7 +73,7 @@ export function CullingToolbar(props: {
               title={`${messages.culling.ratingStars.replace('{n}', String(star))} (${star})`}
               type="button"
             >
-              <StarIcon filled={active} size={13} /> {star}
+              <StarIcon filled={active} size={14} /> {star}
             </button>
           );
         })}

@@ -9,12 +9,21 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'r
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ApertureIcon,
   CheckIcon,
   CircleIcon,
   CloseIcon,
+  EditIcon,
   FocusTargetIcon,
+  GridIcon,
+  ImportIcon,
+  ImportPhotoIcon,
+  ListIcon,
+  PanelRightIcon,
+  SeriesIcon,
   StarIcon,
   TrashIcon,
+  ZoomInIcon,
 } from '@psb/ui-kit';
 
 import '../styles/culling-protection.css';
@@ -45,15 +54,6 @@ import type {
   WorkSummaryView,
 } from '../data/types.js';
 import { u3Copy } from '../features/library/u3-copy.js';
-import {
-  IconCamera,
-  IconGrid,
-  IconList,
-  IconPanelRight,
-  IconPencil,
-  IconSeriesStack,
-  IconUpload,
-} from '../features/library/u3-icons.js';
 import { explainStudioFailure, useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { CullingCornerBadges, type CullingPatch } from '../features/media/CullingControls.js';
 import { useDialogFocus, useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
@@ -1815,7 +1815,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             title={text.rescanExifTitle}
             type="button"
           >
-            <IconCamera size={15} />
+            <ApertureIcon size={16} />
             <span>{rescanBusy ? copy.media.rescanning : copy.media.rescanExif}</span>
           </button>
 
@@ -1872,7 +1872,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             onClick={() => openCreateSeriesModal(checkedPhotoIdsForSeries)}
             type="button"
           >
-            <IconSeriesStack size={15} />
+            <SeriesIcon size={16} />
             <span>{text.newSeries}</span>
           </button>
 
@@ -1881,7 +1881,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             data-psb="media-import-link"
             href={routeToHash('import')}
           >
-            <IconUpload size={15} />
+            <ImportIcon size={16} />
             <span>{copy.media.importAction}</span>
           </a>
 
@@ -1894,7 +1894,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             title={text.toggleInspectorAria}
             type="button"
           >
-            <IconPanelRight size={15} />
+            <PanelRightIcon size={16} />
           </button>
         </div>
       </div>
@@ -2032,7 +2032,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                   title={text.viewGrid}
                   type="button"
                 >
-                  <IconGrid size={15} />
+                  <GridIcon size={16} />
                 </button>
                 <button
                   aria-label={text.viewList}
@@ -2044,7 +2044,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                   title={text.viewList}
                   type="button"
                 >
-                  <IconList size={15} />
+                  <ListIcon size={16} />
                 </button>
               </div>
             </div>
@@ -2053,6 +2053,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           <div className="media-scroll">
             {allItems.length === 0 ? (
               <div className="media-empty" data-psb="media-empty">
+                <div aria-hidden="true" className="psb-empty-state-icon">
+                  <ImportPhotoIcon size={36} weight="duotone" />
+                </div>
                 <div>{text.emptyTitle}</div>
                 <a
                   className="btn btn-primary"
@@ -2154,7 +2157,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                           <div className="media-tile-badges">
                             {item.itemType === 'series' ? (
                               <span className="media-badge">
-                                <IconSeriesStack size={12} />
+                                <SeriesIcon size={12} />
                                 <span>
                                   {interpolate(text.seriesBadgeCount, {
                                     count: item.seriesCount,
@@ -2276,7 +2279,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                             title={isSeries ? text.listActionEditSeries : text.listActionViewLarge}
                             type="button"
                           >
-                            {isSeries ? <IconPencil size={14} /> : <IconCamera size={14} />}
+                            {isSeries ? <EditIcon size={14} /> : <ZoomInIcon size={14} />}
                           </button>
                         </div>
                       </li>
@@ -2345,7 +2348,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             onClick={() => void handleOpenRawTrash(activeItem.asset!.id, activeItem.title)}
             type="button"
           >
-            <TrashIcon size={13} />
+            <TrashIcon size={14} />
             <span>{text.trashRawBtn}</span>
           </button>
         </div>

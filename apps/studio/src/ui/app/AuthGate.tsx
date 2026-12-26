@@ -8,7 +8,15 @@ import '../styles/onboarding.css';
 
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
-import { BrandMark, FieldGroup, InlineAlert, ShieldCheckIcon, SurfaceCard } from '@psb/ui-kit';
+import {
+  BrandMark,
+  FieldGroup,
+  InlineAlert,
+  MoonIcon,
+  ShieldCheckIcon,
+  SunIcon,
+  SurfaceCard,
+} from '@psb/ui-kit';
 
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import type { StudioClient } from '../data/client.js';
@@ -263,7 +271,7 @@ export function AuthGate(props: AuthGateProps): ReactElement {
       <InlineAlert tone="danger">{effectiveAlert.text}</InlineAlert>
     );
 
-  const securityIcon = <ShieldCheckIcon size={15} />;
+  const securityIcon = <ShieldCheckIcon size={16} />;
 
   const gateHeader = (
     <div className="psb-onboarding-top">
@@ -280,7 +288,8 @@ export function AuthGate(props: AuthGateProps): ReactElement {
           onClick={toggleTheme}
           type="button"
         >
-          {theme === 'light' ? extraCopy.themeToDark : extraCopy.themeToLight}
+          {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+          <span>{theme === 'light' ? extraCopy.themeToDark : extraCopy.themeToLight}</span>
         </button>
       </div>
     </div>

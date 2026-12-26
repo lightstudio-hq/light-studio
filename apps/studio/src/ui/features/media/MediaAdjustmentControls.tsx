@@ -8,12 +8,11 @@
 import '../../styles/media-adjustments.css';
 import { useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, PointerEvent, ReactElement } from 'react';
-import { FocusTargetIcon, HistoryRestoreIcon, RotateCcwIcon, RotateCwIcon } from '@psb/ui-kit';
+import { FocusTargetIcon, PhotoIcon, ResetIcon, RotateCcwIcon, RotateCwIcon } from '@psb/ui-kit';
 
 import { interpolate, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { resolveAssetFocalPoint, resolveAssetRotation } from '../../data/mapping.js';
 import type { AssetFocalPointView, AssetRotationView, SaveAssetPatch } from '../../data/types.js';
-import { IconCamera } from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
 import {
   buildRotationAssetPatch,
@@ -163,7 +162,7 @@ export function PhotoRotationBar(props: PhotoRotationBarProps): ReactElement {
           title={copy.rotateCcwAria}
           type="button"
         >
-          <RotateCcwIcon size={compact ? 13 : 14} />
+          <RotateCcwIcon size={compact ? 12 : 14} />
           <span>{copy.rotateCcwLabel}</span>
         </button>
         <button
@@ -175,7 +174,7 @@ export function PhotoRotationBar(props: PhotoRotationBarProps): ReactElement {
           title={copy.rotateCwAria}
           type="button"
         >
-          <RotateCwIcon size={compact ? 13 : 14} />
+          <RotateCwIcon size={compact ? 12 : 14} />
           <span>{copy.rotateCwLabel}</span>
         </button>
       </div>
@@ -194,7 +193,7 @@ export function PhotoRotationBar(props: PhotoRotationBarProps): ReactElement {
             title={copy.resetRotationAria}
             type="button"
           >
-            <HistoryRestoreIcon size={compact ? 12 : 13} />
+            <ResetIcon size={compact ? 12 : 14} />
             <span>{copy.resetRotationLabel}</span>
           </button>
         </div>
@@ -398,7 +397,7 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
           {imageUrl !== null ? (
             <img alt={props.alt} draggable={false} src={imageUrl} />
           ) : (
-            <IconCamera size={22} />
+            <PhotoIcon size={24} />
           )}
           <span aria-hidden="true" className="psb-focal-grid" />
           <span
@@ -436,7 +435,7 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
                 />
               ) : (
                 <span aria-hidden="true" className="psb-focal-crop-placeholder">
-                  <IconCamera size={14} />
+                  <PhotoIcon size={14} />
                 </span>
               )}
             </div>

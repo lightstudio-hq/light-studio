@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '@psb/ui-kit';
+import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, PhotoIcon } from '@psb/ui-kit';
 
 import {
   formatLocaleList,
@@ -15,7 +15,6 @@ import type { AssetImageWidth } from '../../data/client.js';
 import type { AssetSummaryView, SaveAssetPatch } from '../../data/types.js';
 import { fileNameOf } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
-import { IconCamera, IconCheck } from '../library/u3-icons.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
 import { CullingToolbar, type CullingPatch } from './CullingControls.js';
 import { matchCullingShortcut, useAutoAdvancePreference } from './culling-model.js';
@@ -113,7 +112,7 @@ export function MediaThumbImage(props: {
   if (url === null) {
     return (
       <span aria-hidden="true" className="media-card-placeholder">
-        <IconCamera size={props.iconSize ?? 20} />
+        <PhotoIcon size={props.iconSize ?? 20} />
       </span>
     );
   }
@@ -455,7 +454,7 @@ export function CreateSeriesModal(props: {
           onClick={props.onSubmit}
           type="button"
         >
-          <IconCheck size={13} />
+          <CheckIcon size={14} />
           <span>{props.busy ? copy.common.saving : copy.media.createSeriesSubmit}</span>
         </button>
       </div>

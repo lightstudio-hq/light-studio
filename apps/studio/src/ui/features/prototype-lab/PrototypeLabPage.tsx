@@ -17,6 +17,21 @@ import {
   type PrototypePreviewMotionView,
   type PrototypePreviewToneView,
 } from '../../data/prototype-client.js';
+import {
+  CheckIcon,
+  ClipboardCheckIcon,
+  DesktopIcon,
+  EyeIcon,
+  MobileIcon,
+  MoonIcon,
+  PlusIcon,
+  SparklesIcon,
+  SunIcon,
+  SwapIcon,
+  TrashIcon,
+  WandIcon,
+} from '@psb/ui-kit';
+
 import { useUiLanguage } from '../../i18n/locale-store.js';
 import type { Locale } from '../../app/messages.js';
 import { getPrototypeLabCopy } from './prototype-lab-copy.js';
@@ -344,7 +359,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             disabled={readOnly || busy}
             onClick={() => void handleCreate()}
           >
-            {copy.createButton}
+            <PlusIcon size={14} />
+            <span>{copy.createButton}</span>
           </button>
         </div>
 
@@ -359,7 +375,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               disabled={readOnly || busy}
               onClick={() => void handleCreate()}
             >
-              {copy.createButton}
+              <PlusIcon size={14} />
+              <span>{copy.createButton}</span>
             </button>
           </div>
         ) : (
@@ -397,7 +414,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               data-psb="proto-viewport-desktop"
               onClick={() => setViewport('desktop')}
             >
-              {copy.desktopLabel}
+              <DesktopIcon size={14} />
+              <span>{copy.desktopLabel}</span>
             </button>
             <button
               type="button"
@@ -406,7 +424,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               data-psb="proto-viewport-mobile"
               onClick={() => setViewport('mobile')}
             >
-              {copy.mobileLabel}
+              <MobileIcon size={14} />
+              <span>{copy.mobileLabel}</span>
             </button>
           </div>
 
@@ -418,7 +437,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               data-psb="proto-tone-dark"
               onClick={() => setTone('dark')}
             >
-              {copy.darkLabel}
+              <MoonIcon size={14} />
+              <span>{copy.darkLabel}</span>
             </button>
             <button
               type="button"
@@ -427,7 +447,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               data-psb="proto-tone-light"
               onClick={() => setTone('light')}
             >
-              {copy.lightLabel}
+              <SunIcon size={14} />
+              <span>{copy.lightLabel}</span>
             </button>
           </div>
 
@@ -439,7 +460,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               data-psb="proto-motion-normal"
               onClick={() => setMotion('normal')}
             >
-              {copy.normalMotionLabel}
+              <SparklesIcon size={14} />
+              <span>{copy.normalMotionLabel}</span>
             </button>
             <button
               type="button"
@@ -448,7 +470,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               data-psb="proto-motion-reduced"
               onClick={() => setMotion('reduced')}
             >
-              {copy.reducedMotionLabel}
+              <EyeIcon size={14} />
+              <span>{copy.reducedMotionLabel}</span>
             </button>
           </div>
 
@@ -459,7 +482,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             disabled={selected === null || busy}
             onClick={() => setPhotoSeed((n) => n + 1)}
           >
-            {copy.swapPhotoLabel}
+            <SwapIcon size={14} />
+            <span>{copy.swapPhotoLabel}</span>
           </button>
         </div>
 
@@ -501,7 +525,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               }
             }}
           >
-            {copy.runCheckLabel}
+            <ClipboardCheckIcon size={14} />
+            <span>{copy.runCheckLabel}</span>
           </button>
         </div>
 
@@ -539,7 +564,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             disabled={readOnly || selected === null || busy}
             onClick={() => void handleAutoFix()}
           >
-            {copy.autoFixLabel}
+            <WandIcon size={14} />
+            <span>{copy.autoFixLabel}</span>
           </button>
 
           <button
@@ -549,7 +575,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             disabled={readOnly || selected === null || busy || report?.verdict === 'red'}
             onClick={() => void handlePromote()}
           >
-            {copy.promoteLabel}
+            <CheckIcon size={14} />
+            <span>{copy.promoteLabel}</span>
           </button>
 
           <button
@@ -559,7 +586,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             disabled={readOnly || selected === null || busy || report?.verdict === 'red'}
             onClick={() => void handleMountHome()}
           >
-            {copy.mountHomeLabel}
+            <PlusIcon size={14} />
+            <span>{copy.mountHomeLabel}</span>
           </button>
 
           {stagedProposalId !== null && props.onOpenProposals !== undefined ? (
@@ -580,7 +608,8 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             disabled={readOnly || selected === null || busy}
             onClick={() => setConfirmDeleteOpen(true)}
           >
-            {copy.deleteButton}
+            <TrashIcon size={14} />
+            <span>{copy.deleteButton}</span>
           </button>
         </div>
       </aside>

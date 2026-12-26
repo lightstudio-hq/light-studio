@@ -17,14 +17,15 @@ import {
   ArrowLeftIcon,
   CloseIcon,
   ConfirmDialog,
+  EditViewIcon,
   FitViewIcon,
-  GitBranchIcon,
+  FlowBoardIcon,
   GridIcon,
   HomeIcon,
   InlineAlert,
   PanelBottomIcon,
-  PanelLeftIcon,
   PlusIcon,
+  UnlinkIcon,
   ZoomInIcon,
   ZoomOutIcon,
 } from '@psb/ui-kit';
@@ -1148,7 +1149,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         role="tab"
         type="button"
       >
-        <PanelLeftIcon size={14} />
+        <EditViewIcon size={14} />
         <span>{ft.editViewTab}</span>
       </button>
       <button
@@ -1159,7 +1160,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         role="tab"
         type="button"
       >
-        <GitBranchIcon size={14} />
+        <FlowBoardIcon size={14} />
         <span>{bt.topbarFlowBoard}</span>
       </button>
     </div>
@@ -1636,7 +1637,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
                       title={bt.boardUnlinkLabel}
                       type="button"
                     >
-                      <CloseIcon size={12} />
+                      <UnlinkIcon size={12} />
                     </button>
                   ))}
                 </div>

@@ -1,24 +1,22 @@
 /**
- * 公开站视觉基线的多预设清单与夹具（B2 T1；B2 T2 增 editorial-mono；B2 U1 增
- * editorial-cascade；B2 U2 增 editorial-archival；B2 柱廊批 U1 增
- * editorial-colonnade；B2 格窗批 U2 增 editorial-lattice）。
+ * 公开站视觉基线的预设清单与夹具。
  *
  * 工具链按预设参数化的单一真相：`tests/configs/playwright.visual.config.ts` 从这里读清单生成
  * 「每预设一个 webServer + 一个 Playwright 项目」（端口/项目名唯一），spec 从这里
  * 拿扩展后的 `test`（自定义夹具 `sitePreset`）按项目读到自己那一套端口。
- * 新增预设 = 在 `SITE_PRESETS` 加一行 + 在 spec 的基线清单里给该 id 配页面表。
  *
- * 端口台账（ADR-0049 / D-188 起）：预设端口随所在检出的端口段取值，不再全局写死。
- * - 主检出（含 CI 克隆）：沿用历史台账 4326-4333——4317 开发 / 4319·4320 e2e /
- *   4321·4322 Studio 视觉 / 4323·4324·4325 被 photography-site-builder 主检出的
- *   另一会话占用（S0 实测，不杀别人进程）；editorial-black 用 S0 落定的 4326，
- *   ivory 4327、mono 4328（T2）、cascade 4329（U1）、archival 4330（U2）、
- *   cimaise-portfolio 4331（迁移 M3）、colonnade 4332（柱廊批 U1）、lattice
- *   4333（格窗批 U2）顺延。
+ * ADR-0101（D-302）退役 9 套内置 v1 预设（原 `apps/site-runtime/templates/`）后，
+ * `editorial-ivory`、`editorial-mono`、`editorial-cascade`、`editorial-archival`、
+ * `cimaise-portfolio`、`editorial-colonnade`、`editorial-lattice` 7 套预设已从本清单移除，
+ * 仅保留由 `tests/fixtures/legacy-test-templates/editorial-black` 提供的 `editorial-black`
+ * 作为 v1 公开站视觉基线样本（主检出端口 4326，对应槽位 0）。
+ *
+ * 端口台账（ADR-0049 / D-188）：预设端口仍随所在检出的端口段取值，不再全局写死。
+ * - 主检出（含 CI 克隆）：保留历史台账 4326-4333（4317 开发 / 4319·4320 e2e /
+ *   4321·4322 Studio 视觉 / 4326 起为槽位基址）。
  * - 链接工作树：`tests/ports.ts` 按 `git worktree list` 名次派生段（4520 起 12 口
- *   一块），预设占段内 +4…+11，与 e2e / 视觉端口同段错开；单块容 8 套预设，
- *   超出在配置加载时快速失败。历史「任务书给的端口被前批占用就顺延」的台账
- *   争议自此消失——段内槽位由数组序唯一决定。
+ *   一块），段内 `+4…+11` 共 8 个槽位仍与其他专项 Playwright 配置共用（如 local-photo、
+ *   system-font、w16-s7-p6/p7/p8），因此 `tests/ports.ts` 保留 8 槽容量不变。
  */
 
 import { test as base } from '@playwright/test';
@@ -31,16 +29,9 @@ export interface SitePresetConfig {
   readonly port: number;
 }
 
-/** 公开站视觉覆盖的预设（顺序无关，webServer/项目按数组逐个生成；端口=段内槽位序）。 */
+/** 公开站视觉覆盖的预设（ADR-0101 / D-302 后仅保留 editorial-black；端口取段内槽位序）。 */
 export const SITE_PRESETS: readonly SitePresetConfig[] = [
   { id: 'editorial-black', port: TEST_PORTS.presetPort(0) },
-  { id: 'editorial-ivory', port: TEST_PORTS.presetPort(1) },
-  { id: 'editorial-mono', port: TEST_PORTS.presetPort(2) },
-  { id: 'editorial-cascade', port: TEST_PORTS.presetPort(3) },
-  { id: 'editorial-archival', port: TEST_PORTS.presetPort(4) },
-  { id: 'cimaise-portfolio', port: TEST_PORTS.presetPort(5) },
-  { id: 'editorial-colonnade', port: TEST_PORTS.presetPort(6) },
-  { id: 'editorial-lattice', port: TEST_PORTS.presetPort(7) },
 ];
 
 if (SITE_PRESETS.length > TEST_PORTS.presetCapacity) {

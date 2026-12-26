@@ -165,7 +165,7 @@ describe('ProjectOverviewPage', () => {
       }),
     );
     expect(cappedHtml.match(/data-psb="overview-sheet-tile"/gu)).toHaveLength(12);
-    expect(cappedHtml).toContain('lucide-play');
+    expect(cappedHtml).toContain('data-icon="play"');
     expect(cappedHtml).toContain('样张 12');
     expect(cappedHtml).not.toContain('样张 13');
     expect(cappedHtml).toContain('正在读取最近改动…');

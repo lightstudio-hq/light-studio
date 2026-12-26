@@ -8,8 +8,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
+  CollectionIcon,
   FileTextIcon,
-  FolderIcon,
   HistoryRestoreIcon,
   InfoIcon,
   PhotoIcon,
@@ -296,7 +296,7 @@ function kindIcon(kind: TrashItemKindView): ReactElement {
     case 'work':
       return <WorksIcon size={12} />;
     case 'collection':
-      return <FolderIcon size={12} />;
+      return <CollectionIcon size={12} />;
     case 'page':
       return <FileTextIcon size={12} />;
   }
@@ -574,13 +574,13 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
           onClick={() => void loadTrash()}
           type="button"
         >
-          <RefreshIcon size={13} />
+          <RefreshIcon size={14} />
           <span>{copy.refreshBtn}</span>
         </button>
       </div>
 
       <p className="psb-trash-local-note" data-psb="trash-local-notice">
-        <InfoIcon size={13} />
+        <InfoIcon size={14} />
         <span>{copy.localNotice}</span>
       </p>
 
@@ -665,7 +665,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
                     onClick={() => void handleRestore(item)}
                     type="button"
                   >
-                    <HistoryRestoreIcon size={13} />
+                    <HistoryRestoreIcon size={14} />
                     <span>{isBusy && !confirming ? copy.restoringBtn : copy.restoreBtn}</span>
                   </button>
 
@@ -678,7 +678,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
                         onClick={() => void handlePurge(item)}
                         type="button"
                       >
-                        <TrashIcon size={13} />
+                        <TrashIcon size={14} />
                         <span>{isBusy ? copy.purgingBtn : copy.confirmPurgeBtn}</span>
                       </button>
                       <button
@@ -698,7 +698,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
                       onClick={() => setPendingPurgeKey(rowKey)}
                       type="button"
                     >
-                      <TrashIcon size={13} />
+                      <TrashIcon size={14} />
                       <span>{copy.purgeBtn}</span>
                     </button>
                   )}

@@ -760,6 +760,33 @@
   var restoreLabel = document.getElementById('restore-label');
   var launcherLicenseNote = document.getElementById('launcher-license-note');
   var themeToggleBtn = document.getElementById('theme-toggle');
+  var themeToggleLabel = document.getElementById('theme-toggle-label');
+  var themeToggleIconPath = document.getElementById('theme-toggle-icon-path');
+  var PH_SUN_PATH =
+    'M120,40V16a8,8,0,0,1,16,0V40a8,8,0,0,1-16,0Zm72,88a64,64,0,1,1-64-64A64.07,64.07,0,0,1,192,128Zm-16,0a48,48,0,1,0-48,48A48.05,48.05,0,0,0,176,128ZM58.34,69.66A8,8,0,0,0,69.66,58.34l-16-16A8,8,0,0,0,42.34,53.66Zm0,116.68-16,16a8,8,0,0,0,11.32,11.32l16-16a8,8,0,0,0-11.32-11.32ZM192,72a8,8,0,0,0,5.66-2.34l16-16a8,8,0,0,0-11.32-11.32l-16,16A8,8,0,0,0,192,72Zm5.66,114.34a8,8,0,0,0-11.32,11.32l16,16a8,8,0,0,0,11.32-11.32ZM48,128a8,8,0,0,0-8-8H16a8,8,0,0,0,0,16H40A8,8,0,0,0,48,128Zm80,80a8,8,0,0,0-8,8v24a8,8,0,0,0,16,0V216A8,8,0,0,0,128,208Zm112-88H216a8,8,0,0,0,0,16h24a8,8,0,0,0,0-16Z';
+  var PH_MOON_PATH =
+    'M233.54,142.23a8,8,0,0,0-8-2,88.08,88.08,0,0,1-109.8-109.8,8,8,0,0,0-10-10,104.84,104.84,0,0,0-52.91,37A104,104,0,0,0,136,224a103.09,103.09,0,0,0,62.52-20.88,104.84,104.84,0,0,0,37-52.91A8,8,0,0,0,233.54,142.23ZM188.9,190.34A88,88,0,0,1,65.66,67.11a89,89,0,0,1,31.4-26A106,106,0,0,0,96,56,104.11,104.11,0,0,0,200,160a106,106,0,0,0,14.92-1.06A89,89,0,0,1,188.9,190.34Z';
+  var PH_PIN_REGULAR_PATH =
+    'M235.32,81.37,174.63,20.69a16,16,0,0,0-22.63,0L98.37,74.49c-10.66-3.34-35-7.37-60.4,13.14a16,16,0,0,0-1.29,23.78L85,159.71,42.34,202.34a8,8,0,0,0,11.32,11.32L96.29,171l48.29,48.29A16,16,0,0,0,155.9,224c.38,0,.75,0,1.13,0a15.93,15.93,0,0,0,11.64-6.33c19.64-26.1,17.75-47.32,13.19-60L235.33,104A16,16,0,0,0,235.32,81.37ZM224,92.69h0l-57.27,57.46a8,8,0,0,0-1.49,9.22c9.46,18.93-1.8,38.59-9.34,48.62L48,100.08c12.08-9.74,23.64-12.31,32.48-12.31A40.13,40.13,0,0,1,96.81,91a8,8,0,0,0,9.25-1.51L163.32,32,224,92.68Z';
+  var PH_PIN_FILL_PATH =
+    'M235.33,104l-53.47,53.65c4.56,12.67,6.45,33.89-13.19,60A15.93,15.93,0,0,1,157,224c-.38,0-.75,0-1.13,0a16,16,0,0,1-11.32-4.69L96.29,171,53.66,213.66a8,8,0,0,1-11.32-11.32L85,159.71l-48.3-48.3A16,16,0,0,1,38,87.63c25.42-20.51,49.75-16.48,60.4-13.14L152,20.7a16,16,0,0,1,22.63,0l60.69,60.68A16,16,0,0,1,235.33,104Z';
+  var PH_X_PATH =
+    'M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z';
+
+  function syncThemeToggleButton(theme, m) {
+    if (!themeToggleBtn) return;
+    var isLight = theme === 'light';
+    if (themeToggleLabel) {
+      themeToggleLabel.textContent = isLight ? m.themeToDark : m.themeToLight;
+    } else {
+      themeToggleBtn.textContent = isLight ? m.themeToDark : m.themeToLight;
+    }
+    if (themeToggleIconPath) {
+      themeToggleIconPath.setAttribute('d', isLight ? PH_MOON_PATH : PH_SUN_PATH);
+    }
+    themeToggleBtn.setAttribute('aria-pressed', isLight ? 'true' : 'false');
+    themeToggleBtn.title = m.themeToggleTitle;
+  }
   var uiLangSelect = document.getElementById('ui-lang-select');
   var titlebarText = document.getElementById('titlebar-text');
   var launcherAside = document.getElementById('launcher-aside');
@@ -872,11 +899,7 @@
     var m = msg();
     var normalized = theme === 'light' ? 'light' : 'dark';
     document.documentElement.setAttribute('data-theme', normalized);
-    if (themeToggleBtn) {
-      themeToggleBtn.textContent = normalized === 'light' ? m.themeToDark : m.themeToLight;
-      themeToggleBtn.setAttribute('aria-pressed', normalized === 'light' ? 'true' : 'false');
-      themeToggleBtn.title = m.themeToggleTitle;
-    }
+    syncThemeToggleButton(normalized, m);
     try {
       window.localStorage.setItem(THEME_STORAGE_KEY, normalized);
     } catch {
@@ -1395,23 +1418,20 @@
     return parts.slice(-2).join(' / ');
   }
 
-  function makeRecentIconSvg(kind) {
+  function makeRecentIconSvg(kind, pinned) {
     var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('width', '12');
-    svg.setAttribute('height', '12');
-    svg.setAttribute('fill', 'none');
+    svg.setAttribute('viewBox', '0 0 256 256');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('fill', 'currentColor');
     svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
     var path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     if (kind === 'pin') {
-      path.setAttribute('d', 'M5.5 2.5h5l-.8 4 2.3 2v1H4v-1l2.3-2-.8-4ZM8 9.5v4');
+      path.setAttribute('d', pinned ? PH_PIN_FILL_PATH : PH_PIN_REGULAR_PATH);
     } else {
-      path.setAttribute('d', 'M4 4l8 8M12 4l-8 8');
+      path.setAttribute('d', PH_X_PATH);
     }
-    path.setAttribute('stroke', 'currentColor');
-    path.setAttribute('stroke-width', '1.4');
-    path.setAttribute('stroke-linecap', 'round');
-    path.setAttribute('stroke-linejoin', 'round');
     svg.appendChild(path);
     return svg;
   }
@@ -1484,7 +1504,7 @@
       pinBtn.setAttribute('aria-pressed', isPinned ? 'true' : 'false');
       pinBtn.title = isPinned ? m.recentUnpin : m.recentPin;
       pinBtn.disabled = busy;
-      pinBtn.appendChild(makeRecentIconSvg('pin'));
+      pinBtn.appendChild(makeRecentIconSvg('pin', isPinned));
 
       var removeBtn = document.createElement('button');
       removeBtn.type = 'button';
@@ -1606,10 +1626,7 @@
     }
 
     var isLight = document.documentElement.getAttribute('data-theme') === 'light';
-    if (themeToggleBtn) {
-      themeToggleBtn.textContent = isLight ? m.themeToDark : m.themeToLight;
-      themeToggleBtn.title = m.themeToggleTitle;
-    }
+    syncThemeToggleButton(isLight ? 'light' : 'dark', m);
 
     if (launcherAside) {
       launcherAside.setAttribute('aria-label', m.asideAriaLabel);

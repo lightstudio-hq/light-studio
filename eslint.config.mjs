@@ -89,6 +89,54 @@ export default [
         'error',
         { argsIgnorePattern: '^_', varsIgnorePattern: '^_' },
       ],
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'lucide-react',
+              message:
+                'ADR-0123: lucide-react has been replaced by @phosphor-icons/react inside @psb/ui-kit.',
+            },
+            {
+              name: '@phosphor-icons/react',
+              message:
+                'ADR-0123: Import semantic icons from @psb/ui-kit (never barrel-import @phosphor-icons/react).',
+            },
+          ],
+          patterns: [
+            {
+              group: ['@phosphor-icons/*'],
+              message:
+                'ADR-0123: Only packages/ui-kit/src/components/{icons,nav-icon}.tsx may import @phosphor-icons/* subpaths.',
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      'packages/ui-kit/src/components/icons.tsx',
+      'packages/ui-kit/src/components/nav-icon.tsx',
+    ],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: 'lucide-react',
+              message: 'ADR-0123: lucide-react has been replaced by @phosphor-icons/react.',
+            },
+            {
+              name: '@phosphor-icons/react',
+              message:
+                'ADR-0123: Import individual icons from @phosphor-icons/react/dist/ssr/<Name> (Vite uses treeshake: false).',
+            },
+          ],
+        },
+      ],
     },
   },
   {

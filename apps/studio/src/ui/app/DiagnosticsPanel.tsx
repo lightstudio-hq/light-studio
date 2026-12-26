@@ -140,7 +140,7 @@ export function DiagnosticsTrigger(props: DiagnosticsTriggerProps): ReactElement
         title={summary.label}
         type="button"
       >
-        <ClipboardCheckIcon size={15} />
+        <ClipboardCheckIcon size={16} />
         <span aria-hidden="true" className="status-dot psb-topbar-check-dot" data-tone={dotTone} />
         <span className="psb-sr-only">{summary.label}</span>
       </button>

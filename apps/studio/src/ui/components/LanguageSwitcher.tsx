@@ -79,9 +79,9 @@ export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
         data-psb="language-switcher-trigger"
         title={label}
       >
-        <LanguagesIcon className="psb-lang-trigger__icon" size={15} />
+        <LanguagesIcon className="psb-lang-trigger__icon" size={16} />
         <span className="psb-lang-trigger__label">{LOCALE_NATIVE_NAMES[activeLocale]}</span>
-        <ChevronDownIcon className="psb-lang-trigger__chevron" size={13} />
+        <ChevronDownIcon className="psb-lang-trigger__chevron" size={14} />
       </Menu.Trigger>
       <Menu.Portal className="psb-dialog-portal">
         <Menu.Positioner
@@ -112,7 +112,7 @@ export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
                 >
                   <span className="psb-lang-menu-item__name">{LOCALE_NATIVE_NAMES[locale]}</span>
                   <span className="psb-lang-menu-item__check" aria-hidden="true">
-                    {selected ? <CheckIcon size={13} /> : locale}
+                    {selected ? <CheckIcon size={14} /> : locale}
                   </span>
                 </Menu.Item>
               );

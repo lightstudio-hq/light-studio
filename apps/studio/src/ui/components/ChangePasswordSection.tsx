@@ -219,7 +219,7 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
             disabled={submitting || props.readOnly === true}
             type="submit"
           >
-            <LockIcon size={13} />
+            <LockIcon size={14} />
             <span>{submitting ? copy.submittingBtn : copy.submitBtn}</span>
           </button>
         </div>

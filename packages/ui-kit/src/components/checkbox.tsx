@@ -52,9 +52,9 @@ export function Checkbox(props: CheckboxProps): ReactElement {
     >
       <BaseCheckbox.Indicator className="psb-checkbox-indicator" keepMounted={false}>
         {indeterminate ? (
-          <MinusIcon size={12} strokeWidth={2} />
+          <MinusIcon size={12} weight="bold" />
         ) : (
-          <CheckIcon size={12} strokeWidth={2} />
+          <CheckIcon size={12} weight="bold" />
         )}
       </BaseCheckbox.Indicator>
     </BaseCheckbox.Root>

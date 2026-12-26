@@ -17,10 +17,11 @@ export type { NavIconName, NavIconProps } from './nav-icon.js';
 export { NavIcon } from './nav-icon.js';
 export type { BrandMarkProps } from './brand-mark.js';
 export { BrandMark } from './brand-mark.js';
-export type { StudioIconProps } from './icons.js';
+export type { StudioIconProps, StudioIconWeight } from './icons.js';
 export {
   AlertCircleIcon,
   AlertTriangleIcon,
+  ApertureIcon,
   ArchiveIcon,
   ArrowDownIcon,
   ArrowLeftIcon,
@@ -47,15 +48,18 @@ export {
   CloudDownloadIcon,
   CloudSyncIcon,
   CodeIcon,
+  CollectionIcon,
   ColumnsIcon,
   CompassIcon,
   CopyIcon,
   CropIcon,
   DatabaseIcon,
   DEFAULT_ICON_STROKE_WIDTH,
+  DEFAULT_ICON_WEIGHT,
   DesktopIcon,
   DownloadIcon,
   EditIcon,
+  EditViewIcon,
   ExternalLinkIcon,
   EyeIcon,
   EyeOffIcon,
@@ -64,6 +68,8 @@ export {
   FilterIcon,
   FitViewIcon,
   FlagIcon,
+  FlaskIcon,
+  FlowBoardIcon,
   FocusTargetIcon,
   FolderIcon,
   FolderOpenIcon,
@@ -95,6 +101,8 @@ export {
   MoonIcon,
   MoreHorizontalIcon,
   MoreVerticalIcon,
+  NavAddIcon,
+  NavRemoveIcon,
   PackageIcon,
   PaletteIcon,
   PanelBottomIcon,
@@ -107,8 +115,10 @@ export {
   PlugIcon,
   PlusIcon,
   PublishIcon,
+  PulseIcon,
   RedoIcon,
   RefreshIcon,
+  ResetIcon,
   RotateCcwIcon,
   RotateCwIcon,
   SaveIcon,
@@ -124,6 +134,7 @@ export {
   StarIcon,
   SunIcon,
   SwapIcon,
+  SwatchesIcon,
   TabletIcon,
   TerminalIcon,
   TrashIcon,
@@ -138,6 +149,17 @@ export {
   ZoomInIcon,
   ZoomOutIcon,
 } from './icons.js';
+export type { CustomPhotoIconProps } from './custom-photo-icons.js';
+export {
+  AspectRatioFrameIcon,
+  DarkroomCompareIcon,
+  EditorialStreamIcon,
+  ExifBadgeIcon,
+  ImportPhotoIcon,
+  JustifiedLayoutIcon,
+  MasonryLayoutIcon,
+  WatermarkFrameIcon,
+} from './custom-photo-icons.js';
 export type { SplitPaneProps } from './split-pane.js';
 export { SplitPane } from './split-pane.js';
 export type { ToolbarProps } from './toolbar.js';

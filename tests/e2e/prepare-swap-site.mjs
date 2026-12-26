@@ -1,13 +1,8 @@
 /**
- * 换模板 e2e 夹具（B2 S5；B2 T2 起新增预设各构建一次）——把
- * `tests/fixtures/typical` 副本按 full-frame / cimaise-portfolio / full-frame（换回）/
- * editorial-black / editorial-ivory / editorial-mono / editorial-archival /
- * editorial-colonnade / editorial-lattice 各构建一次，产物分别留在 `dist-fullframe/<locale>/`、
- * `dist-cimaise/<locale>/`、`dist-fullframe-again/<locale>/`、`dist-editorial/<locale>/`、
- * `dist-editorial-ivory/<locale>/`、`dist-editorial-mono/<locale>/`、
- * `dist-editorial-archival/<locale>/`、`dist-editorial-colonnade/<locale>/` 与
- * `dist-editorial-lattice/<locale>/`，
- * 供 `template-swap.spec.ts` 做产物断言。
+ * 换模板 e2e 夹具（B2 S5）——把 `tests/fixtures/typical` 副本按
+ * full-frame / editorial-black / full-frame（换回）各构建一次，产物分别留在
+ * `dist-fullframe/<locale>/`、`dist-editorial/<locale>/` 与
+ * `dist-fullframe-again/<locale>/`，供 `template-swap.spec.ts` 做产物断言。
  *
  * 与 `tests/visual/prepare-site.mjs` 的三点差异：
  * 1. 逐预设构建、中间换模板：换版动作按产品语义只写 `project.json` 的
@@ -25,7 +20,7 @@
  *    Studio 构建同款）。**`dist/` 原位保留、用 `cpSync` 存档**（M6 起不再改名）：
  *    moved-alias 的上一版 manifest 从 `dist/<locale>/site-manifest.json` 读取
  *    （build-shared.ts 的 prevLocaleDir，D-069），改名会让后续构建都退化成
- *    「无上一版」；原位保留后画轨构建真实触发旧地址页、换回 full-frame 的构建
+ *    「无上一版」；原位保留后 editorial-black 构建真实触发旧地址页、换回 full-frame 的构建
  *    按 D-034 结转别名，与真实用户「换模板 → 重建」的盘面一致。
  *
  * 由 spec 的 beforeAll 调用（不挂 webServer 命令链）：本夹具不与 Studio 服务

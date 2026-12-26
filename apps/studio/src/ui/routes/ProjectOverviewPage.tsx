@@ -9,12 +9,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  CameraIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
   ImportIcon,
+  ImportPhotoIcon,
   PanelRightIcon,
+  PhotoIcon,
   PlayIcon,
 } from '@psb/ui-kit';
 
@@ -298,7 +299,7 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
               href="#/import"
               title={copy.importPhotos}
             >
-              <ImportIcon size={15} />
+              <ImportIcon size={16} />
             </a>
             <a className="btn btn-primary" data-psb="overview-edit" href="#/pages">
               {copy.editPages}
@@ -313,7 +314,7 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
               title={changelogCollapsed ? copy.toggleRightExpand : copy.toggleRightCollapse}
               type="button"
             >
-              <PanelRightIcon size={15} />
+              <PanelRightIcon size={16} />
             </button>
           </div>
         </div>
@@ -346,12 +347,15 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
             href="#/media?tab=library"
           >
             <span>{copy.recentViewAll}</span>
-            <ChevronRightIcon size={13} />
+            <ChevronRightIcon size={14} />
           </a>
         </div>
 
         {recentAssets.length === 0 ? (
           <div className="empty-state" data-psb="overview-empty">
+            <div aria-hidden="true" className="psb-empty-state-icon">
+              <ImportPhotoIcon size={36} weight="duotone" />
+            </div>
             <p className="empty-state-title">{copy.emptyTitle}</p>
             <p className="empty-state-desc">{copy.emptyDesc}</p>
             <a className="btn btn-primary" data-psb="overview-empty-import" href="#/import">
@@ -415,7 +419,7 @@ function ContactSheetTile(props: {
         </span>
       ) : url === null ? (
         <span aria-hidden="true" className="sheet-tile-placeholder">
-          <CameraIcon size={20} />
+          <PhotoIcon size={20} />
         </span>
       ) : (
         <img alt={title} loading="lazy" src={url} />
