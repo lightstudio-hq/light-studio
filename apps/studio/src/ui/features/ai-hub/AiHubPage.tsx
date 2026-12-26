@@ -793,6 +793,8 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 ? copy.desktopGuide
                 : copy.desktopManualGuide;
 
+  const quickSteps = isServerMode ? copy.quickStepsServer : copy.quickStepsDesktop;
+
   const statsText = interpolate(copy.siteStatsTemplate, {
     siteName: props.siteContext.siteName,
     assets: props.siteContext.assetCount,
@@ -803,21 +805,36 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   return (
     <div className="psb-ai-hub" data-psb="ai-hub-page">
       <header className="psb-ai-header">
-        <div className="psb-ai-header-main">
-          <h1 className="psb-ai-title">{copy.pageTitle}</h1>
-          <div className="psb-ai-site-pill" data-psb="ai-hub-site-stats">
-            <span aria-hidden="true" className="status-dot" />
-            <span>{statsText}</span>
+        <div className="psb-ai-header-top">
+          <div className="psb-ai-header-main">
+            <h1 className="psb-ai-title">{copy.pageTitle}</h1>
+            <div className="psb-ai-site-pill" data-psb="ai-hub-site-stats">
+              <span aria-hidden="true" className="status-dot" />
+              <span>{statsText}</span>
+            </div>
           </div>
+          <a
+            className="btn btn-sm btn-secondary"
+            data-psb="ai-jump-pages"
+            href={routeToHash('pages')}
+          >
+            <ArrowRightIcon size={14} />
+            <span>{copy.goPagesBtn}</span>
+          </a>
         </div>
-        <a
-          className="btn btn-sm btn-secondary"
-          data-psb="ai-jump-pages"
-          href={routeToHash('pages')}
-        >
-          <ArrowRightIcon size={14} />
-          <span>{copy.goPagesBtn}</span>
-        </a>
+        <p className="psb-ai-lead" data-psb="ai-hub-lead">
+          {isServerMode ? copy.pageSubtitleServer : copy.pageSubtitle}
+        </p>
+        <ol className="psb-ai-steps" data-psb="ai-hub-steps">
+          {quickSteps.map((step) => (
+            <li className="psb-ai-step" key={step.num}>
+              <span aria-hidden="true" className="psb-ai-step-num">
+                {step.num}
+              </span>
+              <span className="psb-ai-step-text">{step.text}</span>
+            </li>
+          ))}
+        </ol>
       </header>
 
       <section aria-label={copy.safetyTitle} className="psb-ai-panel" data-psb="ai-hub-safety">
@@ -846,7 +863,12 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                   <TierIcon tier={tier.id} />
                 </span>
                 <span className="psb-ai-tier-body">
-                  <span className="psb-ai-tier-title">{tier.title}</span>
+                  <span className="psb-ai-tier-title-row">
+                    <span className="psb-ai-tier-title">{tier.title}</span>
+                    {tier.id === 'tiered' ? (
+                      <span className="psb-ai-tier-tag">{copy.tierRecommendedBadge}</span>
+                    ) : null}
+                  </span>
                   <span className="psb-ai-tier-sub">{tier.sub}</span>
                 </span>
               </button>
@@ -886,6 +908,11 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           </div>
         </div>
 
+        <div className="psb-ai-method-strip" data-psb="ai-wizard-guide">
+          <span className="psb-ai-method-badge">{copy.tabBadges[effectiveTab]}</span>
+          <p className="psb-ai-method-text">{wizardGuideLine}</p>
+        </div>
+
         {effectiveTab === 'desktop' || effectiveTab === 'remote' ? (
           <div className="psb-ai-clients" data-psb="ai-client-selector">
             {AI_HUB_CLIENT_IDS.map((clientId) => {
@@ -911,10 +938,6 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             })}
           </div>
         ) : null}
-
-        <p className="psb-ai-guide-line" data-psb="ai-wizard-guide">
-          {wizardGuideLine}
-        </p>
 
         {effectiveTab === 'desktop' &&
         !isServerMode &&

@@ -133,7 +133,10 @@ export interface StudioClient {
   /** 读一件作品的 frontmatter 与正文（`GET /api/content/work/:id`，Wave 2 编辑页）。 */
   getWorkContent(id: string): Promise<ApiResult<WorkContentPayload>>;
   /** 读一个页面的 frontmatter 与正文（`GET /api/content/page/:id`，Wave 4 S5 页面编辑）。 */
-  getPageContent(id: string): Promise<ApiResult<PageContentPayload>>;
+  getPageContent(
+    id: string,
+    options?: { readonly includeFallbackDigests?: boolean },
+  ): Promise<ApiResult<PageContentPayload>>;
   /** 基于未保存草稿实时计算只读 `acknowledgementDigest`（`POST /api/content/page/:id/fallback-digests`，S7-B2）。 */
   pageFallbackDigests(
     id: string,
@@ -493,8 +496,10 @@ export function createHttpClient(options: HttpClientOptions = {}): StudioClient 
     save: (input) => post<SavePayload>('/api/save', input),
     getWorkContent: (id) =>
       request<WorkContentPayload>(`/api/content/work/${encodeURIComponent(id)}`),
-    getPageContent: (id) =>
-      request<PageContentPayload>(`/api/content/page/${encodeURIComponent(id)}`),
+    getPageContent: (id, options) => {
+      const query = options?.includeFallbackDigests === false ? '?includeFallbackDigests=0' : '';
+      return request<PageContentPayload>(`/api/content/page/${encodeURIComponent(id)}${query}`);
+    },
     pageFallbackDigests: (id, input) =>
       post<PageFallbackDigestsPayload>(
         `/api/content/page/${encodeURIComponent(id)}/fallback-digests`,
