@@ -70,16 +70,27 @@ export interface AiHubTierMeta {
   readonly sub: string;
 }
 
+export interface AiHubQuickStep {
+  readonly num: string;
+  readonly text: string;
+}
+
 export interface AiHubCopy {
   readonly navLabel: string;
   readonly pageTitle: string;
+  readonly pageSubtitle: string;
+  readonly pageSubtitleServer: string;
+  readonly quickStepsDesktop: readonly AiHubQuickStep[];
+  readonly quickStepsServer: readonly AiHubQuickStep[];
   readonly goPagesBtn: string;
   readonly siteStatsTemplate: string;
   readonly safetyTitle: string;
+  readonly tierRecommendedBadge: string;
   readonly safetySavedBadge: string;
   readonly tierSaveError: string;
   readonly tiers: readonly AiHubTierMeta[];
   readonly wizardTitle: string;
+  readonly tabBadges: Readonly<Record<AiHubWizardTabId, string>>;
   readonly tabs: Readonly<Record<AiHubWizardTabId, string>>;
   readonly promptGuide: string;
   readonly promptGuideServer: string;
@@ -204,17 +215,38 @@ export interface AiHubCopy {
 const ZH_CN: AiHubCopy = {
   navLabel: 'AI 助手',
   pageTitle: 'AI 助手',
+  pageSubtitle: '把本机 AI 助手接入工作台，用对话整理照片、挑选模板与编排页面。',
+  pageSubtitleServer: '签发独立访问令牌，让远程 AI 客户端安全整理照片与编排当前站点。',
+  quickStepsDesktop: [
+    { num: '01', text: '选把关方式' },
+    { num: '02', text: '任选一种接入' },
+    { num: '03', text: '检测连通开聊' },
+  ],
+  quickStepsServer: [
+    { num: '01', text: '选把关方式' },
+    { num: '02', text: '签发访问令牌' },
+    { num: '03', text: '交给远程 AI' },
+  ],
   goPagesBtn: '去页面',
   siteStatsTemplate: '{siteName} · {assets} 张照片 · {works} 件作品 · {pages} 个页面',
   safetyTitle: '安全把关',
+  tierRecommendedBadge: '推荐',
   safetySavedBadge: '已生效',
   tierSaveError: '切换安全把关级别失败，已恢复原设置',
   tiers: [
-    { id: 'auto', title: '直接生效', sub: '自动入档' },
-    { id: 'tiered', title: '分级把关', sub: '大改入箱' },
-    { id: 'staging', title: '全部暂存', sub: '先看后定' },
+    { id: 'auto', title: '直接生效', sub: '改动立即写入当前站点，适合快速试错。' },
+    { id: 'tiered', title: '分级把关', sub: '改字换图直接生效，换风格或删页先入提案箱。' },
+    { id: 'staging', title: '全部暂存', sub: '每次改动都先入提案箱，确认后才写入站点。' },
   ],
   wizardTitle: '接入向导',
+  tabBadges: {
+    prompt: '新手首选',
+    desktop: '一键写入',
+    cli: '终端常用',
+    bundle: '插件导入',
+    remote: '远程直连',
+    tokens: '令牌管理',
+  },
   tabs: {
     prompt: 'AI 指令',
     desktop: '桌面端',
@@ -223,15 +255,15 @@ const ZH_CN: AiHubCopy = {
     remote: '远程接口',
     tokens: '访问令牌',
   },
-  promptGuide: '复制下方指令发给任意本地 AI，自动完成接入',
-  promptGuideServer: '复制下方指令发给远程 AI，使用已签发访问令牌接入',
-  desktopGuide: '自动跟随当前打开的站点，换站免重配',
-  desktopManualGuide: '复制下方配置，粘贴进该客户端的工具设置里',
-  cliGuide: '在站点目录内运行，挪文件夹不失效',
-  bundleGuide: '下载扩展包并导入支持安装包的客户端',
-  remoteGuide: '复制下方远程配置，将令牌替换为你签发的独立访问令牌',
-  tokensGuide: '访问令牌仅在签发当次展示完整明文，失效后请直接吊销',
-  bundleSummary: '桌面一键扩展包（.mcpb）',
+  promptGuide: '已在用 Claude、Cursor 等对话时选此项，复制指令发给 AI 即可自动备份并接入。',
+  promptGuideServer: '已在和远程 AI 对话时，先签发访问令牌，再把下方指令与令牌一并发给它。',
+  desktopGuide: '已安装桌面 AI 软件时选对应客户端点写入配置，自动跟随当前站点，重启生效。',
+  desktopManualGuide: '该客户端暂不支持自动写入，点击复制配置后粘贴到其扩展工具设置页即可。',
+  cliGuide: '习惯命令行或多站点切换时，在站点目录运行下方命令即可，挪动目录不失效。',
+  bundleGuide: '客户端支持扩展包时，下载下方文件并拖入或导入客户端即可一步完成接入。',
+  remoteGuide: '需外部客户端直连本服务器时，先签发令牌，再复制配置替换其中的令牌占位符。',
+  tokensGuide: '按设备或客户端签发独立权限与有效期，明文仅展示一次，不用时随时吊销。',
+  bundleSummary: '桌面一键扩展包 · light-studio.mcpb',
   copyPromptBtn: '复制接入指令',
   writeConfigBtn: '写入配置',
   writingConfigBtn: '正在写入',
@@ -401,17 +433,38 @@ const ZH_CN: AiHubCopy = {
 const ZH_TW: AiHubCopy = {
   navLabel: 'AI 助手',
   pageTitle: 'AI 助手',
+  pageSubtitle: '把本機 AI 助手接入工作台，用對話整理照片、挑選範本與編排頁面。',
+  pageSubtitleServer: '簽發獨立存取權杖，讓遠端 AI 用戶端安全整理照片與編排目前站點。',
+  quickStepsDesktop: [
+    { num: '01', text: '選把關方式' },
+    { num: '02', text: '任選一種接入' },
+    { num: '03', text: '檢測連通開聊' },
+  ],
+  quickStepsServer: [
+    { num: '01', text: '選把關方式' },
+    { num: '02', text: '簽發存取權杖' },
+    { num: '03', text: '交給遠端 AI' },
+  ],
   goPagesBtn: '去頁面',
   siteStatsTemplate: '{siteName} · {assets} 張照片 · {works} 件作品 · {pages} 個頁面',
   safetyTitle: '安全把關',
+  tierRecommendedBadge: '推薦',
   safetySavedBadge: '已生效',
   tierSaveError: '切換安全把關級別失敗，已恢復原設定',
   tiers: [
-    { id: 'auto', title: '直接生效', sub: '自動入檔' },
-    { id: 'tiered', title: '分級把關', sub: '大改入箱' },
-    { id: 'staging', title: '全部暫存', sub: '先看後定' },
+    { id: 'auto', title: '直接生效', sub: '改動立即寫入目前網站，適合快速試錯。' },
+    { id: 'tiered', title: '分級把關', sub: '改字換圖直接生效，換風格或刪頁先入提案箱。' },
+    { id: 'staging', title: '全部暫存', sub: '每次改動都先入提案箱，確認後才寫入網站。' },
   ],
   wizardTitle: '接入精靈',
+  tabBadges: {
+    prompt: '新手首選',
+    desktop: '一鍵寫入',
+    cli: '終端常用',
+    bundle: '外掛匯入',
+    remote: '遠端直連',
+    tokens: '權杖管理',
+  },
   tabs: {
     prompt: 'AI 指令',
     desktop: '桌面端',
@@ -420,15 +473,15 @@ const ZH_TW: AiHubCopy = {
     remote: '遠端介面',
     tokens: '存取權杖',
   },
-  promptGuide: '複製下方指令發給任意本機 AI，自動完成接入',
-  promptGuideServer: '複製下方指令發給遠端 AI，使用已簽發存取權杖接入',
-  desktopGuide: '自動跟隨目前開啟的網站，換站免重設',
-  desktopManualGuide: '複製下方設定，貼進該用戶端的工具設定裡',
-  cliGuide: '在網站目錄內執行，搬移資料夾不失效',
-  bundleGuide: '下載擴充包並匯入支援安裝包的用戶端',
-  remoteGuide: '複製下方遠端設定，將權杖替換為你簽發的獨立存取權杖',
-  tokensGuide: '存取權杖僅在簽發當次顯示完整明文，失效後請直接撤銷',
-  bundleSummary: '桌面一鍵擴充包（.mcpb）',
+  promptGuide: '已在用 Claude、Cursor 等對話時選此項，複製指令發給 AI 即可自動備份並接入。',
+  promptGuideServer: '已在和遠端 AI 對話時，先簽發存取權杖，再把下方指令與權杖一併發給它。',
+  desktopGuide: '已安裝桌面 AI 軟體時選對應客戶端點寫入設定，自動跟隨目前網站，重啟生效。',
+  desktopManualGuide: '此用戶端暫不支援自動寫入，點擊複製設定後貼到其擴充工具設定頁即可。',
+  cliGuide: '習慣命令列或多站點切換時，在網站目錄執行下方指令即可，搬移資料夾不失效。',
+  bundleGuide: '用戶端支援擴充包時，下載下方檔案並拖入或匯入用戶端即可一步完成接入。',
+  remoteGuide: '需外部用戶端直連此伺服器時，先簽發權杖，再複製設定替換其中的權杖佔位符。',
+  tokensGuide: '依裝置或用戶端簽發獨立權限與有效期，明文僅顯示一次，不用時隨時撤銷。',
+  bundleSummary: '桌面一鍵擴充包 · light-studio.mcpb',
   copyPromptBtn: '複製接入指令',
   writeConfigBtn: '寫入設定',
   writingConfigBtn: '正在寫入',
@@ -598,17 +651,52 @@ const ZH_TW: AiHubCopy = {
 const EN: AiHubCopy = {
   navLabel: 'AI Assistant',
   pageTitle: 'AI Assistant',
+  pageSubtitle:
+    'Connect a local AI assistant to organize photos, pick layouts, and edit pages by chat.',
+  pageSubtitleServer:
+    'Issue a token so a remote AI client can organize photos, pick layouts, and edit this site.',
+  quickStepsDesktop: [
+    { num: '01', text: 'Pick safety level' },
+    { num: '02', text: 'Choose one setup' },
+    { num: '03', text: 'Test link and chat' },
+  ],
+  quickStepsServer: [
+    { num: '01', text: 'Pick safety level' },
+    { num: '02', text: 'Issue access token' },
+    { num: '03', text: 'Send prompt or config' },
+  ],
   goPagesBtn: 'Pages',
   siteStatsTemplate: '{siteName} · {assets} photos · {works} works · {pages} pages',
   safetyTitle: 'Safety Gate',
+  tierRecommendedBadge: 'Recommended',
   safetySavedBadge: 'Active',
   tierSaveError: 'Failed to update safety tier. Reverted to previous setting.',
   tiers: [
-    { id: 'auto', title: 'Direct', sub: 'Save right away' },
-    { id: 'tiered', title: 'Tiered', sub: 'Stage major edits' },
-    { id: 'staging', title: 'Staging', sub: 'Review all edits' },
+    {
+      id: 'auto',
+      title: 'Direct',
+      sub: 'Writes AI edits straight to your site for fast iteration.',
+    },
+    {
+      id: 'tiered',
+      title: 'Tiered',
+      sub: 'Applies small edits right away; major changes pause in Proposals.',
+    },
+    {
+      id: 'staging',
+      title: 'Staging',
+      sub: 'Holds every AI edit in Proposals until you approve it.',
+    },
   ],
   wizardTitle: 'Setup Wizard',
+  tabBadges: {
+    prompt: 'Easiest',
+    desktop: 'One-click',
+    cli: 'Terminal',
+    bundle: 'Package',
+    remote: 'Direct API',
+    tokens: 'Credentials',
+  },
   tabs: {
     prompt: 'AI Prompt',
     desktop: 'Desktop',
@@ -617,14 +705,22 @@ const EN: AiHubCopy = {
     remote: 'Remote API',
     tokens: 'Tokens',
   },
-  promptGuide: 'Copy and send this prompt to your local AI app to connect automatically',
-  promptGuideServer: 'Copy and send this prompt to a remote AI client with your issued token',
-  desktopGuide: 'Follows your active site automatically across switches',
-  desktopManualGuide: 'Copy the snippet below and paste it into your client MCP settings',
-  cliGuide: 'Run inside your site folder without hardcoding paths',
-  bundleGuide: 'Download the bundle and import it into a compatible AI client',
-  remoteGuide: 'Copy the remote config below and replace the placeholder with your issued token',
-  tokensGuide: 'Plaintext tokens appear once on creation and can be revoked anytime',
+  promptGuide:
+    'Already chatting in Claude or Cursor? Copy and send this prompt to back up and connect automatically.',
+  promptGuideServer:
+    'Using a remote AI client? Issue a token first, then copy and send this prompt with it.',
+  desktopGuide:
+    'Pick your installed desktop AI app, click Write Config to follow your active site, then restart it.',
+  desktopManualGuide:
+    'Manual setup required for this client. Click Copy Config and paste it into its tool settings.',
+  cliGuide:
+    'For terminal agents or multiple sites, run this command inside your site folder without fixed paths.',
+  bundleGuide:
+    'If your AI app imports .mcpb packages, click Get Bundle and drag the file into the client.',
+  remoteGuide:
+    'For direct remote connections, issue a token first, copy a client config, and fill in your token.',
+  tokensGuide:
+    'Create scoped tokens per device or client. Plaintext shows once and can be revoked anytime.',
   bundleSummary: 'light-studio.mcpb',
   copyPromptBtn: 'Copy Prompt',
   writeConfigBtn: 'Write Config',
@@ -796,17 +892,47 @@ const EN: AiHubCopy = {
 const JA: AiHubCopy = {
   navLabel: 'AI アシスタント',
   pageTitle: 'AI アシスタント',
+  pageSubtitle: 'ローカル AI アシスタントを接続し、対話で写真整理やページ構成を進められます。',
+  pageSubtitleServer:
+    '接続トークンを発行し、外部 AI クライアントから安全に写真整理やページ編集を行えます。',
+  quickStepsDesktop: [
+    { num: '01', text: '安全ゲートを選択' },
+    { num: '02', text: '接続方法を 1 つ選択' },
+    { num: '03', text: '疎通確認して対話' },
+  ],
+  quickStepsServer: [
+    { num: '01', text: '安全ゲートを選択' },
+    { num: '02', text: 'トークンを発行' },
+    { num: '03', text: '指示か設定を渡す' },
+  ],
   goPagesBtn: 'ページへ',
   siteStatsTemplate: '{siteName} · 写真 {assets} 枚 · 作品 {works} 点 · ページ {pages} 件',
   safetyTitle: '安全ゲート',
+  tierRecommendedBadge: 'おすすめ',
   safetySavedBadge: '有効',
   tierSaveError: '安全レベルの切り替えに失敗したため、元の設定に戻しました',
   tiers: [
-    { id: 'auto', title: '即時反映', sub: '自動で保存' },
-    { id: 'tiered', title: '段階審査', sub: '大改修は保留' },
-    { id: 'staging', title: 'すべて保留', sub: '確認後に反映' },
+    { id: 'auto', title: '即時反映', sub: '変更をすぐサイトへ反映します。素早い試行向け。' },
+    {
+      id: 'tiered',
+      title: '段階審査',
+      sub: '小さな調整は即時反映し、大きな変更は提案箱で承認待ち。',
+    },
+    {
+      id: 'staging',
+      title: 'すべて保留',
+      sub: 'すべての変更を提案箱へ保留し、確認後に反映します。',
+    },
   ],
   wizardTitle: '接続ウィザード',
+  tabBadges: {
+    prompt: 'いちばん簡単',
+    desktop: '一括書込',
+    cli: 'ターミナル',
+    bundle: 'パック導入',
+    remote: '外部直結',
+    tokens: 'トークン管理',
+  },
   tabs: {
     prompt: 'AI 指示',
     desktop: 'デスクトップ',
@@ -815,14 +941,21 @@ const JA: AiHubCopy = {
     remote: 'リモートAPI',
     tokens: 'トークン',
   },
-  promptGuide: '下の指示をローカル AI に送ると自動で接続設定を進めます',
-  promptGuideServer: '下の指示と発行済みトークンをリモート AI に送って接続します',
-  desktopGuide: '開いているサイトに自動追従し、切り替え時も再設定不要です',
-  desktopManualGuide: '下の設定をコピーしてクライアントのツール設定へ貼り付けます',
-  cliGuide: 'サイトフォルダー内で実行し、パス固定なしで動作します',
-  bundleGuide: '拡張パックをダウンロードして対応クライアントに読み込みます',
-  remoteGuide: '下の設定をコピーし、発行したトークンに置き換えて接続します',
-  tokensGuide: 'トークン平文は発行時のみ表示され、不要時はすぐ失効できます',
+  promptGuide:
+    'Claude や Cursor で対話中なら、下の指示を送るだけでバックアップ後に自動接続します。',
+  promptGuideServer:
+    'リモート AI と対話中なら、先にトークンを発行して下の指示と一緒に送信してください。',
+  desktopGuide: '対応アプリを選んで設定書込を押し、再起動すると開いているサイトに自動追従します。',
+  desktopManualGuide:
+    'このクライアントは手動設定が必要です。設定コピーを押してツール設定画面へ貼り付けます。',
+  cliGuide:
+    'ターミナル型 AI や複数サイト向け。サイトフォルダー内で実行すれば移動しても壊れません。',
+  bundleGuide:
+    'クライアントが .mcpb に対応していれば、パック取得後にドラッグまたは読み込むだけです。',
+  remoteGuide:
+    '外部クライアント直結向け。先にトークンを発行し、設定内のトークンを差し替えて接続します。',
+  tokensGuide:
+    '端末やアプリ別に権限と期限付きで発行できます。平文は一度のみ表示され、いつでも失効可能です。',
   bundleSummary: 'light-studio.mcpb',
   copyPromptBtn: '指示をコピー',
   writeConfigBtn: '設定書込',
