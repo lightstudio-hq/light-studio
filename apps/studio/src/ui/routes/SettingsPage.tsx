@@ -27,6 +27,7 @@ import {
   PanelLeftIcon,
   PanelTopIcon,
   PlugIcon,
+  Select,
   ShieldCheckIcon,
   SlidersIcon,
   SparklesIcon,
@@ -1702,18 +1703,18 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   <div className="st-row-sub">{copy.themeSub}</div>
                 </div>
                 <div className="st-row-ctrl st-row-control">
-                  <select
-                    className="field-select"
-                    data-psb="settings-workbench-theme"
+                  <Select
+                    dataPsb="settings-workbench-theme"
                     id="settings-workbench-theme"
-                    onChange={(event) => {
-                      handleThemeChange(event.target.value);
+                    onValueChange={(nextValue) => {
+                      handleThemeChange(nextValue);
                     }}
+                    options={[
+                      { value: 'dark', label: copy.themeDark },
+                      { value: 'light', label: copy.themeLight },
+                    ]}
                     value={effectiveTheme}
-                  >
-                    <option value="dark">{copy.themeDark}</option>
-                    <option value="light">{copy.themeLight}</option>
-                  </select>
+                  />
                 </div>
               </div>
 

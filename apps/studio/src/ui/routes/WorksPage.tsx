@@ -16,6 +16,7 @@ import {
   PhotoIcon,
   PlusIcon,
   SearchIcon,
+  Select,
   TrashIcon,
 } from '@psb/ui-kit';
 
@@ -595,33 +596,35 @@ export function WorksView(props: WorksViewProps): ReactElement {
             )}
           </div>
 
-          <select
-            aria-label={extra.usageFilterLabel}
-            className="field-select media-filter-select"
-            data-psb="works-filter-usage"
-            onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-              setUsageFilter(event.target.value as WorksUsageFilter)
-            }
+          <Select
+            className="media-filter-select"
+            dataPsb="works-filter-usage"
+            label={extra.usageFilterLabel}
+            onValueChange={(nextValue) => setUsageFilter(nextValue as WorksUsageFilter)}
+            options={[
+              { value: 'all', label: extra.usageAll },
+              { value: 'used', label: extra.usageUsed },
+              { value: 'unused', label: extra.usageUnused },
+            ]}
+            size="sm"
             value={usageFilter}
-          >
-            <option value="all">{extra.usageAll}</option>
-            <option value="used">{extra.usageUsed}</option>
-            <option value="unused">{extra.usageUnused}</option>
-          </select>
+            variant="pill"
+          />
 
-          <select
-            aria-label={extra.typeFilterLabel}
-            className="field-select media-filter-select"
-            data-psb="works-filter-kind"
-            onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-              setKindFilter(event.target.value as WorksKindFilter)
-            }
+          <Select
+            className="media-filter-select"
+            dataPsb="works-filter-kind"
+            label={extra.typeFilterLabel}
+            onValueChange={(nextValue) => setKindFilter(nextValue as WorksKindFilter)}
+            options={[
+              { value: 'all', label: extra.typeAll },
+              { value: 'single', label: messages.works.kindSingle },
+              { value: 'series', label: messages.works.kindSeries },
+            ]}
+            size="sm"
             value={kindFilter}
-          >
-            <option value="all">{extra.typeAll}</option>
-            <option value="single">{messages.works.kindSingle}</option>
-            <option value="series">{messages.works.kindSeries}</option>
-          </select>
+            variant="pill"
+          />
 
           <span className="media-search-wrap">
             <span aria-hidden="true" className="media-search-icon">

@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { RESERVED_ADDRESSES, checkAddressFormat } from '@psb/core-schema';
-import { CloseIcon } from '@psb/ui-kit';
+import { CloseIcon, Select } from '@psb/ui-kit';
 
 import type { StudioClient } from '../../data/client.js';
 import type { PageSummaryView, ProjectView } from '../../data/types.js';
@@ -309,16 +309,17 @@ function CreatePageForm(
 
         <label className="tl-field">
           <span className="tl-field-label">{copy.createPageModal.kindLabel}</span>
-          <select
-            className="tl-select"
-            data-psb="create-page-kind-select"
+          <Select
+            dataPsb="create-page-kind-select"
+            label={copy.createPageModal.kindLabel}
+            onValueChange={(nextValue) => setKind(nextValue as CreatableTemplateKind)}
+            options={[
+              { value: 'gallery', label: copy.createPageModal.kindGallery },
+              { value: 'about', label: copy.createPageModal.kindAbout },
+              { value: 'custom', label: copy.createPageModal.kindCustom },
+            ]}
             value={kind}
-            onChange={(event) => setKind(event.target.value as CreatableTemplateKind)}
-          >
-            <option value="gallery">{copy.createPageModal.kindGallery}</option>
-            <option value="about">{copy.createPageModal.kindAbout}</option>
-            <option value="custom">{copy.createPageModal.kindCustom}</option>
-          </select>
+          />
         </label>
 
         <fieldset className="tl-field tl-placement-fieldset">

@@ -20,6 +20,7 @@ import {
   ImportPhotoIcon,
   ListIcon,
   PanelRightIcon,
+  Select,
   SeriesIcon,
   StarIcon,
   TrashIcon,
@@ -1956,66 +1957,72 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             />
 
             <div aria-label={text.filtersToolbarAria} className="tb-cluster" role="toolbar">
-              <select
-                aria-label={text.statusFilterAria}
-                className="field-select media-filter-select"
-                data-psb="media-filter-status"
+              <Select
+                className="media-filter-select"
+                dataPsb="media-filter-status"
                 disabled={effectiveKind === 'raw'}
-                onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                  setStatusFilter(event.target.value as UnifiedStatusFilter)
-                }
+                label={text.statusFilterAria}
+                onValueChange={(nextValue) => setStatusFilter(nextValue as UnifiedStatusFilter)}
+                options={[
+                  { value: 'all', label: text.statusAll },
+                  { value: 'public', label: text.statusPublic },
+                  { value: 'withdrawn', label: text.statusHidden },
+                ]}
+                size="sm"
                 value={statusFilter}
-              >
-                <option value="all">{text.statusAll}</option>
-                <option value="public">{text.statusPublic}</option>
-                <option value="withdrawn">{text.statusHidden}</option>
-              </select>
+                variant="pill"
+              />
 
-              <select
-                aria-label={text.aspectFilterAria}
-                className="field-select media-filter-select"
-                data-psb="media-filter-aspect"
-                onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                  setAspectFilter(event.target.value as UnifiedAspectFilter)
-                }
+              <Select
+                className="media-filter-select"
+                dataPsb="media-filter-aspect"
+                label={text.aspectFilterAria}
+                onValueChange={(nextValue) => setAspectFilter(nextValue as UnifiedAspectFilter)}
+                options={[
+                  { value: 'all', label: text.aspectAll },
+                  { value: 'land', label: text.aspectLand },
+                  { value: 'port', label: text.aspectPort },
+                  { value: 'square', label: text.aspectSquare },
+                ]}
+                size="sm"
                 value={aspectFilter}
-              >
-                <option value="all">{text.aspectAll}</option>
-                <option value="land">{text.aspectLand}</option>
-                <option value="port">{text.aspectPort}</option>
-                <option value="square">{text.aspectSquare}</option>
-              </select>
+                variant="pill"
+              />
 
-              <select
-                aria-label={messages.culling.ratingLabel}
-                className="field-select media-filter-select"
-                data-psb="media-filter-rating"
-                onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                  setMinRatingFilter(Number(event.target.value) as UnifiedMinRatingFilter)
+              <Select
+                className="media-filter-select"
+                dataPsb="media-filter-rating"
+                label={messages.culling.ratingLabel}
+                onValueChange={(nextValue) =>
+                  setMinRatingFilter(Number(nextValue) as UnifiedMinRatingFilter)
                 }
+                options={[
+                  { value: '0', label: messages.culling.filterRatingAll },
+                  { value: '3', label: messages.culling.filterRating3Plus },
+                  { value: '4', label: messages.culling.filterRating4Plus },
+                  { value: '5', label: messages.culling.filterRating5 },
+                ]}
+                size="sm"
                 value={String(minRatingFilter)}
-              >
-                <option value="0">{messages.culling.filterRatingAll}</option>
-                <option value="3">{messages.culling.filterRating3Plus}</option>
-                <option value="4">{messages.culling.filterRating4Plus}</option>
-                <option value="5">{messages.culling.filterRating5}</option>
-              </select>
+                variant="pill"
+              />
 
-              <select
-                aria-label={messages.culling.pickLabel}
-                className="field-select media-filter-select"
-                data-psb="media-filter-flag"
-                onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                  setPickFlagFilter(event.target.value as UnifiedPickFlagFilter)
-                }
+              <Select
+                className="media-filter-select"
+                dataPsb="media-filter-flag"
+                label={messages.culling.pickLabel}
+                onValueChange={(nextValue) => setPickFlagFilter(nextValue as UnifiedPickFlagFilter)}
+                options={[
+                  { value: 'all', label: messages.culling.filterFlagAll },
+                  { value: 'picked', label: messages.culling.filterFlagPicked },
+                  { value: 'not-rejected', label: messages.culling.filterFlagNotRejected },
+                  { value: 'rejected', label: messages.culling.filterFlagRejected },
+                  { value: 'unflagged', label: messages.culling.filterFlagUnflagged },
+                ]}
+                size="sm"
                 value={pickFlagFilter}
-              >
-                <option value="all">{messages.culling.filterFlagAll}</option>
-                <option value="picked">{messages.culling.filterFlagPicked}</option>
-                <option value="not-rejected">{messages.culling.filterFlagNotRejected}</option>
-                <option value="rejected">{messages.culling.filterFlagRejected}</option>
-                <option value="unflagged">{messages.culling.filterFlagUnflagged}</option>
-              </select>
+                variant="pill"
+              />
 
               <button
                 className="btn btn-sm"
@@ -2479,49 +2486,45 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
 
           {checkedWorkItems.length > 0 && collections.length > 0 ? (
             <>
-              <select
-                aria-label={text.batchAssignColAria}
-                className="field-select batch-col-select"
-                data-psb="batch-assign-collection"
+              <Select
+                className="batch-col-select"
+                dataPsb="batch-assign-collection"
                 disabled={readOnly || busyAction}
-                onChange={(event) => {
-                  const cid = event.target.value;
-                  event.target.value = '';
+                label={text.batchAssignColAria}
+                onValueChange={(cid) => {
                   if (cid.length > 0) {
                     void handleBatchAssignCollection(cid);
                   }
                 }}
+                options={collections.map((c) => ({
+                  value: c.id,
+                  label: c.parentId !== null ? `└ ${c.name}` : c.name,
+                }))}
+                placeholder={text.batchAssignColPlaceholder}
+                size="sm"
                 value=""
-              >
-                <option value="">{text.batchAssignColPlaceholder}</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.parentId !== null ? `└ ${c.name}` : c.name}
-                  </option>
-                ))}
-              </select>
+                variant="pill"
+              />
 
-              <select
-                aria-label={messages.culling.batchRemoveCollection}
-                className="field-select batch-col-select"
-                data-psb="batch-remove-collection"
+              <Select
+                className="batch-col-select"
+                dataPsb="batch-remove-collection"
                 disabled={readOnly || busyAction}
-                onChange={(event) => {
-                  const cid = event.target.value;
-                  event.target.value = '';
+                label={messages.culling.batchRemoveCollection}
+                onValueChange={(cid) => {
                   if (cid.length > 0) {
                     void handleBatchRemoveCollection(cid);
                   }
                 }}
+                options={collections.map((c) => ({
+                  value: c.id,
+                  label: c.parentId !== null ? `└ ${c.name}` : c.name,
+                }))}
+                placeholder={messages.culling.batchRemoveCollection}
+                size="sm"
                 value=""
-              >
-                <option value="">{messages.culling.batchRemoveCollection}</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.parentId !== null ? `└ ${c.name}` : c.name}
-                  </option>
-                ))}
-              </select>
+                variant="pill"
+              />
             </>
           ) : null}
 

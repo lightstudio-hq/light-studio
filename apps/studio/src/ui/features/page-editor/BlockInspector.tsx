@@ -276,26 +276,24 @@ function renderParamScalarControl(props: {
   }
 
   if (schema.type === 'enum') {
+    const currentIndex = Math.max(
+      0,
+      schema.values.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(value)),
+    );
     return (
-      <select
-        id={props.id}
+      <Select
         disabled={disabled}
-        value={String(
-          Math.max(
-            0,
-            schema.values.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(value)),
-          ),
-        )}
-        onChange={(event) => {
-          if (!disabled) props.onChange(schema.values[Number(event.target.value)]);
+        id={props.id}
+        onValueChange={(nextIndex) => {
+          if (!disabled) props.onChange(schema.values[Number(nextIndex)]);
         }}
-      >
-        {schema.values.map((entry, index) => (
-          <option key={index} value={index}>
-            {typeof entry === 'string' ? entry : JSON.stringify(entry)}
-          </option>
-        ))}
-      </select>
+        options={schema.values.map((entry, index) => ({
+          value: String(index),
+          label: typeof entry === 'string' ? entry : JSON.stringify(entry),
+        }))}
+        size="sm"
+        value={String(currentIndex)}
+      />
     );
   }
 
@@ -732,31 +730,35 @@ function MediaPickerModal(props: {
           onChange={(event) => setQuery(event.target.value)}
         />
         <div className="psb-picker-filters">
-          <select
-            aria-label={messages.culling.ratingLabel}
-            className="field-select"
-            data-psb="picker-filter-rating"
-            onChange={(event) => setMinRating(Number(event.target.value) as 0 | 3 | 4 | 5)}
+          <Select
+            dataPsb="picker-filter-rating"
+            label={messages.culling.ratingLabel}
+            onValueChange={(nextValue) => setMinRating(Number(nextValue) as 0 | 3 | 4 | 5)}
+            options={[
+              { value: '0', label: messages.culling.filterRatingAll },
+              { value: '3', label: messages.culling.filterRating3Plus },
+              { value: '4', label: messages.culling.filterRating4Plus },
+              { value: '5', label: messages.culling.filterRating5 },
+            ]}
+            size="sm"
             value={String(minRating)}
-          >
-            <option value="0">{messages.culling.filterRatingAll}</option>
-            <option value="3">{messages.culling.filterRating3Plus}</option>
-            <option value="4">{messages.culling.filterRating4Plus}</option>
-            <option value="5">{messages.culling.filterRating5}</option>
-          </select>
-          <select
-            aria-label={messages.culling.pickLabel}
-            className="field-select"
-            data-psb="picker-filter-flag"
-            onChange={(event) =>
-              setPickFilter(event.target.value as 'all' | 'picked' | 'not-rejected')
+            variant="pill"
+          />
+          <Select
+            dataPsb="picker-filter-flag"
+            label={messages.culling.pickLabel}
+            onValueChange={(nextValue) =>
+              setPickFilter(nextValue as 'all' | 'picked' | 'not-rejected')
             }
+            options={[
+              { value: 'all', label: messages.culling.filterFlagAll },
+              { value: 'picked', label: messages.culling.filterFlagPicked },
+              { value: 'not-rejected', label: messages.culling.filterFlagNotRejected },
+            ]}
+            size="sm"
             value={pickFilter}
-          >
-            <option value="all">{messages.culling.filterFlagAll}</option>
-            <option value="picked">{messages.culling.filterFlagPicked}</option>
-            <option value="not-rejected">{messages.culling.filterFlagNotRejected}</option>
-          </select>
+            variant="pill"
+          />
         </div>
       </div>
       {items.length === 0 ? (
@@ -1081,23 +1083,26 @@ function BindingField(props: {
 
       <label className="psb-bi-select-row">
         {text.bindingSource}
-        <select
-          value={binding === undefined ? '' : selectedType}
-          onChange={(event) =>
-            event.target.value === '' ? props.onChange(null) : chooseType(event.target.value)
+        <Select
+          label={text.bindingSource}
+          onValueChange={(nextValue) =>
+            nextValue === '' ? props.onChange(null) : chooseType(nextValue)
           }
-        >
-          <option value="">{text.unbound}</option>
-          {types.map((type) => (
-            <option key={type} value={type}>
-              {type === 'entity-field'
-                ? text.field
-                : type === 'current-work'
-                  ? text.context
-                  : text[type as 'works' | 'assets' | 'collection' | 'text' | 'links']}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: '', label: text.unbound },
+            ...types.map((type) => ({
+              value: type,
+              label:
+                type === 'entity-field'
+                  ? text.field
+                  : type === 'current-work'
+                    ? text.context
+                    : text[type as 'works' | 'assets' | 'collection' | 'text' | 'links'],
+            })),
+          ]}
+          size="sm"
+          value={binding === undefined ? '' : selectedType}
+        />
       </label>
 
       {binding?.type === 'text' ? (
@@ -1256,21 +1261,19 @@ function BindingField(props: {
                 onChange={(event) => props.onChange({ ...binding, field: event.target.value })}
               />
             ) : (
-              <select
+              <Select
+                label={text.field}
+                onValueChange={(nextField) => props.onChange({ ...binding, field: nextField })}
+                options={input.fields.map((field) => ({ value: field, label: field }))}
+                size="sm"
                 value={binding.field}
-                onChange={(event) => props.onChange({ ...binding, field: event.target.value })}
-              >
-                {input.fields.map((field) => (
-                  <option key={field}>{field}</option>
-                ))}
-              </select>
+              />
             )}
           </label>
-          <select
-            aria-label={text.linkTarget}
-            value={binding.entity}
-            onChange={(event) => {
-              const entity = event.target.value as 'site' | 'page' | 'work' | 'asset';
+          <Select
+            label={text.linkTarget}
+            onValueChange={(nextValue) => {
+              const entity = nextValue as 'site' | 'page' | 'work' | 'asset';
               const id =
                 entity === 'page'
                   ? options.pageId
@@ -1286,40 +1289,36 @@ function BindingField(props: {
                 ...(id === undefined ? {} : { id }),
               });
             }}
-          >
-            {['page', 'site', 'work', 'asset'].map((entity) => {
-              const label = boardText().entityLabels[entity] ?? entity;
-              return (
-                <option key={entity} value={entity}>
-                  {label}
-                </option>
-              );
-            })}
-          </select>
+            options={['page', 'site', 'work', 'asset'].map((entity) => ({
+              value: entity,
+              label: boardText().entityLabels[entity] ?? entity,
+            }))}
+            size="sm"
+            value={binding.entity}
+          />
           {binding.entity === 'site' ? null : (
-            <select
-              aria-label={text.choose}
+            <Select
+              label={text.choose}
+              onValueChange={(nextId) => props.onChange({ ...binding, id: nextId })}
+              options={[
+                binding.id === undefined
+                  ? { value: '', label: text.choose }
+                  : { value: binding.id, label: binding.id },
+                ...(binding.entity === 'page'
+                  ? options.pages
+                  : binding.entity === 'work'
+                    ? options.works
+                    : options.assets
+                )
+                  .filter((entry) => entry.id !== binding.id)
+                  .map((entry) => ({
+                    value: entry.id,
+                    label: entry.title || entry.id,
+                  })),
+              ]}
+              size="sm"
               value={binding.id ?? (binding.entity === 'page' ? options.pageId : '')}
-              onChange={(event) => props.onChange({ ...binding, id: event.target.value })}
-            >
-              {binding.id === undefined ? (
-                <option value="">{text.choose}</option>
-              ) : (
-                <option value={binding.id}>{binding.id}</option>
-              )}
-              {(binding.entity === 'page'
-                ? options.pages
-                : binding.entity === 'work'
-                  ? options.works
-                  : options.assets
-              )
-                .filter((entry) => entry.id !== binding.id)
-                .map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.title || entry.id}
-                  </option>
-                ))}
-            </select>
+            />
           )}
           {resolved.shared ? (
             <div className="psb-block-text-source">
@@ -1346,20 +1345,21 @@ function BindingField(props: {
 
       {binding?.type === 'collection' ? (
         <div className="psb-bi-param-group">
-          <select
-            aria-label={text.collection}
+          <Select
+            label={text.collection}
+            onValueChange={(nextId) => props.onChange({ ...binding, collectionId: nextId })}
+            options={[
+              ...(binding.collectionId === '' || options.collections.length === 0
+                ? [{ value: '', label: text.choose }]
+                : []),
+              ...options.collections.map((item) => ({
+                value: item.id,
+                label: item.name,
+              })),
+            ]}
+            size="sm"
             value={binding.collectionId}
-            onChange={(event) => props.onChange({ ...binding, collectionId: event.target.value })}
-          >
-            {binding.collectionId === '' || options.collections.length === 0 ? (
-              <option value="">{text.choose}</option>
-            ) : null}
-            {options.collections.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.name}
-              </option>
-            ))}
-          </select>
+          />
           <label className="psb-builder-check">
             <input
               type="checkbox"
@@ -1372,11 +1372,10 @@ function BindingField(props: {
           </label>
           <label className="psb-bi-select-row">
             {text.sortByLabel}
-            <select
-              aria-label={text.sortByLabel}
-              value={binding.sortBy ?? 'collection'}
-              onChange={(event) => {
-                const sortBy = event.target.value as CollectionSortBy;
+            <Select
+              label={text.sortByLabel}
+              onValueChange={(nextValue) => {
+                const sortBy = nextValue as CollectionSortBy;
                 if (sortBy === 'collection') {
                   const next = { ...binding };
                   delete next.sortBy;
@@ -1385,28 +1384,33 @@ function BindingField(props: {
                   props.onChange({ ...binding, sortBy });
                 }
               }}
-            >
-              <option value="collection">{text.sortByOptions.collection}</option>
-              <option value="captured-desc">{text.sortByOptions['captured-desc']}</option>
-              <option value="captured-asc">{text.sortByOptions['captured-asc']}</option>
-              <option value="title-asc">{text.sortByOptions['title-asc']}</option>
-            </select>
+              options={[
+                { value: 'collection', label: text.sortByOptions.collection },
+                { value: 'captured-desc', label: text.sortByOptions['captured-desc'] },
+                { value: 'captured-asc', label: text.sortByOptions['captured-asc'] },
+                { value: 'title-asc', label: text.sortByOptions['title-asc'] },
+              ]}
+              size="sm"
+              value={binding.sortBy ?? 'collection'}
+            />
           </label>
           <label className="psb-bi-select-row">
             {text.expandLabel}
-            <select
-              aria-label={text.expandLabel}
-              value={binding.expand ?? input.expand ?? 'cover'}
-              onChange={(event) =>
+            <Select
+              label={text.expandLabel}
+              onValueChange={(nextValue) =>
                 props.onChange({
                   ...binding,
-                  expand: event.target.value as 'cover' | 'members',
+                  expand: nextValue as 'cover' | 'members',
                 })
               }
-            >
-              <option value="cover">{text.expandCover}</option>
-              <option value="members">{text.expandMembers}</option>
-            </select>
+              options={[
+                { value: 'cover', label: text.expandCover },
+                { value: 'members', label: text.expandMembers },
+              ]}
+              size="sm"
+              value={binding.expand ?? input.expand ?? 'cover'}
+            />
           </label>
           {requirement?.allowUserLimit !== false ? (
             <div className="psb-block-field">
@@ -1657,19 +1661,21 @@ function BindingField(props: {
                 {binding.type === 'works' ? (
                   <label className="psb-bi-select-row">
                     {text.expandLabel}
-                    <select
-                      aria-label={text.expandLabel}
-                      value={binding.expand ?? input.expand ?? 'cover'}
-                      onChange={(event) =>
+                    <Select
+                      label={text.expandLabel}
+                      onValueChange={(nextValue) =>
                         props.onChange({
                           ...binding,
-                          expand: event.target.value as 'cover' | 'members',
+                          expand: nextValue as 'cover' | 'members',
                         })
                       }
-                    >
-                      <option value="cover">{text.expandCover}</option>
-                      <option value="members">{text.expandMembers}</option>
-                    </select>
+                      options={[
+                        { value: 'cover', label: text.expandCover },
+                        { value: 'members', label: text.expandMembers },
+                      ]}
+                      size="sm"
+                      value={binding.expand ?? input.expand ?? 'cover'}
+                    />
                   </label>
                 ) : null}
                 <MediaPickerModal
@@ -1788,11 +1794,10 @@ function BindingField(props: {
                     {`${countFilled(entry.label)}/${declaredLocales.length}`}
                   </span>
                 ) : null}
-                <select
-                  aria-label={text.linkTarget}
-                  value={key}
-                  onChange={(event) => {
-                    if (event.target.value === 'external') {
+                <Select
+                  label={text.linkTarget}
+                  onValueChange={(val) => {
+                    if (val === 'external') {
                       props.onChange({
                         ...binding,
                         entries: binding.entries.map((item, position) =>
@@ -1809,7 +1814,7 @@ function BindingField(props: {
                       });
                       return;
                     }
-                    const [type, id, instanceId] = event.target.value.split(':');
+                    const [type, id, instanceId] = val.split(':');
                     if (id === undefined) return;
                     const next =
                       type === 'page'
@@ -1828,48 +1833,48 @@ function BindingField(props: {
                       ),
                     });
                   }}
-                >
-                  {target.type === 'external' ||
-                  key === '' ||
-                  options.pages.some((p) => 'page:' + p.id === key) ||
-                  options.works.some((w) => 'work:' + w.id === key) ||
-                  options.blocks.some(
-                    (b) => 'anchor:' + options.pageId + ':' + b.instanceId === key,
-                  ) ? null : (
-                    <option
-                      value={key}
-                    >{`${boardText(uiLang).missingTargetPrefix} (${key})`}</option>
-                  )}
-                  <option value="external">{text.externalLink}</option>
-                  {options.pages.map((page) => (
-                    <option key={page.id} value={'page:' + page.id}>
-                      {text.page} · {page.title}
-                    </option>
-                  ))}
-                  {options.works.map((work) => (
-                    <option key={work.id} value={'work:' + work.id}>
-                      {text.work} · {work.title}
-                    </option>
-                  ))}
-                  {options.blocks.map((block, bIdx) => {
-                    const m = catalogBlockForInstance(options.manifests ?? [], block);
-                    const bTitle =
-                      typeof block.params['headerTitle'] === 'string' &&
-                      block.params['headerTitle'].trim() !== ''
-                        ? block.params['headerTitle'].trim()
-                        : m !== undefined
-                          ? localizedName(m.manifest.name, uiLang)
-                          : `${text.blocks} #${bIdx + 1}`;
-                    return (
-                      <option
-                        key={block.instanceId}
-                        value={'anchor:' + options.pageId + ':' + block.instanceId}
-                      >
-                        {text.anchor} · {bTitle}
-                      </option>
-                    );
-                  })}
-                </select>
+                  options={[
+                    ...(target.type === 'external' ||
+                    key === '' ||
+                    options.pages.some((p) => 'page:' + p.id === key) ||
+                    options.works.some((w) => 'work:' + w.id === key) ||
+                    options.blocks.some(
+                      (b) => 'anchor:' + options.pageId + ':' + b.instanceId === key,
+                    )
+                      ? []
+                      : [
+                          {
+                            value: key,
+                            label: `${boardText(uiLang).missingTargetPrefix} (${key})`,
+                          },
+                        ]),
+                    { value: 'external', label: text.externalLink },
+                    ...options.pages.map((page) => ({
+                      value: 'page:' + page.id,
+                      label: `${text.page} · ${page.title}`,
+                    })),
+                    ...options.works.map((work) => ({
+                      value: 'work:' + work.id,
+                      label: `${text.work} · ${work.title}`,
+                    })),
+                    ...options.blocks.map((block, bIdx) => {
+                      const m = catalogBlockForInstance(options.manifests ?? [], block);
+                      const bTitle =
+                        typeof block.params['headerTitle'] === 'string' &&
+                        block.params['headerTitle'].trim() !== ''
+                          ? block.params['headerTitle'].trim()
+                          : m !== undefined
+                            ? localizedName(m.manifest.name, uiLang)
+                            : `${text.blocks} #${bIdx + 1}`;
+                      return {
+                        value: 'anchor:' + options.pageId + ':' + block.instanceId,
+                        label: `${text.anchor} · ${bTitle}`,
+                      };
+                    }),
+                  ]}
+                  size="sm"
+                  value={key}
+                />
                 {target.type === 'external' ? (
                   <>
                     <input
@@ -1896,24 +1901,24 @@ function BindingField(props: {
                 ) : null}
                 <label className="psb-bi-select-row">
                   {text.linkRoleLabel}
-                  <select
-                    aria-label={text.linkRoleLabel}
-                    value={entry.role ?? 'primary'}
-                    onChange={(event) =>
+                  <Select
+                    label={text.linkRoleLabel}
+                    onValueChange={(nextValue) =>
                       props.onChange({
                         ...binding,
                         entries: binding.entries.map((item, position) =>
-                          position === index
-                            ? { ...item, role: event.target.value as LinkRole }
-                            : item,
+                          position === index ? { ...item, role: nextValue as LinkRole } : item,
                         ),
                       })
                     }
-                  >
-                    <option value="primary">{text.linkRoles.primary}</option>
-                    <option value="secondary">{text.linkRoles.secondary}</option>
-                    <option value="link">{text.linkRoles.link}</option>
-                  </select>
+                    options={[
+                      { value: 'primary', label: text.linkRoles.primary },
+                      { value: 'secondary', label: text.linkRoles.secondary },
+                      { value: 'link', label: text.linkRoles.link },
+                    ]}
+                    size="sm"
+                    value={entry.role ?? 'primary'}
+                  />
                 </label>
                 <button
                   className="psb-button psb-button--sm"
@@ -2468,13 +2473,11 @@ export function BlockInspector(props: {
           <div className="psb-bi-param-group">
             <label className="psb-bi-select-row">
               {text.blockLinkTargetType}
-              <select
-                aria-label={text.blockLinkTargetType}
-                data-psb="block-link-target"
+              <Select
+                dataPsb="block-link-target"
                 disabled={isDisabled}
-                value={blockLinkKey}
-                onChange={(event) => {
-                  const val = event.target.value;
+                label={text.blockLinkTargetType}
+                onValueChange={(val) => {
                   if (val === 'external') {
                     emitChange(
                       updateBlockClickAction(props.block, 'link', {
@@ -2494,52 +2497,50 @@ export function BlockInspector(props: {
                         : { type: 'block-anchor', pageId: id, instanceId: instanceId ?? id };
                   emitChange(updateBlockClickAction(props.block, 'link', target));
                 }}
-              >
-                {blockLink?.type === 'external' ||
-                blockLinkKey === '' ||
-                props.options.pages.some((p) => 'page:' + p.id === blockLinkKey) ||
-                props.options.works.some((w) => 'work:' + w.id === blockLinkKey) ||
-                props.options.blocks.some(
-                  (b) => 'anchor:' + props.options.pageId + ':' + b.instanceId === blockLinkKey,
-                ) ? (
-                  blockLinkKey === '' ? (
-                    <option value="">{text.choose}</option>
-                  ) : null
-                ) : (
-                  <option
-                    value={blockLinkKey}
-                  >{`${bt.missingTargetPrefix} (${blockLinkKey})`}</option>
-                )}
-                <option value="external">{text.externalLink}</option>
-                {props.options.pages.map((page) => (
-                  <option key={page.id} value={'page:' + page.id}>
-                    {text.page} · {page.title}
-                  </option>
-                ))}
-                {props.options.works.map((work) => (
-                  <option key={work.id} value={'work:' + work.id}>
-                    {text.work} · {work.title}
-                  </option>
-                ))}
-                {props.options.blocks.map((block, bIdx) => {
-                  const m = catalogBlockForInstance(props.manifests, block);
-                  const bTitle =
-                    typeof block.params['headerTitle'] === 'string' &&
-                    block.params['headerTitle'].trim() !== ''
-                      ? block.params['headerTitle'].trim()
-                      : m !== undefined
-                        ? localizedName(m.manifest.name, uiLang)
-                        : `${text.blocks} #${bIdx + 1}`;
-                  return (
-                    <option
-                      key={block.instanceId}
-                      value={'anchor:' + props.options.pageId + ':' + block.instanceId}
-                    >
-                      {text.anchor} · {bTitle}
-                    </option>
-                  );
-                })}
-              </select>
+                options={[
+                  ...(blockLink?.type === 'external' ||
+                  blockLinkKey === '' ||
+                  props.options.pages.some((p) => 'page:' + p.id === blockLinkKey) ||
+                  props.options.works.some((w) => 'work:' + w.id === blockLinkKey) ||
+                  props.options.blocks.some(
+                    (b) => 'anchor:' + props.options.pageId + ':' + b.instanceId === blockLinkKey,
+                  )
+                    ? blockLinkKey === ''
+                      ? [{ value: '', label: text.choose }]
+                      : []
+                    : [
+                        {
+                          value: blockLinkKey,
+                          label: `${bt.missingTargetPrefix} (${blockLinkKey})`,
+                        },
+                      ]),
+                  { value: 'external', label: text.externalLink },
+                  ...props.options.pages.map((page) => ({
+                    value: 'page:' + page.id,
+                    label: `${text.page} · ${page.title}`,
+                  })),
+                  ...props.options.works.map((work) => ({
+                    value: 'work:' + work.id,
+                    label: `${text.work} · ${work.title}`,
+                  })),
+                  ...props.options.blocks.map((block, bIdx) => {
+                    const m = catalogBlockForInstance(props.manifests, block);
+                    const bTitle =
+                      typeof block.params['headerTitle'] === 'string' &&
+                      block.params['headerTitle'].trim() !== ''
+                        ? block.params['headerTitle'].trim()
+                        : m !== undefined
+                          ? localizedName(m.manifest.name, uiLang)
+                          : `${text.blocks} #${bIdx + 1}`;
+                    return {
+                      value: 'anchor:' + props.options.pageId + ':' + block.instanceId,
+                      label: `${text.anchor} · ${bTitle}`,
+                    };
+                  }),
+                ]}
+                size="sm"
+                value={blockLinkKey}
+              />
             </label>
             {blockLink?.type === 'external' ? (
               <div className="psb-block-field">
@@ -2592,27 +2593,27 @@ export function BlockInspector(props: {
         </div>
         <label className="psb-bi-select-row">
           {text.replace}
-          <select
+          <Select
             disabled={isDisabled}
-            value={props.manifest === undefined ? '' : blockCatalogKey(props.manifest)}
-            onChange={(event) => {
-              const block = props.manifests.find(
-                (entry) => blockCatalogKey(entry) === event.target.value,
-              );
+            label={text.replace}
+            onValueChange={(nextKey) => {
+              const block = props.manifests.find((entry) => blockCatalogKey(entry) === nextKey);
               const first = block?.manifest.variants[0];
               if (block && first) emitChange(replaceBlock(props.block, block, first.id));
             }}
-          >
-            <option value="">{text.choose}</option>
-            {props.manifests.map((entry) => {
-              const label = localizedName(entry.manifest.name, uiLang);
-              return (
-                <option key={blockCatalogKey(entry)} value={blockCatalogKey(entry)}>
-                  {entry.origin === 'project' ? `${label} (${text.originProject})` : label}
-                </option>
-              );
-            })}
-          </select>
+            options={[
+              { value: '', label: text.choose },
+              ...props.manifests.map((entry) => {
+                const label = localizedName(entry.manifest.name, uiLang);
+                return {
+                  value: blockCatalogKey(entry),
+                  label: entry.origin === 'project' ? `${label} (${text.originProject})` : label,
+                };
+              }),
+            ]}
+            size="sm"
+            value={props.manifest === undefined ? '' : blockCatalogKey(props.manifest)}
+          />
         </label>
         {props.manifest === undefined ? (
           <p>{text.unavailable}</p>
@@ -2620,20 +2621,20 @@ export function BlockInspector(props: {
           <>
             <label className="psb-bi-select-row">
               {text.variant}
-              <select
+              <Select
                 disabled={isDisabled}
-                value={props.block.variantId}
-                onChange={(event) => {
+                label={text.variant}
+                onValueChange={(nextVariant) => {
                   if (props.manifest)
-                    emitChange(replaceBlock(props.block, props.manifest, event.target.value));
+                    emitChange(replaceBlock(props.block, props.manifest, nextVariant));
                 }}
-              >
-                {props.manifest.manifest.variants.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {localizedName(entry.name, uiLang)}
-                  </option>
-                ))}
-              </select>
+                options={props.manifest.manifest.variants.map((entry) => ({
+                  value: entry.id,
+                  label: localizedName(entry.name, uiLang),
+                }))}
+                size="sm"
+                value={props.block.variantId}
+              />
             </label>
             {variantDescription !== '' ? (
               <p className="psb-bi-variant-desc" data-psb="inspector-variant-description">

@@ -190,9 +190,22 @@ describe('mountPreviewTextBridge CSSOM (CSP safe)', () => {
     }
 
     const heading = createFakeNode('H1', '第一块', { cursor: 'default' });
+    let activeTray: ReturnType<typeof createFakeNode> | null = null;
     const section = {
       ...createFakeNode('SECTION'),
       querySelectorAll: (selector: string) => (selector.includes('h1') ? [heading] : []),
+      appendChild: (node: unknown) => {
+        section.children.push(node);
+        const fake = node as ReturnType<typeof createFakeNode>;
+        if (fake.dataset['psbEmptySlotTray'] === '1') {
+          activeTray = fake;
+          const origRemove = fake.remove;
+          fake.remove = () => {
+            activeTray = null;
+            origRemove();
+          };
+        }
+      },
     };
     const createdTags: string[] = [];
     const docListeners = new Map<string, Set<EventListener>>();
@@ -215,6 +228,9 @@ describe('mountPreviewTextBridge CSSOM (CSP safe)', () => {
         if (sel === '[data-psb-edit-input]') {
           return heading.hasAttribute('data-psb-edit-input') ? [heading] : [];
         }
+        if (sel === '[data-psb-empty-slot-tray]') {
+          return activeTray !== null ? [activeTray] : [];
+        }
         return [];
       },
       addEventListener: (ev: string, fn: EventListener) => {
@@ -235,6 +251,9 @@ describe('mountPreviewTextBridge CSSOM (CSP safe)', () => {
     expect(heading.classList.contains('psb-preview-editable')).toBe(true);
     expect(heading.style.getPropertyValue('cursor')).toBe('text');
     expect(heading.style.getPropertyValue('outline')).toContain('dashed');
+    expect(activeTray).not.toBeNull();
+    expect(activeTray!.style.getPropertyValue('position')).toBe('absolute');
+    expect(activeTray!.children).toHaveLength(1);
 
     heading.dispatch('mouseenter');
     expect(heading.style.getPropertyValue('outline')).toBe('2px solid #5c9cff');
@@ -242,6 +261,7 @@ describe('mountPreviewTextBridge CSSOM (CSP safe)', () => {
     expect(heading.style.getPropertyValue('outline')).toContain('dashed');
 
     cleanup();
+    expect(activeTray).toBeNull();
     expect(heading.classList.contains('psb-preview-editable')).toBe(false);
     expect(heading.style.getPropertyValue('cursor')).toBe('default');
     expect(heading.style.getPropertyValue('outline')).toBe('');

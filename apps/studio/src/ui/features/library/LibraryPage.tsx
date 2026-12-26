@@ -21,6 +21,7 @@ import {
   PlayIcon,
   PlusIcon,
   SearchIcon,
+  Select,
   TrashIcon,
   ZoomInIcon,
 } from '@psb/ui-kit';
@@ -987,33 +988,37 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
             </button>
           </div>
 
-          <select
-            aria-label={extra.usageFilterLabel}
-            className="field-select media-filter-select"
-            data-psb="library-filter-usage"
-            onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-              props.onUsageFilterChange?.(event.target.value as LibraryUsageFilter)
+          <Select
+            className="media-filter-select"
+            dataPsb="library-filter-usage"
+            label={extra.usageFilterLabel}
+            onValueChange={(nextValue) =>
+              props.onUsageFilterChange?.(nextValue as LibraryUsageFilter)
             }
+            options={[
+              { value: 'all', label: extra.usageAll },
+              { value: 'used', label: extra.usageUsed },
+              { value: 'unused', label: extra.usageUnused },
+            ]}
+            size="sm"
             value={usageFilter}
-          >
-            <option value="all">{extra.usageAll}</option>
-            <option value="used">{extra.usageUsed}</option>
-            <option value="unused">{extra.usageUnused}</option>
-          </select>
+            variant="pill"
+          />
 
-          <select
-            aria-label={extra.kindFilterLabel}
-            className="field-select media-filter-select"
-            data-psb="library-filter-kind"
-            onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-              props.onKindChange(event.target.value as LibraryKindFilter)
-            }
+          <Select
+            className="media-filter-select"
+            dataPsb="library-filter-kind"
+            label={extra.kindFilterLabel}
+            onValueChange={(nextValue) => props.onKindChange(nextValue as LibraryKindFilter)}
+            options={[
+              { value: 'all', label: extra.kindAll },
+              { value: 'image', label: extra.kindPhoto },
+              { value: 'video', label: extra.kindVideo },
+            ]}
+            size="sm"
             value={props.kind}
-          >
-            <option value="all">{extra.kindAll}</option>
-            <option value="image">{extra.kindPhoto}</option>
-            <option value="video">{extra.kindVideo}</option>
-          </select>
+            variant="pill"
+          />
 
           <span className="media-search-wrap">
             <span aria-hidden="true" className="media-search-icon">

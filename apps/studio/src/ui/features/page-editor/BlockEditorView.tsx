@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import type { PageLayout } from '@psb/core-schema';
+import type { Binding, BlockInstance, PageLayout } from '@psb/core-schema';
 import { pickLocalizedText } from '@psb/i18n';
 import {
   AddressInput,
@@ -40,6 +40,7 @@ import {
   PanelRightIcon,
   ReadOnlyBanner,
   RedoIcon,
+  Select,
   Switch,
   TabletIcon,
   TrashIcon,
@@ -244,6 +245,56 @@ function blockFamilyGroup(block: BlockManifestView): string {
   if (block.origin === 'project') return 'project';
   const fam = block.family?.id ?? block.manifest.styleFamilyId;
   return fam && fam.trim() !== '' ? fam : 'other';
+}
+
+function bindingReferencesEntity(binding: Binding | undefined, entityId: string): boolean {
+  if (binding === undefined || entityId === '') return false;
+  if (binding.type === 'works') return binding.workIds.includes(entityId);
+  if (binding.type === 'assets') return binding.assetIds.includes(entityId);
+  if (binding.type === 'collection') return binding.collectionId === entityId;
+  if (binding.type === 'links') {
+    return binding.entries.some((entry) => {
+      if (entry.target.type === 'page') return entry.target.pageId === entityId;
+      if (entry.target.type === 'work') return entry.target.workId === entityId;
+      if (entry.target.type === 'block-anchor') {
+        return entry.target.pageId === entityId || entry.target.instanceId === entityId;
+      }
+      return false;
+    });
+  }
+  return false;
+}
+
+function resolveDiagnosticInstanceId(
+  diagnostic: AppDiagnostic,
+  blocks: readonly BlockInstance[],
+): string | undefined {
+  const rawInstanceId = diagnostic.params['instanceId'];
+  if (typeof rawInstanceId === 'string' && blocks.some((b) => b.instanceId === rawInstanceId)) {
+    return rawInstanceId;
+  }
+  const rawBlockId = diagnostic.params['blockId'];
+  if (typeof rawBlockId !== 'string') return undefined;
+  const candidates = blocks.filter((b) => b.blockId === rawBlockId);
+  if (candidates.length === 0) return undefined;
+  if (candidates.length === 1) return candidates[0]?.instanceId;
+  const inputName = diagnostic.params['inputName'];
+  if (diagnostic.code === 'block.binding_missing' && typeof inputName === 'string') {
+    const kind = diagnostic.params['kind'];
+    const entityId = diagnostic.params['entityId'];
+    if (kind === 'binding') {
+      const unbound = candidates.find(
+        (b) => b.source !== 'system' && b.bindings[inputName] === undefined,
+      );
+      if (unbound !== undefined) return unbound.instanceId;
+    } else if (typeof entityId === 'string' && entityId !== '') {
+      const matched = candidates.find(
+        (b) => b.source !== 'system' && bindingReferencesEntity(b.bindings[inputName], entityId),
+      );
+      if (matched !== undefined) return matched.instanceId;
+    }
+  }
+  return candidates[0]?.instanceId;
 }
 
 function renderBlockSchematicSvg(block: BlockManifestView, compact = false): ReactElement {
@@ -720,7 +771,9 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             : 'block-input-' + instanceId + '-' + inputName;
         const fieldset = document.getElementById(fieldsetId);
         const focusable =
-          fieldset?.querySelector<HTMLElement>('textarea, input') ??
+          fieldset?.querySelector<HTMLElement>(
+            'textarea, input:not([aria-hidden="true"]):not([tabindex="-1"]):not([type="hidden"])',
+          ) ??
           fieldset ??
           document.getElementById('block-row-' + instanceId);
         if (focusable !== null && focusable !== undefined) {
@@ -2210,49 +2263,56 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             </div>
             <div className="tpl-subcat-row">
               {fineCategoryOptions.length > 0 ? (
-                <select
-                  aria-label={pickerMsg.fineCategoryLabel}
-                  className="field-select tpl-subcat-select"
-                  data-psb="block-fine-category"
-                  onChange={(event) => {
-                    setFineCategory(event.target.value);
+                <Select
+                  className="tpl-subcat-select"
+                  dataPsb="block-fine-category"
+                  groups={
+                    fineCategoryOptions.some((opt) => opt.recommended) &&
+                    fineCategoryOptions.some((opt) => !opt.recommended)
+                      ? [
+                          {
+                            label: pickerMsg.fineCategoryRecommended,
+                            options: fineCategoryOptions
+                              .filter((opt) => opt.recommended)
+                              .map((opt) => ({
+                                value: opt.id,
+                                label: `${opt.label} (${opt.count})`,
+                              })),
+                          },
+                          {
+                            label: pickerMsg.fineCategoryLabel,
+                            options: fineCategoryOptions
+                              .filter((opt) => !opt.recommended)
+                              .map((opt) => ({
+                                value: opt.id,
+                                label: `${opt.label} (${opt.count})`,
+                              })),
+                          },
+                        ]
+                      : []
+                  }
+                  label={pickerMsg.fineCategoryLabel}
+                  onValueChange={(nextValue) => {
+                    setFineCategory(nextValue);
                     setBlockLimit(LIBRARY_BATCH_SIZE);
                   }}
+                  options={[
+                    {
+                      value: 'all',
+                      label: `${pickerMsg.fineCategoryAll} (${majorMatchedBlocks.length})`,
+                    },
+                    ...(fineCategoryOptions.some((opt) => opt.recommended) &&
+                    fineCategoryOptions.some((opt) => !opt.recommended)
+                      ? []
+                      : fineCategoryOptions.map((opt) => ({
+                          value: opt.id,
+                          label: `${opt.label} (${opt.count})`,
+                        }))),
+                  ]}
+                  size="sm"
                   value={effectiveFineCategory}
-                >
-                  <option value="all">
-                    {pickerMsg.fineCategoryAll} ({majorMatchedBlocks.length})
-                  </option>
-                  {fineCategoryOptions.some((opt) => opt.recommended) &&
-                  fineCategoryOptions.some((opt) => !opt.recommended) ? (
-                    <>
-                      <optgroup label={pickerMsg.fineCategoryRecommended}>
-                        {fineCategoryOptions
-                          .filter((opt) => opt.recommended)
-                          .map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label} ({opt.count})
-                            </option>
-                          ))}
-                      </optgroup>
-                      <optgroup label={pickerMsg.fineCategoryLabel}>
-                        {fineCategoryOptions
-                          .filter((opt) => !opt.recommended)
-                          .map((opt) => (
-                            <option key={opt.id} value={opt.id}>
-                              {opt.label} ({opt.count})
-                            </option>
-                          ))}
-                      </optgroup>
-                    </>
-                  ) : (
-                    fineCategoryOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label} ({opt.count})
-                      </option>
-                    ))
-                  )}
-                </select>
+                  variant="ghost"
+                />
               ) : null}
               <button
                 aria-pressed={onlyFavorites}
@@ -2687,48 +2747,50 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           <label className="insp-label" htmlFor="builder-chrome-nav">
             {ui.chromeNavLabel}
           </label>
-          <select
-            className="field-select"
+          <Select
             disabled={readOnly}
             id="builder-chrome-nav"
-            onChange={(event) =>
+            onValueChange={(nextValue) =>
               update({
                 ...layout,
                 chrome: {
                   ...layout.chrome,
-                  navigation: event.target.value as 'auto' | 'neutral',
+                  navigation: nextValue as 'auto' | 'neutral',
                 },
               })
             }
+            options={[
+              { value: 'auto', label: ui.chromeAuto },
+              { value: 'neutral', label: ui.chromeNeutral },
+            ]}
+            size="sm"
             value={layout.chrome.navigation}
-          >
-            <option value="auto">{ui.chromeAuto}</option>
-            <option value="neutral">{ui.chromeNeutral}</option>
-          </select>
+          />
         </div>
 
         <div className="insp-row">
           <label className="insp-label" htmlFor="builder-chrome-footer">
             {ui.chromeFooterLabel}
           </label>
-          <select
-            className="field-select"
+          <Select
             disabled={readOnly}
             id="builder-chrome-footer"
-            onChange={(event) =>
+            onValueChange={(nextValue) =>
               update({
                 ...layout,
                 chrome: {
                   ...layout.chrome,
-                  footer: event.target.value as 'auto' | 'neutral',
+                  footer: nextValue as 'auto' | 'neutral',
                 },
               })
             }
+            options={[
+              { value: 'auto', label: ui.chromeAuto },
+              { value: 'neutral', label: ui.chromeNeutral },
+            ]}
+            size="sm"
             value={layout.chrome.footer}
-          >
-            <option value="auto">{ui.chromeAuto}</option>
-            <option value="neutral">{ui.chromeNeutral}</option>
-          </select>
+          />
         </div>
       </div>
 
@@ -2788,12 +2850,10 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 <label className="insp-label" htmlFor="builder-page-parent">
                   {pageMsg.pageSettings.parentLabel}
                 </label>
-                <select
-                  className="field-select"
+                <Select
                   disabled={readOnly || settingsBusy}
                   id="builder-page-parent"
-                  onChange={(event) => {
-                    const val = event.target.value;
+                  onValueChange={(val) => {
                     setSettingsBusy(true);
                     setSettingsNote(null);
                     void props
@@ -2807,15 +2867,16 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                         );
                       });
                   }}
+                  options={[
+                    { value: '', label: pageMsg.pageSettings.parentRoot },
+                    ...parentOptions.map((p) => ({
+                      value: p.id,
+                      label: p.title,
+                    })),
+                  ]}
+                  size="sm"
                   value={selfPage?.parentId ?? ''}
-                >
-                  <option value="">{pageMsg.pageSettings.parentRoot}</option>
-                  {parentOptions.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div className="insp-row">
                 <div className="psb-inline-row">
@@ -3329,12 +3390,9 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           >
             <div className="psb-builder-diagnostics-list">
               {diagnostics.map((diagnostic, index) => {
-                const instanceId = diagnostic.params['instanceId'];
+                const targetInstanceId = resolveDiagnosticInstanceId(diagnostic, layout.blocks);
                 const inputName = diagnostic.params['inputName'];
-                if (
-                  typeof instanceId !== 'string' ||
-                  !layout.blocks.some((block) => block.instanceId === instanceId)
-                ) {
+                if (targetInstanceId === undefined) {
                   return <p key={index}>{diagnosticMessage(diagnostic)}</p>;
                 }
                 return (
@@ -3344,7 +3402,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     key={index}
                     onClick={() => {
                       selectAndFocus(
-                        instanceId,
+                        targetInstanceId,
                         typeof inputName === 'string' ? inputName : undefined,
                       );
                     }}
@@ -3526,16 +3584,16 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               <label className="insp-label" htmlFor="np-kind">
                 {ui.newPageKindLabel}
               </label>
-              <select
-                className="field-select"
+              <Select
                 id="np-kind"
-                onChange={(event) => setNewPageKind(event.target.value as CreatePageKind)}
+                onValueChange={(nextValue) => setNewPageKind(nextValue as CreatePageKind)}
+                options={[
+                  { value: 'gallery', label: ui.newPageKindGallery },
+                  { value: 'about', label: ui.newPageKindAbout },
+                  { value: 'custom', label: ui.newPageKindCustom },
+                ]}
                 value={newPageKind}
-              >
-                <option value="gallery">{ui.newPageKindGallery}</option>
-                <option value="about">{ui.newPageKindAbout}</option>
-                <option value="custom">{ui.newPageKindCustom}</option>
-              </select>
+              />
             </div>
 
             <div className="insp-row">
@@ -3572,21 +3630,20 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               <label className="insp-label" htmlFor="np-parent">
                 {ui.newPageParentLabel}
               </label>
-              <select
-                className="field-select"
+              <Select
                 id="np-parent"
-                onChange={(event) => setNewPageParentId(event.target.value)}
+                onValueChange={setNewPageParentId}
+                options={[
+                  { value: '', label: ui.newPageParentRoot },
+                  ...props.options.pages
+                    .filter((p) => p.kind !== 'detail-preset')
+                    .map((p) => ({
+                      value: p.id,
+                      label: p.title,
+                    })),
+                ]}
                 value={newPageParentId}
-              >
-                <option value="">{ui.newPageParentRoot}</option>
-                {props.options.pages
-                  .filter((p) => p.kind !== 'detail-preset')
-                  .map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.title}
-                    </option>
-                  ))}
-              </select>
+              />
             </div>
 
             <label className="psb-ed-check-row">

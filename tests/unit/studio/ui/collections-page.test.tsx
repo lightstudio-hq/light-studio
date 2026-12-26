@@ -408,8 +408,7 @@ describe('视图（选中详情 / 作品网格 / 未归类 / 只读与失败提�
     expect(html).toContain('data-psb="collection-unassigned-card"');
     expect(html).toContain('未归类作品一');
     expect(html).toContain('data-psb="collection-quick-assign"');
-    expect(html).toContain(`<option value="${ROOT_A}">山野合集</option>`);
-    expect(html).toContain(`<option value="${CHILD_B}">└ 河岸子集</option>`);
+    expect(html).toContain('role="combobox"');
     expect(isDisabled(html, 'collection-quick-assign')).toBe(false);
 
     const roHtml = renderView({ ...props, readOnly: true });

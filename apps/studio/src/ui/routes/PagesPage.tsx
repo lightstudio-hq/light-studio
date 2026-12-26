@@ -20,6 +20,7 @@ import {
   PageHeader,
   ReadOnlyBanner,
   SegmentedControl,
+  Select,
   SurfaceCard,
   WorkbenchTable,
   useFluidTabIndicator,
@@ -1274,24 +1275,24 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                       <div className="psb-pages-quick-grid">
                         <label className="psb-pages-quick-field">
                           <span>{text.pageSettings.parentLabel}</span>
-                          <select
-                            className="psb-input"
+                          <Select
                             disabled={pagesReadOnly || navBusy}
-                            onChange={(event) => {
-                              const value = event.currentTarget.value;
+                            label={text.pageSettings.parentLabel}
+                            onValueChange={(value) => {
                               handleQuickStructure(selectedPage.id, {
                                 parentId: value === '' ? null : value,
                               });
                             }}
+                            options={[
+                              { value: '', label: text.pageSettings.parentRoot },
+                              ...parentCandidates.map((candidate) => ({
+                                value: candidate.id,
+                                label: candidate.title,
+                              })),
+                            ]}
+                            size="sm"
                             value={selectedPage.parentId ?? ''}
-                          >
-                            <option value="">{text.pageSettings.parentRoot}</option>
-                            {parentCandidates.map((candidate) => (
-                              <option key={candidate.id} value={candidate.id}>
-                                {candidate.title}
-                              </option>
-                            ))}
-                          </select>
+                          />
                         </label>
                         <div className="psb-pages-quick-order">
                           <button

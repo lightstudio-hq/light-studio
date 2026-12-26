@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import { Badge, ConfirmDialog, SurfaceCard } from '@psb/ui-kit';
+import { Badge, ConfirmDialog, Select, SurfaceCard } from '@psb/ui-kit';
 import { pickLocalizedText } from '@psb/i18n';
 
 import {
@@ -488,20 +488,15 @@ export function TemplateSwapCardView(props: TemplateSwapCardViewProps): ReactEle
         <p className="psb-hint">{text.copyIntro}</p>
         <div className="psb-template-copy-grid">
           <label htmlFor="template-copy-from">{text.copyFrom}</label>
-          <select
-            className="psb-input"
+          <Select
             id="template-copy-from"
-            onChange={(event) => {
-              props.onCopyFromChange(event.target.value);
-            }}
+            onValueChange={props.onCopyFromChange}
+            options={builtins.map((preset) => ({
+              value: preset.templateId,
+              label: `${templateName(preset, props.lang)} · ${preset.templateId}`,
+            }))}
             value={props.copyFrom}
-          >
-            {builtins.map((preset) => (
-              <option key={preset.templateId} value={preset.templateId}>
-                {templateName(preset, props.lang)} · {preset.templateId}
-              </option>
-            ))}
-          </select>
+          />
           <label htmlFor="template-copy-to">{text.copyTo}</label>
           <input
             aria-describedby="template-copy-hint"

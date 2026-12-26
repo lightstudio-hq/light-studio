@@ -33,6 +33,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 
 import { expect, test, type Page } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const STUDIO_DIR = join(REPO_ROOT, 'apps', 'studio');
@@ -366,7 +367,7 @@ test.describe('v2 统一工作台核心主链路', () => {
     await expect(page.locator('[data-psb="media-tile"]')).toHaveCount(5);
 
     // 公开状态筛选与清除筛选。
-    await page.locator('[data-psb="media-filter-status"]').selectOption('withdrawn');
+    await selectUiOption(page, page.locator('[data-psb="media-filter-status"]'), 'withdrawn');
     await expect(page.locator('[data-psb="media-no-match"]')).toBeVisible();
     await page.locator('[data-psb="media-reset-filters"]').click();
     await expect(page.locator('[data-psb="media-tile"]')).toHaveCount(5);

@@ -609,6 +609,7 @@
 /* -------------------------------------------------------------- Base UI Select */
 
 .psb-select-trigger {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: space-between;
@@ -617,8 +618,8 @@
   min-height: var(--psb-control-height, 40px);
   padding: 0 12px;
   color: var(--psb-text);
-  background-color: var(--psb-action-bg, transparent);
-  border: 0;
+  background-color: var(--psb-input-bg, #1e232d);
+  border: 1px solid var(--psb-btn-outline-border, rgb(255 255 255 / 12%));
   border-radius: var(--psb-radius-md, 12px);
   font-family: inherit;
   font-size: var(--psb-text-control, 14px);
@@ -629,13 +630,29 @@
   transition:
     background-color var(--psb-motion-fast, 160ms)
       var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    border-color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     box-shadow var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     transform var(--psb-motion-press, 100ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
+:root[data-theme='light'] .psb-select-trigger,
+.psb-theme[data-theme='light'] .psb-select-trigger,
+.psb-dialog-portal[data-theme='light'] .psb-select-trigger {
+  background-color: var(--psb-bg, #ffffff);
+  border-color: var(--psb-btn-outline-border, rgb(15 23 42 / 13%));
+}
+
 @media (hover: hover) and (pointer: fine) {
   .psb-select-trigger:hover:not([data-disabled]) {
-    background-color: var(--psb-action-hover-bg, var(--psb-hover-subtle));
+    background-color: var(--psb-input-hover-bg, var(--psb-hover-subtle));
+    border-color: var(--psb-btn-outline-hover-border, rgb(255 255 255 / 20%));
+  }
+
+  :root[data-theme='light'] .psb-select-trigger:hover:not([data-disabled]),
+  .psb-theme[data-theme='light'] .psb-select-trigger:hover:not([data-disabled]),
+  .psb-dialog-portal[data-theme='light'] .psb-select-trigger:hover:not([data-disabled]) {
+    background-color: var(--psb-input-hover-bg, #eef2f7);
+    border-color: var(--psb-btn-outline-hover-border, rgb(15 23 42 / 22%));
   }
 }
 
@@ -646,13 +663,18 @@
 .psb-select-trigger:focus-visible,
 .psb-select-trigger[data-popup-open] {
   outline: none;
-  background-color: var(--psb-action-hover-bg, var(--psb-hover-subtle));
+  border-color: var(--psb-accent);
   box-shadow: var(--psb-focus);
+}
+
+.psb-select-trigger[aria-invalid='true'] {
+  border-color: var(--psb-danger);
 }
 
 .psb-select-trigger[data-disabled] {
   color: var(--psb-text-subtle);
-  background-color: transparent;
+  background-color: var(--psb-btn-subtle-bg, transparent);
+  border-color: var(--psb-line-soft);
   opacity: 0.56;
   cursor: not-allowed;
 }
@@ -662,6 +684,77 @@
   padding: 0 10px;
   border-radius: var(--psb-radius-sm, 10px);
   font-size: 13.5px;
+}
+
+.psb-select-trigger[data-variant='pill'] {
+  width: auto;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background-color: var(--psb-btn-outline-bg, rgb(255 255 255 / 4.5%));
+  border: 1px solid var(--psb-btn-outline-border, rgb(255 255 255 / 12%));
+  font-size: 13.5px;
+}
+
+:root[data-theme='light'] .psb-select-trigger[data-variant='pill'],
+.psb-theme[data-theme='light'] .psb-select-trigger[data-variant='pill'],
+.psb-dialog-portal[data-theme='light'] .psb-select-trigger[data-variant='pill'] {
+  background-color: var(--psb-btn-outline-bg, rgb(15 23 42 / 2.5%));
+  border-color: var(--psb-btn-outline-border, rgb(15 23 42 / 13%));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-select-trigger[data-variant='pill']:hover:not([data-disabled]) {
+    background-color: var(--psb-btn-outline-hover-bg, rgb(255 255 255 / 9%));
+    border-color: var(--psb-btn-outline-hover-border, rgb(255 255 255 / 20%));
+  }
+
+  :root[data-theme='light'] .psb-select-trigger[data-variant='pill']:hover:not([data-disabled]),
+  .psb-theme[data-theme='light']
+    .psb-select-trigger[data-variant='pill']:hover:not([data-disabled]),
+  .psb-dialog-portal[data-theme='light']
+    .psb-select-trigger[data-variant='pill']:hover:not([data-disabled]) {
+    background-color: var(--psb-btn-outline-hover-bg, rgb(15 23 42 / 6%));
+    border-color: var(--psb-btn-outline-hover-border, rgb(15 23 42 / 22%));
+  }
+}
+
+.psb-select-trigger[data-variant='ghost'] {
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background-color: var(--psb-btn-subtle-bg, rgb(255 255 255 / 2.5%));
+  border: 1px solid transparent;
+  font-size: 13px;
+}
+
+:root[data-theme='light'] .psb-select-trigger[data-variant='ghost'],
+.psb-theme[data-theme='light'] .psb-select-trigger[data-variant='ghost'],
+.psb-dialog-portal[data-theme='light'] .psb-select-trigger[data-variant='ghost'] {
+  background-color: var(--psb-btn-subtle-bg, rgb(15 23 42 / 2%));
+  border-color: transparent;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-select-trigger[data-variant='ghost']:hover:not([data-disabled]) {
+    background-color: var(--psb-action-hover-bg, var(--psb-hover-subtle));
+    border-color: var(--psb-btn-outline-border, rgb(255 255 255 / 12%));
+  }
+
+  :root[data-theme='light'] .psb-select-trigger[data-variant='ghost']:hover:not([data-disabled]),
+  .psb-theme[data-theme='light']
+    .psb-select-trigger[data-variant='ghost']:hover:not([data-disabled]),
+  .psb-dialog-portal[data-theme='light']
+    .psb-select-trigger[data-variant='ghost']:hover:not([data-disabled]) {
+    background-color: var(--psb-action-hover-bg, rgb(15 23 42 / 5.5%));
+    border-color: var(--psb-btn-outline-border, rgb(15 23 42 / 13%));
+  }
+}
+
+.psb-select-trigger[data-variant='ghost']:focus-visible,
+.psb-select-trigger[data-variant='ghost'][data-popup-open] {
+  border-color: var(--psb-accent);
+  box-shadow: var(--psb-focus);
 }
 
 .psb-select-value {
@@ -682,6 +775,14 @@
   justify-content: center;
   flex-shrink: 0;
   color: var(--psb-text-muted);
+  transition:
+    transform var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.psb-select-trigger[data-popup-open] .psb-select-icon {
+  transform: rotate(180deg);
+  color: var(--psb-text);
 }
 
 .psb-select-value-inner,
@@ -713,22 +814,25 @@
 }
 
 .psb-select-positioner {
-  z-index: var(--psb-z-popover);
+  z-index: var(--psb-z-select-popup, 1100);
 }
 
 .psb-select-popup {
+  box-sizing: border-box;
   min-width: var(--anchor-width, 176px);
+  max-width: min(var(--available-width, calc(100vw - 24px)), calc(100vw - 24px));
   max-height: 300px;
   padding: 6px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-width: thin;
   color: var(--psb-text);
   background-color: var(
     --psb-glass-fallback-bg,
     var(--psb-surface-popover, var(--psb-surface-raised))
   );
   border: 0;
-  border-radius: var(--psb-radius-overlay, 20px);
+  border-radius: 16px;
   box-shadow:
     var(--psb-glass-shadow, var(--psb-shadow-popover)),
     var(--psb-glass-rim, var(--psb-glass-highlight));
@@ -740,7 +844,7 @@
 
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-select-popup {
-    background-color: var(--psb-glass-bg-heavy);
+    background-color: color-mix(in srgb, var(--psb-surface-popover, #232834) 94%, transparent);
     backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
@@ -752,6 +856,20 @@
   transform: scale(0.96);
 }
 
+.psb-select-group + .psb-select-group {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--psb-line-soft);
+}
+
+.psb-select-group-label {
+  padding: 6px 12px 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--psb-text-subtle);
+  letter-spacing: 0.01em;
+}
+
 .psb-select-item {
   display: flex;
   align-items: center;
@@ -760,7 +878,7 @@
   min-height: 36px;
   padding: 7px 12px;
   color: var(--psb-text);
-  border-radius: var(--psb-radius-sm, 10px);
+  border-radius: 10px;
   font-size: var(--psb-text-control, 14px);
   line-height: 1.3;
   cursor: pointer;

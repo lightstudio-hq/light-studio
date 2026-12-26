@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { _electron, chromium, expect, test } from '@playwright/test';
 import type { ElectronApplication, Page } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const executablePath = process.env.PSB_INSTALLED_CANDIDATE ?? '';
 const navigation = (page: Page, name: string) =>
@@ -194,29 +195,32 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
           .filter({ has: page.locator('.outline-title', { hasText: /^幕帘切影分栏开场$/u }) })
           .click();
         const replacement = inspector.getByLabel('替换板块');
-        await replacement.selectOption({ label: '画册卷目与精选导览入口' });
+        await selectUiOption(page, replacement, { label: '画册卷目与精选导览入口' });
         await expect(
           outline.locator('.outline-row').filter({
             has: page.locator('.outline-title', { hasText: /^画册卷目与精选导览入口$/u }),
           }),
         ).toHaveCount(2);
-        await replacement.selectOption({ label: '幕帘切影分栏开场' });
-        await inspector
-          .getByRole('group', { name: '主标题', exact: true })
-          .getByRole('combobox')
-          .selectOption('text');
+        await selectUiOption(page, replacement, { label: '幕帘切影分栏开场' });
+        await selectUiOption(
+          page,
+          inspector.getByRole('group', { name: '主标题', exact: true }).getByRole('combobox'),
+          'text',
+        );
         await inspector.getByRole('textbox', { name: 'title', exact: true }).fill('摄影作品集');
-        await inspector
-          .getByRole('group', { name: '副标题/说明', exact: true })
-          .getByRole('combobox')
-          .selectOption('text');
+        await selectUiOption(
+          page,
+          inspector.getByRole('group', { name: '副标题/说明', exact: true }).getByRole('combobox'),
+          'text',
+        );
         await inspector
           .getByRole('textbox', { name: 'subtitle', exact: true })
           .fill('把城市和远方留下');
-        await inspector
-          .getByRole('group', { name: 'featured *', exact: true })
-          .getByRole('combobox')
-          .selectOption('works');
+        await selectUiOption(
+          page,
+          inspector.getByRole('group', { name: 'featured *', exact: true }).getByRole('combobox'),
+          'works',
+        );
         await inspector.locator('[data-psb="open-picker-featured"]').click();
         const featuredPicker = page.locator('[data-psb="media-picker-dialog"]');
         await expect(featuredPicker).toBeVisible();

@@ -16,6 +16,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { expect, test, type Page } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const STUDIO_DIR = join(REPO_ROOT, 'apps', 'studio');
@@ -651,10 +652,13 @@ test.describe('Stage 6 桌面工作台双视口验收（1440×900 & 1100×800）
     );
     const inspector = page.locator('[data-psb="builder-inspector"]');
     await expect(inspector).toBeVisible();
-    await inspector
-      .getByRole('group', { name: /^展示作品/u })
-      .getByRole('combobox', { name: '来源', exact: true })
-      .selectOption('works');
+    await selectUiOption(
+      page,
+      inspector
+        .getByRole('group', { name: /^展示作品/u })
+        .getByRole('combobox', { name: '来源', exact: true }),
+      'works',
+    );
     const retainedItems = inspector.locator('[data-psb="selected-list-works"] > li');
     await expect(retainedItems.first()).toBeVisible();
     expect(await retainedItems.count()).toBeGreaterThan(0);

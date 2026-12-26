@@ -17,6 +17,7 @@ import {
   MobileIcon,
   PanelRightIcon,
   RefreshIcon,
+  Select,
   TabletIcon,
   useFluidTabIndicator,
 } from '@psb/ui-kit';
@@ -395,42 +396,38 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
           <div className="tb-cluster">
             <h1 className="pub-toolbar-title">{copy.stageHeading}</h1>
             {previewPages.length > 0 ? (
-              <select
-                aria-label={copy.pageSelectLabel}
-                className="field-select pub-page-select"
-                data-psb="preview-page-select"
-                onChange={(event) => {
-                  setSelectedPageId(event.target.value);
-                }}
+              <Select
+                className="pub-page-select"
+                dataPsb="preview-page-select"
+                label={copy.pageSelectLabel}
+                onValueChange={setSelectedPageId}
+                options={previewPages.map((page) => ({
+                  value: page.id,
+                  label: `${page.title}${page.parentId !== null ? copy.childSuffix : ''}`,
+                }))}
+                size="sm"
                 value={effectivePageId}
-              >
-                {previewPages.map((page) => (
-                  <option key={page.id} value={page.id}>
-                    {page.title}
-                    {page.parentId !== null ? copy.childSuffix : ''}
-                  </option>
-                ))}
-              </select>
+                variant="pill"
+              />
             ) : null}
             {showLocaleSelector ? (
-              <select
-                aria-label={copy.localeSelectLabel}
-                className="field-select pub-locale-select"
-                data-psb="preview-locale-select"
-                onChange={(event) => {
-                  const next = event.target.value;
+              <Select
+                className="pub-locale-select"
+                dataPsb="preview-locale-select"
+                label={copy.localeSelectLabel}
+                onValueChange={(next) => {
                   setSelectedLocale(next);
                   setAltProbeState(null);
                   props.onLocaleChange?.(next);
                 }}
+                options={effectiveLocales.map((loc) => ({
+                  value: loc,
+                  label: loc,
+                }))}
+                size="sm"
                 value={activeLocale}
-              >
-                {effectiveLocales.map((loc) => (
-                  <option key={loc} value={loc}>
-                    {loc}
-                  </option>
-                ))}
-              </select>
+                variant="pill"
+              />
             ) : null}
           </div>
 

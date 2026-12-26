@@ -555,11 +555,12 @@ describe('block builder accessible states', () => {
         onChange: () => {},
       }),
     );
-    const collectionSelectMatch = selectedHtml.match(
-      /<select aria-label="合集"[^>]*>([\s\S]*?)<\/select>/u,
+    const selectedTriggerMatch = selectedHtml.match(
+      /<button[^>]*aria-label="合集"[^>]*>([\s\S]*?)<\/button>/u,
     );
-    expect(collectionSelectMatch?.[1]).toBeDefined();
-    expect(collectionSelectMatch?.[1]).not.toContain('value=""');
+    expect(selectedTriggerMatch?.[1]).toBeDefined();
+    expect(selectedTriggerMatch?.[1]).toContain('风景');
+    expect(selectedTriggerMatch?.[1]).not.toContain('请选择');
 
     const emptyHtml = renderToStaticMarkup(
       createElement(BlockInspector, {
@@ -593,10 +594,12 @@ describe('block builder accessible states', () => {
         onChange: () => {},
       }),
     );
-    const emptySelectMatch = emptyHtml.match(
-      /<select aria-label="合集"[^>]*>([\s\S]*?)<\/select>/u,
+    const emptyTriggerMatch = emptyHtml.match(
+      /<button[^>]*aria-label="合集"[^>]*>([\s\S]*?)<\/button>/u,
     );
-    expect(emptySelectMatch?.[1]).toContain('value=""');
+    expect(emptyTriggerMatch?.[1]).toBeDefined();
+    expect(emptyTriggerMatch?.[1]).toContain('选择');
+    expect(emptyTriggerMatch?.[1]).not.toContain('__psb_select_empty__');
   });
 
   it('prefers server fallbackDigests match state and marks mismatched acknowledgedDigest unchecked', () => {

@@ -17,6 +17,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const MINIMAL_FIXTURE = join(REPO_ROOT, 'tests', 'fixtures', 'minimal');
@@ -416,7 +417,7 @@ test.describe.serial('R2 安全护栏与多语言全链路 E2E', () => {
     await openWorkbench(page, '/#/settings');
 
     // 1. 启用英文语言
-    await page.locator('[data-psb="site-locale-add-select"]').selectOption('en');
+    await selectUiOption(page, page.locator('[data-psb="site-locale-add-select"]'), 'en');
     await page.locator('[data-psb="site-locale-add-btn"]').click();
     await expect(page.locator('[data-psb="site-locale-row-en"]')).toBeVisible();
     const stateAfterSave = page.waitForResponse(

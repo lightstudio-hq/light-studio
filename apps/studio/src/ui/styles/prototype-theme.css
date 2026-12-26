@@ -5230,7 +5230,7 @@ dialog.diag-drawer[popover]:popover-open {
   }
 }
 
-.col-quick-assign {
+select.col-quick-assign {
   height: 28px;
   font-size: 12px;
 }
@@ -5820,7 +5820,8 @@ body[data-readonly='true'] .st-readonly-lockable[aria-disabled='true'] {
 }
 
 .st-row-ctrl > .field-input,
-.st-row-ctrl > .field-select {
+.st-row-ctrl > .field-select,
+.st-row-ctrl > .psb-select-trigger {
   max-width: 420px;
 }
 
@@ -6471,7 +6472,7 @@ body[data-readonly='true'] .st-readonly-lockable[aria-disabled='true'] {
   font-size: 14px;
 }
 
-.media-filter-select {
+select.media-filter-select {
   height: 30px;
   width: auto;
   min-width: 96px;
@@ -6799,11 +6800,19 @@ body[data-readonly='true'] .st-readonly-lockable[aria-disabled='true'] {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
+}
+
+.mi-head-row > strong {
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .mi-kind-pill {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   gap: 4px;
   padding: 2px 8px;
   border-radius: 3px;
@@ -6845,7 +6854,7 @@ body[data-readonly='true'] .st-readonly-lockable[aria-disabled='true'] {
   font-size: 14px;
 }
 
-.batch-col-select {
+select.batch-col-select {
   height: 30px;
   width: 132px;
   font-size: 13px;
@@ -8700,6 +8709,7 @@ select[data-csel-enhanced='true'] {
 }
 .st-row-ctrl > .field-input,
 .st-row-ctrl > .field-select,
+.st-row-ctrl > .psb-select-trigger,
 .st-row-ctrl > .csel-wrap {
   width: 320px;
   max-width: 100%;

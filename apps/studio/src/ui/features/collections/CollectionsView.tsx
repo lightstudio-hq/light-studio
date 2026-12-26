@@ -23,6 +23,7 @@ import {
   PanelLeftIcon,
   PhotoIcon,
   PlusIcon,
+  Select,
   TrashIcon,
 } from '@psb/ui-kit';
 
@@ -1395,13 +1396,12 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                             <span className="col-work-kind">{kindLabel}</span>
                           </div>
                           {props.rows.length > 0 ? (
-                            <select
-                              aria-label={interpolate(extra.quickAssignAria, { title })}
-                              className="field-select col-quick-assign"
-                              data-psb="collection-quick-assign"
+                            <Select
+                              className="col-quick-assign"
+                              dataPsb="collection-quick-assign"
                               disabled={readOnly || props.opSaving}
-                              onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-                                const cid = event.target.value;
+                              label={interpolate(extra.quickAssignAria, { title })}
+                              onValueChange={(cid) => {
                                 if (cid === '' || readOnly) {
                                   return;
                                 }
@@ -1420,15 +1420,15 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                                   ]);
                                 }
                               }}
+                              options={props.rows.map((row) => ({
+                                value: row.collection.id,
+                                label: `${row.depth > 0 ? `${'  '.repeat(row.depth - 1)}└ ` : ''}${row.collection.name}`,
+                              }))}
+                              placeholder={extra.moveToCollectionPlaceholder}
+                              size="sm"
                               value=""
-                            >
-                              <option value="">{extra.moveToCollectionPlaceholder}</option>
-                              {props.rows.map((row) => (
-                                <option key={row.collection.id} value={row.collection.id}>
-                                  {`${row.depth > 0 ? `${'  '.repeat(row.depth - 1)}└ ` : ''}${row.collection.name}`}
-                                </option>
-                              ))}
-                            </select>
+                              variant="pill"
+                            />
                           ) : null}
                         </div>
                       </div>
@@ -1737,23 +1737,20 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             <label className="insp-label" htmlFor="nc-parent">
               {copy.collections.parentLabel}
             </label>
-            <select
-              className="field-select"
-              data-psb="collection-create-parent"
+            <Select
+              dataPsb="collection-create-parent"
               disabled={readOnly || props.creating}
               id="nc-parent"
-              onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                props.onCreateParentChange(event.target.value)
-              }
+              onValueChange={props.onCreateParentChange}
+              options={[
+                { value: '', label: text.parentRoot },
+                ...props.createParentOptions.map((option) => ({
+                  value: option.id,
+                  label: option.name,
+                })),
+              ]}
               value={props.createParentId}
-            >
-              <option value="">{text.parentRoot}</option>
-              {props.createParentOptions.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.name}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           {props.createError !== null ? (
             <p className="col-modal-error" role="alert">
@@ -1960,23 +1957,20 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             <label className="insp-label" htmlFor="rp-parent">
               {text.reparentLabel}
             </label>
-            <select
-              className="field-select"
-              data-psb="collection-reparent-select"
+            <Select
+              dataPsb="collection-reparent-select"
               disabled={readOnly || props.opSaving}
               id="rp-parent"
-              onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                props.onReparentDraftChange(event.target.value)
-              }
+              onValueChange={props.onReparentDraftChange}
+              options={[
+                { value: '', label: text.parentRoot },
+                ...props.reparentOptions.map((option) => ({
+                  value: option.id,
+                  label: option.name,
+                })),
+              ]}
               value={props.reparentDraft}
-            >
-              <option value="">{text.parentRoot}</option>
-              {props.reparentOptions.map((option) => (
-                <option key={option.id} value={option.id}>
-                  {option.name}
-                </option>
-              ))}
-            </select>
+            />
           </div>
           {props.outcome?.kind === 'failed' ? (
             <p className="col-modal-error" role="alert">
@@ -2613,27 +2607,18 @@ function DeleteCollectionDialog(props: {
                   value="reparent"
                 />
                 <span>{extra.deleteReparentOption}</span>
-                <select
-                  aria-label={extra.deleteReparentTargetAria}
-                  className="field-select"
+                <Select
+                  className="del-col-target-select"
                   disabled={props.readOnly || running || strategyKind !== 'reparent'}
-                  onChange={(event: ChangeEvent<HTMLSelectElement>) =>
-                    setTargetParentId(event.target.value)
-                  }
-                  style={{
-                    maxWidth: '170px',
-                    height: '26px',
-                    padding: '2px 6px',
-                    fontSize: '12px',
-                  }}
+                  label={extra.deleteReparentTargetAria}
+                  onValueChange={setTargetParentId}
+                  options={otherTargets.map((target) => ({
+                    value: target.id,
+                    label: target.name,
+                  }))}
+                  size="sm"
                   value={resolvedTargetId}
-                >
-                  {otherTargets.map((target) => (
-                    <option key={target.id} value={target.id}>
-                      {target.name}
-                    </option>
-                  ))}
-                </select>
+                />
               </label>
             ) : null}
             <label className="del-col-radio">

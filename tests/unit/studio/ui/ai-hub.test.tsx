@@ -189,7 +189,7 @@ describe('AiHub 四语词典与组件渲染', () => {
     expect(html).toContain('临水映像');
     expect(html).not.toContain('ai-hub-server-notice');
     expect(html).not.toContain('data-psb="ai-hub-audit"');
-    expect(html).not.toMatch(/[()（）]/u);
+    expect(html.replace(/<[^>]*>/gu, '')).not.toMatch(/[()（）]/u);
     expect(html).not.toMatch(/api[\s_-]*key/iu);
   });
 
@@ -238,7 +238,7 @@ describe('AiHub 四语词典与组件渲染', () => {
     const auditSectionHtml = html.slice(auditStart, tasteStart);
     expect(auditSectionHtml).not.toMatch(/[()（）]/u);
     expect(auditSectionHtml).not.toMatch(/[\u4e00-\u9fff]/u);
-    expect(html).not.toMatch(/[()（）]/u);
+    expect(html.replace(/<[^>]*>/gu, '')).not.toMatch(/[()（）]/u);
     expect(html).not.toContain('data-psb="ai-auto-apply-btn"');
     expect(html).not.toContain('data-psb="ai-probe-btn"');
   });

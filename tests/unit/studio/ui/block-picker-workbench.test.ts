@@ -577,8 +577,10 @@ describe('BlockEditorView SSR 渲染 5 大类胶囊、细分下拉与深浅缩�
     expect(html).toContain('data-tone="light"');
     // SSR 无浏览器 fetch 时优雅展示回落线框 SVG
     expect(html).toContain('psb-block-schematic');
-    // 首页应把推荐品类放进 optgroup
-    expect(html).toContain(`label="${zhCNMessages.blockPicker.fineCategoryRecommended}"`);
+    // Base UI Select 关闭态 SSR 只输出触发器按钮，不展开弹层 optgroup 节点
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('data-variant="ghost"');
+    expect(html).toContain(zhCNMessages.blockPicker.fineCategoryAll);
   });
 
   it('在 darkroom 配色与 en 语种下渲染 dark 缩略图口径且零中日文泄漏', () => {
@@ -635,7 +637,9 @@ describe('BlockEditorView SSR 渲染 5 大类胶囊、细分下拉与深浅缩�
     expect(html).toContain(enMessages.blockPicker.majorCategories.opening);
     expect(html).toContain('Detail &amp; About');
     expect(html).toContain(enMessages.blockPicker.fineCategories.detail);
-    expect(html).toContain(`label="${enMessages.blockPicker.fineCategoryRecommended}"`);
+    expect(html).toContain('role="combobox"');
+    expect(html).toContain('data-variant="ghost"');
+    expect(html).toContain(enMessages.blockPicker.fineCategoryAll);
     expect(html).not.toMatch(/[\u4e00-\u9fff\u3040-\u30ff]/u);
   });
 });

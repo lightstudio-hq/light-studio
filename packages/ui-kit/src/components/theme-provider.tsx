@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 
 /**
@@ -67,13 +67,45 @@ export function syncPortalThemes(theme: ThemeName): void {
 }
 
 function ThemeEffectBridge(props: { readonly theme: ThemeName; readonly persist: boolean }): null {
+  const prevThemeRef = useRef<ThemeName | null>(null);
+
   useEffect(() => {
+    const isSwitching = prevThemeRef.current !== null && prevThemeRef.current !== props.theme;
+    prevThemeRef.current = props.theme;
+
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+
+    if (isSwitching && typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-theme-switching', 'true');
+    }
+
     syncPortalThemes(props.theme);
+
+    if (isSwitching && typeof document !== 'undefined') {
+      void document.documentElement.offsetHeight;
+      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+        raf1 = window.requestAnimationFrame(() => {
+          raf2 = window.requestAnimationFrame(() => {
+            document.documentElement.removeAttribute('data-theme-switching');
+          });
+        });
+      } else {
+        document.documentElement.removeAttribute('data-theme-switching');
+      }
+    }
+
     if (props.persist) {
       writeStoredTheme(props.theme);
     }
     if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
-      return undefined;
+      return () => {
+        if (raf1 !== null && typeof window !== 'undefined') window.cancelAnimationFrame(raf1);
+        if (raf2 !== null && typeof window !== 'undefined') window.cancelAnimationFrame(raf2);
+        if (isSwitching && typeof document !== 'undefined') {
+          document.documentElement.removeAttribute('data-theme-switching');
+        }
+      };
     }
     const observer = new MutationObserver((records) => {
       for (const record of records) {
@@ -89,6 +121,11 @@ function ThemeEffectBridge(props: { readonly theme: ThemeName; readonly persist:
     }
     return () => {
       observer.disconnect();
+      if (raf1 !== null && typeof window !== 'undefined') window.cancelAnimationFrame(raf1);
+      if (raf2 !== null && typeof window !== 'undefined') window.cancelAnimationFrame(raf2);
+      if (isSwitching && typeof document !== 'undefined') {
+        document.documentElement.removeAttribute('data-theme-switching');
+      }
     };
   }, [props.theme, props.persist]);
 

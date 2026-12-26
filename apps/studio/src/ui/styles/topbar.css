@@ -586,6 +586,15 @@
   }
 }
 
+@media (max-width: 1060px) {
+  .psb-app-shell[data-editor='true'] .psb-topbar-check-pill {
+    max-width: 108px;
+    padding: 0 7px;
+    gap: 5px;
+    font-size: 12px;
+  }
+}
+
 /* 自托管登录/初始化门（Soft-Arc 20px 无框基础布局） */
 .psb-auth-gate {
   display: grid;

@@ -3,7 +3,7 @@
  */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { BadgeCheckIcon, PlusIcon, TrashIcon } from '@psb/ui-kit';
+import { BadgeCheckIcon, PlusIcon, Select, TrashIcon } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import { localeDisplayName, SUPPORTED_SITE_LOCALES } from './site-locales-model.js';
@@ -191,20 +191,18 @@ export function SiteLocalesEditor(props: SiteLocalesEditorProps): ReactElement {
 
       {availableToAdd.length > 0 ? (
         <div className="psb-locales-add-row">
-          <select
-            aria-label={copy.addSelectLabel}
-            className="field-select"
-            data-psb="site-locale-add-select"
+          <Select
+            dataPsb="site-locale-add-select"
             disabled={disabled}
-            onChange={(event) => setPickedLocale(event.target.value)}
+            label={copy.addSelectLabel}
+            onValueChange={setPickedLocale}
+            options={availableToAdd.map((loc) => ({
+              value: loc,
+              label: `${localeDisplayName(loc)} · ${loc}`,
+            }))}
+            size="sm"
             value={selectedAdd}
-          >
-            {availableToAdd.map((loc) => (
-              <option key={loc} value={loc}>
-                {`${localeDisplayName(loc)} · ${loc}`}
-              </option>
-            ))}
-          </select>
+          />
           <button
             className="psb-icon-action-btn"
             data-psb="site-locale-add-btn"

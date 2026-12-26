@@ -127,8 +127,7 @@ describe('Studio UI origin labels and project custom block diagnostics', () => {
     );
 
     expect(inspectorHtml).toContain('本站自定义');
-    expect(inspectorHtml).toContain('>画册头图</option>');
-    expect(inspectorHtml).not.toContain('画册头图 (官方板块)');
     expect(inspectorHtml).toContain('折叠问答 (本站自定义)');
+    expect(inspectorHtml).not.toContain('画册头图 (官方板块)');
   });
 });

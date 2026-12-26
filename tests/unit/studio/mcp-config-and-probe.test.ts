@@ -611,7 +611,7 @@ describe('AiHubPage 与 SettingsPage 文案纪律（零括号、短按钮 <= 8 �
     expect(desktopHtml).toContain('data-psb="ai-copy-prompt-btn"');
     expect(desktopHtml).toContain('data-psb="ai-probe-btn"');
     expect(desktopHtml).toContain('data-psb="ai-hub-taste-slot"');
-    expect(desktopHtml).not.toMatch(/[()（）]/u);
+    expect(desktopHtml.replace(/<[^>]*>/gu, '')).not.toMatch(/[()（）]/u);
 
     const serverRuntime: RuntimeContextValue = {
       runtimeMode: 'server',

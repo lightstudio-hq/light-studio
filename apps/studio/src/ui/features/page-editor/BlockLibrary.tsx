@@ -1,7 +1,7 @@
 import { blockCatalogKey } from './block-editor-model.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { InlineAlert } from '@psb/ui-kit';
+import { InlineAlert, Select } from '@psb/ui-kit';
 import type { StudioClient } from '../../data/client.js';
 import type { AppDiagnostic, BlockPreviewTone } from '../../data/types.js';
 import { pickText, useUiLanguage, type Locale } from '../../app/messages.js';
@@ -392,18 +392,22 @@ export function BlockLibrary(props: {
       {categories.length < 2 ? null : (
         <label className="psb-block-library-cat">
           <span>{text.category}</span>
-          <select
-            value={category}
-            onChange={(event) => {
-              setCategory(event.target.value);
+          <Select
+            label={text.category}
+            onValueChange={(nextValue) => {
+              setCategory(nextValue);
               setVisibleCount(LIBRARY_BATCH_SIZE);
             }}
-          >
-            <option value="">{text.all}</option>
-            {categories.map((entry) => (
-              <option key={entry}>{entry}</option>
-            ))}
-          </select>
+            options={[
+              { value: '', label: text.all },
+              ...categories.map((entry) => ({
+                value: entry,
+                label: entry,
+              })),
+            ]}
+            size="sm"
+            value={category}
+          />
         </label>
       )}
 

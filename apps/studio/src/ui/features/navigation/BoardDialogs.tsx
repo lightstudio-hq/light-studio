@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import type { ReactElement } from 'react';
-import { ConfirmDialog, InlineAlert, SideDialog } from '@psb/ui-kit';
+import { ConfirmDialog, InlineAlert, Select, SideDialog } from '@psb/ui-kit';
 
 import {
   errorKindLabels,
@@ -355,18 +355,18 @@ export function NavOrderDrawer(props: {
 
         {candidates.length > 0 && !props.readOnly ? (
           <div className="psb-inline-row">
-            <select
-              className="psb-select"
-              onChange={(event) => setCandidateId(event.target.value)}
+            <Select
+              label={navText.addChoose}
+              onValueChange={setCandidateId}
+              options={[
+                { value: '', label: navText.addChoose },
+                ...candidates.map((p) => ({
+                  value: p.id,
+                  label: p.title,
+                })),
+              ]}
               value={candidateId}
-            >
-              <option value="">{navText.addChoose}</option>
-              {candidates.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.title}
-                </option>
-              ))}
-            </select>
+            />
             <button
               className="psb-button psb-button--secondary psb-button--sm"
               disabled={candidateId === ''}

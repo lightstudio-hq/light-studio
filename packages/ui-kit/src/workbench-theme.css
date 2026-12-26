@@ -280,6 +280,7 @@
   --psb-z-lightbox-backdrop: 900;
   --psb-z-lightbox: 910;
   --psb-z-toast: 950;
+  --psb-z-select-popup: 1100;
   --psb-shadow-card: inset 0 1px 0 rgb(255 255 255 / 5%), 0 4px 18px rgb(0 0 0 / 24%);
   --psb-shadow-popover: 0 16px 38px rgb(0 0 0 / 48%), 0 4px 12px rgb(0 0 0 / 24%);
   --psb-shadow-overlay: 0 20px 50px rgb(0 0 0 / 54%), 0 4px 14px rgb(0 0 0 / 26%);
@@ -449,4 +450,10 @@
   .psb-dialog-portal *::after {
     animation-duration: 1ms !important;
   }
+}
+
+:root[data-theme-switching='true'] *,
+:root[data-theme-switching='true'] *::before,
+:root[data-theme-switching='true'] *::after {
+  transition-duration: 0ms !important;
 }

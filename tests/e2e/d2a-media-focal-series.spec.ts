@@ -22,6 +22,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { expect, test, type Page } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const WORKSPACE_PARENT = resolve(REPO_ROOT, '../..');
@@ -434,9 +435,9 @@ test.describe('D2-A 实机全链路验收：无损 90° 旋转、焦点准星三
       .not.toBeNull();
 
     // 画幅筛选切到「竖图」立即可筛出刚才由横变竖的「旷野独帧」
-    await page.locator('[data-psb="media-filter-aspect"]').selectOption('port');
+    await selectUiOption(page, page.locator('[data-psb="media-filter-aspect"]'), 'port');
     await expect(singleTile).toBeVisible();
-    await page.locator('[data-psb="media-filter-aspect"]').selectOption('all');
+    await selectUiOption(page, page.locator('[data-psb="media-filter-aspect"]'), 'all');
     await waitForImagesIn(page, '[data-psb="media-tile"]');
     await waitForImagesIn(page, '[data-psb="mi-focal-stage"]');
 

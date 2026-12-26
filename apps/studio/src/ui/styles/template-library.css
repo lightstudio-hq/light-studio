@@ -587,7 +587,7 @@
 .tl-facet-track-wrap {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
+  gap: 12px;
   min-width: 0;
   width: 100%;
 }
@@ -621,9 +621,9 @@
 }
 
 .tl-facet-row--expandable.is-overflowing:not(.is-expanded) .tl-pill-row {
-  padding-right: 28px;
-  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
-  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
+  padding-right: 40px;
+  mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 44px), transparent 100%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 44px), transparent 100%);
 }
 
 .tl-facet-row--expandable.is-expanded .tl-pill-row {
@@ -2002,7 +2002,7 @@
   }
 }
 
-@media (max-width: 1080px) {
+@media (max-width: 1480px) {
   .tl-facet-matrix {
     grid-template-columns: 1fr;
     gap: 8px;

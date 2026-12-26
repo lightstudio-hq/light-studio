@@ -14,6 +14,7 @@
  * 设备）；阈值沿用配置里的 maxDiffPixelRatio 0.001。
  */
 import { expect, test } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const HOME_PAGE_ID = '01JD8Q2W3X4Y5Z6A7B8C9D0E3H';
 const LEGACY_PAGE_ID = '01JD8Q2W3X4Y5Z6A7B8C9D0E6K';
@@ -58,13 +59,25 @@ test('S6C-VIS-01/02 composition installed state and failed-save diagnostic state
   // 清空首块的必需内容绑定后保存并触发预览失败（既有 e2e 尾段同流程）。
   const inspector = page.getByRole('region', { name: '检查器', exact: true });
   await rows.last().click();
-  await inspector.getByRole('combobox', { name: '内容绑定', exact: true }).selectOption('works');
+  await selectUiOption(
+    page,
+    inspector.getByRole('combobox', { name: '内容绑定', exact: true }),
+    'works',
+  );
   await inspector.getByLabel('content', { exact: true }).selectOption([WORK_ID]);
   await rows.first().click();
-  await inspector.getByRole('combobox', { name: '内容绑定', exact: true }).selectOption('works');
+  await selectUiOption(
+    page,
+    inspector.getByRole('combobox', { name: '内容绑定', exact: true }),
+    'works',
+  );
   await inspector.getByLabel('content', { exact: true }).selectOption([WORK_ID]);
   await rows.first().click();
-  await inspector.getByRole('combobox', { name: '内容绑定', exact: true }).selectOption('');
+  await selectUiOption(
+    page,
+    inspector.getByRole('combobox', { name: '内容绑定', exact: true }),
+    '',
+  );
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByText('已保存', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '预览', exact: true }).click();

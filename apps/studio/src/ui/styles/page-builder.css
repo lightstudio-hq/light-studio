@@ -1870,8 +1870,22 @@
   gap: 8px;
 }
 
-.psb-block-editor .tpl-subcat-select,
-:root[data-theme='light'] .psb-block-editor .tpl-subcat-select {
+.psb-block-editor .tpl-subcat-select.psb-select-trigger,
+:root[data-theme='light'] .psb-block-editor .tpl-subcat-select.psb-select-trigger {
+  width: 0;
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  background-image: none;
+  color: var(--psb-text-muted);
+  font-size: var(--psb-text-note, 13px);
+  font-weight: 500;
+}
+
+.psb-block-editor select.tpl-subcat-select,
+:root[data-theme='light'] .psb-block-editor select.tpl-subcat-select {
   width: 0;
   flex: 1 1 0%;
   min-width: 0;
@@ -1889,15 +1903,15 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .psb-block-editor .tpl-subcat-select:hover:not(:disabled),
-  :root[data-theme='light'] .psb-block-editor .tpl-subcat-select:hover:not(:disabled) {
+  .psb-block-editor select.tpl-subcat-select:hover:not(:disabled),
+  :root[data-theme='light'] .psb-block-editor select.tpl-subcat-select:hover:not(:disabled) {
     background-color: var(--psb-action-hover-bg, var(--psb-hover-subtle));
     color: var(--psb-text);
   }
 }
 
-.psb-block-editor .tpl-subcat-select:focus,
-:root[data-theme='light'] .psb-block-editor .tpl-subcat-select:focus {
+.psb-block-editor select.tpl-subcat-select:focus,
+:root[data-theme='light'] .psb-block-editor select.tpl-subcat-select:focus {
   box-shadow: var(--psb-focus);
   color: var(--psb-text);
   outline: none;
@@ -3764,10 +3778,6 @@ dialog[role='alertdialog']:has(> .psb-composition-dialog-actions) > p {
     margin: 0;
   }
 
-  .psb-editor-save-indicator {
-    display: none;
-  }
-
   .psb-editor-top-save [data-psb='save-page'] {
     min-block-size: 32px;
     padding: 0 14px;
@@ -4715,4 +4725,66 @@ progress.psb-editor-loading-spinner:indeterminate {
   > button[data-fluid-active='true']:focus-visible {
   outline: none;
   box-shadow: var(--psb-focus);
+}
+
+/* 窄于 1120px 隐藏保存状态文字，保证 1280px 笔记本仍可见“有未保存的修改 / 已保存” */
+@media (max-width: 1120px) {
+  .psb-editor-save-indicator {
+    display: none;
+  }
+}
+
+/* 窄于 1060px 编辑器顶栏收紧，保证 900×600 下左/中/右三区零重叠 */
+@media (max-width: 1060px) {
+  .psb-app-shell[data-editor='true'] .psb-topbar {
+    gap: 4px;
+    padding-inline: 8px;
+  }
+
+  .psb-app-shell[data-editor='true'] .psb-topbar-right {
+    gap: 3px;
+  }
+
+  .psb-editor-top-left .btn[data-psb='editor-back'],
+  :is(.topbar, .psb-topbar) .psb-editor-top-left .btn.btn-sm[data-psb='editor-back'],
+  :root[data-theme='light']
+    :is(.topbar, .psb-topbar)
+    .psb-editor-top-left
+    .btn.btn-sm[data-psb='editor-back'] {
+    width: 30px;
+    height: 30px;
+    min-inline-size: 30px;
+    min-block-size: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .psb-editor-top-left [data-psb='editor-back'] span {
+    display: none;
+  }
+
+  .ed-page-switcher [data-psb='builder-page-switcher'] {
+    min-width: 64px;
+    max-width: 96px;
+    padding: 0 7px;
+  }
+
+  .psb-editor-switcher-title {
+    max-width: 72px;
+  }
+
+  .psb-editor-top-center .ed-mode-btn svg,
+  .psb-editor-top-center .tb-sep {
+    display: none;
+  }
+
+  .psb-editor-top-center .ed-mode-tabs[data-fluid-mode='stretchy-pill'] .ed-mode-btn {
+    padding: 0 7px;
+    font-size: 12.5px;
+  }
+
+  .psb-editor-top-save [data-psb='save-page'] {
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
 }

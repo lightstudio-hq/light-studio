@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 test('block editor empty, populated, narrow and real mobile preview states', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 });
@@ -23,7 +24,11 @@ test('block editor empty, populated, narrow and real mobile preview states', asy
   for (let index = 0; index < 2; index += 1) {
     await rows.nth(index).click();
     const inspector = page.getByRole('region', { name: '检查器', exact: true });
-    await inspector.getByRole('combobox', { name: '内容绑定', exact: true }).selectOption('works');
+    await selectUiOption(
+      page,
+      inspector.getByRole('combobox', { name: '内容绑定', exact: true }),
+      'works',
+    );
     await inspector
       .getByLabel('content', { exact: true })
       .selectOption(['01JD8Q2W3X4Y5Z6A7B8C9D0E2G']);

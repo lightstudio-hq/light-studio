@@ -11,6 +11,7 @@ import {
   KeyIcon,
   LockIcon,
   PulseIcon,
+  Select,
   TrashIcon,
   useFluidTabIndicator,
 } from '@psb/ui-kit';
@@ -191,19 +192,20 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
               </div>
               <div className="pub-sync-field">
                 <label htmlFor={`${uid}-cf-env`}>{copy.fields.cfEnvironment}</label>
-                <select
+                <Select
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-cf-env`}
-                  onChange={(e) =>
+                  onValueChange={(nextValue) =>
                     props.onChangeForm({
-                      cfEnvironment: e.target.value === 'preview' ? 'preview' : 'production',
+                      cfEnvironment: nextValue === 'preview' ? 'preview' : 'production',
                     })
                   }
+                  options={[
+                    { value: 'production', label: copy.fields.cfEnvProd },
+                    { value: 'preview', label: copy.fields.cfEnvPreview },
+                  ]}
                   value={props.form.cfEnvironment}
-                >
-                  <option value="production">{copy.fields.cfEnvProd}</option>
-                  <option value="preview">{copy.fields.cfEnvPreview}</option>
-                </select>
+                />
               </div>
               <div className="pub-sync-field pub-sync-field-wide">
                 <label htmlFor={`${uid}-cf-dom`}>{copy.fields.customDomainOptional}</label>
@@ -253,19 +255,20 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
               </div>
               <div className="pub-sync-field">
                 <label htmlFor={`${uid}-gh-dir`}>{copy.fields.ghPublishDir}</label>
-                <select
+                <Select
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-gh-dir`}
-                  onChange={(e) =>
+                  onValueChange={(nextValue) =>
                     props.onChangeForm({
-                      ghPublishDir: e.target.value === '/docs' ? '/docs' : '/',
+                      ghPublishDir: nextValue === '/docs' ? '/docs' : '/',
                     })
                   }
+                  options={[
+                    { value: '/', label: copy.fields.ghDirRoot },
+                    { value: '/docs', label: copy.fields.ghDirDocs },
+                  ]}
                   value={props.form.ghPublishDir}
-                >
-                  <option value="/">{copy.fields.ghDirRoot}</option>
-                  <option value="/docs">{copy.fields.ghDirDocs}</option>
-                </select>
+                />
               </div>
               <div className="pub-sync-field pub-sync-field-wide">
                 <label htmlFor={`${uid}-gh-dom`}>{copy.fields.customDomainOptional}</label>

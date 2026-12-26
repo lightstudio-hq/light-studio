@@ -308,8 +308,8 @@
 .media-browse-pane .media-filter-bar {
   height: auto;
   min-height: 46px;
-  padding: 8px 20px;
-  gap: 8px;
+  padding: 8px 16px;
+  gap: 6px;
   border-bottom: 0;
   background: var(--psb-bg, var(--surface-high));
   flex-wrap: nowrap;
@@ -324,13 +324,13 @@
   min-width: 0;
 }
 
-/* 筛选条单行排版：1440×900 下搜索框 + 4 下拉 + 全选/反选 + 视图切换严守单行 */
+/* 筛选条单行排版：1280×800 双侧栏展开及 1440×900 下严守单行不裁切 */
 .media-browse-pane .media-filter-bar .media-search-input {
-  flex: 1 1 156px;
-  min-width: 148px;
-  max-width: 256px;
+  flex: 1 1 116px;
+  min-width: 108px;
+  max-width: 240px;
   height: 34px;
-  padding: 0 13px;
+  padding: 0 11px;
   border-radius: var(--psb-radius-pill, 9999px);
   border: 1px solid transparent;
   background: var(--psb-input-bg, #1e232d);
@@ -365,11 +365,30 @@
   outline: none;
 }
 
-/* 4 个筛选下拉：静默纯文字 + 箭头（零灰胶囊、零边框），仅悬停轻柔晕染 */
-.media-browse-pane .media-filter-bar .media-filter-select,
-.media-sub-toolbar .media-filter-select,
-:root[data-theme='light'] .media-browse-pane .media-filter-bar .media-filter-select,
-:root[data-theme='light'] .media-sub-toolbar .media-filter-select {
+/* 4 个筛选下拉：Base UI Select 胶囊样式（仅控布局尺寸，外观与箭头由 @psb/ui-kit 提供） */
+.media-browse-pane .media-filter-bar .media-filter-select.psb-select-trigger,
+.media-sub-toolbar .media-filter-select.psb-select-trigger {
+  width: auto;
+  min-width: 0;
+  max-width: 132px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  gap: 4px;
+  font-size: 12.5px;
+  background-image: none;
+}
+
+@media (max-width: 1180px) {
+  .media-browse-pane .media-filter-bar {
+    flex-wrap: wrap;
+  }
+}
+
+.media-browse-pane .media-filter-bar select.media-filter-select,
+.media-sub-toolbar select.media-filter-select,
+:root[data-theme='light'] .media-browse-pane .media-filter-bar select.media-filter-select,
+:root[data-theme='light'] .media-sub-toolbar select.media-filter-select {
   appearance: none;
   -webkit-appearance: none;
   width: auto;
@@ -394,15 +413,15 @@
   transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
 
-:root[data-theme='light'] .media-browse-pane .media-filter-bar .media-filter-select,
-:root[data-theme='light'] .media-sub-toolbar .media-filter-select {
+:root[data-theme='light'] .media-browse-pane .media-filter-bar select.media-filter-select,
+:root[data-theme='light'] .media-sub-toolbar select.media-filter-select {
   background-color: var(--psb-action-bg, transparent);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23525d70' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .media-browse-pane .media-filter-bar .media-filter-select:hover:not(:disabled),
-  .media-sub-toolbar .media-filter-select:hover:not(:disabled) {
+  .media-browse-pane .media-filter-bar select.media-filter-select:hover:not(:disabled),
+  .media-sub-toolbar select.media-filter-select:hover:not(:disabled) {
     background-color: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
     border-color: transparent;
   }
@@ -410,15 +429,15 @@
   :root[data-theme='light']
     .media-browse-pane
     .media-filter-bar
-    .media-filter-select:hover:not(:disabled),
-  :root[data-theme='light'] .media-sub-toolbar .media-filter-select:hover:not(:disabled) {
+    select.media-filter-select:hover:not(:disabled),
+  :root[data-theme='light'] .media-sub-toolbar select.media-filter-select:hover:not(:disabled) {
     background-color: var(--psb-action-hover-bg, rgb(15 23 42 / 5.5%));
     border-color: transparent;
   }
 }
 
-.media-browse-pane .media-filter-bar .media-filter-select:focus-visible,
-.media-sub-toolbar .media-filter-select:focus-visible {
+.media-browse-pane .media-filter-bar select.media-filter-select:focus-visible,
+.media-sub-toolbar select.media-filter-select:focus-visible {
   border-color: var(--psb-accent, var(--accent));
   box-shadow: var(--psb-focus);
   outline: none;
@@ -1156,11 +1175,22 @@
   font-weight: var(--psb-weight-semibold, 600);
 }
 
-.media-browse-pane .batch-dock[data-psb='media-batch-dock'] .batch-col-select,
+.media-browse-pane .batch-dock[data-psb='media-batch-dock'] .batch-col-select.psb-select-trigger {
+  width: auto;
+  min-width: 112px;
+  max-width: 180px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+  background-image: none;
+}
+
+.media-browse-pane .batch-dock[data-psb='media-batch-dock'] select.batch-col-select,
 :root[data-theme='light']
   .media-browse-pane
   .batch-dock[data-psb='media-batch-dock']
-  .batch-col-select {
+  select.batch-col-select {
   appearance: none;
   -webkit-appearance: none;
   width: auto;
@@ -1188,7 +1218,7 @@
 :root[data-theme='light']
   .media-browse-pane
   .batch-dock[data-psb='media-batch-dock']
-  .batch-col-select {
+  select.batch-col-select {
   background-color: var(--psb-action-bg, transparent);
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23525d70' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5 6 7.5 9 4.5'/%3E%3C/svg%3E");
 }
@@ -1196,19 +1226,19 @@
 @media (hover: hover) and (pointer: fine) {
   .media-browse-pane
     .batch-dock[data-psb='media-batch-dock']
-    .batch-col-select:hover:not(:disabled) {
+    select.batch-col-select:hover:not(:disabled) {
     background-color: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
   }
 
   :root[data-theme='light']
     .media-browse-pane
     .batch-dock[data-psb='media-batch-dock']
-    .batch-col-select:hover:not(:disabled) {
+    select.batch-col-select:hover:not(:disabled) {
     background-color: var(--psb-action-hover-bg, rgb(15 23 42 / 5.5%));
   }
 }
 
-.media-browse-pane .batch-dock[data-psb='media-batch-dock'] .batch-col-select:focus-visible {
+.media-browse-pane .batch-dock[data-psb='media-batch-dock'] select.batch-col-select:focus-visible {
   border-color: var(--psb-accent, var(--accent));
   box-shadow: var(--psb-focus);
   outline: none;

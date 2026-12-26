@@ -36,6 +36,7 @@ import {
   PreviewFrame,
   SaveDock,
   SegmentedControl,
+  Select,
   SideDialog,
   Toast,
 } from '@psb/ui-kit';
@@ -1867,24 +1868,23 @@ function PageFields(props: {
       </div>
       <div className="psb-builder-field" data-testid="page-settings-structure">
         <label htmlFor="page-settings-parent">{settings.parentLabel}</label>
-        <select
-          id="page-settings-parent"
-          data-testid="page-settings-parent"
-          className="psb-input"
-          value={currentParentId === null ? '' : currentParentId}
+        <Select
+          dataTestId="page-settings-parent"
           disabled={settingsBusy}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-            const value = event.currentTarget.value;
+          id="page-settings-parent"
+          onValueChange={(value) => {
             void runStructure({ parentId: value === '' ? null : value });
           }}
-        >
-          <option value="">{settings.parentRoot}</option>
-          {parentOptions.map((page) => (
-            <option key={page.id} value={page.id}>
-              {page.title.trim() || text.untitled}
-            </option>
-          ))}
-        </select>
+          options={[
+            { value: '', label: settings.parentRoot },
+            ...parentOptions.map((page) => ({
+              value: page.id,
+              label: page.title.trim() || text.untitled,
+            })),
+          ]}
+          size="sm"
+          value={currentParentId === null ? '' : currentParentId}
+        />
         <div className="psb-inline-row">
           <button
             type="button"
@@ -2172,26 +2172,26 @@ function SourceEditor(props: {
     <>
       <div className="psb-builder-field">
         <label htmlFor={`module-${props.index}-source-mode`}>{fields.source}</label>
-        <select
+        <Select
+          dataTestId={`module-${props.index}-source-mode`}
           id={`module-${props.index}-source-mode`}
-          data-testid={`module-${props.index}-source-mode`}
-          className="psb-input"
-          value={props.source?.mode ?? ''}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-            const mode = event.currentTarget.value;
+          onValueChange={(mode) => {
             if (mode === 'follow' || mode === 'fixed') {
               props.handlers.onSourceModeChange(props.index, mode);
             }
           }}
-        >
-          <option value="" disabled>
-            {fields.chooseSource}
-          </option>
-          <option value="follow" disabled={props.options.collections.length === 0}>
-            {text.sourceLabels.follow}
-          </option>
-          <option value="fixed">{text.sourceLabels.fixed}</option>
-        </select>
+          options={[
+            {
+              value: 'follow',
+              label: text.sourceLabels.follow,
+              disabled: props.options.collections.length === 0,
+            },
+            { value: 'fixed', label: text.sourceLabels.fixed },
+          ]}
+          placeholder={fields.chooseSource}
+          size="sm"
+          value={props.source?.mode ?? ''}
+        />
       </div>
       {props.source?.mode === 'follow' ? (
         <FollowSourceEditor
@@ -2711,26 +2711,30 @@ function CatalogEntryEditor(props: {
       </div>
       <div className="psb-builder-field">
         <label htmlFor={`${testPrefix}-target-kind`}>{fields.target}</label>
-        <select
+        <Select
+          dataTestId={`${testPrefix}-target-kind`}
           id={`${testPrefix}-target-kind`}
-          data-testid={`${testPrefix}-target-kind`}
-          className="psb-input"
-          value={entry.target.kind}
-          onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-            const kind = event.currentTarget.value;
+          onValueChange={(kind) => {
             patch({
               target: targetOfKind(kind, props.options.pages, props.sections),
             });
           }}
-        >
-          <option value="page" disabled={props.options.pages.length === 0}>
-            {fields.targetKinds.page}
-          </option>
-          <option value="section" disabled={props.sections.length === 0}>
-            {fields.targetKinds.section}
-          </option>
-          <option value="missing">{fields.targetKinds.missing}</option>
-        </select>
+          options={[
+            {
+              value: 'page',
+              label: fields.targetKinds.page,
+              disabled: props.options.pages.length === 0,
+            },
+            {
+              value: 'section',
+              label: fields.targetKinds.section,
+              disabled: props.sections.length === 0,
+            },
+            { value: 'missing', label: fields.targetKinds.missing },
+          ]}
+          size="sm"
+          value={entry.target.kind}
+        />
       </div>
       {entry.target.kind === 'page' ? (
         <PageTargetSelect
@@ -2793,26 +2797,28 @@ function PageTargetSelect(props: {
   return (
     <div className="psb-builder-field">
       <label htmlFor={`${props.testPrefix}-target-page`}>{fields.targetPage}</label>
-      <select
+      <Select
+        dataTestId={`${props.testPrefix}-target-page`}
         id={`${props.testPrefix}-target-page`}
-        data-testid={`${props.testPrefix}-target-page`}
-        className="psb-input"
+        onValueChange={props.onChange}
+        options={[
+          ...(known
+            ? []
+            : [
+                {
+                  value: props.target.pageId,
+                  label: interpolate(fields.unknownPage, { id: props.target.pageId }),
+                  disabled: true,
+                },
+              ]),
+          ...props.pages.map((page) => ({
+            value: page.id,
+            label: page.title === '' ? page.id : page.title,
+          })),
+        ]}
+        size="sm"
         value={props.target.pageId}
-        onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-          props.onChange(event.currentTarget.value);
-        }}
-      >
-        {known ? null : (
-          <option value={props.target.pageId} disabled>
-            {interpolate(fields.unknownPage, { id: props.target.pageId })}
-          </option>
-        )}
-        {props.pages.map((page) => (
-          <option key={page.id} value={page.id}>
-            {page.title === '' ? page.id : page.title}
-          </option>
-        ))}
-      </select>
+      />
     </div>
   );
 }
@@ -2828,36 +2834,32 @@ function SectionTargetSelect(props: {
   return (
     <div className="psb-builder-field">
       <label htmlFor={`${props.testPrefix}-target-section`}>{fields.targetSection}</label>
-      <select
+      <Select
+        dataTestId={`${props.testPrefix}-target-section`}
         id={`${props.testPrefix}-target-section`}
-        data-testid={`${props.testPrefix}-target-section`}
-        className="psb-input"
-        value={String(props.target.index)}
-        onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-          props.onChange(Number(event.currentTarget.value));
+        onValueChange={(nextValue) => {
+          props.onChange(Number(nextValue));
         }}
-      >
-        {known ? null : (
-          <option
-            value={String(props.target.index)}
-            disabled
-            data-testid={`${props.testPrefix}-section-invalid`}
-          >
-            {interpolate(fields.sectionInvalid, { index: props.target.index })}
-          </option>
-        )}
-        {props.sections.map((section) => (
-          <option
-            key={section.index}
-            value={String(section.index)}
-            data-testid={`${props.testPrefix}-section-option-${section.index}`}
-          >
-            {interpolate(fields.sectionOption, {
+        options={[
+          ...(known
+            ? []
+            : [
+                {
+                  value: String(props.target.index),
+                  label: interpolate(fields.sectionInvalid, { index: props.target.index }),
+                  disabled: true,
+                },
+              ]),
+          ...props.sections.map((section) => ({
+            value: String(section.index),
+            label: interpolate(fields.sectionOption, {
               title: section.title === '' ? fields.untitledSection : section.title,
-            })}
-          </option>
-        ))}
-      </select>
+            }),
+          })),
+        ]}
+        size="sm"
+        value={String(props.target.index)}
+      />
       {known ? null : (
         <p className="psb-builder-hint" data-testid={`${props.testPrefix}-section-warning`}>
           {fields.sectionWarning}
@@ -2995,21 +2997,20 @@ export function WorkPickerGrid(props: {
       {props.collections === undefined || props.collections.length === 0 ? null : (
         <div className="psb-builder-field" data-testid="picker-work-by-collection">
           <span className="psb-builder-field-label">{pickers.byCollection}</span>
-          <select
-            className="psb-input"
-            data-testid="picker-work-collection"
+          <Select
+            dataTestId="picker-work-collection"
+            label={pickers.byCollection}
+            onValueChange={setCollectionId}
+            options={[
+              { value: '', label: '—' },
+              ...props.collections.map((collection) => ({
+                value: collection.id,
+                label: collection.name,
+              })),
+            ]}
+            size="sm"
             value={collectionId}
-            onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-              setCollectionId(event.currentTarget.value);
-            }}
-          >
-            <option value="">—</option>
-            {props.collections.map((collection) => (
-              <option key={collection.id} value={collection.id}>
-                {collection.name}
-              </option>
-            ))}
-          </select>
+          />
           <label className="psb-builder-check">
             <input
               type="checkbox"

@@ -45,7 +45,7 @@ describe('R2-B 多语言编辑器组件与未保存守卫', () => {
       expect(html).toContain('data-psb="site-locale-add-btn"');
       expect(html).toMatch(/data-psb="site-locale-remove-zh-CN"[^>]*disabled/);
       expect(html).not.toMatch(/data-psb="site-locale-remove-en"[^>]*disabled/);
-      expect(html).not.toMatch(/[()（）]/u);
+      expect(html.replace(/<[^>]*>/gu, '')).not.toMatch(/[()（）]/u);
     }
   });
 

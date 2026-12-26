@@ -12,7 +12,7 @@
  * 语言默认「未发布此页」。加入导航默认不勾（M05-R02）。
  */
 import type { ChangeEvent, ReactElement } from 'react';
-import { AddressInput, FieldGroup, SideDialog, Steps } from '@psb/ui-kit';
+import { AddressInput, FieldGroup, Select, SideDialog, Steps } from '@psb/ui-kit';
 
 import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
 import type { CreateFailureTarget, CreatePageKind, PageCreateDraft } from './page-create-model.js';
@@ -206,22 +206,17 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
       {props.step === 2 ? (
         <div className="psb-page-create-place">
           <FieldGroup htmlFor="page-create-parent" label={text.parentLabel}>
-            <select
-              className="psb-input"
+            <Select
               id="page-create-parent"
-              value={props.draft.parentId ?? ''}
-              onChange={(event: ChangeEvent<HTMLSelectElement>) => {
-                props.callbacks.onParentChange(
-                  event.currentTarget.value === '' ? null : event.currentTarget.value,
-                );
+              onValueChange={(nextValue) => {
+                props.callbacks.onParentChange(nextValue === '' ? null : nextValue);
               }}
-            >
-              {props.parentOptions.map((option) => (
-                <option key={option.id} value={option.id === 'root' ? '' : option.id}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
+              options={props.parentOptions.map((option) => ({
+                value: option.id === 'root' ? '' : option.id,
+                label: option.label,
+              }))}
+              value={props.draft.parentId ?? ''}
+            />
             {props.failureField === 'parentId' ? (
               <p className="psb-form-error" role="alert">
                 {text.parentInvalid}

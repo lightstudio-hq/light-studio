@@ -132,7 +132,7 @@ describe('MediaHostPage 四切页统一工作台（1:1 原型）', () => {
     expect(rawHtml).toContain('data-psb="library-rescan-exif"');
     expect(rawHtml).toContain('data-psb="media-import-link"');
     expect(rawHtml).toMatch(/aria-selected="true"[^>]*data-psb="media-tab-raw"/u);
-    expect(rawHtml).toMatch(/data-psb="media-filter-status"[^>]*disabled=""/u);
+    expect(rawHtml).toMatch(/disabled=""[^>]*data-psb="media-filter-status"/u);
     expect(rawHtml).toContain('data-psb="media-grid"');
     expect(rawHtml).toContain('未入作品的原图');
     expect(rawHtml).not.toContain('aria-label="港湾晨光"');

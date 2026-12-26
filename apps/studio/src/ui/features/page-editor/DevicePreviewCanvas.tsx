@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import type { PageLayout } from '@psb/core-schema';
-import { ArrowLeftIcon, ChevronRightIcon, useFluidTabIndicator } from '@psb/ui-kit';
+import { ArrowLeftIcon, ChevronRightIcon, Select, useFluidTabIndicator } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { pageEditorHash, routeToHash } from '../../app/router.js';
@@ -766,18 +766,18 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
       props.works.length > 0 ? (
         <div className="detail-preview-bar" data-psb="detail-preview-bar">
           <span className="psb-detail-preview-label">{ct.detailWorkLabel}</span>
-          <select
-            aria-label={ct.detailWorkAria}
-            className="field-select psb-detail-preview-select"
-            onChange={(event) => setSelectedDetailWorkId(event.target.value)}
+          <Select
+            className="psb-detail-preview-select"
+            label={ct.detailWorkAria}
+            onValueChange={setSelectedDetailWorkId}
+            options={props.works.map((w) => ({
+              value: w.id,
+              label: w.title,
+            }))}
+            size="sm"
             value={effectiveDetailWorkId}
-          >
-            {props.works.map((w) => (
-              <option key={w.id} value={w.id}>
-                {w.title}
-              </option>
-            ))}
-          </select>
+            variant="pill"
+          />
         </div>
       ) : null}
 

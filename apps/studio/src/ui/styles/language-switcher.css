@@ -186,6 +186,17 @@
   }
 }
 
+@media (max-width: 1060px) {
+  .psb-app-shell[data-editor='true'] .psb-lang-trigger {
+    padding: 0 6px;
+    gap: 2px;
+  }
+
+  .psb-app-shell[data-editor='true'] .psb-lang-trigger__label {
+    display: none;
+  }
+}
+
 @media (max-width: 720px) {
   .psb-lang-cards {
     gap: 14px;

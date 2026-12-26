@@ -22,6 +22,7 @@ import {
   PlugIcon,
   PulseIcon,
   RefreshIcon,
+  Select,
   ShieldCheckIcon,
   SparklesIcon,
   TerminalIcon,
@@ -1039,42 +1040,42 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             <div className="psb-ai-form-grid">
               <div className="psb-ai-field">
                 <label htmlFor="ai-token-scope">{copy.tokenScopeLabel}</label>
-                <select
-                  data-psb="ai-token-scope-select"
+                <Select
+                  dataPsb="ai-token-scope-select"
                   disabled={readOnly || tokenBusy}
                   id="ai-token-scope"
-                  onChange={(event) => {
-                    setTokenScope(event.target.value as McpTokenScopeView);
+                  onValueChange={(nextValue) => {
+                    setTokenScope(nextValue as McpTokenScopeView);
                   }}
+                  options={[
+                    { value: 'read-only', label: copy.tokenScopeReadOnly },
+                    { value: 'read-write', label: copy.tokenScopeReadWrite },
+                  ]}
                   value={tokenScope}
-                >
-                  <option value="read-only">{copy.tokenScopeReadOnly}</option>
-                  <option value="read-write">{copy.tokenScopeReadWrite}</option>
-                </select>
+                />
               </div>
               <div className="psb-ai-field">
                 <label htmlFor="ai-token-expiry">{copy.tokenExpiryLabel}</label>
-                <select
-                  data-psb="ai-token-expiry-select"
+                <Select
+                  dataPsb="ai-token-expiry-select"
                   disabled={readOnly || tokenBusy}
                   id="ai-token-expiry"
-                  onChange={(event) => {
-                    setTokenExpiryPreset(event.target.value as TokenExpiryPreset);
+                  onValueChange={(nextValue) => {
+                    setTokenExpiryPreset(nextValue as TokenExpiryPreset);
                   }}
-                  value={tokenExpiryPreset}
-                >
-                  {TOKEN_EXPIRY_PRESETS.map((preset) => (
-                    <option key={preset} value={preset}>
-                      {preset === 'never'
+                  options={TOKEN_EXPIRY_PRESETS.map((preset) => ({
+                    value: preset,
+                    label:
+                      preset === 'never'
                         ? copy.tokenExpiryNever
                         : preset === '7d'
                           ? copy.tokenExpiry7d
                           : preset === '30d'
                             ? copy.tokenExpiry30d
-                            : copy.tokenExpiry90d}
-                    </option>
-                  ))}
-                </select>
+                            : copy.tokenExpiry90d,
+                  }))}
+                  value={tokenExpiryPreset}
+                />
               </div>
             </div>
             <div className="psb-ai-inline-field">
@@ -1520,86 +1521,78 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           <div className="psb-ai-form-grid">
             <div className="psb-ai-field">
               <label htmlFor="taste-spacing">{copy.tasteSpacingLabel}</label>
-              <select
-                data-psb="ai-taste-spacing"
+              <Select
+                dataPsb="ai-taste-spacing"
                 disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-spacing"
-                onChange={(event) => {
-                  setTasteSpacing(event.target.value as TasteSpacingPreferenceView);
+                onValueChange={(nextValue) => {
+                  setTasteSpacing(nextValue as TasteSpacingPreferenceView);
                   setTasteStatus('dirty');
                   setTasteErrorKind(null);
                 }}
+                options={TASTE_SPACING_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: copy.tasteSpacingOptions[opt],
+                }))}
                 value={tasteSpacing}
-              >
-                {TASTE_SPACING_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {copy.tasteSpacingOptions[opt]}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div className="psb-ai-field">
               <label htmlFor="taste-tone">{copy.tasteToneLabel}</label>
-              <select
-                data-psb="ai-taste-tone"
+              <Select
+                dataPsb="ai-taste-tone"
                 disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-tone"
-                onChange={(event) => {
-                  setTasteTone(event.target.value as TasteTonePreferenceView);
+                onValueChange={(nextValue) => {
+                  setTasteTone(nextValue as TasteTonePreferenceView);
                   setTasteStatus('dirty');
                   setTasteErrorKind(null);
                 }}
+                options={TASTE_TONE_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: copy.tasteToneOptions[opt],
+                }))}
                 value={tasteTone}
-              >
-                {TASTE_TONE_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {copy.tasteToneOptions[opt]}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div className="psb-ai-field">
               <label htmlFor="taste-voice">{copy.tasteVoiceLabel}</label>
-              <select
-                data-psb="ai-taste-voice"
+              <Select
+                dataPsb="ai-taste-voice"
                 disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-voice"
-                onChange={(event) => {
-                  setTasteVoice(event.target.value as TasteVoicePreferenceView);
+                onValueChange={(nextValue) => {
+                  setTasteVoice(nextValue as TasteVoicePreferenceView);
                   setTasteStatus('dirty');
                   setTasteErrorKind(null);
                 }}
+                options={TASTE_VOICE_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: copy.tasteVoiceOptions[opt],
+                }))}
                 value={tasteVoice}
-              >
-                {TASTE_VOICE_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {copy.tasteVoiceOptions[opt]}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <div className="psb-ai-field">
               <label htmlFor="taste-watermark">{copy.tasteWatermarkLabel}</label>
-              <select
-                data-psb="ai-taste-watermark"
+              <Select
+                dataPsb="ai-taste-watermark"
                 disabled={readOnly || tasteStatus === 'saving'}
                 id="taste-watermark"
-                onChange={(event) => {
-                  setTasteWatermark(event.target.value as TasteWatermarkPreferenceView);
+                onValueChange={(nextValue) => {
+                  setTasteWatermark(nextValue as TasteWatermarkPreferenceView);
                   setTasteStatus('dirty');
                   setTasteErrorKind(null);
                 }}
+                options={TASTE_WATERMARK_OPTIONS.map((opt) => ({
+                  value: opt,
+                  label: copy.tasteWatermarkOptions[opt],
+                }))}
                 value={tasteWatermark}
-              >
-                {TASTE_WATERMARK_OPTIONS.map((opt) => (
-                  <option key={opt} value={opt}>
-                    {copy.tasteWatermarkOptions[opt]}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
 

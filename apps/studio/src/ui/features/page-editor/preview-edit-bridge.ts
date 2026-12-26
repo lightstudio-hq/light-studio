@@ -224,6 +224,7 @@ export function mountPreviewTextBridge(
 
   const slots = describeTextSlots(input);
   const chips: Element[] = [];
+  const traysByRoot = new Map<Element, HTMLElement>();
   const styleSession = new InlineStyleSession();
 
   const clear = (): void => {
@@ -237,7 +238,9 @@ export function mountPreviewTextBridge(
       element.classList.remove('psb-preview-editable');
     }
     for (const chip of doc.querySelectorAll('[data-psb-empty-slot]')) chip.remove();
+    for (const tray of doc.querySelectorAll('[data-psb-empty-slot-tray]')) tray.remove();
     chips.length = 0;
+    traysByRoot.clear();
   };
   clear();
 
@@ -250,6 +253,30 @@ export function mountPreviewTextBridge(
         : `${input.labels.sourcePrefix}${slot.source} · ${input.labels.editableHint}` +
           (slot.shared ? ` · ${input.labels.sharedWarning}` : '');
     if (slot.value.trim() === '') {
+      let tray = traysByRoot.get(root);
+      if (tray === undefined) {
+        const computedPos = doc.defaultView?.getComputedStyle?.(root)?.position;
+        if (computedPos === 'static') {
+          styleSession.set(root, { position: 'relative' });
+        }
+        tray = doc.createElement('div');
+        tray.dataset['psbEmptySlotTray'] = '1';
+        styleSession.set(tray, {
+          position: 'absolute',
+          left: '12px',
+          right: '12px',
+          bottom: '12px',
+          'z-index': '20',
+          display: 'flex',
+          'flex-wrap': 'wrap',
+          gap: '6px',
+          'max-width': 'calc(100% - 24px)',
+          'box-sizing': 'border-box',
+          'pointer-events': 'none',
+        });
+        root.appendChild(tray);
+        traysByRoot.set(root, tray);
+      }
       const chip = doc.createElement('button');
       chip.type = 'button';
       chip.className = 'psb-preview-empty-slot';
@@ -258,17 +285,24 @@ export function mountPreviewTextBridge(
       chip.textContent = input.labels.emptySlot.replace('{name}', slot.inputName);
       chip.setAttribute('aria-label', hint);
       styleSession.set(chip, {
-        display: 'inline-block',
-        margin: '0.25rem',
-        padding: '0.2rem 0.5rem',
-        border: '1px dashed rgba(92,156,255,0.55)',
-        'border-radius': '4px',
+        display: 'inline-flex',
+        'align-items': 'center',
+        'max-width': '100%',
+        'box-sizing': 'border-box',
+        margin: '0',
+        padding: '4px 10px',
+        border: '1px dashed rgba(92,156,255,0.65)',
+        'border-radius': '8px',
         background: 'rgba(19,22,29,0.92)',
         color: '#e6e8ed',
-        font: '12px/1.4 sans-serif',
+        font: '12px/1.35 sans-serif',
         cursor: 'pointer',
+        'pointer-events': 'auto',
+        'white-space': 'nowrap',
+        overflow: 'hidden',
+        'text-overflow': 'ellipsis',
       });
-      root.appendChild(chip);
+      tray.appendChild(chip);
       chips.push(chip);
       continue;
     }

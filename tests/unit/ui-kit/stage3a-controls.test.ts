@@ -21,7 +21,7 @@ import { createElement, renderToStaticMarkup } from '../../../packages/ui-kit/sr
 import { findByPsb, findElement, invokeProp } from './helpers.js';
 
 describe('阶段 3-1 Base UI 控件', () => {
-  it('Select 在 SSR 下渲染触发器与当前选中项标签，Portal 携带主题作用域', () => {
+  it('Select 在 SSR 下渲染触发器、分组选项、空值哨兵与占位文案', () => {
     const html = renderToStaticMarkup(
       createElement(Select, {
         label: '站点模板',
@@ -33,26 +33,62 @@ describe('阶段 3-1 Base UI 控件', () => {
       }),
     );
     expect(html).toContain('data-psb="select"');
+    expect(html).toContain('data-variant="field"');
     expect(html).toContain('aria-label="站点模板"');
     expect(html).toContain('摄影作品集');
 
-    const tree = Select({
-      label: '站点模板',
-      value: 'portfolio',
-      options: [
-        { value: 'portfolio', label: '摄影作品集' },
-        { value: 'blank', label: '空白站' },
-      ],
-    });
-    const portal = findElement(
-      tree,
-      (element) => element.props['className'] === 'psb-dialog-portal',
+    const groupedHtml = renderToStaticMarkup(
+      createElement(Select, {
+        label: '细分品类',
+        value: 'hero-split',
+        variant: 'ghost',
+        size: 'sm',
+        dataTestId: 'fine-cat-select',
+        ariaInvalid: true,
+        options: [{ value: 'all', label: '全部品类' }],
+        groups: [
+          {
+            label: '推荐分类',
+            options: [{ value: 'hero-split', label: '分栏开场' }],
+          },
+        ],
+      }),
     );
-    expect(portal).toBeDefined();
-    expect(findByPsb(tree, 'select-popup')).toBeDefined();
+    expect(groupedHtml).toContain('data-variant="ghost"');
+    expect(groupedHtml).toContain('data-size="sm"');
+    expect(groupedHtml).toContain('data-testid="fine-cat-select"');
+    expect(groupedHtml).toContain('aria-invalid="true"');
+    expect(groupedHtml).toContain('分栏开场');
+
+    const explicitEmptyHtml = renderToStaticMarkup(
+      createElement(Select, {
+        label: '合集',
+        value: '',
+        options: [
+          { value: '', label: '请选择合集' },
+          { value: 'col1', label: '风景' },
+        ],
+      }),
+    );
+    const explicitEmptyTrigger = explicitEmptyHtml.match(/<button[^>]*>[\s\S]*?<\/button>/u)?.[0];
+    expect(explicitEmptyTrigger).toBeDefined();
+    expect(explicitEmptyTrigger).toContain('请选择合集');
+    expect(explicitEmptyTrigger).not.toContain('__psb_select_empty__');
+
+    const resetPlaceholderHtml = renderToStaticMarkup(
+      createElement(Select, {
+        label: '批量归入',
+        value: '',
+        placeholder: '批量归入合集…',
+        variant: 'pill',
+        options: [{ value: 'col1', label: '风景' }],
+      }),
+    );
+    expect(resetPlaceholderHtml).toContain('data-variant="pill"');
+    expect(resetPlaceholderHtml).toContain('批量归入合集…');
   });
 
-  it('Select 支持可选 icon：触发器与弹层选项同时渲染图标并兼容纯文本选项', () => {
+  it('Select 支持可选 icon：触发器渲染图标并兼容纯文本选项', () => {
     const iconEl = createElement('svg', { 'data-psb': 'custom-opt-icon', width: 12, height: 12 });
     const html = renderToStaticMarkup(
       createElement(Select, {
@@ -68,22 +104,6 @@ describe('阶段 3-1 Base UI 控件', () => {
     expect(html).toContain('psb-select-option-icon');
     expect(html).toContain('data-psb="custom-opt-icon"');
     expect(html).toContain('已公开');
-
-    const tree = Select({
-      label: '公开状态',
-      value: 'public',
-      options: [
-        { value: 'public', label: '已公开', icon: iconEl },
-        { value: 'hidden', label: '暂不公开' },
-      ],
-    });
-    const popup = findByPsb(tree, 'select-popup');
-    expect(popup).toBeDefined();
-    const withIcon = findElement(
-      tree,
-      (element) => element.props['className'] === 'psb-select-item-main',
-    );
-    expect(withIcon).toBeDefined();
   });
 
   it('Switch 渲染开关与关联文字并触发 onCheckedChange', () => {

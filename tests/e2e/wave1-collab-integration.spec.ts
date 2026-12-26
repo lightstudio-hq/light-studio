@@ -29,6 +29,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { expect, test, type Locator, type Page } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const STUDIO_DIR = join(REPO_ROOT, 'apps', 'studio');
@@ -235,7 +236,14 @@ async function assertCleanCopyAndShortButtons(container: Locator): Promise<void>
         const style = window.getComputedStyle(btn);
         return style.display !== 'none' && style.visibility !== 'hidden';
       })
-      .map((btn) => (btn.textContent ?? '').trim())
+      .map((btn) => {
+        const psb = btn.getAttribute('data-psb') ?? '';
+        if (psb.startsWith('ai-tier-')) {
+          const titleEl = btn.querySelector('.psb-ai-tier-title');
+          return (titleEl?.textContent ?? btn.textContent ?? '').trim();
+        }
+        return (btn.textContent ?? '').trim();
+      })
       .filter((text) => text.length > 0);
 
     const longButtons = visibleButtons.filter((text) => {
@@ -325,10 +333,10 @@ test.describe('Wave 1-Merge 跨轨集成端到端验收（1A+1B+1C+1D+1E）', ()
     // 摄影品味档案：修改配置 → POST /api/ai/taste → 刷新页面验证持久化
     const tasteForm = page.locator('[data-psb="ai-hub-taste"]');
     await expect(tasteForm).toBeVisible();
-    await page.locator('[data-psb="ai-taste-spacing"]').selectOption('spacious');
-    await page.locator('[data-psb="ai-taste-tone"]').selectOption('warm-slate');
-    await page.locator('[data-psb="ai-taste-voice"]').selectOption('minimal');
-    await page.locator('[data-psb="ai-taste-watermark"]').selectOption('corner');
+    await selectUiOption(page, page.locator('[data-psb="ai-taste-spacing"]'), 'spacious');
+    await selectUiOption(page, page.locator('[data-psb="ai-taste-tone"]'), 'warm-slate');
+    await selectUiOption(page, page.locator('[data-psb="ai-taste-voice"]'), 'minimal');
+    await selectUiOption(page, page.locator('[data-psb="ai-taste-watermark"]'), 'corner');
     await page.locator('[data-psb="ai-taste-rules"]').fill('保持大留白，避免高饱和点缀色');
 
     const tasteSavePromise = page.waitForResponse(
@@ -346,10 +354,10 @@ test.describe('Wave 1-Merge 跨轨集成端到端验收（1A+1B+1C+1D+1E）', ()
       'aria-checked',
       'true',
     );
-    await expect(page.locator('[data-psb="ai-taste-spacing"]')).toHaveValue('spacious');
-    await expect(page.locator('[data-psb="ai-taste-tone"]')).toHaveValue('warm-slate');
-    await expect(page.locator('[data-psb="ai-taste-voice"]')).toHaveValue('minimal');
-    await expect(page.locator('[data-psb="ai-taste-watermark"]')).toHaveValue('corner');
+    await expect(page.locator('[data-psb="ai-taste-spacing"] + input')).toHaveValue('spacious');
+    await expect(page.locator('[data-psb="ai-taste-tone"] + input')).toHaveValue('warm-slate');
+    await expect(page.locator('[data-psb="ai-taste-voice"] + input')).toHaveValue('minimal');
+    await expect(page.locator('[data-psb="ai-taste-watermark"] + input')).toHaveValue('corner');
     await expect(page.locator('[data-psb="ai-taste-rules"]')).toHaveValue(
       '保持大留白，避免高饱和点缀色',
     );

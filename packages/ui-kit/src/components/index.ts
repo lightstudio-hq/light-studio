@@ -278,7 +278,7 @@ export type { CheckboxProps } from './checkbox.js';
 export { Checkbox } from './checkbox.js';
 export type { FieldGroupProps } from './field-group.js';
 export { FieldGroup } from './field-group.js';
-export type { SelectOption, SelectProps } from './select.js';
+export type { SelectOption, SelectOptionGroup, SelectProps } from './select.js';
 export { Select } from './select.js';
 export type { SwitchProps } from './switch.js';
 export { Switch } from './switch.js';

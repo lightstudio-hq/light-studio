@@ -1371,9 +1371,8 @@ describe('S3 模块字段编辑（PageEditorView 渲染）', () => {
     };
     const out = renderModules(frontmatter, { selectedModule: 0 });
     expect(out).toContain('data-testid="module-0-entry-0-target-section"');
-    expect(out).toContain('data-testid="module-0-entry-0-section-option-1"');
-    expect(out).not.toContain('data-testid="module-0-entry-0-section-option-9"');
-    expect(out).toContain('data-testid="module-0-entry-1-section-invalid"');
+    expect(out).toContain('data-testid="module-0-entry-1-target-section"');
+    expect(out).toContain('章节一');
     expect(out).toContain('data-testid="module-0-entry-1-section-warning"');
   });
 
@@ -1954,8 +1953,8 @@ describe('W12 S4 取材器（SSR 渲染）', () => {
       ],
     };
     const out = renderModules(frontmatter, { selectedModule: 0 });
-    expect(out).toContain('data-testid="module-0-entry-0-section-option-1"');
-    expect(out).toContain('>近作</option>');
+    expect(out).toContain('data-testid="module-0-entry-0-target-section"');
+    expect(out).toContain('近作');
     expect(out).not.toContain('第 1 节');
   });
 });

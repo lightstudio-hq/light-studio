@@ -5,6 +5,7 @@ import {
   HeartIcon,
   MobileIcon,
   MoonIcon,
+  Select,
   SunIcon,
   TabletIcon,
   useFluidTabIndicator,
@@ -282,19 +283,18 @@ function DevicePreviewBody(
           {blockVariants.length > 1 ? (
             <label className="tl-variant-select-wrap">
               <span className="psb-sr-only">{copy.previewModal.variantLabel}</span>
-              <select
-                className="tl-select"
-                data-psb="preview-variant-select"
-                aria-label={copy.previewModal.variantLabel}
-                value={activeVariantId}
-                onChange={(event) => setVariantId(event.target.value)}
-              >
-                {blockVariants.map((variant) => (
-                  <option key={variant.id} value={variant.id}>
-                    {localizedName(variant.name, locale) || variant.id}
-                  </option>
-                ))}
-              </select>
+              <Select
+                dataPsb="preview-variant-select"
+                label={copy.previewModal.variantLabel}
+                onValueChange={setVariantId}
+                options={blockVariants.map((variant) => ({
+                  value: variant.id,
+                  label: localizedName(variant.name, locale) || variant.id,
+                }))}
+                size="sm"
+                {...(activeVariantId !== undefined ? { value: activeVariantId } : {})}
+                variant="pill"
+              />
             </label>
           ) : null}
 

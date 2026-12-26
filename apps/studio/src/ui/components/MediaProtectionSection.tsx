@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react';
-import { Checkbox, InlineAlert } from '@psb/ui-kit';
+import { Checkbox, InlineAlert, Select } from '@psb/ui-kit';
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../app/messages.js';
 
 const LOGO_MISSING_ALERT: Readonly<Record<Locale, string>> = {
@@ -205,19 +205,19 @@ export function MediaProtectionSection(props: {
               </label>
             </div>
             <div className="st-row-ctrl st-row-control">
-              <select
-                className="field-select"
-                data-psb="protection-watermark-mode"
+              <Select
+                dataPsb="protection-watermark-mode"
                 disabled={props.disabled}
                 id="protection-wm-mode"
-                onChange={(event) =>
-                  updateWatermark({ mode: event.target.value as 'text' | 'logo' })
+                onValueChange={(nextValue) =>
+                  updateWatermark({ mode: nextValue as 'text' | 'logo' })
                 }
+                options={[
+                  { value: 'text', label: mp.watermarkModeText },
+                  { value: 'logo', label: mp.watermarkModeLogo },
+                ]}
                 value={normalized.watermark.mode}
-              >
-                <option value="text">{mp.watermarkModeText}</option>
-                <option value="logo">{mp.watermarkModeLogo}</option>
-              </select>
+              />
             </div>
           </div>
 
@@ -250,26 +250,25 @@ export function MediaProtectionSection(props: {
                 </label>
               </div>
               <div className="st-row-ctrl st-row-control">
-                <select
-                  aria-invalid={logoMissing}
-                  className="field-select"
-                  data-psb="protection-watermark-logo"
+                <Select
+                  ariaInvalid={logoMissing}
+                  dataPsb="protection-watermark-logo"
                   disabled={props.disabled}
                   id="protection-wm-logo"
-                  onChange={(event) =>
+                  onValueChange={(nextValue) =>
                     updateWatermark({
-                      logoAssetId: event.target.value === '' ? null : event.target.value,
+                      logoAssetId: nextValue === '' ? null : nextValue,
                     })
                   }
+                  options={[
+                    { value: '', label: mp.watermarkLogoNone },
+                    ...props.pngAssets.map((asset) => ({
+                      value: asset.id,
+                      label: asset.title || asset.path,
+                    })),
+                  ]}
                   value={normalized.watermark.logoAssetId ?? ''}
-                >
-                  <option value="">{mp.watermarkLogoNone}</option>
-                  {props.pngAssets.map((asset) => (
-                    <option key={asset.id} value={asset.id}>
-                      {asset.title || asset.path}
-                    </option>
-                  ))}
-                </select>
+                />
                 {logoMissing ? (
                   <div
                     className="st-inline-err"
@@ -290,22 +289,22 @@ export function MediaProtectionSection(props: {
               </label>
             </div>
             <div className="st-row-ctrl st-row-control">
-              <select
-                className="field-select"
-                data-psb="protection-watermark-position"
+              <Select
+                dataPsb="protection-watermark-position"
                 disabled={props.disabled}
                 id="protection-wm-position"
-                onChange={(event) =>
-                  updateWatermark({ position: event.target.value as WatermarkPositionView })
+                onValueChange={(nextValue) =>
+                  updateWatermark({ position: nextValue as WatermarkPositionView })
                 }
+                options={[
+                  { value: 'bottom-right', label: mp.posBottomRight },
+                  { value: 'bottom-left', label: mp.posBottomLeft },
+                  { value: 'top-right', label: mp.posTopRight },
+                  { value: 'top-left', label: mp.posTopLeft },
+                  { value: 'center', label: mp.posCenter },
+                ]}
                 value={normalized.watermark.position}
-              >
-                <option value="bottom-right">{mp.posBottomRight}</option>
-                <option value="bottom-left">{mp.posBottomLeft}</option>
-                <option value="top-right">{mp.posTopRight}</option>
-                <option value="top-left">{mp.posTopLeft}</option>
-                <option value="center">{mp.posCenter}</option>
-              </select>
+              />
             </div>
           </div>
 
@@ -413,19 +412,19 @@ export function MediaProtectionSection(props: {
               </label>
             </div>
             <div className="st-row-ctrl st-row-control">
-              <select
-                className="field-select"
-                data-psb="protection-exif-theme"
+              <Select
+                dataPsb="protection-exif-theme"
                 disabled={props.disabled}
                 id="protection-ef-theme"
-                onChange={(event) =>
-                  updateExifFrame({ theme: event.target.value as 'paper' | 'ink' })
+                onValueChange={(nextValue) =>
+                  updateExifFrame({ theme: nextValue as 'paper' | 'ink' })
                 }
+                options={[
+                  { value: 'paper', label: mp.exifFrameThemePaper },
+                  { value: 'ink', label: mp.exifFrameThemeInk },
+                ]}
                 value={normalized.exifFrame.theme}
-              >
-                <option value="paper">{mp.exifFrameThemePaper}</option>
-                <option value="ink">{mp.exifFrameThemeInk}</option>
-              </select>
+              />
             </div>
           </div>
 

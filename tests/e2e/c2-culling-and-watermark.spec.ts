@@ -20,6 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { expect, test, type Page } from '@playwright/test';
+import { selectUiOption } from '../support/select-option.js';
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const WORKSPACE_PARENT = resolve(REPO_ROOT, '../..');
@@ -398,8 +399,8 @@ test.describe('C2 实机全链路验收：极速看片选片、多维筛选、�
     await switchUiLanguage(page, 'zh-CN');
 
     // 4. 多维筛选（≥4★ + 仅精选）+ Shift 区间多选 + 增强批量工具条
-    await page.locator('[data-psb="media-filter-rating"]').selectOption('4');
-    await page.locator('[data-psb="media-filter-flag"]').selectOption('picked');
+    await selectUiOption(page, page.locator('[data-psb="media-filter-rating"]'), '4');
+    await selectUiOption(page, page.locator('[data-psb="media-filter-flag"]'), 'picked');
     const filteredTiles = page.locator('[data-psb="media-tile"]');
     await expect(filteredTiles).toHaveCount(2);
 
@@ -417,8 +418,8 @@ test.describe('C2 实机全链路验收：极速看片选片、多维筛选、�
     await page.screenshot({ path: join(SCREENSHOT_DIR, '04-filter-and-batch-bar-zh.png') });
 
     await dock.locator('[data-psb="batch-clear-check"]').click();
-    await page.locator('[data-psb="media-filter-rating"]').selectOption('0');
-    await page.locator('[data-psb="media-filter-flag"]').selectOption('all');
+    await selectUiOption(page, page.locator('[data-psb="media-filter-rating"]'), '0');
+    await selectUiOption(page, page.locator('[data-psb="media-filter-flag"]'), 'all');
 
     // 5. 设置页 → 图片保护与水印章节 → 开启三项保护并确认实时预览（zh-CN）
     await page.goto('/#/settings');
