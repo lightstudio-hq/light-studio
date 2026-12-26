@@ -32,13 +32,22 @@ async function exportSite(page: Page, root: string, portfolio: boolean): Promise
   await navigation(page, '发布').click();
   await expect(page.getByRole('heading', { name: '预览与发布', exact: true })).toBeVisible();
   await page.locator('[data-psb="preview-build-btn"]').click();
-  await expect(page.locator('.psb-preview-status')).toContainText('构建完成');
+  await expect(page.locator('.psb-preview-status')).toContainText('预览已更新');
   const preview = page.frameLocator('iframe.psb-preview-frame');
   await expect(preview.getByRole('heading', { name: '我的摄影档案', level: 1 })).toBeVisible();
   if (portfolio) {
     await expect(preview.getByText('把城市和远方留下', { exact: true })).toBeVisible();
-    await preview.locator('main').getByRole('link', { name: '城市漫游' }).click();
-    await preview.getByRole('link', { name: /Photo1/u }).click();
+    await preview
+      .locator('main')
+      .getByRole('link', { name: /街头纪实/u })
+      .click();
+    await expect(preview.getByRole('heading', { name: '城市漫游', level: 1 })).toBeVisible();
+    await preview.locator('main figure').filter({ hasText: 'Photo1' }).locator('img').click();
+    await expect(preview.locator('.psb-lb-overlay.is-open')).toBeVisible();
+    const workLink = preview.locator('.psb-lb-work-link');
+    await expect(workLink).toBeVisible();
+    await expect(workLink).toHaveAttribute('href', /\/index\.html$/u);
+    await workLink.evaluate((link: HTMLAnchorElement) => link.click());
     await expect(preview.locator('main img')).toHaveCount(1);
   }
   await page.getByTestId('publish-button').click();
@@ -145,14 +154,14 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
           await picker.locator('[data-psb="collection-assign-submit"]').click();
           await expect(picker).toBeHidden();
         };
-        await addToCollection('街头', [/^Photo1$/u, /^Photo2$/u]);
-        await addToCollection('风光', [/^未命名组照$/u, /^Photo1$/u]);
+        await addToCollection('街头纪实', [/^Photo1$/u, /^Photo2$/u]);
+        await addToCollection('建筑与光', [/^未命名组照$/u, /^Photo1$/u]);
 
         await navigation(page, '页面').click();
         await page.locator('[data-psb="editor-left-tab-pages"]').click();
         await page
           .locator('[data-psb="editor-left-pages"] button.ed-tree-main')
-          .filter({ has: page.locator('.ed-tree-name', { hasText: /^街头$/u }) })
+          .filter({ has: page.locator('.ed-tree-name', { hasText: /^街头纪实$/u }) })
           .click();
         await page.locator('[data-psb="editor-right-tab-page"]').click();
         await page.locator('#page-editor-title').fill('城市漫游');
@@ -182,43 +191,56 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
         const inspector = page.locator('[data-psb="builder-inspector"]');
         await outline
           .locator('.outline-row')
-          .filter({ has: page.locator('.outline-title', { hasText: /^作品集开场$/u }) })
+          .filter({ has: page.locator('.outline-title', { hasText: /^幕帘切影分栏开场$/u }) })
           .click();
         const replacement = inspector.getByLabel('替换板块');
-        await replacement.selectOption({ label: '主题入口' });
+        await replacement.selectOption({ label: '画册卷目与精选导览入口' });
         await expect(
-          outline
-            .locator('.outline-row')
-            .filter({ has: page.locator('.outline-title', { hasText: /^主题入口$/u }) }),
-        ).toHaveCount(3);
-        await replacement.selectOption({ label: '作品集开场' });
+          outline.locator('.outline-row').filter({
+            has: page.locator('.outline-title', { hasText: /^画册卷目与精选导览入口$/u }),
+          }),
+        ).toHaveCount(2);
+        await replacement.selectOption({ label: '幕帘切影分栏开场' });
         await inspector
           .getByRole('group', { name: '主标题', exact: true })
           .getByRole('combobox')
           .selectOption('text');
-        await inspector.getByRole('textbox', { name: 'headline', exact: true }).fill('摄影作品集');
+        await inspector.getByRole('textbox', { name: 'title', exact: true }).fill('摄影作品集');
         await inspector
           .getByRole('group', { name: '副标题/说明', exact: true })
           .getByRole('combobox')
           .selectOption('text');
         await inspector
-          .getByRole('textbox', { name: 'caption', exact: true })
+          .getByRole('textbox', { name: 'subtitle', exact: true })
           .fill('把城市和远方留下');
-        await outline.getByRole('button', { name: '下移 作品集开场', exact: true }).click();
-        await outline
-          .locator('.outline-row')
-          .filter({ has: page.locator('.outline-title', { hasText: /^主题入口$/u }) })
-          .first()
-          .click();
-        await inspector.locator('[data-psb="open-picker-cover"]').click();
-        const coverPicker = page.locator('[data-psb="media-picker-dialog"]');
-        await expect(coverPicker).toBeVisible();
-        await coverPicker
+        await inspector
+          .getByRole('group', { name: 'featured *', exact: true })
+          .getByRole('combobox')
+          .selectOption('works');
+        await inspector.locator('[data-psb="open-picker-featured"]').click();
+        const featuredPicker = page.locator('[data-psb="media-picker-dialog"]');
+        await expect(featuredPicker).toBeVisible();
+        await featuredPicker
           .locator('[data-psb="media-picker-grid"] button')
           .filter({ has: page.locator('.psb-bi-picker-card-title', { hasText: /^Photo1$/u }) })
           .click();
-        await coverPicker.locator('[data-psb="media-picker-done"]').click();
-        await expect(coverPicker).toBeHidden();
+        await featuredPicker.locator('[data-psb="media-picker-done"]').click();
+        await expect(featuredPicker).toBeHidden();
+        await outline.getByRole('button', { name: '下移 幕帘切影分栏开场', exact: true }).click();
+        await outline
+          .locator('.outline-row')
+          .filter({ has: page.locator('.outline-title', { hasText: /^画册卷目与精选导览入口$/u }) })
+          .first()
+          .click();
+        await inspector.locator('[data-psb="open-picker-previews"]').click();
+        const previewPicker = page.locator('[data-psb="media-picker-dialog"]');
+        await expect(previewPicker).toBeVisible();
+        await previewPicker
+          .locator('[data-psb="media-picker-grid"] button')
+          .filter({ has: page.locator('.psb-bi-picker-card-title', { hasText: /^Photo1$/u }) })
+          .click();
+        await previewPicker.locator('[data-psb="media-picker-done"]').click();
+        await expect(previewPicker).toBeHidden();
       }
       await savePage(page);
       await page.locator('[data-psb="editor-preview-toggle"]').click();
@@ -245,7 +267,7 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
             viewport: { width, height: 900 },
           });
           const offline = await context.newPage();
-          const home = pathToFileURL(join(zipped, 'zh', 'index.html')).href;
+          const home = pathToFileURL(join(zipped, 'index.html')).href;
           await offline.goto(home);
           await expect(
             offline.getByRole('heading', { name: '我的摄影档案', level: 1 }),
@@ -253,20 +275,32 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
           await offline.screenshot({ path: info.outputPath(`home-${width}.png`) });
           if (portfolio) {
             await expect(offline.getByText('把城市和远方留下', { exact: true })).toBeVisible();
-            const entry = offline.locator('main').getByRole('link', { name: '城市漫游' });
-            await expect(entry.locator('img')).toHaveCount(1);
-            const panels = offline.locator('main [data-block-instance] .panel');
-            await expect(panels).toHaveCount(3);
-            await expect(panels.nth(0)).toHaveCSS('background-color', 'rgb(245, 245, 240)');
-            await expect(panels.nth(1)).toHaveCSS('background-color', 'rgb(236, 227, 211)');
-            await expect(panels.nth(2)).toHaveCSS('background-color', 'rgb(245, 245, 240)');
+            await expect(offline.locator('main [data-block-instance]')).toHaveCount(4);
+            await expect
+              .poll(() =>
+                offline
+                  .locator('main img')
+                  .evaluateAll(
+                    (images: HTMLImageElement[]) =>
+                      images.length > 0 && images.every((image) => image.naturalWidth > 0),
+                  ),
+              )
+              .toBe(true);
+            const entry = offline.locator('main').getByRole('link', { name: /街头纪实/u });
             await entry.click();
-            await expect(offline.getByRole('link', { name: /Photo2/u })).toBeVisible();
-            await expect(offline.getByRole('link', { name: /未命名组照/u })).toHaveCount(0);
+            await expect(
+              offline.getByRole('heading', { name: '城市漫游', level: 1 }),
+            ).toBeVisible();
+            await expect(offline.locator('main figure', { hasText: 'Photo2' })).toBeVisible();
+            await expect(offline.locator('main figure', { hasText: '未命名组照' })).toHaveCount(0);
             await offline.screenshot({ path: info.outputPath(`street-${width}.png`) });
-            const streetWork = offline.getByRole('link', { name: /Photo1/u });
-            const address = await streetWork.evaluate((link: HTMLAnchorElement) => link.href);
-            await streetWork.click();
+            const streetWorkImg = offline
+              .locator('main figure', { hasText: 'Photo1' })
+              .locator('img');
+            const streetWorkHref = await streetWorkImg.getAttribute('data-psb-lb-href');
+            expect(streetWorkHref).toBeTruthy();
+            const address = new URL(streetWorkHref!, offline.url()).href;
+            await offline.goto(address);
             await expect(offline.locator('main img')).toHaveCount(1);
             await expect
               .poll(() =>
@@ -276,12 +310,22 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
                   .evaluate((img: HTMLImageElement) => img.naturalWidth),
               )
               .toBeGreaterThan(0);
-            await offline.getByRole('navigation').getByRole('link', { name: '风光' }).click();
-            await expect(offline.getByRole('link', { name: /Photo1/u })).toHaveJSProperty(
-              'href',
-              address,
-            );
-            await offline.getByRole('link', { name: /未命名组照/u }).click();
+            await offline.locator('header nav').getByRole('link', { name: '建筑与光' }).click();
+            await expect(
+              offline.getByRole('heading', { name: '建筑与光', level: 1 }),
+            ).toBeVisible();
+            const archPhoto1Href = await offline
+              .locator('main figure', { hasText: 'Photo1' })
+              .locator('img')
+              .getAttribute('data-psb-lb-href');
+            expect(archPhoto1Href).toBeTruthy();
+            expect(new URL(archPhoto1Href!, offline.url()).href).toBe(address);
+            const seriesHref = await offline
+              .locator('main figure', { hasText: '未命名组照' })
+              .locator('img')
+              .getAttribute('data-psb-lb-href');
+            expect(seriesHref).toBeTruthy();
+            await offline.goto(new URL(seriesHref!, offline.url()).href);
             await expect(offline.locator('main img')).toHaveCount(2);
             await expect
               .poll(() =>
