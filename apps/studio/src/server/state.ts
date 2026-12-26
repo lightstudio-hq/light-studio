@@ -66,6 +66,7 @@ import {
 } from '@psb/project-io';
 import {
   PSB_VERSION,
+  collectOfficialBlockIds,
   loadLayersTolerant,
   loadContentTolerant,
   renderSingleAssetPublicVariants,
@@ -86,7 +87,12 @@ import { fromZodIssues, type ZodIssueLike } from '@psb/validation';
 
 import type { TaskKind, TaskRunner } from './tasks.js';
 import type { StudioFailure } from './types.js';
-import { readProductionCatalog, withProjectBlocks, type StudioCatalogValue } from './catalog.js';
+import {
+  computeFamilyRootsFingerprint,
+  readProductionCatalog,
+  withProjectBlocks,
+  type StudioCatalogValue,
+} from './catalog.js';
 
 /** `state` / `open` 的实体计数（studio-http.md §3）。 */
 export interface ProjectCounts {
@@ -290,6 +296,20 @@ export class StudioService {
   private saveQueue: Promise<void> = Promise.resolve();
   private inProcessSaveDepth = 0;
   private activeBuildPromise: Promise<void> | null = null;
+  private officialCatalogCache: {
+    readonly key: string;
+    readonly value: StudioCatalogValue;
+    readonly officialBlockIds: ReadonlySet<string>;
+  } | null = null;
+  private officialCatalogInflight: {
+    readonly key: string;
+    readonly promise: Promise<
+      ServiceResult<{
+        readonly catalog: StudioCatalogValue;
+        readonly officialBlockIds: ReadonlySet<string>;
+      }>
+    >;
+  } | null = null;
   private readonly deps: KernelDeps;
 
   constructor(private readonly options: StudioServiceOptions) {
@@ -365,15 +385,75 @@ export class StudioService {
     return this.deps.runtimeVendorRoots ?? [];
   }
 
+  private async loadCachedOfficialCatalog(familyRoots: readonly string[]): Promise<
+    ServiceResult<{
+      readonly catalog: StudioCatalogValue;
+      readonly officialBlockIds: ReadonlySet<string>;
+    }>
+  > {
+    const key = await computeFamilyRootsFingerprint(familyRoots);
+    if (this.officialCatalogCache !== null && this.officialCatalogCache.key === key) {
+      return {
+        ok: true,
+        value: {
+          catalog: this.officialCatalogCache.value,
+          officialBlockIds: this.officialCatalogCache.officialBlockIds,
+        },
+      };
+    }
+    if (this.officialCatalogInflight !== null && this.officialCatalogInflight.key === key) {
+      return this.officialCatalogInflight.promise;
+    }
+    const promise = (async (): Promise<
+      ServiceResult<{
+        readonly catalog: StudioCatalogValue;
+        readonly officialBlockIds: ReadonlySet<string>;
+      }>
+    > => {
+      const [catalog, officialBlockIds] = await Promise.all([
+        readProductionCatalog(familyRoots),
+        collectOfficialBlockIds(familyRoots),
+      ]);
+      if (!catalog.ok) {
+        return catalog;
+      }
+      this.officialCatalogCache = {
+        key,
+        value: catalog.value,
+        officialBlockIds,
+      };
+      return {
+        ok: true,
+        value: {
+          catalog: catalog.value,
+          officialBlockIds,
+        },
+      };
+    })();
+    const entry = { key, promise };
+    this.officialCatalogInflight = entry;
+    void promise.finally(() => {
+      if (this.officialCatalogInflight === entry) {
+        this.officialCatalogInflight = null;
+      }
+    });
+    return promise;
+  }
+
   async productionCatalog(): Promise<ServiceResult<StudioCatalogValue>> {
     const familyRoots = this.deps.productionStyleFamilyRoots ?? [];
-    const catalog = await readProductionCatalog(familyRoots);
-    if (!catalog.ok) return catalog;
-    const withCompositions = await withUserCompositions(this.activeRoot, catalog.value);
+    const official = await this.loadCachedOfficialCatalog(familyRoots);
+    if (!official.ok) return official;
+    const withCompositions = await withUserCompositions(this.activeRoot, official.value.catalog);
     if (!withCompositions.ok) return withCompositions;
     return {
       ok: true,
-      value: await withProjectBlocks(this.activeRoot, familyRoots, withCompositions.value),
+      value: await withProjectBlocks(
+        this.activeRoot,
+        familyRoots,
+        withCompositions.value,
+        official.value.officialBlockIds,
+      ),
     };
   }
 

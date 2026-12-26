@@ -488,36 +488,37 @@ export function PageEditorView(props: PageEditorViewProps): ReactElement {
 
   if (props.state.status === 'loading') {
     return (
-      <div className="psb-editor-page" data-psb="page-editor">
+      <div className="psb-editor-page psb-editor-page--loading" data-psb="page-editor">
         {exitPortal}
-        <PageHeader
-          breadcrumb={breadcrumb}
-          breadcrumbLabel={messages.app.breadcrumbLabel}
-          title={text.editorHeading}
-          actions={<BackLink label={text.backToList} />}
-        />
-        <p className="psb-builder-empty">{text.loading}</p>
+        <h1 className="psb-sr-only">{text.editorHeading}</h1>
+        <div
+          className="psb-editor-loading"
+          data-psb="editor-loading"
+          role="status"
+          aria-live="polite"
+        >
+          <progress className="psb-editor-loading-spinner" aria-label={text.loading} />
+          <p className="psb-editor-loading-text">{text.loading}</p>
+        </div>
       </div>
     );
   }
   if (props.state.status === 'loadFailed') {
     return (
-      <div className="psb-editor-page" data-psb="page-editor">
+      <div className="psb-editor-page psb-editor-page--status" data-psb="page-editor">
         {exitPortal}
-        <PageHeader
-          breadcrumb={breadcrumb}
-          breadcrumbLabel={messages.app.breadcrumbLabel}
-          title={text.editorHeading}
-          actions={<BackLink label={text.backToList} />}
-        />
-        <p className="psb-builder-empty" role="alert">
-          {text.loadFailed}
-          {messages.app.colon}
-          {text.errorKinds[props.state.errorKind]}
-          {props.state.path === undefined
-            ? null
-            : ' ' + interpolate(text.fileMissing, { path: props.state.path })}
-        </p>
+        <h1 className="psb-sr-only">{text.editorHeading}</h1>
+        <div className="psb-editor-loading">
+          <p className="psb-editor-loading-text" role="alert">
+            {text.loadFailed}
+            {messages.app.colon}
+            {text.errorKinds[props.state.errorKind]}
+            {props.state.path === undefined
+              ? null
+              : ' ' + interpolate(text.fileMissing, { path: props.state.path })}
+          </p>
+          <BackLink label={text.backToList} />
+        </div>
       </div>
     );
   }

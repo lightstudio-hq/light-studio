@@ -925,10 +925,14 @@ export async function handleRequest(
         sendTransportFailure(res, notFound(`${method} ${pathname}`));
         return;
       }
+      const includeFallbackDigests = url.searchParams.get('includeFallbackDigests');
+      const skipFallbackDigests =
+        includeFallbackDigests === '0' || includeFallbackDigests === 'false';
       sendEnvelope(
         res,
         await readPageContent(deps.service.root, id, {
           toolVersion: deps.service.appVersion,
+          ...(skipFallbackDigests ? { skipFallbackDigests: true } : {}),
           ...(deps.service.productionStyleFamilyRoots.length === 0
             ? {}
             : { productionStyleFamilyRoots: deps.service.productionStyleFamilyRoots }),
