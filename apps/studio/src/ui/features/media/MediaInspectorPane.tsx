@@ -14,6 +14,7 @@ import {
   SwapIcon,
   TrashIcon,
   ZoomInIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import {
@@ -628,6 +629,13 @@ function RawAssetInspector(props: {
     ? activeLocale
     : props.sourceLocale;
   const isEditingSource = effectiveActiveLocale === props.sourceLocale;
+  const rawLocaleFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: effectiveActiveLocale,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${lang}:${siteLocales.join(',')}`,
+    disabled: siteLocales.length <= 1,
+  });
 
   const baseTitle = asset.title ?? '';
   const baseTitleLoc = readLocalizedMap(props.assetDetail?.titleLocalized ?? asset.titleLocalized);
@@ -904,7 +912,8 @@ function RawAssetInspector(props: {
       <form className="insp-group" onSubmit={handleMetaSubmit}>
         {siteLocales.length > 1 ? (
           <div className="psb-locale-bar" data-psb="mi-raw-locale-bar" style={{ marginBottom: 10 }}>
-            <div className="psb-locale-pills" role="tablist">
+            <div {...rawLocaleFluid.railProps} className="psb-locale-pills" role="tablist">
+              {rawLocaleFluid.indicator}
               {siteLocales.map((loc) => {
                 const isSrc = loc === props.sourceLocale;
                 const filled =
@@ -1073,6 +1082,13 @@ function WorkQuickInspector(props: {
     ? activeLocale
     : props.sourceLocale;
   const isEditingSource = effectiveActiveLocale === props.sourceLocale;
+  const workLocaleFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: effectiveActiveLocale,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${lang}:${siteLocales.join(',')}`,
+    disabled: siteLocales.length <= 1,
+  });
 
   const [loadedLocalized, setLoadedLocalized] = useState<{
     readonly workId: string;
@@ -1944,7 +1960,8 @@ function WorkQuickInspector(props: {
             data-psb="mi-work-locale-bar"
             style={{ marginBottom: 10 }}
           >
-            <div className="psb-locale-pills" role="tablist">
+            <div {...workLocaleFluid.railProps} className="psb-locale-pills" role="tablist">
+              {workLocaleFluid.indicator}
               {siteLocales.map((loc) => {
                 const isSrc = loc === props.sourceLocale;
                 const filled =

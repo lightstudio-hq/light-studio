@@ -24,6 +24,7 @@ import {
   StarIcon,
   TrashIcon,
   ZoomInIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import '../styles/culling-protection.css';
@@ -1766,6 +1767,20 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     pickFlagFilter !== 'all' ||
     query.trim().length > 0;
 
+  const kindTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: effectiveKind,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${lang}:${allItems.length}:${singleCount}:${seriesCount}:${rawCount}`,
+  });
+
+  const viewModeFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: viewMode,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: lang,
+  });
+
   return (
     <div
       className="media-browse-pane"
@@ -1777,11 +1792,13 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       {/* 第一行：统一 4 分类分段栏 + 右侧工具钮 */}
       <div className="media-top-bar">
         <div
+          {...kindTabsFluid.railProps}
           aria-label={text.filterByKindAria}
           className="media-seg-tabs"
           data-psb="media-host-tabs"
           role="tablist"
         >
+          {kindTabsFluid.indicator}
           {(
             [
               { id: 'all', label: text.tabAll, count: allItems.length },
@@ -2021,7 +2038,13 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                 </button>
               ) : null}
 
-              <div aria-label={text.viewModeAria} className="icon-group" role="group">
+              <div
+                {...viewModeFluid.railProps}
+                aria-label={text.viewModeAria}
+                className="icon-group"
+                role="group"
+              >
+                {viewModeFluid.indicator}
                 <button
                   aria-label={text.viewGrid}
                   aria-pressed={viewMode === 'grid'}

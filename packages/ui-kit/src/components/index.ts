@@ -219,6 +219,55 @@ export type { PreviewFrameProps } from './preview-frame.js';
 export { PreviewFrame } from './preview-frame.js';
 export type { SegmentedControlOption, SegmentedControlProps } from './segmented-control.js';
 export { SegmentedControl } from './segmented-control.js';
+export type {
+  FluidAxis,
+  FluidOrientation,
+  FluidRect,
+  FluidRenderFrame,
+  FluidSimulationConfig,
+  FluidSimulationState,
+  FluidTabMode,
+  InkDropPathOptions,
+  InkDropSimulationState,
+  SpringConfig,
+  SpringState,
+  StretchyRectGeometry,
+  StretchyRectOptions,
+  StretchySimulationState,
+} from './fluid-motion-math.js';
+export {
+  CROSS_AXIS_SPRING,
+  INK_LEAD_SPRING,
+  INK_TRAIL_SPRING,
+  SPRING_MAX_DT,
+  SPRING_POS_EPSILON,
+  SPRING_SUBSTEP_DT,
+  SPRING_VEL_EPSILON,
+  STRETCHY_LEAD_SPRING,
+  STRETCHY_TRAIL_SPRING,
+  buildCapsulePath,
+  buildInkDropPath,
+  buildStretchyRect,
+  createFluidSimulation,
+  getFluidSimulationFrame,
+  isFluidSimulationSettled,
+  isSpringSettled,
+  resolveOrientation,
+  retargetFluidSimulation,
+  snapFluidSimulation,
+  stepFluidSimulation,
+  stepSpring,
+} from './fluid-motion-math.js';
+export type {
+  FluidTabIndicatorProps,
+  FluidTabRailBindings,
+  UseFluidTabIndicatorOptions,
+} from './fluid-tab-indicator.js';
+export {
+  DEFAULT_FLUID_ACTIVE_SELECTOR,
+  FluidTabIndicator,
+  useFluidTabIndicator,
+} from './fluid-tab-indicator.js';
 export type { AddressInputProps } from './address-input.js';
 export { AddressInput } from './address-input.js';
 export type { ImportQueueRowProps } from './import-queue-row.js';

@@ -1,6 +1,6 @@
 import { type ReactElement, useState } from 'react';
 import { pickLocalizedText } from '@psb/i18n';
-import { CloseIcon } from '@psb/ui-kit';
+import { CloseIcon, useFluidTabIndicator } from '@psb/ui-kit';
 
 import type { StudioClient } from '../../data/client.js';
 import type {
@@ -51,6 +51,12 @@ function StyleSwapBody(props: Omit<StyleSwapDialogProps, 'open'>): ReactElement 
   } = props;
 
   const [tier, setTier] = useState<StyleSwapModeView>(initialTier);
+  const tierTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: tier,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: uiLang,
+  });
   const [themeDraft, setThemeDraft] = useState<SiteThemeView>(currentTheme ?? {});
   const [targetFamilyId, setTargetFamilyId] = useState<string>(
     initialFamilyId ??
@@ -124,7 +130,8 @@ function StyleSwapBody(props: Omit<StyleSwapDialogProps, 'open'>): ReactElement 
         </button>
       </div>
 
-      <div className="tl-swap-tiers" role="tablist">
+      <div {...tierTabsFluid.railProps} className="tl-swap-tiers" role="tablist">
+        {tierTabsFluid.indicator}
         <button
           type="button"
           role="tab"

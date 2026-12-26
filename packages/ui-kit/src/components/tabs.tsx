@@ -1,11 +1,14 @@
 /**
  * Tabs——基于 `@base-ui/react/tabs` 的页签切换组件。
  *
- * 支持 `underline`（下划线页签，适合设置/属性分区）与 `segmented`（紧凑胶囊分段，
- * 适合编辑器模式或画廊/列表切换）。
+ * 支持 `underline`（默认 `stretchy-bar` 伸缩底线，适合设置/属性分区）与
+ * `segmented`（默认 `ink-drop` 墨滴相连，适合紧凑分段切换）。
  */
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
-import type { ReactElement, ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
+
+import type { FluidTabMode } from './fluid-motion-math.js';
+import { useFluidTabIndicator } from './fluid-tab-indicator.js';
 
 export interface TabItem {
   readonly value: string;
@@ -25,6 +28,8 @@ export interface TabsProps {
   readonly orientation?: 'horizontal' | 'vertical';
   readonly className?: string;
   readonly dataPsb?: string;
+  /** 流体切换动效模式；默认 `underline` 用 `'stretchy-bar'`，`segmented` 用 `'ink-drop'`。 */
+  readonly motionMode?: FluidTabMode;
 }
 
 export function Tabs(props: TabsProps): ReactElement {
@@ -38,7 +43,22 @@ export function Tabs(props: TabsProps): ReactElement {
     orientation = 'horizontal',
     className,
     dataPsb = 'tabs',
+    motionMode,
   } = props;
+
+  const [uncontrolledValue, setUncontrolledValue] = useState<string>(
+    () => defaultValue ?? items[0]?.value ?? '',
+  );
+  const activeKey = value ?? uncontrolledValue;
+  const resolvedMode: FluidTabMode =
+    motionMode ?? (variant === 'segmented' ? 'ink-drop' : 'stretchy-bar');
+
+  const fluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: resolvedMode,
+    activeKey,
+    orientation,
+    activeSelector: '[data-active], [aria-selected="true"]',
+  });
 
   return (
     <BaseTabs.Root
@@ -47,6 +67,9 @@ export function Tabs(props: TabsProps): ReactElement {
       data-variant={variant}
       onValueChange={(nextValue) => {
         if (typeof nextValue === 'string') {
+          if (value === undefined) {
+            setUncontrolledValue(nextValue);
+          }
           onValueChange?.(nextValue);
         }
       }}
@@ -54,7 +77,13 @@ export function Tabs(props: TabsProps): ReactElement {
       {...(value !== undefined ? { value } : {})}
       {...(defaultValue !== undefined ? { defaultValue } : {})}
     >
-      <BaseTabs.List aria-label={label} className="psb-tabs-list" data-psb={`${dataPsb}-list`}>
+      <BaseTabs.List
+        {...fluid.railProps}
+        aria-label={label}
+        className="psb-tabs-list"
+        data-psb={`${dataPsb}-list`}
+      >
+        {fluid.indicator}
         {items.map((item) => (
           <BaseTabs.Tab
             className="psb-tabs-tab"

@@ -58,6 +58,16 @@
   --psb-hover-subtle: rgb(255 255 255 / 6%);
   --psb-help-surface: #1d222c;
 
+  /* 流体页签与墨滴开关动效令牌（01 伸缩标签 / 10 墨滴相连，严守单一实心蓝主按钮纪律） */
+  --psb-fluid-ink-rail-bg: rgb(255 255 255 / 4.5%);
+  --psb-fluid-ink-rail-border: rgb(255 255 255 / 8%);
+  --psb-fluid-ink-bg: #e8ecf4;
+  --psb-fluid-ink-fg: #11151d;
+  --psb-fluid-stretch-bg: #1f2b42;
+  --psb-fluid-stretch-border: rgb(92 156 255 / 30%);
+  --psb-fluid-stretch-fg: #8bb8ff;
+  --psb-fluid-stretch-bar: var(--psb-tab-indicator, var(--psb-accent));
+
   /* 文字三阶 */
   --psb-text: #e6e8ed;
   --psb-text-muted: #a4abb9;
@@ -198,6 +208,16 @@
   --psb-hover-subtle: rgb(15 23 42 / 5%);
   --psb-help-surface: #f4f6fa;
 
+  /* 浅色流体页签与墨滴开关动效令牌 */
+  --psb-fluid-ink-rail-bg: rgb(15 23 42 / 4.5%);
+  --psb-fluid-ink-rail-border: rgb(15 23 42 / 8%);
+  --psb-fluid-ink-bg: #161a23;
+  --psb-fluid-ink-fg: #ffffff;
+  --psb-fluid-stretch-bg: #e8f0fe;
+  --psb-fluid-stretch-border: rgb(37 99 235 / 22%);
+  --psb-fluid-stretch-fg: #1d4ed8;
+  --psb-fluid-stretch-bar: var(--psb-tab-indicator, var(--psb-accent));
+
   --psb-text: #111827;
   --psb-text-muted: #475264;
   --psb-text-subtle: #566173;
@@ -236,6 +256,15 @@
   --psb-shadow-popover: 0 10px 28px rgb(15 23 42 / 14%);
   --psb-backdrop: rgb(15 23 42 / 36%);
   --psb-lightbox-backdrop: rgb(15 23 42 / 86%);
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  .psb-theme,
+  .psb-dialog-portal {
+    --psb-fluid-ink-rail-border: var(--psb-line-strong);
+    --psb-fluid-stretch-border: var(--psb-accent);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

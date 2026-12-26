@@ -203,6 +203,118 @@
   color: var(--text);
 }
 
+/* 01 | 伸缩标签流体向导页签 */
+.psb-ai-seg-group[data-fluid-mode='stretchy-pill'] {
+  gap: 6px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+}
+
+.psb-ai-seg-group[data-fluid-mode='stretchy-pill'] .psb-ai-seg-btn {
+  min-height: 32px;
+  height: auto;
+  padding: 5px 12px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-ai-seg-group[data-fluid-mode='stretchy-pill']
+    .psb-ai-seg-btn:hover:not(.psb-ai-seg-btn--active) {
+    color: var(--psb-text);
+    background: var(--psb-hover-subtle);
+  }
+}
+
+.psb-ai-seg-group[data-fluid-mode='stretchy-pill'] .psb-ai-seg-btn--active {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-ai-seg-group[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-ai-seg-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-ai-seg-group[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .psb-ai-seg-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.psb-ai-seg-group[data-fluid-mode='stretchy-pill'] .psb-ai-seg-btn:focus-visible,
+.psb-ai-seg-group[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-ai-seg-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+/* 10 | 墨滴相连审计过滤开关（全部 / 仅异常） */
+.psb-ai-seg-group[data-fluid-mode='ink-drop'] {
+  gap: 2px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background: var(--psb-fluid-ink-rail-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.psb-ai-seg-group[data-fluid-mode='ink-drop'] .psb-ai-seg-btn {
+  min-height: 30px;
+  height: auto;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  line-height: 1.25;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-ai-seg-group[data-fluid-mode='ink-drop'] .psb-ai-seg-btn:hover:not(.psb-ai-seg-btn--active) {
+    color: var(--psb-text);
+    background: var(--psb-hover-subtle);
+  }
+}
+
+.psb-ai-seg-group[data-fluid-mode='ink-drop'] .psb-ai-seg-btn--active {
+  background: var(--psb-fluid-ink-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+.psb-ai-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-ai-seg-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-ai-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .psb-ai-seg-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-ink-fg);
+  }
+}
+
+.psb-ai-seg-group[data-fluid-mode='ink-drop'] .psb-ai-seg-btn:focus-visible,
+.psb-ai-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-ai-seg-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
 .psb-ai-clients {
   display: flex;
   flex-wrap: wrap;
@@ -246,6 +358,61 @@
   background: var(--accent-solid-hover);
   border-color: var(--accent-solid-hover);
   color: #ffffff;
+}
+
+/* 01 | 伸缩标签：11 端桌面客户端选择器 */
+.psb-ai-clients[data-fluid-mode='stretchy-pill'] {
+  gap: 6px;
+  padding: 4px 0 8px;
+}
+
+.psb-ai-clients[data-fluid-mode='stretchy-pill'] .psb-ai-client-chip {
+  min-block-size: 32px;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-ai-clients[data-fluid-mode='stretchy-pill']
+    .psb-ai-client-chip:hover:not(.psb-ai-client-chip--active) {
+    background: var(--psb-hover-subtle);
+    border-color: transparent;
+    color: var(--psb-text);
+  }
+}
+
+.psb-ai-clients[data-fluid-mode='stretchy-pill'] .psb-ai-client-chip.psb-ai-client-chip--active {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-ai-clients[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-ai-client-chip[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-ai-clients[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .psb-ai-client-chip[data-fluid-active='true']:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.psb-ai-clients[data-fluid-mode='stretchy-pill'] .psb-ai-client-chip:focus-visible,
+.psb-ai-clients[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-ai-client-chip[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
 }
 
 .psb-ai-notice {

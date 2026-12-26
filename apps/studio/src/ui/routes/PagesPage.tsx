@@ -22,6 +22,7 @@ import {
   SegmentedControl,
   SurfaceCard,
   WorkbenchTable,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 import type { WorkbenchTableColumn } from '@psb/ui-kit';
 
@@ -346,6 +347,11 @@ export function PagesPage(props: PagesPageProps): ReactElement {
   const sortedPages = useMemo(() => sortPagesForWorkbench(props.pages), [props.pages]);
 
   const [viewMode, setViewMode] = useState<'tree' | 'board'>(props.initialView ?? 'tree');
+  const viewModeFluid = useFluidTabIndicator({
+    mode: 'stretchy-pill',
+    activeKey: viewMode,
+    layoutKey: lang,
+  });
   const [selectedPageId, setSelectedPageId] = useState<string | null>(
     () => sortedPages[0]?.id ?? null,
   );
@@ -780,7 +786,13 @@ export function PagesPage(props: PagesPageProps): ReactElement {
   };
 
   const treeTopbarCenter = (
-    <div className="psb-board-topbar-switch" role="tablist" aria-label={wb.viewSwitchLabel}>
+    <div
+      {...viewModeFluid.railProps}
+      className="psb-board-topbar-switch"
+      role="tablist"
+      aria-label={wb.viewSwitchLabel}
+    >
+      {viewModeFluid.indicator}
       <button
         role="tab"
         aria-selected={viewMode === 'tree'}

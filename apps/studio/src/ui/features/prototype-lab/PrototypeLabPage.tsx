@@ -7,7 +7,7 @@
 import '../../styles/prototype-lab.css';
 
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from '@psb/ui-kit';
+import { ESCAPE_LAYER_PRIORITY, useEscapeLayer, useFluidTabIndicator } from '@psb/ui-kit';
 
 import {
   createPrototypeClient,
@@ -118,6 +118,24 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
   const [tone, setTone] = useState<PrototypePreviewToneView>('dark');
   const [motion, setMotion] = useState<PrototypePreviewMotionView>('normal');
+  const viewportFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: viewport,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: uiLang,
+  });
+  const toneFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: tone,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: uiLang,
+  });
+  const motionFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: motion,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: uiLang,
+  });
   const [photoSeed, setPhotoSeed] = useState(0);
   const [previewRev, setPreviewRev] = useState(0);
   const [reportsByProto, setReportsByProto] = useState<
@@ -406,7 +424,13 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
       {/* 中栏：顶部切换工具条 + 同源隔离沙盒 iframe */}
       <div className="proto-canvas">
         <div className="proto-toolbar" role="toolbar" aria-label={copy.navLabel}>
-          <div className="proto-seg-group" role="group" aria-label={copy.desktopLabel}>
+          <div
+            {...viewportFluid.railProps}
+            className="proto-seg-group"
+            role="group"
+            aria-label={copy.desktopLabel}
+          >
+            {viewportFluid.indicator}
             <button
               type="button"
               className={`proto-seg-btn ${viewport === 'desktop' ? 'is-active' : ''}`}
@@ -429,7 +453,13 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             </button>
           </div>
 
-          <div className="proto-seg-group" role="group" aria-label={copy.darkLabel}>
+          <div
+            {...toneFluid.railProps}
+            className="proto-seg-group"
+            role="group"
+            aria-label={copy.darkLabel}
+          >
+            {toneFluid.indicator}
             <button
               type="button"
               className={`proto-seg-btn ${tone === 'dark' ? 'is-active' : ''}`}
@@ -452,7 +482,13 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
             </button>
           </div>
 
-          <div className="proto-seg-group" role="group" aria-label={copy.normalMotionLabel}>
+          <div
+            {...motionFluid.railProps}
+            className="proto-seg-group"
+            role="group"
+            aria-label={copy.normalMotionLabel}
+          >
+            {motionFluid.indicator}
             <button
               type="button"
               className={`proto-seg-btn ${motion === 'normal' ? 'is-active' : ''}`}

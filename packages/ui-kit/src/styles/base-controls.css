@@ -204,6 +204,22 @@
   border-radius: var(--psb-radius-md);
 }
 
+.psb-segmented[data-fluid-mode='ink-drop'] {
+  padding: 3px;
+  gap: 2px;
+  background-color: var(--psb-fluid-ink-rail-bg);
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.psb-segmented[data-fluid-mode='stretchy-pill'] {
+  padding: 2px;
+  gap: 4px;
+  background-color: transparent;
+  border: 0;
+}
+
 .psb-segmented-option {
   min-height: 26px;
   padding: 0 10px;
@@ -217,6 +233,13 @@
   transition:
     background-color var(--psb-motion-fast) var(--psb-ease),
     color var(--psb-motion-fast) var(--psb-ease);
+}
+
+.psb-segmented[data-fluid-mode='ink-drop'] .psb-segmented-option,
+.psb-segmented[data-fluid-mode='stretchy-pill'] .psb-segmented-option {
+  min-height: 30px;
+  padding: 4px 12px;
+  border-radius: var(--psb-radius-pill, 9999px);
 }
 
 .psb-segmented-option:hover:not(:disabled) {
@@ -235,7 +258,36 @@
   font-weight: var(--psb-weight-medium);
 }
 
+/* SSR / 水合前静态回退与水合后流体指示器外观 1:1 衔接，零首屏跳闪 */
+.psb-segmented[data-fluid-mode='ink-drop'] .psb-segmented-option[aria-pressed='true'] {
+  color: var(--psb-fluid-ink-fg);
+  background-color: var(--psb-fluid-ink-bg);
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: none;
+}
+
+.psb-segmented[data-fluid-mode='stretchy-pill'] .psb-segmented-option[aria-pressed='true'] {
+  color: var(--psb-fluid-stretch-fg);
+  background-color: var(--psb-fluid-stretch-bg);
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-segmented[data-fluid-ready='true'] .psb-segmented-option[data-fluid-active='true'] {
+  background-color: transparent;
+  box-shadow: none;
+}
+
 .psb-segmented-option:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+.psb-segmented[data-fluid-mode='ink-drop'] .psb-segmented-option[aria-pressed='true']:focus-visible,
+.psb-segmented[data-fluid-mode='stretchy-pill']
+  .psb-segmented-option[aria-pressed='true']:focus-visible,
+.psb-segmented[data-fluid-ready='true']
+  .psb-segmented-option[data-fluid-active='true']:focus-visible {
   outline: none;
   box-shadow: var(--psb-focus);
 }
@@ -711,6 +763,32 @@
   border-radius: var(--psb-radius-md);
 }
 
+.psb-tabs[data-orientation='vertical'] .psb-tabs-list {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  border-bottom: 0;
+  border-left: 1px solid var(--psb-line-soft);
+}
+
+.psb-tabs[data-variant='segmented'] .psb-tabs-list[data-fluid-mode='ink-drop'] {
+  padding: 3px;
+  gap: 2px;
+  background-color: var(--psb-fluid-ink-rail-bg);
+  border: 0;
+  border-bottom: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.psb-tabs[data-variant='segmented'] .psb-tabs-list[data-fluid-mode='stretchy-pill'] {
+  padding: 2px;
+  gap: 4px;
+  background-color: transparent;
+  border: 0;
+  border-bottom: 0;
+}
+
 .psb-tabs-tab {
   position: relative;
   display: inline-flex;
@@ -757,6 +835,46 @@
   color: var(--psb-accent-ink);
   background-color: var(--psb-accent-solid);
   border-color: transparent;
+}
+
+.psb-tabs[data-variant='segmented'] .psb-tabs-list[data-fluid-mode='ink-drop'] .psb-tabs-tab,
+.psb-tabs[data-variant='segmented'] .psb-tabs-list[data-fluid-mode='stretchy-pill'] .psb-tabs-tab {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+.psb-tabs[data-variant='segmented']
+  .psb-tabs-list[data-fluid-mode='ink-drop']
+  .psb-tabs-tab[data-active] {
+  color: var(--psb-fluid-ink-fg);
+  background-color: var(--psb-fluid-ink-bg);
+  box-shadow: none;
+}
+
+.psb-tabs[data-variant='segmented']
+  .psb-tabs-list[data-fluid-mode='stretchy-pill']
+  .psb-tabs-tab[data-active] {
+  color: var(--psb-fluid-stretch-fg);
+  background-color: var(--psb-fluid-stretch-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-tabs-list[data-fluid-ready='true'] .psb-tabs-tab[data-fluid-active='true'] {
+  background-color: transparent;
+  border-bottom-color: transparent;
+  box-shadow: none;
+}
+
+.psb-tabs[data-variant='segmented']
+  .psb-tabs-list[data-fluid-mode='ink-drop']
+  .psb-tabs-tab[data-active]:focus-visible,
+.psb-tabs[data-variant='segmented']
+  .psb-tabs-list[data-fluid-mode='stretchy-pill']
+  .psb-tabs-tab[data-active]:focus-visible,
+.psb-tabs-list[data-fluid-ready='true'] .psb-tabs-tab[data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
 }
 
 .psb-tabs-panel {

@@ -1,0 +1,116 @@
+/*
+ * @psb/ui-kit 流体页签与墨滴开关通用样式（01 伸缩标签 & 10 墨滴相连）。
+ *
+ * - 为所有带 `[data-fluid-mode]` 的容器提供统一的层叠隔离与 SVG 矢量层定位（z-index: 0），
+ *   子按钮/导航项统一位于 z-index: 1，文字与图标保持 100% 锐利零模糊。
+ * - 仅在客户端完成测量并挂上 `[data-fluid-ready='true']` 后，才对真正被追踪的激活项
+ *   (`[data-fluid-active='true']`) 移交静态底色/底线，确保 SSR 无闪烁回退且不误伤同行独立开关。
+ */
+
+[data-fluid-mode] {
+  position: relative;
+  isolation: isolate;
+}
+
+[data-fluid-mode] > :not([data-fluid-indicator='true']) {
+  position: relative;
+  z-index: 1;
+}
+
+.psb-fluid-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.psb-fluid-indicator[data-fluid-mode='ink-drop'] .psb-fluid-indicator-shape {
+  fill: var(--psb-fluid-ink-bg);
+  stroke: none;
+}
+
+.psb-fluid-indicator[data-fluid-mode='stretchy-pill'] .psb-fluid-indicator-shape {
+  fill: var(--psb-fluid-stretch-bg);
+  stroke: var(--psb-fluid-stretch-border);
+  stroke-width: 1;
+}
+
+.psb-fluid-indicator[data-fluid-mode='stretchy-bar'] .psb-fluid-indicator-shape {
+  fill: var(--psb-fluid-stretch-bar);
+  stroke: none;
+}
+
+/* -------------------------------------------------------------- 10 | 墨滴相连（ink-drop） */
+
+[data-fluid-mode='ink-drop'][data-fluid-ready='true'] [data-fluid-active='true'] {
+  color: var(--psb-fluid-ink-fg);
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+[data-fluid-mode='ink-drop'][data-fluid-ready='true'] [data-fluid-active='true'] svg {
+  color: currentcolor;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-fluid-mode='ink-drop'][data-fluid-ready='true'] [data-fluid-active='true']:hover {
+    color: var(--psb-fluid-ink-fg);
+    background-color: transparent;
+  }
+}
+
+/* -------------------------------------------------------------- 01 | 伸缩标签胶囊（stretchy-pill） */
+
+[data-fluid-mode='stretchy-pill'][data-fluid-ready='true'] [data-fluid-active='true'] {
+  color: var(--psb-fluid-stretch-fg);
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-fluid-mode='stretchy-pill'][data-fluid-ready='true'] [data-fluid-active='true']:hover {
+    color: var(--psb-fluid-stretch-fg);
+    background-color: transparent;
+  }
+}
+
+/* 主侧栏导航纵向伸缩胶囊：保留主文字可读性与工具蓝图标，只移交底色给 SVG 胶囊 */
+.psb-nav-rail[data-fluid-ready='true'] .psb-nav-item[data-fluid-active='true'],
+.psb-nav-rail[data-fluid-ready='true'] .psb-nav-item--publish[data-fluid-active='true'],
+:root[data-theme='light']
+  .psb-nav-rail[data-fluid-ready='true']
+  .psb-nav-item[data-fluid-active='true'],
+.psb-theme[data-theme='light']
+  .psb-nav-rail[data-fluid-ready='true']
+  .psb-nav-item[data-fluid-active='true'],
+:root[data-theme='light']
+  .psb-nav-rail[data-fluid-ready='true']
+  .psb-nav-item--publish[data-fluid-active='true'],
+.psb-theme[data-theme='light']
+  .psb-nav-rail[data-fluid-ready='true']
+  .psb-nav-item--publish[data-fluid-active='true'] {
+  color: var(--psb-text);
+  background-color: transparent;
+  box-shadow: none;
+}
+
+/* -------------------------------------------------------------- 01 | 伸缩底线（stretchy-bar） */
+
+[data-fluid-mode='stretchy-bar'][data-fluid-ready='true'] [data-fluid-active='true'] {
+  border-bottom-color: transparent;
+  box-shadow: none;
+}
+
+/* -------------------------------------------------------------- 键盘焦点环全模式完整保留 */
+
+[data-fluid-mode][data-fluid-ready='true'] [data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}

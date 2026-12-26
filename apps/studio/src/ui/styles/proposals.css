@@ -201,6 +201,65 @@
   color: var(--text, #e6e8ed);
 }
 
+/* 10 | 墨滴相连流体开关（卷帘 / 并排 / 清单 与 桌面 / 手机） */
+.psb-proposals-seg-group[data-fluid-mode='ink-drop'] {
+  gap: 2px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background: var(--psb-fluid-ink-rail-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.psb-proposals-seg-group[data-fluid-mode='ink-drop'] .psb-proposals-seg-btn {
+  min-height: 30px;
+  height: auto;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  line-height: 1.25;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-proposals-seg-group[data-fluid-mode='ink-drop']
+    .psb-proposals-seg-btn:hover:not(.is-active) {
+    color: var(--psb-text);
+    background: var(--psb-hover-subtle);
+  }
+}
+
+.psb-proposals-seg-group[data-fluid-mode='ink-drop'] .psb-proposals-seg-btn.is-active {
+  background: var(--psb-fluid-ink-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: none;
+}
+
+.psb-proposals-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-proposals-seg-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-proposals-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .psb-proposals-seg-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-ink-fg);
+  }
+}
+
+.psb-proposals-seg-group[data-fluid-mode='ink-drop'] .psb-proposals-seg-btn:focus-visible,
+.psb-proposals-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-proposals-seg-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
 .psb-proposals-stage-scroll {
   flex: 1 1 auto;
   overflow: auto;

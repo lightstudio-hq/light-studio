@@ -28,6 +28,7 @@ import {
   UnlinkIcon,
   ZoomInIcon,
   ZoomOutIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import {
@@ -1125,15 +1126,23 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     </div>
   );
 
+  const modeTabsFluid = useFluidTabIndicator({
+    mode: 'stretchy-pill',
+    activeKey: props.currentView === 'tree' ? 'tree' : 'board',
+    layoutKey: lang,
+  });
+
   // 顶部 Portal 中区：原型 .ed-mode-tabs 分段切换（编辑视图 | 动线白板）
   const portalCenter = (
     <div
+      {...modeTabsFluid.railProps}
       aria-label={ft.viewModeAria}
       className="ed-mode-tabs"
       data-psb="board-mode-tabs"
       id="ed-mode-tabs"
       role="tablist"
     >
+      {modeTabsFluid.indicator}
       <button
         aria-selected={props.currentView === 'tree'}
         className="ed-mode-btn"

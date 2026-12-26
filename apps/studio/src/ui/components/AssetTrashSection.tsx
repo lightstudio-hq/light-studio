@@ -16,6 +16,7 @@ import {
   RefreshIcon,
   TrashIcon,
   WorksIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
@@ -561,6 +562,13 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
     { key: 'page', label: copy.tabPage, count: counts.page },
   ];
 
+  const trashTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: activeTab,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${lang}:${counts.all}:${counts.asset}:${counts.work}:${counts.collection}:${counts.page}`,
+  });
+
   return (
     <div className="psb-trash-section" data-psb="settings-asset-trash">
       <div className="psb-trash-head">
@@ -584,7 +592,8 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
         <span>{copy.localNotice}</span>
       </p>
 
-      <div className="psb-trash-tabs" role="tablist">
+      <div {...trashTabsFluid.railProps} className="psb-trash-tabs" role="tablist">
+        {trashTabsFluid.indicator}
         {tabs.map((tab) => (
           <button
             aria-selected={activeTab === tab.key}

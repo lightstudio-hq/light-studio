@@ -7,6 +7,7 @@ import {
   MoonIcon,
   SunIcon,
   TabletIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import type { BlockPreviewTone, SiteTemplateSummaryView } from '../../data/types.js';
@@ -79,6 +80,22 @@ function DevicePreviewBody(
   const [device, setDevice] = useState<DevicePreviewType>('desktop');
   const [tone, setTone] = useState<BlockPreviewTone>(initialTone);
   const [source, setSource] = useState<'sample' | 'site'>('sample');
+  const deviceFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: device,
+    activeSelector: '[aria-pressed="true"]',
+  });
+  const toneFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: tone,
+    activeSelector: '[aria-pressed="true"]',
+  });
+  const sourceFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: source,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: locale,
+  });
   const [variantId, setVariantId] = useState<string>(() =>
     target.kind === 'block'
       ? (target.initialVariantId ?? target.block.manifest.variants[0]?.id ?? 'default')
@@ -162,7 +179,13 @@ function DevicePreviewBody(
         </div>
 
         <div className="tl-preview-controls">
-          <div className="tl-icon-group" role="group" aria-label={copy.previewModal.deviceDesktop}>
+          <div
+            {...deviceFluid.railProps}
+            className="tl-icon-group"
+            role="group"
+            aria-label={copy.previewModal.deviceDesktop}
+          >
+            {deviceFluid.indicator}
             <button
               type="button"
               className={`tl-icon-btn ${device === 'desktop' ? 'is-active' : ''}`}
@@ -198,7 +221,13 @@ function DevicePreviewBody(
             </button>
           </div>
 
-          <div className="tl-icon-group" role="group" aria-label={copy.previewModal.toneDark}>
+          <div
+            {...toneFluid.railProps}
+            className="tl-icon-group"
+            role="group"
+            aria-label={copy.previewModal.toneDark}
+          >
+            {toneFluid.indicator}
             <button
               type="button"
               className={`tl-icon-btn ${tone === 'dark' ? 'is-active' : ''}`}
@@ -223,7 +252,13 @@ function DevicePreviewBody(
             </button>
           </div>
 
-          <div className="tl-pill-group" role="group" aria-label={copy.previewModal.sourceSample}>
+          <div
+            {...sourceFluid.railProps}
+            className="tl-pill-group"
+            role="group"
+            aria-label={copy.previewModal.sourceSample}
+          >
+            {sourceFluid.indicator}
             <button
               type="button"
               className={`tl-pill-btn ${source === 'sample' ? 'is-active' : ''}`}

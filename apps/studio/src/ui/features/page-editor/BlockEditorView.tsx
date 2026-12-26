@@ -45,6 +45,7 @@ import {
   TrashIcon,
   UndoIcon,
   useEscapeLayer,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 import type {
   AppDiagnostic,
@@ -979,6 +980,58 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const editLocale = localeCandidates.includes(requestedEditLocale)
     ? requestedEditLocale
     : baseSourceLocale;
+  const introLocale = localeCandidates.includes(editLocale)
+    ? editLocale
+    : localeCandidates.includes(activeIntroLocale)
+      ? activeIntroLocale
+      : baseSourceLocale;
+  const leftRailLayoutKey = `${lang}:${leftCollapsed ? '1' : '0'}:${previewMode ? '1' : '0'}:${narrowViewport && structureOpen ? '1' : '0'}`;
+  const rightRailLayoutKey = `${lang}:${rightCollapsed ? '1' : '0'}:${previewMode ? '1' : '0'}:${narrowViewport && inspectorOpen ? '1' : '0'}`;
+  const modeTabsFluid = useFluidTabIndicator({
+    mode: 'stretchy-pill',
+    activeKey: 'edit',
+    layoutKey: lang,
+  });
+  const deviceFluid = useFluidTabIndicator({
+    mode: 'ink-drop',
+    activeKey: device,
+    layoutKey: lang,
+  });
+  const leftTabsFluid = useFluidTabIndicator({
+    mode: 'stretchy-bar',
+    activeKey: leftTab,
+    layoutKey: `${leftRailLayoutKey}:${layout?.blocks.length ?? 0}`,
+  });
+  const rightTabsFluid = useFluidTabIndicator({
+    mode: 'stretchy-bar',
+    activeKey: rightTab,
+    layoutKey: rightRailLayoutKey,
+  });
+  const familyTabsFluid = useFluidTabIndicator({
+    mode: 'stretchy-pill',
+    activeKey: familyFilter,
+    layoutKey: `${leftRailLayoutKey}:${leftTab}:${props.blocks.length}`,
+  });
+  const majorCatFluid = useFluidTabIndicator({
+    mode: 'stretchy-pill',
+    activeKey: majorCategory,
+    layoutKey: `${leftRailLayoutKey}:${leftTab}:${familyFilter}`,
+  });
+  const editLocaleFluid = useFluidTabIndicator({
+    mode: 'ink-drop',
+    activeKey: editLocale,
+    layoutKey: `${rightRailLayoutKey}:${rightTab}:${localeCandidates.join(',')}`,
+  });
+  const introLocaleFluid = useFluidTabIndicator({
+    mode: 'ink-drop',
+    activeKey: introLocale,
+    layoutKey: `${rightRailLayoutKey}:${rightTab}:${localeCandidates.join(',')}`,
+  });
+  const pageHeadingFluid = useFluidTabIndicator({
+    mode: 'ink-drop',
+    activeKey: layout?.pageHeading ?? 'auto',
+    layoutKey: `${rightRailLayoutKey}:${rightTab}`,
+  });
   const handleEditLocaleChange = (nextLocale: string): void => {
     setLocalEditLocale(nextLocale);
     setActiveIntroLocale(nextLocale);
@@ -1022,11 +1075,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       : (props.diagnostics ?? []);
 
   const locales = localeCandidates;
-  const introLocale = locales.includes(editLocale)
-    ? editLocale
-    : locales.includes(activeIntroLocale)
-      ? activeIntroLocale
-      : baseSourceLocale;
   const activeIntroText =
     introLocale === baseSourceLocale ? draft.intro : (draft.introLocales[introLocale] ?? '');
   const activeTitleText =
@@ -1380,7 +1428,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   const portalCenterControls = (
     <div className="psb-editor-top-center" data-psb="editor-center-controls">
-      <div aria-label={pageMsg.builder.modeLabel} className="ed-mode-tabs" role="tablist">
+      <div
+        {...modeTabsFluid.railProps}
+        aria-label={pageMsg.builder.modeLabel}
+        className="ed-mode-tabs"
+        role="tablist"
+      >
+        {modeTabsFluid.indicator}
         <button
           aria-selected="true"
           className="ed-mode-btn"
@@ -1407,7 +1461,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
       <div aria-orientation="vertical" className="tb-sep" role="separator" />
 
-      <div aria-label={ui.previewViewportLabel} className="icon-group" role="group">
+      <div
+        {...deviceFluid.railProps}
+        aria-label={ui.previewViewportLabel}
+        className="icon-group"
+        role="group"
+      >
+        {deviceFluid.indicator}
         <button
           aria-label={ui.deviceDesktop}
           aria-pressed={device === 'desktop'}
@@ -2081,7 +2141,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       ) : props.blocks.length === 0 ? null : (
         <>
           {familyTabs.length > 2 ? (
-            <div className="tpl-family-bar" role="tablist" aria-label={bt.blockMetaFamily}>
+            <div
+              {...familyTabsFluid.railProps}
+              className="tpl-family-bar"
+              role="tablist"
+              aria-label={bt.blockMetaFamily}
+            >
+              {familyTabsFluid.indicator}
               {familyTabs.map((fam) => (
                 <button
                   aria-selected={familyFilter === fam.id}
@@ -2116,11 +2182,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               value={rawBlockQuery}
             />
             <div
+              {...majorCatFluid.railProps}
               aria-label={text.category}
               className="tpl-cat-row"
               data-psb="block-major-categories"
               role="group"
             >
+              {majorCatFluid.indicator}
               {MAJOR_BLOCK_CATEGORIES.filter((cat) => cat === 'all' || majorCounts[cat] > 0).map(
                 (cat) => (
                   <button
@@ -2486,7 +2554,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             ) : null}
           </div>
           {locales.length > 1 ? (
-            <div className="psb-builder-locale-pills">
+            <div {...introLocaleFluid.railProps} className="psb-builder-locale-pills">
+              {introLocaleFluid.indicator}
               {locales.map((loc) => (
                 <button
                   aria-pressed={introLocale === loc}
@@ -2576,7 +2645,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
         <div className="insp-row">
           <span className="insp-label">{ui.pageHeadingLabel}</span>
-          <div aria-label={ui.pageHeadingLabel} className="param-seg" role="group">
+          <div
+            {...pageHeadingFluid.railProps}
+            aria-label={ui.pageHeadingLabel}
+            className="param-seg"
+            role="group"
+          >
+            {pageHeadingFluid.indicator}
             {(
               [
                 { value: 'auto', label: ui.pageHeadingAuto },
@@ -3029,11 +3104,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
       <div className="ed-pane-tabs-head">
         <div
+          {...leftTabsFluid.railProps}
           aria-label={bt.leftTabNavLabel}
           className="panel-tabs ed-left-tabs"
           data-psb="editor-left-tabs"
           role="tablist"
         >
+          {leftTabsFluid.indicator}
           {(
             [
               { id: 'pages', label: ui.tabPages },
@@ -3105,11 +3182,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
       <div className="ed-pane-tabs-head">
         <div
+          {...rightTabsFluid.railProps}
           aria-label={text.inspector}
           className="panel-tabs ed-right-tabs"
           data-psb="editor-right-tabs"
           role="tablist"
         >
+          {rightTabsFluid.indicator}
           {(
             [
               { id: 'block', label: ui.tabBlock },
@@ -3148,6 +3227,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         {locales.length > 1 && (rightTab === 'block' || rightTab === 'page') ? (
           <div className="psb-locale-bar" data-psb="editor-edit-locale-bar">
             <div
+              {...editLocaleFluid.railProps}
               className="psb-locale-pills"
               role="group"
               aria-label={
@@ -3160,6 +3240,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                       : '编辑语言'
               }
             >
+              {editLocaleFluid.indicator}
               {locales.map((loc) => (
                 <button
                   aria-pressed={editLocale === loc}
