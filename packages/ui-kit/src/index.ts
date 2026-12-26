@@ -12,6 +12,7 @@ import './workbench-theme.css';
 import './styles/tokens-bridge.css';
 import './styles/layout.css';
 import './styles/base-controls.css';
+import './styles/fluid-motion.css';
 import './styles/overlay.css';
 
 export * from './components/index.js';

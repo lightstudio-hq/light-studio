@@ -11,7 +11,7 @@ import {
   SITE_RADIUS_TIER_IDS,
   SITE_SCALE_PRESET_IDS,
 } from '@psb/core-schema';
-import { SegmentedControl } from '@psb/ui-kit';
+import { SegmentedControl, useFluidTabIndicator } from '@psb/ui-kit';
 
 import { messages, useUiLanguage } from '../app/messages.js';
 import type {
@@ -106,9 +106,15 @@ const FONT_SPECIMEN: Readonly<Record<SiteFontPairIdView, { readonly sampleClass:
 };
 
 export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
-  useUiLanguage();
+  const lang = useUiLanguage();
   const text = messages.siteTheme;
   const [activeKitGroup, setActiveKitGroup] = useState<ButtonKitFilterKey>('all');
+  const kitTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: activeKitGroup,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: `${lang}:${props.compact === true ? '1' : '0'}`,
+  });
   const current: Required<SiteThemeView> = {
     palette: props.value?.palette ?? 'darkroom',
     fontPair: props.value?.fontPair ?? 'sans-modern',
@@ -252,11 +258,13 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
           </span>
         </div>
         <div
+          {...kitTabsFluid.railProps}
           className="psb-theme-kit-tabs"
           data-psb="site-theme-kit-groups"
           role="group"
           aria-label={text.buttonKitLabel}
         >
+          {kitTabsFluid.indicator}
           {(['all', ...BUTTON_KIT_GROUP_ORDER] as const).map((groupKey) => {
             const count =
               groupKey === 'all'

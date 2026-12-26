@@ -191,3 +191,67 @@
     gap: 14px;
   }
 }
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 01 | 伸缩标签胶囊（设置页四语切换页签） */
+.psb-lang-cards[data-fluid-mode='stretchy-pill'] {
+  gap: 6px;
+  padding: 2px;
+  border-bottom: 0;
+}
+
+.psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card {
+  padding: 8px 14px;
+  border-color: transparent;
+  background-color: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card:hover:not([aria-pressed='true']) {
+    border-radius: var(--psb-radius-pill, 9999px);
+    background-color: var(--psb-hover-subtle);
+    border-color: transparent;
+    color: var(--psb-text);
+  }
+}
+
+.psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card[aria-pressed='true'] {
+  background-color: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-lang-cards[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-lang-card[data-fluid-active='true'] {
+  background-color: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-lang-cards[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .psb-lang-card[data-fluid-active='true']:hover {
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.psb-lang-cards[data-fluid-mode='stretchy-pill']
+  .psb-lang-card[aria-pressed='true']
+  .psb-lang-card__code {
+  color: var(--psb-fluid-stretch-fg);
+  opacity: 0.88;
+}
+
+.psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card:focus-visible,
+.psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card[aria-pressed='true']:focus-visible,
+.psb-lang-cards[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-lang-card[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}

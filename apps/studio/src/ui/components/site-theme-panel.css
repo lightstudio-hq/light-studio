@@ -992,3 +992,155 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 10 | 墨滴相连（圆角阶梯 / 字阶比例：与 <SegmentedControl> 默认 ink-drop 深浅双主题干净协作） */
+.psb-theme-segmented-wrap .psb-segmented[data-fluid-mode='ink-drop'] {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  max-width: 100%;
+  border: 0;
+  border-bottom: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background-color: var(--psb-fluid-ink-rail-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.psb-site-theme-panel[data-compact='true']
+  .psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop'] {
+  gap: 2px;
+  padding: 3px;
+}
+
+.psb-theme-segmented-wrap .psb-segmented[data-fluid-mode='ink-drop'] .psb-segmented-option {
+  min-height: 32px;
+  padding: 4px 14px;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+.psb-site-theme-panel[data-compact='true']
+  .psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop']
+  .psb-segmented-option {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-segmented-wrap
+    .psb-segmented[data-fluid-mode='ink-drop']
+    .psb-segmented-option:hover:not(:disabled):not([aria-pressed='true']) {
+    color: var(--psb-text);
+    background-color: var(--psb-hover-subtle);
+  }
+}
+
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop']
+  .psb-segmented-option[aria-pressed='true'] {
+  color: var(--psb-fluid-ink-fg);
+  background-color: var(--psb-fluid-ink-bg);
+  box-shadow: none;
+}
+
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-segmented-option[data-fluid-active='true'] {
+  color: var(--psb-fluid-ink-fg);
+  background-color: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-segmented-wrap
+    .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .psb-segmented-option[data-fluid-active='true']:hover {
+    color: var(--psb-fluid-ink-fg);
+    background-color: transparent;
+  }
+}
+
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop']
+  .psb-segmented-option:focus-visible,
+.psb-theme-segmented-wrap
+  .psb-segmented[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-segmented-option[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+/* 01 | 伸缩标签胶囊（按钮家族 5 分类页签：SSR 回退与水合后 SVG 胶囊无缝衔接） */
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] {
+  gap: 4px;
+  padding: 2px;
+  border-bottom: 0;
+}
+
+.psb-site-theme-panel[data-compact='true'] .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] {
+  gap: 3px;
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab {
+  min-height: 32px;
+  padding: 5px 12px;
+  border-color: transparent;
+  background-color: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+.psb-site-theme-panel[data-compact='true']
+  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill']
+  .psb-theme-kit-tab {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 13px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill']
+    .psb-theme-kit-tab:hover:not([aria-pressed='true']) {
+    color: var(--psb-text);
+    background-color: var(--psb-hover-subtle);
+    border-color: transparent;
+  }
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab[aria-pressed='true'],
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab.is-active {
+  color: var(--psb-fluid-stretch-fg);
+  background-color: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-theme-kit-tab[data-fluid-active='true'] {
+  color: var(--psb-fluid-stretch-fg);
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .psb-theme-kit-tab[data-fluid-active='true']:hover {
+    color: var(--psb-fluid-stretch-fg);
+    background-color: transparent;
+    border-color: transparent;
+  }
+}
+
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'] .psb-theme-kit-tab:focus-visible,
+.psb-theme-kit-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-theme-kit-tab[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}

@@ -6,6 +6,7 @@ import {
   PlusIcon,
   ShieldCheckIcon,
   TrashIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 import { MAX_FOOTER_LINK_LABEL_LENGTH, MAX_SITE_FOOTER_LINKS } from '@psb/core-schema';
 
@@ -127,6 +128,13 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
   const [rowKeys, setRowKeys] = useState<string[]>(() =>
     props.items.map((_, idx) => `fl-${String(idx)}`),
   );
+  const localeFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: props.activeLocale,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${props.uiLocale}:${props.locales.join(',')}`,
+    disabled: props.locales.length <= 1 || props.items.length === 0,
+  });
 
   const activeRowKeys = Array.from(
     { length: props.items.length },
@@ -177,7 +185,8 @@ export function SiteFooterLinksEditor(props: SiteFooterLinksEditorProps): ReactE
     <div className="psb-footer-links-editor" data-psb="settings-footer-links-editor">
       {props.locales.length > 1 && props.items.length > 0 ? (
         <div className="psb-locale-bar">
-          <div className="psb-locale-pills" role="tablist">
+          <div {...localeFluid.railProps} className="psb-locale-pills" role="tablist">
+            {localeFluid.indicator}
             {props.locales.map((loc) => (
               <button
                 aria-selected={props.activeLocale === loc}

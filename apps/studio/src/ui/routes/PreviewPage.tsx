@@ -18,6 +18,7 @@ import {
   PanelRightIcon,
   RefreshIcon,
   TabletIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../app/messages.js';
@@ -127,6 +128,11 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
   const lang = useUiLanguage();
   const copy = pickText(PREVIEW_PAGE_COPY, lang);
   const [device, setDevice] = useState<DeviceKind>('desktop');
+  const deviceFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: device,
+    activeSelector: '[aria-pressed="true"]',
+  });
   const [railCollapsed, setRailCollapsed] = useState(false);
   const [fetchedLocales, setFetchedLocales] = useState<readonly string[] | null>(null);
   const [selectedLocale, setSelectedLocale] = useState<string | null>(null);
@@ -472,7 +478,13 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
               </a>
             ) : null}
 
-            <div aria-label={copy.deviceGroupLabel} className="icon-group" role="group">
+            <div
+              {...deviceFluid.railProps}
+              aria-label={copy.deviceGroupLabel}
+              className="icon-group"
+              role="group"
+            >
+              {deviceFluid.indicator}
               <button
                 aria-label={messages.preview.deviceDesktop}
                 aria-pressed={device === 'desktop'}

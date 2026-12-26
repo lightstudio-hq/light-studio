@@ -6,7 +6,7 @@
  * - 按 `useRuntimeContext().runtimeMode` 自动裁剪桌面端与自托管端条目，并严格接入 `.lock` 只读保护
  */
 import '../styles/culling-protection.css';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
 import {
   CheckIcon,
@@ -34,6 +34,7 @@ import {
   WatermarkFrameIcon,
   readStoredTheme,
   syncPortalThemes,
+  useFluidTabIndicator,
   writeStoredTheme,
 } from '@psb/ui-kit';
 import type { ThemeName } from '@psb/ui-kit';
@@ -177,6 +178,28 @@ function nowMs(): number {
   return typeof performance !== 'undefined' && typeof performance.now === 'function'
     ? performance.now()
     : Date.now();
+}
+
+function subscribeNarrowSettingsNav(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => undefined;
+  }
+  const mq = window.matchMedia('(max-width: 860px)');
+  mq.addEventListener('change', onStoreChange);
+  return () => {
+    mq.removeEventListener('change', onStoreChange);
+  };
+}
+
+function getNarrowSettingsNavSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(max-width: 860px)').matches;
+}
+
+function getNarrowSettingsNavServerSnapshot(): boolean {
+  return false;
 }
 
 function cleanFooterMap(
@@ -1366,25 +1389,51 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     });
   };
 
+  const scrollEndCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      scrollEndCleanupRef.current?.();
+      scrollEndCleanupRef.current = null;
+    };
+  }, []);
+
   const jumpToChapter = (key: SettingsTabKey): void => {
     setActiveTab(key);
     const container = scrollRef.current;
     if (container === null) {
       return;
     }
-    if (key === 'app') {
-      scrollLockUntilRef.current = nowMs() + 500;
-      container.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollEndCleanupRef.current?.();
+    scrollEndCleanupRef.current = null;
+
+    let nextTop = 0;
+    if (key !== 'app') {
+      const target = container.querySelector<HTMLElement>(`#set-sec-${key}`);
+      if (target === null) {
+        return;
+      }
+      const containerRect = container.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      nextTop = Math.max(0, container.scrollTop + (targetRect.top - containerRect.top) - 20);
+    }
+
+    if (Math.abs(nextTop - container.scrollTop) < 1) {
+      scrollLockUntilRef.current = 0;
       return;
     }
-    const target = container.querySelector<HTMLElement>(`#set-sec-${key}`);
-    if (target === null) {
-      return;
-    }
-    scrollLockUntilRef.current = nowMs() + 500;
-    const containerRect = container.getBoundingClientRect();
-    const targetRect = target.getBoundingClientRect();
-    const nextTop = Math.max(0, container.scrollTop + (targetRect.top - containerRect.top) - 20);
+
+    const lockUntil = nowMs() + 1200;
+    scrollLockUntilRef.current = lockUntil;
+    const onScrollEnd = (): void => {
+      if (scrollLockUntilRef.current === lockUntil) {
+        scrollLockUntilRef.current = 0;
+      }
+      scrollEndCleanupRef.current = null;
+    };
+    container.addEventListener('scrollend', onScrollEnd, { once: true });
+    scrollEndCleanupRef.current = () => {
+      container.removeEventListener('scrollend', onScrollEnd);
+    };
     container.scrollTo({ top: nextTop, behavior: 'smooth' });
   };
 
@@ -1435,6 +1484,37 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   ];
   const visibleTabs: readonly SettingsTabKey[] = ['app', ...siteTabs];
 
+  const navHorizontal = useSyncExternalStore(
+    subscribeNarrowSettingsNav,
+    getNarrowSettingsNavSnapshot,
+    getNarrowSettingsNavServerSnapshot,
+  );
+
+  const settingsNavFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    orientation: navHorizontal ? 'horizontal' : 'vertical',
+    activeKey: activeTab,
+    activeSelector: '.settings-nav-btn[aria-selected="true"]',
+    radius: 12,
+    maxStretchPx: 96,
+    layoutKey: `${lang}:${navCollapsed ? '1' : '0'}:${visibleTabs.join(',')}:${navHorizontal ? 'h' : 'v'}`,
+  });
+
+  const footerLocaleFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: footerActiveLoc,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${lang}:${currentLocales.join(',')}`,
+  });
+
+  const localeModeFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: currentLocaleSwitcher,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: lang,
+    disabled: props.schemaVersion === 1,
+  });
+
   const timeline = props.timeline;
   const allCommits = timeline?.status === 'ready' ? timeline.commits : [];
   const visibleCommits = historyExpanded ? allCommits : allCommits.slice(0, 10);
@@ -1477,11 +1557,13 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       <nav aria-label={copy.navAria} className="settings-nav" id="settings-nav">
         <div className="settings-nav-head">{copy.navTitle}</div>
         <div
+          {...settingsNavFluid.railProps}
           aria-label={copy.navAria}
           aria-orientation="vertical"
           className="settings-nav-list"
           role="tablist"
         >
+          {settingsNavFluid.indicator}
           <div className="settings-nav-group-label" role="presentation">
             {copy.scopeApp}
           </div>
@@ -1839,7 +1921,12 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                 <div className="st-row-ctrl st-row-control">
                   <div className="psb-footer-editor" data-psb="settings-footer-editor">
                     <div className="psb-locale-bar">
-                      <div className="psb-locale-pills" role="tablist">
+                      <div
+                        {...footerLocaleFluid.railProps}
+                        className="psb-locale-pills"
+                        role="tablist"
+                      >
+                        {footerLocaleFluid.indicator}
                         {currentLocales.map((loc) => {
                           const filled = (currentFooter[loc] ?? '').trim().length > 0;
                           return (
@@ -1915,12 +2002,14 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   </div>
                   <div className="st-row-ctrl st-row-control">
                     <div
+                      {...localeModeFluid.railProps}
                       aria-label={copy.localeSwitcherLabel}
                       className="psb-locale-mode-group"
                       data-psb="settings-locale-switcher"
                       data-testid="settings-locale-switcher"
                       role="group"
                     >
+                      {localeModeFluid.indicator}
                       {LOCALE_SWITCHER_MODES.map((mode) => {
                         const selected = currentLocaleSwitcher === mode;
                         return (

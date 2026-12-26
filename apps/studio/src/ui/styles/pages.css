@@ -777,3 +777,65 @@
   color: var(--psb-text-muted);
   line-height: 1.6;
 }
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 01 | 伸缩标签胶囊（页面列表 / 动线白板顶栏模式切换） */
+.psb-board-topbar-switch[data-fluid-mode='stretchy-pill'] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+}
+
+.psb-board-topbar-switch[data-fluid-mode='stretchy-pill'] .psb-board-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background: transparent;
+  color: var(--psb-text-muted);
+  font-family: inherit;
+  font-size: var(--psb-text-compact, 13px);
+  font-weight: var(--psb-weight-medium, 500);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.psb-board-topbar-switch[data-fluid-mode='stretchy-pill'] .psb-board-mode-btn.is-active,
+.psb-board-topbar-switch[data-fluid-mode='stretchy-pill']
+  .psb-board-mode-btn[aria-selected='true'] {
+  background: var(--psb-fluid-stretch-bg);
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.psb-board-topbar-switch[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-board-mode-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-board-topbar-switch[data-fluid-mode='stretchy-pill']
+    .psb-board-mode-btn:hover:not(.is-active):not([aria-selected='true']) {
+    background: var(--psb-hover-subtle);
+    color: var(--psb-text);
+  }
+
+  .psb-board-topbar-switch[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .psb-board-mode-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.psb-board-topbar-switch[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-board-mode-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}

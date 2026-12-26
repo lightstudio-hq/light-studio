@@ -1137,3 +1137,183 @@ button.board-orphan-summary.is-warn:focus-visible {
     box-shadow: inset 0 0 0 1px var(--psb-line-strong);
   }
 }
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 主侧栏导航纵向伸缩胶囊容器（包裹 .psb-nav，保持底部入口贴底与浅色焦点环完整） */
+.psb-nav-rail {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-nav-rail[data-fluid-ready='true'] .psb-nav-item[data-fluid-active='true']:hover,
+  .psb-nav-rail[data-fluid-ready='true'] .psb-nav-item--publish[data-fluid-active='true']:hover,
+  :root[data-theme='light']
+    .psb-nav-rail[data-fluid-ready='true']
+    .psb-nav-item[data-fluid-active='true']:hover,
+  .psb-theme[data-theme='light']
+    .psb-nav-rail[data-fluid-ready='true']
+    .psb-nav-item[data-fluid-active='true']:hover {
+    color: var(--psb-text);
+    background-color: transparent;
+  }
+}
+
+.psb-nav-rail[data-fluid-ready='true'] .psb-nav-item[data-fluid-active='true']:focus-visible,
+.psb-nav-rail[data-fluid-ready='true']
+  .psb-nav-item--publish[data-fluid-active='true']:focus-visible,
+:root[data-theme='light']
+  .psb-nav-rail[data-fluid-ready='true']
+  .psb-nav-item[data-fluid-active='true']:focus-visible,
+.psb-theme[data-theme='light']
+  .psb-nav-rail[data-fluid-ready='true']
+  .psb-nav-item[data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+/* 01 | 伸缩标签胶囊（动线白板顶栏模式页签） */
+[data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'],
+.psb-navigation-page .ed-mode-tabs[data-fluid-mode='stretchy-pill'],
+.ed-board-view .ed-mode-tabs[data-fluid-mode='stretchy-pill'],
+.psb-board-fallback-bar .ed-mode-tabs[data-fluid-mode='stretchy-pill'] {
+  gap: 4px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+}
+
+[data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'] .ed-mode-btn,
+.psb-navigation-page .ed-mode-tabs[data-fluid-mode='stretchy-pill'] .ed-mode-btn,
+.ed-board-view .ed-mode-tabs[data-fluid-mode='stretchy-pill'] .ed-mode-btn,
+.psb-board-fallback-bar .ed-mode-tabs[data-fluid-mode='stretchy-pill'] .ed-mode-btn {
+  min-block-size: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+[data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'] .ed-mode-btn[aria-selected='true'],
+.psb-navigation-page
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill']
+  .ed-mode-btn[aria-selected='true'],
+.ed-board-view .ed-mode-tabs[data-fluid-mode='stretchy-pill'] .ed-mode-btn[aria-selected='true'],
+.psb-board-fallback-bar
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill']
+  .ed-mode-btn[aria-selected='true'],
+:root[data-theme='light']
+  [data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill']
+  .ed-mode-btn[aria-selected='true'],
+:root[data-theme='light']
+  .psb-navigation-page
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill']
+  .ed-mode-btn[aria-selected='true'],
+:root[data-theme='light']
+  .ed-board-view
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill']
+  .ed-mode-btn[aria-selected='true'],
+:root[data-theme='light']
+  .psb-board-fallback-bar
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill']
+  .ed-mode-btn[aria-selected='true'] {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+[data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'],
+.psb-navigation-page
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'],
+.ed-board-view
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'],
+.psb-board-fallback-bar
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'],
+:root[data-theme='light']
+  [data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'],
+:root[data-theme='light']
+  .psb-navigation-page
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'],
+:root[data-theme='light']
+  .ed-board-view
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'],
+:root[data-theme='light']
+  .psb-board-fallback-bar
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  [data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover,
+  .psb-navigation-page
+    .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover,
+  .ed-board-view
+    .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover,
+  .psb-board-fallback-bar
+    .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover,
+  :root[data-theme='light']
+    [data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover,
+  :root[data-theme='light']
+    .psb-navigation-page
+    .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover,
+  :root[data-theme='light']
+    .ed-board-view
+    .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover,
+  :root[data-theme='light']
+    .psb-board-fallback-bar
+    .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .ed-mode-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+[data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible,
+.psb-navigation-page
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible,
+.ed-board-view
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible,
+.psb-board-fallback-bar
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible,
+:root[data-theme='light']
+  [data-psb='board-mode-tabs'][data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible,
+:root[data-theme='light']
+  .psb-navigation-page
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible,
+:root[data-theme='light']
+  .ed-board-view
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible,
+:root[data-theme='light']
+  .psb-board-fallback-bar
+  .ed-mode-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .ed-mode-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}

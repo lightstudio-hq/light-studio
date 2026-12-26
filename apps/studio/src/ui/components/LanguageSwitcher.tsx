@@ -4,7 +4,7 @@
  * - `variant="cards"`：用于设置页的 4 语卡片选择组，展示母语名称与 BCP-47 标识。
  */
 import type { ReactElement } from 'react';
-import { CheckIcon, ChevronDownIcon, LanguagesIcon, Menu } from '@psb/ui-kit';
+import { CheckIcon, ChevronDownIcon, LanguagesIcon, Menu, useFluidTabIndicator } from '@psb/ui-kit';
 
 import {
   LOCALE_NATIVE_NAMES,
@@ -38,12 +38,25 @@ function switchLocale(next: Locale): void {
 export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
   const activeLocale = useUiLanguage();
   const label = messages.topbar.languageLabel;
+  const cardsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: activeLocale,
+    activeSelector: '[aria-pressed="true"]',
+    disabled: props.variant !== 'cards',
+  });
 
   if (props.variant === 'cards') {
     const cls =
       props.className === undefined ? 'psb-lang-cards' : `psb-lang-cards ${props.className}`;
     return (
-      <div aria-label={label} className={cls} data-psb="language-cards" role="group">
+      <div
+        {...cardsFluid.railProps}
+        aria-label={label}
+        className={cls}
+        data-psb="language-cards"
+        role="group"
+      >
+        {cardsFluid.indicator}
         {LOCALES.map((locale) => {
           const selected = locale === activeLocale;
           return (

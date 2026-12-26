@@ -26,6 +26,7 @@ import {
   SparklesIcon,
   TerminalIcon,
   WandIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import { interpolate, useUiLanguage } from '../../app/messages.js';
@@ -696,6 +697,29 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   const visibleTabs = isServerMode ? SERVER_WIZARD_TABS : DESKTOP_WIZARD_TABS;
   const effectiveTab: AiHubWizardTabId = visibleTabs.includes(activeTab) ? activeTab : 'prompt';
 
+  const wizardTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: effectiveTab,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${uiLang}:${isServerMode ? 'server' : 'desktop'}`,
+  });
+
+  const clientTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: activeClientId,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: uiLang,
+    disabled: effectiveTab !== 'desktop' && effectiveTab !== 'remote',
+  });
+
+  const auditFilterFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: auditFilter,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: uiLang,
+    disabled: !isServerMode,
+  });
+
   const presetsData = presetsState.status === 'ready' ? presetsState.data : null;
   const presetsClients = (presetsData?.clients ?? []) as readonly PresetClientItemLike[];
   const activeClientPreset = presetsClients.find((item) => item.id === activeClientId);
@@ -885,7 +909,13 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       <section aria-label={copy.wizardTitle} className="psb-ai-panel" data-psb="ai-hub-connect">
         <div className="psb-ai-panel-head">
           <h2 className="psb-ai-section-title">{copy.wizardTitle}</h2>
-          <div aria-label={copy.wizardTitle} className="psb-ai-seg-group" role="tablist">
+          <div
+            {...wizardTabsFluid.railProps}
+            aria-label={copy.wizardTitle}
+            className="psb-ai-seg-group"
+            role="tablist"
+          >
+            {wizardTabsFluid.indicator}
             {visibleTabs.map((tabId) => {
               const selected = effectiveTab === tabId;
               return (
@@ -914,7 +944,12 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         </div>
 
         {effectiveTab === 'desktop' || effectiveTab === 'remote' ? (
-          <div className="psb-ai-clients" data-psb="ai-client-selector">
+          <div
+            {...clientTabsFluid.railProps}
+            className="psb-ai-clients"
+            data-psb="ai-client-selector"
+          >
+            {clientTabsFluid.indicator}
             {AI_HUB_CLIENT_IDS.map((clientId) => {
               const selected = activeClientId === clientId;
               return (
@@ -1360,7 +1395,13 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             <div className="psb-ai-panel-head">
               <h2 className="psb-ai-section-title">{copy.auditTitle}</h2>
               <div className="psb-ai-audit-controls">
-                <div aria-label={copy.auditFilterAria} className="psb-ai-seg-group" role="group">
+                <div
+                  {...auditFilterFluid.railProps}
+                  aria-label={copy.auditFilterAria}
+                  className="psb-ai-seg-group"
+                  role="group"
+                >
+                  {auditFilterFluid.indicator}
                   <button
                     aria-pressed={auditFilter === 'all'}
                     className={`psb-ai-seg-btn${auditFilter === 'all' ? ' psb-ai-seg-btn--active' : ''}`}

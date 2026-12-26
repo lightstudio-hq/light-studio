@@ -27,6 +27,7 @@ import {
   ThemeProvider,
   TooltipProvider,
   readStoredTheme,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 import type { ThemeName } from '@psb/ui-kit';
 
@@ -2023,6 +2024,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                   nav={
                     <NavList
                       route={route.page}
+                      sidebarCollapsed={sidebarCollapsed}
                       proposalCount={proposalCount}
                       proposalsNavSlot={proposalsNavSlot}
                     />
@@ -2131,6 +2133,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
 
 function NavList(props: {
   route: RouteId;
+  sidebarCollapsed: boolean;
   proposalCount?: number;
   proposalsNavSlot?: ReactElement | null;
 }): ReactElement {
@@ -2138,47 +2141,59 @@ function NavList(props: {
   const aiNavLabel = getAiHubCopy(uiLang).navLabel;
   const protoNavLabel = getPrototypeLabCopy(uiLang).navLabel;
   const showProposalSlot = (props.proposalCount ?? 0) > 0 || props.proposalsNavSlot != null;
+  const navFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: props.route,
+    orientation: 'vertical',
+    radius: 11,
+    maxStretchPx: 96,
+    activeSelector: '.psb-nav-item[aria-current="page"]',
+    layoutKey: `${props.sidebarCollapsed ? '1' : '0'}:${uiLang}:${showProposalSlot ? '1' : '0'}`,
+  });
   return (
-    <ul aria-label={messages.app.navLabel} className="psb-nav">
-      {NAV_GROUPS.map((group) => (
-        <li
-          className={
-            group.footer === true ? 'psb-nav-group psb-nav-group--footer' : 'psb-nav-group'
-          }
-          key={group.id}
-        >
-          <span className="psb-nav-caption psb-sr-only">{messages.navGroups[group.id]}</span>
-          <ul className="psb-nav-group-list">
-            {group.items.map((item) => {
-              const label =
-                item.id === 'ai'
-                  ? aiNavLabel
-                  : item.id === 'prototypes'
-                    ? protoNavLabel
-                    : messages.nav[item.id];
-              return (
-                <li key={item.id}>
-                  <a
-                    aria-current={props.route === item.id ? 'page' : undefined}
-                    className={
-                      item.emphasis === 'publish'
-                        ? 'psb-nav-item psb-nav-item--publish'
-                        : 'psb-nav-item'
-                    }
-                    href={routeToHash(item.id)}
-                    title={label}
-                  >
-                    <NavIcon active={props.route === item.id} name={item.icon} />
-                    <span className="psb-nav-label">{label}</span>
-                  </a>
-                </li>
-              );
-            })}
-          </ul>
-        </li>
-      ))}
-      {showProposalSlot ? (props.proposalsNavSlot ?? null) : null}
-    </ul>
+    <div className="psb-nav-rail" {...navFluid.railProps}>
+      {navFluid.indicator}
+      <ul aria-label={messages.app.navLabel} className="psb-nav">
+        {NAV_GROUPS.map((group) => (
+          <li
+            className={
+              group.footer === true ? 'psb-nav-group psb-nav-group--footer' : 'psb-nav-group'
+            }
+            key={group.id}
+          >
+            <span className="psb-nav-caption psb-sr-only">{messages.navGroups[group.id]}</span>
+            <ul className="psb-nav-group-list">
+              {group.items.map((item) => {
+                const label =
+                  item.id === 'ai'
+                    ? aiNavLabel
+                    : item.id === 'prototypes'
+                      ? protoNavLabel
+                      : messages.nav[item.id];
+                return (
+                  <li key={item.id}>
+                    <a
+                      aria-current={props.route === item.id ? 'page' : undefined}
+                      className={
+                        item.emphasis === 'publish'
+                          ? 'psb-nav-item psb-nav-item--publish'
+                          : 'psb-nav-item'
+                      }
+                      href={routeToHash(item.id)}
+                      title={label}
+                    >
+                      <NavIcon active={props.route === item.id} name={item.icon} />
+                      <span className="psb-nav-label">{label}</span>
+                    </a>
+                  </li>
+                );
+              })}
+            </ul>
+          </li>
+        ))}
+        {showProposalSlot ? (props.proposalsNavSlot ?? null) : null}
+      </ul>
+    </div>
   );
 }
 

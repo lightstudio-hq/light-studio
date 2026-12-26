@@ -1805,3 +1805,405 @@
   opacity: 0.55;
   cursor: not-allowed;
 }
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 01 | 纵向伸缩标签胶囊（左侧设置目录 .settings-nav-list：SSR 回退与水合后 SVG 胶囊无缝衔接） */
+.settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill']
+  .settings-nav-btn[aria-selected='true']::before {
+  display: none;
+}
+
+.settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill']
+  .settings-nav-btn[aria-selected='true'],
+:root[data-theme='light']
+  .settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill']
+  .settings-nav-btn[aria-selected='true'],
+.psb-theme[data-theme='light']
+  .settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill']
+  .settings-nav-btn[aria-selected='true'] {
+  background: var(--psb-fluid-stretch-bg);
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .settings-nav-btn[data-fluid-active='true'],
+:root[data-theme='light']
+  .settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .settings-nav-btn[data-fluid-active='true'],
+.psb-theme[data-theme='light']
+  .settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .settings-nav-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+.settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill']
+  .settings-nav-btn[aria-selected='true']
+  svg,
+.settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill']
+  .settings-nav-btn[aria-selected='true']
+  .settings-nav-cnt {
+  color: var(--psb-fluid-stretch-fg);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-layout
+    .settings-nav-list[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .settings-nav-btn[data-fluid-active='true']:hover,
+  :root[data-theme='light']
+    .settings-layout
+    .settings-nav-list[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .settings-nav-btn[data-fluid-active='true']:hover,
+  .psb-theme[data-theme='light']
+    .settings-layout
+    .settings-nav-list[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .settings-nav-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.settings-layout
+  .settings-nav-list[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .settings-nav-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+/* 01 | 伸缩标签胶囊（语言切换位置 4 选项） */
+.settings-layout .psb-locale-mode-group[data-fluid-mode='stretchy-pill'] {
+  gap: 4px;
+  padding: 2px;
+  border-bottom: 0;
+}
+
+.settings-layout .psb-locale-mode-group[data-fluid-mode='stretchy-pill'] .psb-locale-mode-btn {
+  min-height: 34px;
+  padding: 5px 12px;
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-layout
+    .psb-locale-mode-group[data-fluid-mode='stretchy-pill']
+    .psb-locale-mode-btn:hover:not(:disabled):not([aria-pressed='true']) {
+    background: var(--psb-hover-subtle);
+    border-color: transparent;
+    color: var(--psb-text);
+  }
+}
+
+.settings-layout
+  .psb-locale-mode-group[data-fluid-mode='stretchy-pill']
+  .psb-locale-mode-btn[aria-pressed='true'] {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.settings-layout
+  .psb-locale-mode-group[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-locale-mode-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-layout
+    .psb-locale-mode-group[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .psb-locale-mode-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.settings-layout
+  .psb-locale-mode-group[data-fluid-mode='stretchy-pill']
+  .psb-locale-mode-btn:focus-visible,
+.settings-layout
+  .psb-locale-mode-group[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .psb-locale-mode-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+/* 10 | 墨滴相连（页脚文案与页脚链接多语言切换胶囊：压制晚加载 multilocale-polish.css） */
+.settings-layout .psb-locale-bar:has(> .psb-locale-pills[data-fluid-mode='ink-drop']),
+.psb-footer-links-editor .psb-locale-bar:has(> .psb-locale-pills[data-fluid-mode='ink-drop']) {
+  border-bottom: 0;
+  padding: 2px 0;
+}
+
+.settings-layout
+  .psb-locale-bar:has(> .psb-locale-progress)
+  .psb-locale-pills[data-fluid-mode='ink-drop'],
+.settings-layout .psb-locale-bar .psb-locale-pills[data-fluid-mode='ink-drop'],
+.psb-footer-links-editor
+  .psb-locale-bar:has(> .psb-locale-progress)
+  .psb-locale-pills[data-fluid-mode='ink-drop'],
+.psb-footer-links-editor .psb-locale-bar .psb-locale-pills[data-fluid-mode='ink-drop'] {
+  flex: 0 1 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background: var(--psb-fluid-ink-rail-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.settings-layout .psb-locale-bar .psb-locale-pills[data-fluid-mode='ink-drop'] .psb-locale-pill,
+.psb-footer-links-editor
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: none;
+}
+
+.settings-layout
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill.is-active,
+.settings-layout
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill[aria-selected='true'],
+.psb-footer-links-editor
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill.is-active,
+.psb-footer-links-editor
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill[aria-selected='true'] {
+  background: var(--psb-fluid-ink-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+.settings-layout
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-locale-pill[data-fluid-active='true'],
+.psb-footer-links-editor
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-locale-pill[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .settings-layout
+    .psb-locale-bar
+    .psb-locale-pills[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .psb-locale-pill[data-fluid-active='true']:hover,
+  .psb-footer-links-editor
+    .psb-locale-bar
+    .psb-locale-pills[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .psb-locale-pill[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-ink-fg);
+  }
+}
+
+.settings-layout
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill[aria-selected='true']
+  .psb-locale-dot:not(.is-filled),
+.psb-footer-links-editor
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill[aria-selected='true']
+  .psb-locale-dot:not(.is-filled) {
+  background: color-mix(in srgb, var(--psb-fluid-ink-fg) 38%, transparent);
+}
+
+.settings-layout
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill:focus-visible,
+.settings-layout
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-locale-pill[data-fluid-active='true']:focus-visible,
+.psb-footer-links-editor
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop']
+  .psb-locale-pill:focus-visible,
+.psb-footer-links-editor
+  .psb-locale-bar
+  .psb-locale-pills[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .psb-locale-pill[data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}
+
+/* 01 | 伸缩标签胶囊（回收站 5 分类页签：压制晚加载 safety-ux.css） */
+.psb-trash-section .psb-trash-tabs[data-fluid-mode='stretchy-pill'],
+.settings-layout .psb-trash-section .psb-trash-tabs[data-fluid-mode='stretchy-pill'] {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-bottom: 0;
+  max-width: 100%;
+}
+
+.psb-trash-section .psb-trash-tabs[data-fluid-mode='stretchy-pill'] .btn.psb-trash-tab,
+.settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+  .btn.psb-trash-tab,
+:root[data-theme='light']
+  .settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+  .btn.psb-trash-tab,
+.psb-theme[data-theme='light']
+  .settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+  .btn.psb-trash-tab {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  color: var(--psb-text-muted);
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+    .btn.psb-trash-tab:hover:not(.is-active):not([aria-selected='true']),
+  .settings-layout
+    .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+    .btn.psb-trash-tab:hover:not(.is-active):not([aria-selected='true']),
+  :root[data-theme='light']
+    .settings-layout
+    .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+    .btn.psb-trash-tab:hover:not(.is-active):not([aria-selected='true']),
+  .psb-theme[data-theme='light']
+    .settings-layout
+    .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+    .btn.psb-trash-tab:hover:not(.is-active):not([aria-selected='true']) {
+    background: var(--psb-hover-subtle);
+    color: var(--psb-text);
+  }
+}
+
+.psb-trash-section .psb-trash-tabs[data-fluid-mode='stretchy-pill'] .btn.psb-trash-tab.is-active,
+.settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+  .btn.psb-trash-tab.is-active,
+:root[data-theme='light']
+  .settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+  .btn.psb-trash-tab.is-active,
+.psb-theme[data-theme='light']
+  .settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+  .btn.psb-trash-tab.is-active {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+  font-weight: var(--psb-weight-semibold, 600);
+}
+
+.psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .btn.psb-trash-tab[data-fluid-active='true'],
+.settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .btn.psb-trash-tab[data-fluid-active='true'],
+:root[data-theme='light']
+  .settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .btn.psb-trash-tab[data-fluid-active='true'],
+.psb-theme[data-theme='light']
+  .settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .btn.psb-trash-tab[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .btn.psb-trash-tab[data-fluid-active='true']:hover,
+  .settings-layout
+    .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .btn.psb-trash-tab[data-fluid-active='true']:hover,
+  :root[data-theme='light']
+    .settings-layout
+    .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .btn.psb-trash-tab[data-fluid-active='true']:hover,
+  .psb-theme[data-theme='light']
+    .settings-layout
+    .psb-trash-section
+    .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .btn.psb-trash-tab[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill']
+  .btn.psb-trash-tab:focus-visible,
+.settings-layout
+  .psb-trash-section
+  .psb-trash-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .btn.psb-trash-tab[data-fluid-active='true']:focus-visible {
+  outline: none;
+  box-shadow: var(--psb-focus);
+}

@@ -10,6 +10,7 @@ import {
   MobileIcon,
   SplitDiffIcon,
   useEscapeLayer,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import '../../styles/proposals.css';
@@ -341,6 +342,20 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   const defaultDiffMode: DiffMode = pureNonVisual ? 'details' : 'wipe';
   const diffMode: DiffMode =
     activeProposal === null ? 'wipe' : (diffModeByProposal[activeProposal.id] ?? defaultDiffMode);
+  const diffModeFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: diffMode,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: uiLang,
+    disabled: !isOpen,
+  });
+  const viewportFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: viewport,
+    activeSelector: '[aria-pressed="true"]',
+    layoutKey: uiLang,
+    disabled: !isOpen || diffMode === 'details',
+  });
   const setDiffMode = useCallback(
     (nextMode: DiffMode): void => {
       if (activeProposal === null) {
@@ -638,7 +653,13 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
 
         <section className="psb-proposals-pane psb-proposals-pane--center">
           <div className="psb-proposals-stage-bar">
-            <div className="psb-proposals-seg-group" role="group" aria-label={copy.modeGroupAria}>
+            <div
+              {...diffModeFluid.railProps}
+              className="psb-proposals-seg-group"
+              role="group"
+              aria-label={copy.modeGroupAria}
+            >
+              {diffModeFluid.indicator}
               <button
                 type="button"
                 className={`psb-proposals-seg-btn${diffMode === 'wipe' ? ' is-active' : ''}`}
@@ -674,10 +695,12 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
             <div className="psb-proposals-bar-group">
               {diffMode === 'details' ? null : (
                 <div
+                  {...viewportFluid.railProps}
                   className="psb-proposals-seg-group"
                   role="group"
                   aria-label={copy.viewportGroupAria}
                 >
+                  {viewportFluid.indicator}
                   <button
                     type="button"
                     className={`psb-proposals-seg-btn${viewport === 'desktop' ? ' is-active' : ''}`}

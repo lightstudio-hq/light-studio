@@ -1,6 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { HEADING_GROUP_IDS, HEADING_PRESET_IDS, type HeadingGroupId } from '@psb/core-schema';
-import { SideDialog } from '@psb/ui-kit';
+import { SideDialog, useFluidTabIndicator } from '@psb/ui-kit';
 import {
   interpolate,
   pickText,
@@ -92,6 +92,13 @@ export function HeaderPresetPicker(props: {
       ? availablePresets
       : availablePresets.filter((preset) => preset.group === activeGroup);
 
+  const groupTabsFluid = useFluidTabIndicator({
+    mode: 'stretchy-pill',
+    activeKey: activeGroup,
+    disabled: !dialogOpen || disabled,
+    layoutKey: `${dialogOpen ? '1' : '0'}:${lang}:${availablePresets.length}`,
+  });
+
   return (
     <div className="psb-bi-heading-picker" data-psb="header-preset-picker">
       <div className="psb-bi-heading-preview-card">
@@ -139,7 +146,13 @@ export function HeaderPresetPicker(props: {
           </button>
         }
       >
-        <div className="psb-bi-heading-group-tabs" role="tablist" aria-label={pt.presetGroupsAria}>
+        <div
+          {...groupTabsFluid.railProps}
+          className="psb-bi-heading-group-tabs"
+          role="tablist"
+          aria-label={pt.presetGroupsAria}
+        >
+          {groupTabsFluid.indicator}
           <button
             type="button"
             role="tab"

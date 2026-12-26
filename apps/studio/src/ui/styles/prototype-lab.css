@@ -584,3 +584,64 @@
     border-top: 1px solid var(--psb-line-soft);
   }
 }
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 10 | 墨滴相连流体分段开关（深色珠白墨滴 / 浅色黑曜墨滴） */
+.proto-lab .proto-seg-group[data-fluid-mode='ink-drop'] {
+  gap: 2px;
+  padding: 3px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background: var(--psb-fluid-ink-rail-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.proto-lab .proto-seg-group[data-fluid-mode='ink-drop'] .proto-seg-btn {
+  min-height: 30px;
+  padding: 4px 12px;
+  border: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  line-height: 1.25;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .proto-lab .proto-seg-group[data-fluid-mode='ink-drop'] .proto-seg-btn:hover:not(.is-active) {
+    color: var(--psb-text);
+    background: var(--psb-hover-subtle);
+  }
+}
+
+.proto-lab .proto-seg-group[data-fluid-mode='ink-drop'] .proto-seg-btn.is-active {
+  background: var(--psb-fluid-ink-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: none;
+}
+
+.proto-lab
+  .proto-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .proto-seg-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .proto-lab
+    .proto-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .proto-seg-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-ink-fg);
+  }
+}
+
+.proto-lab .proto-seg-group[data-fluid-mode='ink-drop'] .proto-seg-btn:focus-visible,
+.proto-lab
+  .proto-seg-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .proto-seg-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}

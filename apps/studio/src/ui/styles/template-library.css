@@ -2056,3 +2056,268 @@
     margin: 0 18px;
   }
 }
+
+/* === PR #55 fluid tab & ink-drop transitions === */
+/* 01 | 伸缩标签：模板库顶部四页签 */
+.tl-tabs[data-fluid-mode='stretchy-pill'] {
+  gap: 6px;
+  padding: 6px 0 10px;
+  margin-bottom: 0;
+}
+
+.tl-tabs[data-fluid-mode='stretchy-pill'] .tl-tab-btn {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-tabs[data-fluid-mode='stretchy-pill'] .tl-tab-btn:hover:not(.is-active) {
+    background: var(--psb-hover-subtle);
+    border-color: transparent;
+    color: var(--psb-text);
+  }
+}
+
+.tl-tabs[data-fluid-mode='stretchy-pill'] .tl-tab-btn.is-active {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.tl-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .tl-tab-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .tl-tab-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.tl-tabs[data-fluid-mode='stretchy-pill'] .tl-tab-btn.is-active .tl-tab-count {
+  color: var(--psb-fluid-stretch-fg);
+  opacity: 0.82;
+}
+
+.tl-tabs[data-fluid-mode='stretchy-pill'] .tl-tab-btn:focus-visible,
+.tl-tabs[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .tl-tab-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+/* 01 | 伸缩标签：五条筛选行（保留已收藏/最近用过独立激活胶囊样式） */
+.tl-pill-row[data-fluid-mode='stretchy-pill'] {
+  gap: 6px;
+}
+
+.tl-pill-row[data-fluid-mode='stretchy-pill'] .tl-facet-pill {
+  min-height: 30px;
+  padding: 4px 12px;
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-pill-row[data-fluid-mode='stretchy-pill'] .tl-facet-pill:hover:not(.is-active) {
+    background: var(--psb-hover-subtle);
+    border-color: transparent;
+  }
+}
+
+.tl-pill-row[data-fluid-mode='stretchy-pill'] .tl-facet-pill.is-active {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.tl-pill-row[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .tl-facet-pill[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-pill-row[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .tl-facet-pill[data-fluid-active='true']:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.tl-pill-row[data-fluid-mode='stretchy-pill'] .tl-facet-pill.is-active .tl-pill-count {
+  color: var(--psb-fluid-stretch-fg);
+  opacity: 0.82;
+}
+
+.tl-pill-row[data-fluid-mode='stretchy-pill'] .tl-facet-pill:focus-visible,
+.tl-pill-row[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .tl-facet-pill[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+/* 10 | 墨滴相连：预览弹窗设备 / 暗房纸白 / 样例图本站图三组开关 */
+.tl-icon-group[data-fluid-mode='ink-drop'],
+.tl-pill-group[data-fluid-mode='ink-drop'] {
+  gap: 2px;
+  padding: 3px;
+  border-right: 0;
+  border-radius: var(--psb-radius-pill, 9999px);
+  background: var(--psb-fluid-ink-rail-bg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-ink-rail-border);
+}
+
+.tl-icon-group[data-fluid-mode='ink-drop'] .tl-icon-btn {
+  width: 32px;
+  height: 32px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+.tl-icon-group[data-fluid-mode='ink-drop'] .tl-icon-btn.is-active {
+  background: var(--psb-fluid-ink-bg);
+  border-color: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+.tl-icon-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .tl-icon-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-icon-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .tl-icon-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-ink-fg);
+  }
+}
+
+.tl-icon-group[data-fluid-mode='ink-drop'] .tl-icon-btn:focus-visible,
+.tl-icon-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .tl-icon-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+.tl-pill-group[data-fluid-mode='ink-drop'] .tl-pill-btn {
+  min-height: 32px;
+  padding: 4px 12px;
+  border: 0;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+.tl-pill-group[data-fluid-mode='ink-drop'] .tl-pill-btn.is-active {
+  background: var(--psb-fluid-ink-bg);
+  border-color: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+.tl-pill-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .tl-pill-btn[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-ink-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-pill-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    .tl-pill-btn[data-fluid-active='true']:hover {
+    background: transparent;
+    color: var(--psb-fluid-ink-fg);
+  }
+}
+
+.tl-pill-group[data-fluid-mode='ink-drop'] .tl-pill-btn:focus-visible,
+.tl-pill-group[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  .tl-pill-btn[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}
+
+/* 01 | 伸缩标签：风格切换三档页签 */
+.tl-swap-tiers[data-fluid-mode='stretchy-pill'] {
+  gap: 6px;
+  padding: 10px 18px 0;
+}
+
+.tl-swap-tiers[data-fluid-mode='stretchy-pill'] .tl-tier-tab {
+  min-height: 34px;
+  padding: 6px 14px;
+  margin-bottom: 0;
+  border-color: transparent;
+  background: transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-swap-tiers[data-fluid-mode='stretchy-pill'] .tl-tier-tab:hover:not(.is-active) {
+    background: var(--psb-hover-subtle);
+    border-color: transparent;
+    color: var(--psb-text);
+  }
+}
+
+.tl-swap-tiers[data-fluid-mode='stretchy-pill'] .tl-tier-tab.is-active {
+  background: var(--psb-fluid-stretch-bg);
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
+}
+
+.tl-swap-tiers[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .tl-tier-tab[data-fluid-active='true'] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--psb-fluid-stretch-fg);
+  box-shadow: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tl-swap-tiers[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+    .tl-tier-tab[data-fluid-active='true']:hover {
+    background: transparent;
+    border-color: transparent;
+    color: var(--psb-fluid-stretch-fg);
+  }
+}
+
+.tl-swap-tiers[data-fluid-mode='stretchy-pill'] .tl-tier-tab:focus-visible,
+.tl-swap-tiers[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
+  .tl-tier-tab[data-fluid-active='true']:focus-visible {
+  outline: none;
+  border-radius: var(--psb-radius-pill, 9999px);
+  box-shadow: var(--psb-focus);
+}

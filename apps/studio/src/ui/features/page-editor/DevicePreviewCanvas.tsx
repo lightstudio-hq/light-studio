@@ -11,7 +11,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactElement, ReactNode } from 'react';
 import type { PageLayout } from '@psb/core-schema';
-import { ArrowLeftIcon, ChevronRightIcon } from '@psb/ui-kit';
+import { ArrowLeftIcon, ChevronRightIcon, useFluidTabIndicator } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { pageEditorHash, routeToHash } from '../../app/router.js';
@@ -620,6 +620,20 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
     () => (props.pages ?? []).filter((p) => p.kind !== 'detail-preset' && !p.withdrawn),
     [props.pages],
   );
+  const quickLinksFluid = useFluidTabIndicator({
+    mode: 'stretchy-pill',
+    activeKey: props.pageId,
+    activeSelector: 'button[aria-current="page"]',
+    layoutKey: `${props.previewMode ? '1' : '0'}:${quickJumpPages
+      .slice(0, 5)
+      .map((p) => p.id)
+      .join(',')}:${lang}`,
+  });
+  const previewLocaleFluid = useFluidTabIndicator({
+    mode: 'ink-drop',
+    activeKey: props.previewLocale,
+    layoutKey: `${props.previewMode ? '1' : '0'}:${props.locales.join(',')}:${lang}`,
+  });
 
   const navigateWithHistory = (targetId: string): void => {
     if (targetId === props.pageId) return;
@@ -672,7 +686,13 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
 
         <div className="psb-preview-route-actions">
           {quickJumpPages.length > 1 ? (
-            <div className="psb-preview-quick-links" role="group" aria-label={ct.quickJumpAria}>
+            <div
+              {...quickLinksFluid.railProps}
+              className="psb-preview-quick-links"
+              role="group"
+              aria-label={ct.quickJumpAria}
+            >
+              {quickLinksFluid.indicator}
               {quickJumpPages.slice(0, 5).map((p) => (
                 <button
                   aria-current={p.id === props.pageId ? 'page' : undefined}
@@ -688,10 +708,12 @@ export function DevicePreviewCanvas(props: DevicePreviewCanvasProps): ReactEleme
           ) : null}
           {props.locales.length > 1 && props.onPreviewLocaleChange !== undefined ? (
             <div
+              {...previewLocaleFluid.railProps}
               className="psb-preview-locale-group"
               role="group"
               aria-label={previewText.previewLocale}
             >
+              {previewLocaleFluid.indicator}
               {props.locales.map((loc) => (
                 <button
                   aria-pressed={props.previewLocale === loc}

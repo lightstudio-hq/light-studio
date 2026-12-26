@@ -12,6 +12,7 @@ import {
   LockIcon,
   PulseIcon,
   TrashIcon,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
@@ -66,6 +67,12 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
     'github-pages',
     'alibaba-oss',
   ];
+  const platformTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: props.platform,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: lang,
+  });
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const busy =
@@ -122,7 +129,8 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
 
         {props.readOnly ? <InlineAlert tone="warning">{copy.readOnlyNotice}</InlineAlert> : null}
 
-        <div className="pub-sync-platforms" role="tablist">
+        <div {...platformTabsFluid.railProps} className="pub-sync-platforms" role="tablist">
+          {platformTabsFluid.indicator}
           {platforms.map((p) => {
             const active = props.platform === p;
             return (

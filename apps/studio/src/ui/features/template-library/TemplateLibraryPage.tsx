@@ -14,10 +14,13 @@ import {
   CloseIcon,
   ConfirmDialog,
   EyeIcon,
+  FluidTabIndicator,
   HeartIcon,
   MoonIcon,
   SearchIcon,
   SunIcon,
+  useFluidTabIndicator,
+  type FluidTabIndicatorProps,
 } from '@psb/ui-kit';
 
 import type { BlocksPayload, CompositionsPayload, StudioClient } from '../../data/client.js';
@@ -202,6 +205,7 @@ interface ExpandableFacetRowProps {
   readonly measureKey: string;
   readonly activeKey: string;
   readonly activeSelector?: string;
+  readonly fluidIndicator?: Omit<FluidTabIndicatorProps, 'containerRef'>;
   readonly children: ReactNode;
 }
 
@@ -215,6 +219,7 @@ function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
     measureKey,
     activeKey,
     activeSelector,
+    fluidIndicator,
     children,
   } = props;
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -230,7 +235,9 @@ function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
     const wrapWidth = wrap.clientWidth;
     if (wrapWidth <= 0) return;
 
-    const items = Array.from(row.children);
+    const items = Array.from(row.children).filter(
+      (child) => !child.hasAttribute('data-fluid-indicator'),
+    );
     if (items.length <= 1) {
       setHasOverflow(false);
       return;
@@ -313,7 +320,14 @@ function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
     <div className={rowClassName} data-psb={rowDataPsb}>
       <span className="tl-facet-label">{label}</span>
       <div ref={wrapRef} className="tl-facet-track-wrap">
-        <div ref={rowRef} className="tl-pill-row">
+        <div ref={rowRef} className="tl-pill-row" data-fluid-mode={fluidIndicator?.mode}>
+          {fluidIndicator !== undefined ? (
+            <FluidTabIndicator
+              containerRef={rowRef}
+              {...fluidIndicator}
+              layoutKey={`${fluidIndicator.layoutKey ?? ''}:${showExpanded ? '1' : '0'}`}
+            />
+          ) : null}
           {children}
         </div>
         {hasOverflow ? (
@@ -584,6 +598,37 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
   );
 
   const customCount = projectBlocks.length + userCompositions.length;
+
+  const topTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: activeTab,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: `${uiLang}:${startersPayload.templates.length}:${officialCompositions.length}:${allBlocks.length}:${customCount}`,
+  });
+
+  const pagesFamilyFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: compFamilyFilter,
+    activeSelector: '.tl-facet-pill.is-active',
+    layoutKey: `${uiLang}:${availableFamilies.length}`,
+    disabled: loading || loadError !== null || activeTab !== 'pages',
+  });
+
+  const blocksFamilyFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: familyFilter,
+    activeSelector: '.tl-facet-pill.is-active',
+    layoutKey: `${uiLang}:${availableFamilies.length}:${projectBlocks.length}`,
+    disabled: loading || loadError !== null || activeTab !== 'blocks' || !facetsExpanded,
+  });
+
+  const blocksMajorFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: majorCategory,
+    activeSelector: '.tl-facet-pill.is-active',
+    layoutKey: `${uiLang}:${familyFilter}:${allBlocks.length}`,
+    disabled: loading || loadError !== null || activeTab !== 'blocks' || !facetsExpanded,
+  });
 
   const blockGeometry = useContainerMasonryGeometry(
     blocksMasonryRef,
@@ -1213,7 +1258,8 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
       ) : null}
 
       <div className="tl-tabbar-row">
-        <div className="tl-tabs" role="tablist" data-psb="tpl-lib-tabs">
+        <div {...topTabsFluid.railProps} className="tl-tabs" role="tablist" data-psb="tpl-lib-tabs">
+          {topTabsFluid.indicator}
           <button
             type="button"
             role="tab"
@@ -1449,7 +1495,8 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
               <div className="tl-facet-panel">
                 <div className="tl-facet-row">
                   <span className="tl-facet-label">{copy.pagesTab.familyLabel}</span>
-                  <div className="tl-pill-row">
+                  <div {...pagesFamilyFluid.railProps} className="tl-pill-row">
+                    {pagesFamilyFluid.indicator}
                     <button
                       type="button"
                       className={`tl-facet-pill ${compFamilyFilter === 'all' ? 'is-active' : ''}`}
@@ -1595,7 +1642,8 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                   <div className="tl-facet-matrix">
                     <div className="tl-facet-row">
                       <span className="tl-facet-label">{copy.blocksTab.familyRowLabel}</span>
-                      <div className="tl-pill-row">
+                      <div {...blocksFamilyFluid.railProps} className="tl-pill-row">
+                        {blocksFamilyFluid.indicator}
                         <button
                           type="button"
                           className={`tl-facet-pill ${familyFilter === 'all' ? 'is-active' : ''}`}
@@ -1642,7 +1690,8 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
 
                     <div className="tl-facet-row">
                       <span className="tl-facet-label">{copy.blocksTab.majorRowLabel}</span>
-                      <div className="tl-pill-row">
+                      <div {...blocksMajorFluid.railProps} className="tl-pill-row">
+                        {blocksMajorFluid.indicator}
                         {MAJOR_BLOCK_CATEGORIES.map((cat) => (
                           <button
                             key={cat}
@@ -1670,6 +1719,17 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       toggleDataPsb="tpl-fine-expand-toggle"
                       measureKey={`${uiLang}:${familyFilter}:${majorCategory}:${fineOptions.length}`}
                       activeKey={fineCategory}
+                      fluidIndicator={{
+                        mode: 'stretchy-pill',
+                        activeKey: fineCategory,
+                        activeSelector: '.tl-facet-pill.is-active',
+                        layoutKey: `${uiLang}:${familyFilter}:${majorCategory}:${fineOptions.length}`,
+                        disabled:
+                          loading ||
+                          loadError !== null ||
+                          activeTab !== 'blocks' ||
+                          !facetsExpanded,
+                      }}
                     >
                       <button
                         type="button"
@@ -1708,6 +1768,17 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       measureKey={`${uiLang}:${prefs.favoriteIds.length}:${prefs.recentIds.length}`}
                       activeKey={`${photoTrait}:${onlyFavorites ? '1' : '0'}:${onlyRecent ? '1' : '0'}`}
                       activeSelector='[data-psb^="tpl-trait-"].is-active'
+                      fluidIndicator={{
+                        mode: 'stretchy-pill',
+                        activeKey: photoTrait,
+                        activeSelector: '[data-psb^="tpl-trait-"].is-active',
+                        layoutKey: `${uiLang}:${prefs.favoriteIds.length}:${prefs.recentIds.length}`,
+                        disabled:
+                          loading ||
+                          loadError !== null ||
+                          activeTab !== 'blocks' ||
+                          !facetsExpanded,
+                      }}
                     >
                       {PHOTO_TRAITS.map((trait) => (
                         <button
