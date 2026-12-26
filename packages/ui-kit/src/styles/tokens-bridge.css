@@ -21,6 +21,16 @@ body:has(.psb-theme) {
   font-family: var(--psb-font-sans);
 }
 
+/* 仅在根作用域设置一次光学字号与字体平滑，组件层不再重复声明。 */
+html:has(.psb-theme),
+.psb-theme,
+.psb-dialog-portal {
+  font-optical-sizing: auto;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
 .psb-theme {
   min-height: 100vh;
   background-color: var(--psb-bg-shell, #21242b);
@@ -28,7 +38,16 @@ body:has(.psb-theme) {
   font-family: var(--psb-font-sans);
   font-size: var(--psb-text-body);
   line-height: var(--psb-leading-body);
-  -webkit-font-smoothing: antialiased;
+  letter-spacing: var(--psb-tracking-body, 0);
+}
+
+/* 全工作台等宽数字工具类：数值、计数器、EXIF、分辨率、日期与序号统一对齐（激活 Plus Jakarta Sans tnum）。 */
+.psb-tabular,
+.psb-theme .num,
+.psb-dialog-portal .num {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+  letter-spacing: 0;
 }
 
 .psb-theme :focus-visible,
@@ -37,7 +56,7 @@ body:has(.psb-theme) {
   box-shadow: var(--psb-focus);
 }
 
-/* 全工作台定制 8px 暗色细滚动条，消除 Windows 原生白色滚动条割裂 */
+/* 全工作台定制 8px 细滚动条，消除 Windows 原生白色滚动条割裂 */
 .psb-theme ::-webkit-scrollbar,
 .psb-dialog-portal ::-webkit-scrollbar {
   width: var(--psb-scrollbar-size, 8px);
@@ -52,7 +71,7 @@ body:has(.psb-theme) {
 .psb-theme ::-webkit-scrollbar-thumb,
 .psb-dialog-portal ::-webkit-scrollbar-thumb {
   background: var(--psb-scrollbar-thumb, rgb(255 255 255 / 18%));
-  border-radius: var(--psb-radius-pill, 999px);
+  border-radius: var(--psb-radius-pill, 9999px);
   border: 2px solid transparent;
   background-clip: padding-box;
 }
@@ -111,19 +130,21 @@ body:has(.psb-theme) {
 .psb-skip-link {
   position: absolute;
   top: -48px;
-  left: 8px;
+  left: 12px;
   z-index: var(--psb-z-toast);
-  padding: 8px 14px;
-  color: var(--psb-accent);
-  background-color: var(--psb-surface-raised);
-  border: 1px solid var(--psb-accent-line);
-  border-radius: var(--psb-radius-sm);
-  font-size: var(--psb-text-note);
+  padding: 9px 18px;
+  color: var(--psb-accent-ink);
+  background-color: var(--psb-accent-solid);
+  border: 1px solid transparent;
+  border-radius: var(--psb-radius-pill, 9999px);
+  font-size: var(--psb-text-control, 14px);
+  font-weight: var(--psb-weight-medium, 500);
   text-decoration: none;
+  box-shadow: var(--psb-shadow-popover);
 }
 
 .psb-skip-link:focus-visible {
-  top: 8px;
+  top: 10px;
 }
 
 /* 主区由跳过链接程序化聚焦；整块区域不需要焦点环。 */

@@ -1,5 +1,5 @@
 /*
- * 工作台专用双主题视觉变量与排版度量（工具蓝暗色 / 浅色 + MiSans UI）。
+ * 工作台专用双主题视觉变量与排版度量（Light Studio V3：工具蓝暗色 / 浅色 + Apple 纯文字/纯图标零框交互 + Soft-Arc 同心圆角 + Liquid Glass + SIL OFL 1.1 自带字体体系）。
  *
  * 与公开站主题（@psb/ui-tokens/src/tokens.css）严格分层：
  * - `tokens.css` 只服务生成出来的公开摄影站点。
@@ -7,32 +7,55 @@
  *   通过 `.psb-theme` 与 `.psb-dialog-portal` 的 `[data-theme]` 切换深浅外观。
  */
 
+/* ==========================================================================
+   V2 Bundled SIL OFL 1.1 Studio Typography (~89 KB total, Latin + Mono)
+   - Latin + Geometric Numerals: Plus Jakarta Sans Variable (400..700, tnum)
+   - Chinese (SC/TC/CJK):        Native OS sans-serif stack (zero bundled CJK binary)
+   - Mono / EXIF / Shortcuts:    JetBrains Mono Variable (400..600)
+   ========================================================================== */
+
 @font-face {
-  font-family: 'MiSans UI';
+  font-family: 'Plus Jakarta Sans';
   font-style: normal;
-  font-weight: 400;
-  src: local('MiSans Regular'), local('MiSans-Regular'), local('MiSans');
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./assets/fonts/PlusJakartaSans-Latin-VF.woff2') format('woff2');
+  size-adjust: 101%;
+  ascent-override: 98%;
+  descent-override: 22%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: 'MiSans UI';
+  font-family: 'Plus Jakarta Sans';
   font-style: normal;
-  font-weight: 500;
-  src: local('MiSans Medium'), local('MiSans-Medium');
+  font-weight: 400 700;
+  font-display: swap;
+  src: url('./assets/fonts/PlusJakartaSans-LatinExt-VF.woff2') format('woff2');
+  size-adjust: 101%;
+  ascent-override: 98%;
+  descent-override: 22%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1D00-1DBF, U+1E00-1E9F,
+    U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 @font-face {
-  font-family: 'MiSans UI';
+  font-family: 'JetBrains Mono';
   font-style: normal;
-  font-weight: 600;
-  src: local('MiSans Semibold'), local('MiSans-Semibold');
-}
-
-@font-face {
-  font-family: 'MiSans UI';
-  font-style: normal;
-  font-weight: 700;
-  src: local('MiSans Bold'), local('MiSans-Bold');
+  font-weight: 400 600;
+  font-display: swap;
+  src: url('./assets/fonts/JetBrainsMono-Latin-VF.woff2') format('woff2');
+  ascent-override: 98%;
+  descent-override: 22%;
+  line-gap-override: 0%;
+  unicode-range:
+    U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC,
+    U+2122, U+2190-2199, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 :root,
@@ -43,13 +66,14 @@
 .psb-dialog-portal[data-theme='dark'] {
   color-scheme: dark;
 
-  /* 暗色工具蓝明度阶梯（L 形外壳 #21242b + 内嵌圆角工作区 #13161d） */
+  /* 暗色工具蓝明度阶梯（L 形外壳 #21242b + 内嵌圆角工作区 #13161d，100% 零色相偏移） */
   --psb-bg-shell: #21242b;
   --psb-bg-lowest: #0b0d11;
   --psb-bg-rail: #0f1218;
   --psb-bg: #13161d;
   --psb-sidebar-bg: #21242b;
   --psb-surface: #181c24;
+  --psb-surface-header: #1a1f28;
   --psb-surface-popover: #232834;
   --psb-surface-raised: #2b303c;
   --psb-canvas-stage: #0f1218;
@@ -57,6 +81,26 @@
   --psb-hover: #2b303c;
   --psb-hover-subtle: rgb(255 255 255 / 6%);
   --psb-help-surface: #1d222c;
+
+  /* 交互表面与克制次按钮描边令牌（常规/次级按钮保留轻柔微底与细描边，轻量/图标按钮维持零框） */
+  --psb-action-bg: transparent;
+  --psb-action-hover-bg: rgb(255 255 255 / 7%);
+  --psb-action-active-bg: rgb(255 255 255 / 12%);
+  --psb-tab-indicator: var(--psb-accent);
+  --psb-btn-outline-bg: rgb(255 255 255 / 4.5%);
+  --psb-btn-outline-border: rgb(255 255 255 / 12%);
+  --psb-btn-outline-hover-bg: rgb(255 255 255 / 9%);
+  --psb-btn-outline-hover-border: rgb(255 255 255 / 20%);
+  --psb-btn-tonal-bg: rgb(255 255 255 / 4%);
+  --psb-btn-tonal-hover: rgb(255 255 255 / 9%);
+  --psb-btn-tonal-active: rgb(255 255 255 / 14%);
+  --psb-btn-subtle-bg: rgb(255 255 255 / 2.5%);
+  --psb-btn-subtle-hover: rgb(255 255 255 / 7%);
+  --psb-input-bg: #1e232d;
+  --psb-input-hover-bg: #242a36;
+  --psb-segment-track-bg: rgb(255 255 255 / 3.5%);
+  --psb-segment-active-bg: #2e3442;
+  --psb-segment-active-shadow: 0 2px 8px rgb(0 0 0 / 32%), inset 0 1px 0 rgb(255 255 255 / 10%);
 
   /* 文字三阶 */
   --psb-text: #e6e8ed;
@@ -72,12 +116,13 @@
   --psb-accent-dim: rgb(92 156 255 / 14%);
   --psb-accent-line: rgb(92 156 255 / 42%);
 
-  /* 分隔线阶梯 */
+  /* 细发丝线阶梯与图片中性内描边 */
+  --psb-line-soft: rgb(255 255 255 / 6%);
   --psb-line: rgb(255 255 255 / 8%);
   --psb-line-pane: rgb(255 255 255 / 10%);
-  --psb-line-card: rgb(255 255 255 / 11%);
-  --psb-line-soft: rgb(255 255 255 / 5%);
-  --psb-line-strong: rgb(255 255 255 / 17%);
+  --psb-line-card: rgb(255 255 255 / 12%);
+  --psb-line-strong: rgb(255 255 255 / 18%);
+  --psb-img-outline: oklch(1 0 0 / 0.1);
 
   /* 语义色 */
   --psb-success: #4cc982;
@@ -92,55 +137,104 @@
   --psb-info: #5c9cff;
   --psb-info-dim: rgb(92 156 255 / 14%);
   --psb-info-line: rgb(92 156 255 / 40%);
-  --psb-focus: 0 0 0 2px rgb(92 156 255 / 48%);
+  --psb-focus: 0 0 0 2px rgb(92 156 255 / 52%);
 
-  /* 工作台排版度量（MiSans UI 中英数字一体） */
+  /* Apple Liquid Glass 磨砂玻璃令牌（仅用于顶栏、浮条、弹窗、浮层抽屉、下拉与轻提示） */
+  --psb-glass-bg: rgb(33 36 43 / 72%);
+  --psb-glass-bg-heavy: rgb(24 28 36 / 82%);
+  --psb-glass-border: rgb(255 255 255 / 10%);
+  --psb-glass-border-top: rgb(255 255 255 / 18%);
+  --psb-glass-rim: inset 0 1px 0 rgb(255 255 255 / 16%), inset 0 0 0 1px rgb(255 255 255 / 7%);
+  --psb-glass-highlight: var(--psb-glass-rim);
+  --psb-glass-blur: saturate(180%) blur(20px);
+  --psb-glass-blur-heavy: saturate(190%) blur(26px);
+  --psb-glass-shadow: 0 20px 50px rgb(0 0 0 / 50%), 0 4px 14px rgb(0 0 0 / 24%);
+  --psb-scrim-glass: rgb(11 13 17 / 48%);
+  --psb-glass-fallback-bg: #232834;
+  --psb-glass-fallback-bg-chrome: #21242b;
+
+  /* 固定暗房灯箱悬浮玻璃（深浅主题统一暗房中性，保护照片色彩判断） */
+  --psb-lb-glass-bg: rgb(18 21 28 / 76%);
+  --psb-lb-glass-bg-hover: rgb(28 32 42 / 90%);
+  --psb-lb-glass-border: rgb(255 255 255 / 14%);
+  --psb-lb-glass-highlight: inset 0 1px 0 rgb(255 255 255 / 16%);
+  --psb-lb-text: #f1f5f9;
+  --psb-lb-text-muted: rgb(226 232 240 / 78%);
+  --psb-lb-fallback-bg: #12151c;
+
+  /* 纯无衬线工作台排版体系（Plus Jakarta Sans 西文/数字 + 原生系统中文无衬线，零衬线，字重封顶 600） */
   --psb-font-sans:
-    'MiSans UI', 'MiSans', 'Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC', system-ui,
+    'Plus Jakarta Sans', 'PingFang SC', 'HarmonyOS Sans SC', 'Microsoft YaHei UI',
+    'Hiragino Sans GB', 'Noto Sans CJK SC', 'Noto Sans SC', 'Segoe UI', system-ui, -apple-system,
     sans-serif;
+  --psb-font-display: var(--psb-font-sans);
   --psb-font-serif: var(--psb-font-sans);
-  --psb-font-mono: ui-monospace, 'Cascadia Mono', 'SFMono-Regular', Menlo, Consolas, monospace;
-  --psb-text-page: 18px;
-  --psb-text-section: 14px;
-  --psb-text-body: 14px;
-  --psb-text-compact: 13px;
-  --psb-text-note: 12px;
-  --psb-text-eyebrow: 12px;
+  --psb-font-mono:
+    'JetBrains Mono', 'Cascadia Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  --psb-text-hero: 36px;
+  --psb-text-page: 32px;
+  --psb-text-metric: 30px;
+  --psb-text-section: 20px;
+  --psb-text-card-title: 17px;
+  --psb-text-body: 15px;
+  --psb-text-control: 14px;
+  --psb-text-compact: 14px;
+  --psb-text-note: 13px;
   --psb-text-caption: 12px;
-  --psb-text-metric: 26px;
-  --psb-leading-tight: 1.4;
-  --psb-leading-body: 1.6;
-  --psb-leading-relaxed: 1.9;
+  --psb-text-eyebrow: 12px;
+  --psb-leading-page: 1.16;
+  --psb-leading-tight: 1.32;
+  --psb-leading-body: 1.58;
+  --psb-leading-relaxed: 1.72;
   --psb-weight-regular: 400;
   --psb-weight-medium: 500;
   --psb-weight-semibold: 600;
+  --psb-tracking-display: -0.025em;
+  --psb-tracking-heading: -0.015em;
+  --psb-tracking-body: 0;
+  --psb-tracking-note: 0.01em;
 
-  /* 几何、间距与滚动条 */
-  --psb-radius-sm: 4px;
-  --psb-radius-md: 6px;
-  --psb-radius-lg: 8px;
-  --psb-radius-workspace: 10px;
-  --psb-radius-pill: 999px;
+  /* 4px 栅格间距标尺 */
+  --psb-space-1: 4px;
+  --psb-space-2: 8px;
+  --psb-space-3: 12px;
+  --psb-space-4: 16px;
+  --psb-space-5: 24px;
+  --psb-space-6: 32px;
+  --psb-space-7: 48px;
+
+  /* Soft-Arc × Apple 同心圆角标尺与细滚动条 */
+  --psb-radius-0: 0px;
+  --psb-radius-xs: 6px;
+  --psb-radius-sm: 10px;
+  --psb-radius-inner: 10px;
+  --psb-radius-md: 12px;
+  --psb-radius-track: 9999px;
+  --psb-radius-lg: 18px;
+  --psb-radius-card-lg: 22px;
+  --psb-radius-workspace: 18px;
+  --psb-radius-overlay: 20px;
+  --psb-radius-pill: 9999px;
   --psb-scrollbar-size: 8px;
   --psb-scrollbar-thumb: rgb(255 255 255 / 18%);
   --psb-scrollbar-thumb-hover: rgb(255 255 255 / 32%);
   --psb-scrollbar-track: transparent;
 
-  /* 布局尺寸（42px 一体化顶栏 + 192px/56px 可折叠侧栏） */
-  --psb-topbar-height: 42px;
+  /* V2 舒展桌面布局尺寸（50px 顶栏 + 224px/64px 可折叠侧栏 + 40px 控件高度） */
+  --psb-topbar-height: 50px;
   --psb-topbar-overlay-inset: 140px;
-  --psb-sidebar-width: 192px;
-  --psb-sidebar-collapsed-width: 56px;
-  --psb-drawer-width: 320px;
-  --psb-brand-height: 64px;
-  --psb-status-height: 40px;
-  --psb-drawer-header-height: 48px;
+  --psb-sidebar-width: 224px;
+  --psb-sidebar-collapsed-width: 64px;
+  --psb-drawer-width: 340px;
+  --psb-brand-height: 68px;
+  --psb-status-height: 44px;
+  --psb-drawer-header-height: 52px;
   --psb-main-max: 1600px;
-  --psb-page-pad-top: 16px;
-  --psb-page-pad-inline: 28px;
-  --psb-page-pad-bottom: 40px;
-  --psb-control-height: 36px;
-  --psb-save-dock-height: 56px;
+  --psb-page-pad-top: 28px;
+  --psb-page-pad-inline: 36px;
+  --psb-page-pad-bottom: 56px;
+  --psb-control-height: 40px;
+  --psb-save-dock-height: 60px;
   --psb-icon-xs: 12px;
   --psb-icon-sm: 14px;
   --psb-icon-md: 16px;
@@ -153,12 +247,16 @@
   --psb-thumb-card-w: 94px;
   --psb-thumb-card-h: 115px;
 
-  /* 动效 */
-  --psb-motion-fast: 120ms;
-  --psb-motion-slow: 180ms;
-  --psb-ease: cubic-bezier(0.2, 0.6, 0.2, 1);
+  /* 物理阻尼动效（Apple 临界阻尼无回弹） */
+  --psb-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --psb-ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --psb-ease: var(--psb-ease-out);
+  --psb-motion-press: 100ms;
+  --psb-motion-fast: 160ms;
+  --psb-motion-slow: 220ms;
+  --psb-motion-drawer: 320ms;
 
-  /* 层级、阴影与遮罩 */
+  /* 层级、柔和环境阴影与遮罩 */
   --psb-z-nav: 10;
   --psb-z-drawer: 20;
   --psb-z-topbar: 25;
@@ -172,13 +270,14 @@
   --psb-z-lightbox-backdrop: 900;
   --psb-z-lightbox: 910;
   --psb-z-toast: 950;
-  --psb-shadow-overlay: 0 16px 40px rgb(0 0 0 / 55%);
-  --psb-shadow-popover: 0 12px 32px rgb(0 0 0 / 55%);
-  --psb-backdrop: rgb(11 13 17 / 72%);
-  --psb-lightbox-backdrop: rgb(9 10 13 / 92%);
+  --psb-shadow-card: inset 0 1px 0 rgb(255 255 255 / 5%), 0 4px 18px rgb(0 0 0 / 24%);
+  --psb-shadow-popover: 0 16px 38px rgb(0 0 0 / 48%), 0 4px 12px rgb(0 0 0 / 24%);
+  --psb-shadow-overlay: 0 20px 50px rgb(0 0 0 / 54%), 0 4px 14px rgb(0 0 0 / 26%);
+  --psb-backdrop: rgb(11 13 17 / 58%);
+  --psb-lightbox-backdrop: rgb(9 10 13 / 90%);
 }
 
-/* 浅色工具蓝双主题（同步作用到根工作台与 body 下 Portal 浮层） */
+/* 浅色工具蓝双主题（同步作用到根工作台与 body 下 Portal 浮层，100% 零色相偏移） */
 :root[data-theme='light'],
 .psb-theme[data-theme='light'],
 .psb-dialog-portal[data-theme='light'] {
@@ -190,6 +289,7 @@
   --psb-bg: #ffffff;
   --psb-sidebar-bg: #e6ebf2;
   --psb-surface: #f4f6fa;
+  --psb-surface-header: #fafbfd;
   --psb-surface-popover: #ffffff;
   --psb-surface-raised: #dde3ec;
   --psb-canvas-stage: #eef1f6;
@@ -197,6 +297,26 @@
   --psb-hover: #dde3ec;
   --psb-hover-subtle: rgb(15 23 42 / 5%);
   --psb-help-surface: #f4f6fa;
+
+  /* 浅色交互表面与克制次按钮描边令牌 */
+  --psb-action-bg: transparent;
+  --psb-action-hover-bg: rgb(15 23 42 / 5.5%);
+  --psb-action-active-bg: rgb(15 23 42 / 9.5%);
+  --psb-tab-indicator: var(--psb-accent);
+  --psb-btn-outline-bg: rgb(15 23 42 / 2.5%);
+  --psb-btn-outline-border: rgb(15 23 42 / 13%);
+  --psb-btn-outline-hover-bg: rgb(15 23 42 / 6%);
+  --psb-btn-outline-hover-border: rgb(15 23 42 / 22%);
+  --psb-btn-tonal-bg: rgb(15 23 42 / 3.5%);
+  --psb-btn-tonal-hover: rgb(15 23 42 / 7.5%);
+  --psb-btn-tonal-active: rgb(15 23 42 / 11%);
+  --psb-btn-subtle-bg: rgb(15 23 42 / 2%);
+  --psb-btn-subtle-hover: rgb(15 23 42 / 5.5%);
+  --psb-input-bg: #eef2f7;
+  --psb-input-hover-bg: #e5ebf3;
+  --psb-segment-track-bg: rgb(15 23 42 / 3.5%);
+  --psb-segment-active-bg: #ffffff;
+  --psb-segment-active-shadow: 0 2px 8px rgb(15 23 42 / 10%), 0 1px 2px rgb(15 23 42 / 6%);
 
   --psb-text: #111827;
   --psb-text-muted: #475264;
@@ -210,11 +330,12 @@
   --psb-accent-dim: rgb(29 78 216 / 10%);
   --psb-accent-line: rgb(29 78 216 / 38%);
 
+  --psb-line-soft: rgb(15 23 42 / 6%);
   --psb-line: rgb(15 23 42 / 9%);
   --psb-line-pane: rgb(15 23 42 / 11%);
-  --psb-line-card: rgb(15 23 42 / 14%);
-  --psb-line-soft: rgb(15 23 42 / 6%);
-  --psb-line-strong: rgb(15 23 42 / 20%);
+  --psb-line-card: rgb(15 23 42 / 13%);
+  --psb-line-strong: rgb(15 23 42 / 19%);
+  --psb-img-outline: oklch(0 0 0 / 0.1);
 
   --psb-success: #166534;
   --psb-success-dim: rgb(22 101 52 / 10%);
@@ -228,14 +349,63 @@
   --psb-info: #1d4ed8;
   --psb-info-dim: rgb(37 99 235 / 10%);
   --psb-info-line: rgb(37 99 235 / 32%);
-  --psb-focus: 0 0 0 2px rgb(37 99 235 / 40%);
+  --psb-focus: 0 0 0 2px rgb(37 99 235 / 42%);
+
+  /* 浅色 Apple Liquid Glass 磨砂玻璃令牌 */
+  --psb-glass-bg: rgb(230 235 242 / 76%);
+  --psb-glass-bg-heavy: rgb(255 255 255 / 84%);
+  --psb-glass-border: rgb(15 23 42 / 8%);
+  --psb-glass-border-top: rgb(255 255 255 / 92%);
+  --psb-glass-rim: inset 0 1px 0 rgb(255 255 255 / 92%), inset 0 0 0 1px rgb(15 23 42 / 6%);
+  --psb-glass-highlight: var(--psb-glass-rim);
+  --psb-glass-blur: saturate(180%) blur(20px);
+  --psb-glass-blur-heavy: saturate(185%) blur(26px);
+  --psb-glass-shadow: 0 20px 48px rgb(15 23 42 / 14%), 0 4px 12px rgb(15 23 42 / 6%);
+  --psb-scrim-glass: rgb(230 235 242 / 46%);
+  --psb-glass-fallback-bg: #ffffff;
+  --psb-glass-fallback-bg-chrome: #e6ebf2;
 
   --psb-scrollbar-thumb: rgb(15 23 42 / 18%);
   --psb-scrollbar-thumb-hover: rgb(15 23 42 / 32%);
-  --psb-shadow-overlay: 0 18px 42px rgb(15 23 42 / 16%);
-  --psb-shadow-popover: 0 10px 28px rgb(15 23 42 / 14%);
+  --psb-shadow-card: 0 4px 20px rgb(15 23 42 / 6%), 0 1px 3px rgb(15 23 42 / 4%);
+  --psb-shadow-popover: 0 14px 34px rgb(15 23 42 / 12%), 0 2px 8px rgb(15 23 42 / 6%);
+  --psb-shadow-overlay: 0 20px 48px rgb(15 23 42 / 15%), 0 4px 12px rgb(15 23 42 / 6%);
   --psb-backdrop: rgb(15 23 42 / 36%);
-  --psb-lightbox-backdrop: rgb(15 23 42 / 86%);
+  --psb-lightbox-backdrop: rgb(11 13 17 / 88%);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  .psb-theme,
+  .psb-dialog-portal {
+    --psb-glass-bg: var(--psb-glass-fallback-bg-chrome);
+    --psb-glass-bg-heavy: var(--psb-glass-fallback-bg);
+    --psb-glass-blur: none;
+    --psb-glass-blur-heavy: none;
+    --psb-lb-glass-bg: var(--psb-lb-fallback-bg);
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root,
+  .psb-theme,
+  .psb-dialog-portal {
+    --psb-action-hover-bg: var(--psb-surface-raised);
+    --psb-action-active-bg: var(--psb-hover);
+    --psb-btn-outline-bg: var(--psb-surface-raised);
+    --psb-btn-outline-border: var(--psb-line-strong);
+    --psb-btn-outline-hover-bg: var(--psb-hover);
+    --psb-btn-outline-hover-border: var(--psb-accent);
+    --psb-btn-tonal-bg: var(--psb-surface-raised);
+    --psb-btn-subtle-bg: var(--psb-surface);
+    --psb-glass-bg: var(--psb-glass-fallback-bg-chrome);
+    --psb-glass-bg-heavy: var(--psb-glass-fallback-bg);
+    --psb-glass-blur: none;
+    --psb-glass-blur-heavy: none;
+    --psb-glass-rim: inset 0 0 0 1px var(--psb-line-strong);
+    --psb-glass-highlight: var(--psb-glass-rim);
+    --psb-lb-glass-bg: var(--psb-lb-fallback-bg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -247,6 +417,14 @@
   .psb-dialog-portal *::after {
     scroll-behavior: auto !important;
     transition-duration: 1ms !important;
+  }
+
+  .psb-theme *:not(.psb-editor-loading-spinner),
+  .psb-theme *::before,
+  .psb-theme *::after,
+  .psb-dialog-portal *:not(.psb-editor-loading-spinner),
+  .psb-dialog-portal *::before,
+  .psb-dialog-portal *::after {
     animation-duration: 1ms !important;
   }
 }
