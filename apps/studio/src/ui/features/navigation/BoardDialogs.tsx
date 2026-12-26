@@ -74,7 +74,7 @@ export function SiteFooterDialog(props: {
 }): ReactElement | null {
   const lang = useUiLanguage();
   const bt = boardText(lang);
-  const [initialFooter] = useState<Readonly<Record<string, string>>>(() =>
+  const [initialFooter, setInitialFooter] = useState<Readonly<Record<string, string>>>(() =>
     cleanFooterDraft(props.site?.footer),
   );
   const [draftFooter, setDraftFooter] = useState<Record<string, string>>(() =>
@@ -120,6 +120,8 @@ export function SiteFooterDialog(props: {
       });
       return;
     }
+    setInitialFooter(cleaned);
+    setDraftFooter(cleaned);
     props.onDirtyChange?.(false);
     setNote({ tone: 'info', text: bt.footerSaved });
     await props.onSaved();
@@ -184,7 +186,10 @@ export function SiteFooterDialog(props: {
             className="psb-button psb-button--subtle psb-button--sm"
             data-psb="site-footer-manage-links"
             href="#/settings"
-            onClick={() => props.onClose()}
+            onClick={() => {
+              props.onDirtyChange?.(false);
+              props.onClose();
+            }}
           >
             {bt.footerLinksManage.replace('{count}', String(props.site?.footerLinks?.length ?? 0))}
           </a>
@@ -235,7 +240,9 @@ export function NavOrderDrawer(props: {
 
   const pageMap = new Map(props.pages.map((p) => [p.id, p] as const));
   const usedIds = new Set(draft.map((d) => d.pageId));
-  const candidates = props.pages.filter((p) => p.kind !== 'detail-preset' && !usedIds.has(p.id));
+  const candidates = props.pages.filter(
+    (p) => p.kind !== 'detail-preset' && !p.withdrawn && !usedIds.has(p.id),
+  );
 
   const handleSave = async (): Promise<void> => {
     if (props.readOnly || saving) return;
@@ -292,7 +299,12 @@ export function NavOrderDrawer(props: {
                     <div className="psb-inline-row">
                       <button
                         className="psb-button psb-button--subtle psb-button--sm"
-                        disabled={props.readOnly || index === 0}
+                        disabled={
+                          props.readOnly ||
+                          index === 0 ||
+                          page?.kind === 'home' ||
+                          (index === 1 && pageMap.get(draft[0]?.pageId ?? '')?.kind === 'home')
+                        }
                         onClick={() => updateDraft((cur) => moveEntryTo(cur, index, index - 1))}
                         type="button"
                       >
@@ -300,7 +312,9 @@ export function NavOrderDrawer(props: {
                       </button>
                       <button
                         className="psb-button psb-button--subtle psb-button--sm"
-                        disabled={props.readOnly || index === draft.length - 1}
+                        disabled={
+                          props.readOnly || index === draft.length - 1 || page?.kind === 'home'
+                        }
                         onClick={() => updateDraft((cur) => moveEntryTo(cur, index, index + 1))}
                         type="button"
                       >

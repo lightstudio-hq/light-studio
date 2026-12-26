@@ -20,7 +20,7 @@ version: 4
 ## How I Work
 
 1. **Inspect & filter library**:
-   - On CLI, inspect `psb content list`; via MCP, use `psb_query_library` to view `#01`–`#16` contact sheets (rendered strictly from `assets/public/` derived images) and filter by orientation, star `rating` (`0–5`), or `pickFlag` (`picked` / `rejected` / `unflagged`). To import a folder or rescan EXIF, use `psb_import_and_rescan` (originals remain protected).
+   - On CLI, inspect `psb content list` for existing works, collections, and pages (check `content/assets.json` for asset IDs); via MCP, use `psb_query_library` to view `#01`–`#16` contact sheets (rendered strictly from `assets/public/` derived images) and filter by orientation, star `rating` (`0–5`), or `pickFlag` (`picked` / `rejected` / `unflagged`). To import a folder or rescan EXIF, use `psb_import_and_rescan` (originals remain protected).
 2. **Cull & non-destructive adjustments**:
    - Keep one of duplicates, pick the strongest frame among similar shots, keep standalone singles separate. Studio lightbox supports `1–5`/`0` and `P`/`X`/`U`; MCP `psb_curate_media` updates `rating`, `pickFlag`, lossless clockwise `rotation` (`0 | 90 | 180 | 270`), and normalized `focalPoint` (`0..1`) while refreshing `ambientColors`.
    - **Red line**: `assets/originals/` bytes remain 100% read-only; rotation and focal points affect metadata and derived images only.

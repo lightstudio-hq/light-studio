@@ -31,19 +31,55 @@ export function readJsonBody(req: IncomingMessage): Promise<JsonBodyResult> {
       resolvePromise(result);
     };
 
-    req.on('data', (chunk: Buffer) => {
+    let discarded = 0;
+    const MAX_DISCARD_BYTES = MAX_BODY_BYTES * 2;
+    const onDiscardData = (chunk: Buffer): void => {
+      discarded += chunk.length;
+      if (discarded > MAX_DISCARD_BYTES) {
+        req.off('data', onDiscardData);
+        req.pause();
+      }
+    };
+    const abortOversized = (): void => {
+      chunks.length = 0;
+      req.off('data', onData);
+      const rawContentLength = req.headers['content-length'];
+      const declared =
+        typeof rawContentLength === 'string' && /^\d+$/u.test(rawContentLength.trim())
+          ? Number.parseInt(rawContentLength.trim(), 10)
+          : NaN;
+      if (Number.isFinite(declared) && declared > MAX_DISCARD_BYTES) {
+        req.pause();
+      } else {
+        // 仅零分配丢弃有界字节（<= 2 MiB），避免 Windows TCP 在未读完缓冲时发 RST 打断 413 响应。
+        req.on('data', onDiscardData);
+        req.resume();
+      }
+      finish({ ok: false, reason: 'too-large' });
+    };
+
+    const onData = (chunk: Buffer): void => {
       if (settled) {
         return;
       }
       size += chunk.length;
       if (size > MAX_BODY_BYTES) {
-        chunks.length = 0;
-        req.resume();
-        finish({ ok: false, reason: 'too-large' });
+        abortOversized();
         return;
       }
       chunks.push(chunk);
-    });
+    };
+
+    const rawContentLength = req.headers['content-length'];
+    if (typeof rawContentLength === 'string' && /^\d+$/u.test(rawContentLength.trim())) {
+      const declared = Number.parseInt(rawContentLength.trim(), 10);
+      if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+        abortOversized();
+        return;
+      }
+    }
+
+    req.on('data', onData);
     req.on('error', () => {
       finish({ ok: false, reason: 'not-json' });
     });
@@ -142,6 +178,7 @@ export function sendBinary(res: ServerResponse, body: BinaryResponse, status = 2
     'content-type': body.contentType,
     'content-length': body.bytes.length,
     'cache-control': body.cacheControl,
+    'x-content-type-options': 'nosniff',
     ...(body.etag === undefined ? {} : { etag: body.etag }),
   });
   res.end(body.bytes);

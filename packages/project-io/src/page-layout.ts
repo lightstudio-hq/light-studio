@@ -8,6 +8,7 @@ import { errorMessage } from './atomic.js';
 import { ProjectFileError } from './errors.js';
 import { readFrontMatter, readFrontMatterBody } from './frontmatter.js';
 import { pagesDirPath } from './paths.js';
+import { ID_PATTERN } from './project.js';
 
 export type PageDocument =
   | {
@@ -36,6 +37,9 @@ function parseFrontmatter(value: unknown, path: string): Record<string, unknown>
 
 /** Read one page without rewriting unknown v1 fields or its Markdown body. */
 export async function readPageDocument(root: string, pageId: string): Promise<PageDocument> {
+  if (!ID_PATTERN.test(pageId)) {
+    throw new ProjectFileError(pagesDirPath(root), 'invalid-shape', 'page id must be a valid ULID');
+  }
   const path = join(pagesDirPath(root), `${pageId}.md`);
   let rawText: string;
   try {

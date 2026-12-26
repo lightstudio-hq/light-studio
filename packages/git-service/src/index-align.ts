@@ -325,16 +325,17 @@ export async function alignRealIndexEntries(
     if (shadow === null) {
       return { kind: 'not-aligned', reason: 'git-failed', detail: '读取影子索引失败' };
     }
-    // 预期 = 原索引逐条（本轮待写路径换成目标条目）；其他路径一条都不能变、不能少、不能多。
-    const expectedByPath = new Map(
-      before.map((line) => [line.slice(line.indexOf('\t') + 1), line]),
+    // 预期 = 原索引逐条（本轮待写路径换成目标条目）；保留其他路径（含多阶段冲突条目）完整不变。
+    const pendingSet = new Set(pending);
+    const expectedLines = before.filter(
+      (line) => !pendingSet.has(line.slice(line.indexOf('\t') + 1)),
     );
     for (const path of pending) {
       const target = input.targets[path];
       if (target === undefined) continue;
-      expectedByPath.set(path, `${target.mode} ${target.blob} 0\t${path}`);
+      expectedLines.push(`${target.mode} ${target.blob} 0\t${path}`);
     }
-    const expected = [...expectedByPath.values()].sort();
+    const expected = expectedLines.sort();
     if (
       expected.length !== shadow.length ||
       expected.some((line, index) => line !== shadow[index])

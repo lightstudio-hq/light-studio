@@ -10,7 +10,15 @@
  *   node scripts/build-showcase-pages.mjs [--out <dir>] [--work-dir <dir>]
  */
 import { spawnSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -194,6 +202,93 @@ ${cards}
 `;
 }
 
+function runNodeCapture(script, args) {
+  const result = spawnSync(process.execPath, [script, ...args], {
+    cwd: REPO_ROOT,
+    encoding: 'utf8',
+    shell: false,
+    env: {
+      ...process.env,
+      PSB_PRODUCTION_STYLE_FAMILIES: STYLE_FAMILIES_DIR,
+    },
+  });
+  if (result.error) throw result.error;
+  return result;
+}
+
+function discoverFormalLocales(siteRoot) {
+  const distRoot = path.join(siteRoot, 'dist');
+  if (!existsSync(distRoot)) return [];
+  const preferredOrder = [];
+  const projectJsonPath = path.join(siteRoot, 'project.json');
+  if (existsSync(projectJsonPath)) {
+    try {
+      const project = JSON.parse(readFileSync(projectJsonPath, 'utf8'));
+      const locales = project?.site?.locales;
+      if (Array.isArray(locales)) {
+        for (const loc of locales) {
+          if (typeof loc === 'string' && loc.trim() !== '') preferredOrder.push(loc.trim());
+        }
+      }
+    } catch {
+      // ignore invalid project.json here; verify/deploy-check will reject it
+    }
+  }
+  const found = [];
+  for (const entry of readdirSync(distRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const manifestPath = path.join(distRoot, entry.name, 'site-manifest.json');
+    if (!existsSync(manifestPath)) continue;
+    try {
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      if (manifest?.schemaVersion === 2 && manifest?.purpose === 'production') {
+        found.push(entry.name);
+      }
+    } catch {
+      // skip invalid manifest dirs
+    }
+  }
+  return found.sort((a, b) => {
+    const ia = preferredOrder.indexOf(a);
+    const ib = preferredOrder.indexOf(b);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    if (ia >= 0) return -1;
+    if (ib >= 0) return 1;
+    return a.localeCompare(b, 'en');
+  });
+}
+
+function escapeHtmlAttr(value) {
+  return String(value)
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+}
+
+function renderLocaleRedirectHtml(title, locales) {
+  const first = escapeHtmlAttr(locales[0]);
+  const links = locales
+    .map((loc) => `<li><a href="./${escapeHtmlAttr(loc)}/">${escapeHtmlAttr(loc)}</a></li>`)
+    .join('\n      ');
+  return `<!doctype html>
+<html lang="${first}">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="refresh" content="0; url=./${first}/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${escapeHtmlAttr(title)}</title>
+  </head>
+  <body>
+    <p><a href="./${first}/">${escapeHtmlAttr(title)} (${first})</a></p>
+    <ul>
+      ${links}
+    </ul>
+  </body>
+</html>
+`;
+}
+
 const { outDir, workDir } = parseArgs(process.argv.slice(2));
 assertSafeDir(outDir);
 assertSafeDir(workDir);
@@ -203,6 +298,7 @@ mkdirSync(outDir, { recursive: true });
 mkdirSync(workDir, { recursive: true });
 
 const statsByFamily = {};
+const cacheHeaderRules = [];
 for (const demo of DEMOS) {
   const siteRoot = path.join(workDir, demo.slug);
   console.log(`\n[showcase] Preparing & building ${demo.slug} (${demo.template})...`);
@@ -216,22 +312,54 @@ for (const demo of DEMOS) {
     `Light Studio · ${demo.title}`,
   ]);
   runNode(PSB_LAUNCHER, ['build', '--root', siteRoot]);
-
-  const distRoot = path.join(siteRoot, 'dist');
-  const candidateLocales = ['zh-CN', 'zh', 'en'];
-  let builtLocaleDir = '';
-  for (const candidate of candidateLocales) {
-    const dir = path.join(distRoot, candidate);
-    if (existsSync(dir)) {
-      builtLocaleDir = dir;
-      break;
-    }
+  runNode(PSB_LAUNCHER, ['verify', '--root', siteRoot]);
+  const deployCheck = runNodeCapture(PSB_LAUNCHER, [
+    'deploy-check',
+    '--root',
+    siteRoot,
+    '--platform',
+    'github-pages',
+  ]);
+  if (deployCheck.status !== 0) {
+    throw new Error(
+      `deploy-check 失败（${demo.slug}，退出码 ${String(deployCheck.status)}）：${deployCheck.stderr || deployCheck.stdout}`,
+    );
   }
-  if (!builtLocaleDir) {
-    throw new Error(`未找到构建输出目录：${distRoot}（期待 zh-CN / zh / en）`);
+  const deployEnvelope = JSON.parse(deployCheck.stdout);
+  if (
+    deployEnvelope?.ok !== true ||
+    deployEnvelope?.value?.status === 'failed' ||
+    (deployEnvelope?.value?.counts?.errors ?? 0) > 0
+  ) {
+    throw new Error(
+      `deploy-check 未通过（${demo.slug}）：${JSON.stringify(deployEnvelope?.value ?? deployEnvelope)}`,
+    );
+  }
+
+  const locales = discoverFormalLocales(siteRoot);
+  if (locales.length === 0) {
+    throw new Error(`未找到正式构建输出目录：${path.join(siteRoot, 'dist')}`);
   }
   const destDir = path.join(outDir, demo.slug);
-  cpSync(builtLocaleDir, destDir, { recursive: true });
+  if (locales.length === 1) {
+    cpSync(path.join(siteRoot, 'dist', locales[0]), destDir, { recursive: true });
+    cacheHeaderRules.push(
+      `/${demo.slug}/assets/*\n  Cache-Control: public, max-age=31536000, immutable`,
+    );
+  } else {
+    mkdirSync(destDir, { recursive: true });
+    for (const loc of locales) {
+      cpSync(path.join(siteRoot, 'dist', loc), path.join(destDir, loc), { recursive: true });
+    }
+    writeFileSync(
+      path.join(destDir, 'index.html'),
+      renderLocaleRedirectHtml(`Light Studio · ${demo.title}`, locales),
+      'utf8',
+    );
+    cacheHeaderRules.push(
+      `/${demo.slug}/:locale/assets/*\n  Cache-Control: public, max-age=31536000, immutable`,
+    );
+  }
   statsByFamily[demo.slug] = readFamilyStats(demo.slug);
 }
 
@@ -239,7 +367,15 @@ writeFileSync(path.join(outDir, 'index.html'), renderIndexHtml(statsByFamily), '
 writeFileSync(path.join(outDir, '.nojekyll'), '', 'utf8');
 writeFileSync(
   path.join(outDir, '_headers'),
-  `/*\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: strict-origin-when-cross-origin\n/swiss-editorial/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/soft-minimal/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`,
+  [
+    '/*',
+    '  X-Content-Type-Options: nosniff',
+    '  X-Frame-Options: DENY',
+    '  Referrer-Policy: strict-origin-when-cross-origin',
+    "  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none'",
+    ...cacheHeaderRules,
+    '',
+  ].join('\n'),
   'utf8',
 );
 

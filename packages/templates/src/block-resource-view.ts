@@ -2,7 +2,7 @@ import type { BlockResourceView, Params, ScopedSourceFile } from '@psb/core-sche
 
 import { validateParamsValue, type ParamsNode } from './block-manifest.js';
 
-function mergeParamsDefaults(node: ParamsNode, value: unknown): unknown {
+export function mergeParamsDefaults(node: ParamsNode, value: unknown): unknown {
   switch (node.type) {
     case 'object': {
       const inputRecord =

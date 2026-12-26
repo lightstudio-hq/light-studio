@@ -470,6 +470,46 @@ describe('深浅配色映射、鉴权安全缩略图缓存与实时预览 URL', 
     const notFoundFetch: typeof fetch = () => Promise.resolve(new Response(null, { status: 404 }));
     await expect(fetchBlockThumbBlob(undefined, req, notFoundFetch)).resolves.toBeNull();
   });
+
+  it('clearBlockThumbCache 使在途请求失效且失败 null 缓存过期后可重试', async () => {
+    clearBlockThumbCache();
+    vi.useFakeTimers();
+    const created: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:epoch-${String(created.length + 1)}`;
+      created.push(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+    let resolveSlow!: (blob: Blob | null) => void;
+    const slowPromise = new Promise<Blob | null>((resolve) => {
+      resolveSlow = resolve;
+    });
+    const req = blockThumbRequestFor(
+      makeBlock({ blockId: 'se-epoch', familyId: 'swiss-editorial', category: 'hero' }),
+      'dark',
+    );
+    const slowClient = { blockThumb: vi.fn(() => slowPromise) } as unknown as StudioClient;
+    const inFlight = acquireBlockThumbUrl(slowClient, req);
+    clearBlockThumbCache();
+    resolveSlow(new Blob([new Uint8Array([1, 2, 3])], { type: 'image/webp' }));
+    await expect(inFlight).resolves.toBeNull();
+    expect(created).toHaveLength(0);
+
+    const flaky = vi
+      .fn<() => Promise<Blob | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(new Blob([new Uint8Array([4, 5, 6])], { type: 'image/webp' }));
+    const flakyClient = { blockThumb: flaky } as unknown as StudioClient;
+    await expect(acquireBlockThumbUrl(flakyClient, req)).resolves.toBeNull();
+    expect(flaky).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(16_000);
+    await expect(acquireBlockThumbUrl(flakyClient, req)).resolves.toBe('blob:epoch-1');
+    expect(flaky).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+    clearBlockThumbCache();
+  });
 });
 
 describe('BlockEditorView SSR 渲染 5 大类胶囊、细分下拉与深浅缩略图容器', () => {

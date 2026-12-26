@@ -123,15 +123,18 @@ export function createProjectBlocksReader(projectRoot: string): ProjectBlocksRea
       throw error;
     }
 
+    if (rootInfo.isSymbolicLink()) {
+      throw new Error('escape');
+    }
     if (!isPathWithinRoot(projectReal, blocksReal)) {
       throw new Error('escape');
     }
-    if (rootInfo.isSymbolicLink()) {
-      const targetInfo = await stat(blocksReal).catch(() => null);
-      if (targetInfo === null || !targetInfo.isDirectory()) {
-        throw new Error('not-file');
-      }
-    } else if (!rootInfo.isDirectory()) {
+    const comparable = (value: string): string =>
+      process.platform === 'win32' ? value.toLowerCase() : value;
+    if (comparable(blocksReal) === comparable(projectReal)) {
+      throw new Error('escape');
+    }
+    if (!rootInfo.isDirectory()) {
       throw new Error('not-file');
     }
 

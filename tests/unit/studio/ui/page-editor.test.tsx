@@ -407,7 +407,7 @@ describe('PageEditorView（renderToStaticMarkup）', () => {
     expect(html).toContain('href="#/navigation"');
     expect(html).toContain(TEXT.manageNavigation);
     expect(html).toContain(`>${TEXT.save}</button>`);
-    expect(html).toContain('href="#/pages"');
+    expect(html).toContain('href="#/pages?view=board"');
     expect(html).toContain(TEXT.backToList);
     expect(html).toContain(TEXT.withdrawnHint);
   });
@@ -415,7 +415,7 @@ describe('PageEditorView（renderToStaticMarkup）', () => {
   it('页头面包屑：页面 → 草稿标题；读取中没有当前项', () => {
     const html = renderView(readyState());
     expect(html).toContain('data-psb="page-breadcrumbs"');
-    expect(html).toContain('href="#/pages"');
+    expect(html).toContain('href="#/pages?view=board"');
     expect(html).toContain('aria-current="page"');
     expect(html).toContain('>首页</span>');
 

@@ -628,6 +628,11 @@ select {
   box-shadow: inset 0 0 0 1px var(--accent-line);
 }
 
+.np-tpl-card.is-disabled {
+  pointer-events: none;
+  opacity: 0.6;
+}
+
 .np-tpl-art {
   height: 44px;
   border-radius: var(--r-sm);

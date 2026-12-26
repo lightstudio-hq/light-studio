@@ -14,11 +14,74 @@ set -eu
 
 umask 077
 
+check_secret_file_mode() {
+  secret_path="$1"
+  if [ ! -f "$secret_path" ]; then
+    echo "backup-cron: credential file not found: $secret_path" >&2
+    exit 2
+  fi
+  perms="$(stat -c '%a' "$secret_path" 2>/dev/null || stat -f '%Lp' "$secret_path" 2>/dev/null || true)"
+  if [ -z "$perms" ]; then
+    echo "backup-cron: unable to verify permissions of $secret_path" >&2
+    exit 2
+  fi
+  # 仅允许属主权限（后两位 group/other 必须为 00）。
+  case "$perms" in
+    *00) ;;
+    *)
+      echo "backup-cron: refusing overly permissive credential file ($perms): $secret_path (run chmod 600)" >&2
+      exit 2
+      ;;
+  esac
+}
+
+json_escape_string() {
+  raw_value="$1"
+  if command -v node >/dev/null 2>&1; then
+    printf '%s' "$raw_value" | node -e "const s=require('fs').readFileSync(0,'utf8');process.stdout.write(JSON.stringify(s));"
+    return
+  fi
+  if command -v python3 >/dev/null 2>&1; then
+    printf '%s' "$raw_value" | python3 -c "import json,sys;sys.stdout.write(json.dumps(sys.stdin.read(), ensure_ascii=False))"
+    return
+  fi
+  printf '%s\n' "$raw_value" | LC_ALL=C awk '
+    BEGIN {
+      for (i = 1; i < 32; i++) {
+        c = sprintf("%c", i)
+        if (i == 8) ctrl[c] = "\\b"
+        else if (i == 9) ctrl[c] = "\\t"
+        else if (i == 10) ctrl[c] = "\\n"
+        else if (i == 12) ctrl[c] = "\\f"
+        else if (i == 13) ctrl[c] = "\\r"
+        else ctrl[c] = sprintf("\\u%04x", i)
+      }
+      ORS = ""
+      print "\""
+    }
+    {
+      if (NR > 1) print "\\n"
+      n = length($0)
+      for (j = 1; j <= n; j++) {
+        ch = substr($0, j, 1)
+        if (ch == "\\") print "\\\\"
+        else if (ch == "\"") print "\\\""
+        else if (ch in ctrl) print ctrl[ch]
+        else print ch
+      }
+    }
+    END {
+      print "\""
+    }
+  '
+}
+
 if [ -n "${BACKUP_ENV_FILE:-}" ]; then
   if [ ! -f "$BACKUP_ENV_FILE" ]; then
     echo "backup-cron: BACKUP_ENV_FILE does not exist: $BACKUP_ENV_FILE" >&2
     exit 2
   fi
+  check_secret_file_mode "$BACKUP_ENV_FILE"
   # shellcheck disable=SC1090
   . "$BACKUP_ENV_FILE"
 fi
@@ -54,27 +117,6 @@ case "$INCLUDE_GIT" in
     exit 2
     ;;
 esac
-
-check_secret_file_mode() {
-  secret_path="$1"
-  if [ ! -f "$secret_path" ]; then
-    echo "backup-cron: credential file not found: $secret_path" >&2
-    exit 2
-  fi
-  perms="$(stat -c '%a' "$secret_path" 2>/dev/null || stat -f '%Lp' "$secret_path" 2>/dev/null || true)"
-  if [ -z "$perms" ]; then
-    echo "backup-cron: unable to verify permissions of $secret_path" >&2
-    exit 2
-  fi
-  # 仅允许属主权限（后两位 group/other 必须为 00）。
-  case "$perms" in
-    *00) ;;
-    *)
-      echo "backup-cron: refusing overly permissive credential file ($perms): $secret_path (run chmod 600)" >&2
-      exit 2
-      ;;
-  esac
-}
 
 TMP_DIR="$(mktemp -d)"
 TMP_ARCHIVE=""
@@ -112,8 +154,7 @@ elif [ -n "${PSB_BACKUP_PASSWORD_FILE:-}" ]; then
     echo "backup-cron: password file is empty" >&2
     exit 2
   fi
-  TAB_CHAR="$(printf '\t')"
-  ESCAPED_PASSWORD="$(printf '%s' "$PASSWORD" | node -e "const s=require('fs').readFileSync(0,'utf8');process.stdout.write(JSON.stringify(s));" 2>/dev/null || printf '"%s"' "$(printf '%s' "$PASSWORD" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e "s/${TAB_CHAR}/\\\\t/g")")"
+  ESCAPED_PASSWORD="$(json_escape_string "$PASSWORD")"
   printf '{"password":%s}' "$ESCAPED_PASSWORD" | curl -fsS \
     --connect-timeout 15 --max-time 60 \
     -c "$COOKIE_JAR" \

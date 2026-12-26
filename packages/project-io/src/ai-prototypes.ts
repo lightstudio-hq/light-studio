@@ -9,7 +9,7 @@
  * 5. 写入前幂等确保 `<root>/.gitignore` 包含 `.studio/`，绝不污染用户站点 Git 历史。
  */
 
-import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
+import { lstat, mkdir, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { writeTextAtomic } from './atomic.js';
@@ -188,22 +188,23 @@ async function verifyExistingDirectory(
     }
     throw error;
   }
+  if (info.isSymbolicLink()) {
+    throw new PrototypeStorageError(
+      'escape',
+      `symlinks are forbidden in prototypes: ${targetPath}`,
+    );
+  }
+  if (!info.isDirectory()) {
+    throw new PrototypeStorageError('escape', `expected directory at ${targetPath}`);
+  }
   const resolved = await realpath(targetPath).catch((error) => {
     if (isAbsentError(error)) {
-      throw new PrototypeStorageError('escape', `broken symlink at ${targetPath}`);
+      throw new PrototypeStorageError('escape', `broken path at ${targetPath}`);
     }
     throw error;
   });
-  if (!isPathWithinRoot(parentReal, resolved)) {
+  if (resolved === parentReal || !isPathWithinRoot(parentReal, resolved)) {
     throw new PrototypeStorageError('escape', `path escapes root: ${targetPath}`);
-  }
-  if (info.isSymbolicLink()) {
-    const targetInfo = await stat(resolved).catch(() => null);
-    if (targetInfo === null || !targetInfo.isDirectory()) {
-      throw new PrototypeStorageError('escape', `unsafe symlink directory: ${targetPath}`);
-    }
-  } else if (!info.isDirectory()) {
-    throw new PrototypeStorageError('escape', `expected directory at ${targetPath}`);
   }
   return resolved;
 }

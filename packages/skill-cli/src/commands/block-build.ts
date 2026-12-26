@@ -169,40 +169,38 @@ export function planBlockLocale(
   }
   const usedImages = new Set(pages.flatMap((page) => page.imagePaths));
   const exifFrame = input.snapshot.project.settings.mediaProtection?.exifFrame;
-  const assets: AssetArtifact[] = input.snapshot.assets
-    .map((asset) => {
-      const dims = effectiveAssetDimensions(asset);
-      return {
-        assetId: asset.id,
-        sha256: asset.sha256,
-        width: dims.width,
-        height:
-          exifFrame?.enabled === true
-            ? computeExifFrameTotalHeight(dims.width, dims.height, exifFrame.borderRatio)
-            : dims.height,
-        files: [...(input.snapshot.assetFiles?.[asset.id] ?? [])]
-          .sort((left, right) => left.w - right.w || left.format.localeCompare(right.format))
-          .map((file) => ({
-            ...file,
-            path: 'assets/' + asset.sha256.slice(0, 12) + '-' + file.w + '.' + file.format,
-          }))
-          .filter((file) => usedImages.has(file.path)),
-        usedBy: [
-          ...new Set(
-            pages
-              .filter((page) =>
-                page.imagePaths.some((path) =>
-                  path.startsWith('assets/' + asset.sha256.slice(0, 12) + '-'),
-                ),
-              )
-              .map((page) => page.view.id),
-          ),
-        ],
-      };
-    })
-    .filter((asset) => asset.files.length > 0);
-  for (const asset of assets)
-    if (asset.files.length === 0)
+  const mappedAssets: AssetArtifact[] = input.snapshot.assets.map((asset) => {
+    const dims = effectiveAssetDimensions(asset);
+    return {
+      assetId: asset.id,
+      sha256: asset.sha256,
+      width: dims.width,
+      height:
+        exifFrame?.enabled === true
+          ? computeExifFrameTotalHeight(dims.width, dims.height, exifFrame.borderRatio)
+          : dims.height,
+      files: [...(input.snapshot.assetFiles?.[asset.id] ?? [])]
+        .sort((left, right) => left.w - right.w || left.format.localeCompare(right.format))
+        .map((file) => ({
+          ...file,
+          path: 'assets/' + asset.sha256.slice(0, 12) + '-' + file.w + '.' + file.format,
+        }))
+        .filter((file) => usedImages.has(file.path)),
+      usedBy: [
+        ...new Set(
+          pages
+            .filter((page) =>
+              page.imagePaths.some((path) =>
+                path.startsWith('assets/' + asset.sha256.slice(0, 12) + '-'),
+              ),
+            )
+            .map((page) => page.view.id),
+        ),
+      ],
+    };
+  });
+  for (const asset of mappedAssets)
+    if (asset.usedBy.length > 0 && asset.files.length === 0)
       return {
         ok: false,
         failure: diagnosticsError([
@@ -214,6 +212,7 @@ export function planBlockLocale(
           },
         ]),
       };
+  const assets = mappedAssets.filter((asset) => asset.files.length > 0);
   const resources: SiteManifestV2['resources'] = [...output.values()].map((file) => ({
     path: file.path,
     kind: file.kind,

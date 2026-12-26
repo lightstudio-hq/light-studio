@@ -10,12 +10,16 @@
  */
 
 import { existsSync } from 'node:fs';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { GitServiceError } from './errors.js';
 import { APP_GIT_IDENTITY, resolveCommitIdentity, type CommitIdentity } from './identity.js';
+import { verifyOwnRepository } from './repo-guard.js';
 import { gitIndexLockPath, runGit, throwForFailure } from './run.js';
 
-const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
+const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/iu;
 const DEFAULT_MAX_DIFF_BYTES = 256 * 1024;
 const SNAPSHOT_EXCLUDED_EXACT = new Set(['.lock']);
 const SNAPSHOT_EXCLUDED_PREFIXES = [
@@ -113,6 +117,7 @@ export type RestoreCommitForwardOutcome =
       readonly ok: false;
       readonly reason: RestoreCommitForwardFailureReason;
       readonly detail: string;
+      readonly snapshotCommitId?: string | null;
     };
 
 function truncateUtf8Safe(
@@ -147,6 +152,15 @@ export async function gitShowCommitDiff(
     throw new GitServiceError('git-failed', `非法的提交哈希：${JSON.stringify(commitHash)}`, {
       command: ['show'],
     });
+  }
+
+  const repoCheck = await verifyOwnRepository(root);
+  if (!repoCheck.ok) {
+    throw new GitServiceError(
+      repoCheck.reason === 'no-repository' ? 'not-a-repository' : 'git-failed',
+      repoCheck.detail,
+      { command: ['rev-parse', '--show-toplevel'], stderr: repoCheck.stderr },
+    );
   }
 
   const verifyArgs = ['rev-parse', '--verify', `${commitHash}^{commit}`];
@@ -205,6 +219,15 @@ export async function gitRestoreCommitForward(
       ok: false,
       reason: 'invalid-commit',
       detail: `invalid commit hash: ${JSON.stringify(targetCommitHash)}`,
+    };
+  }
+
+  const repoCheck = await verifyOwnRepository(root);
+  if (!repoCheck.ok) {
+    return {
+      ok: false,
+      reason: repoCheck.reason === 'no-repository' ? 'not-a-repository' : 'git-failed',
+      detail: repoCheck.detail,
     };
   }
 
@@ -268,7 +291,17 @@ export async function gitRestoreCommitForward(
     ['user.email', resolvedIdentity.email],
   ];
 
-  // 检查是否存在未提交改动（含未跟踪的非忽略文件），如有则先自动另存快照（严格排除运行态与派生目录）。
+  const previousTreeVerify = await runGit(root, [
+    'rev-parse',
+    '--verify',
+    `${previousCommitId}^{tree}`,
+  ]);
+  if (previousTreeVerify.exitCode !== 0) {
+    return { ok: false, reason: 'git-failed', detail: previousTreeVerify.stderr.trim() };
+  }
+  const previousTreeId = previousTreeVerify.stdout.trim();
+
+  // 检查是否存在未提交改动（含未跟踪的非忽略文件），如有则用隔离临时索引提交安全快照，绝不卷入已暂存的排除路径。
   let parentHead = previousCommitId;
   let snapshotCommitId: string | null = null;
   const statusResult = await runGit(root, [
@@ -283,34 +316,83 @@ export async function gitRestoreCommitForward(
   if (statusResult.stdout.length > 0) {
     const allowedPaths = parseAllowedSnapshotPaths(statusResult.stdout);
     if (allowedPaths.length > 0) {
-      const addResult = await runGit(
-        root,
-        ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'],
-        { input: `${allowedPaths.join('\0')}\0` },
-      );
-      if (addResult.exitCode !== 0) {
-        return { ok: false, reason: 'git-failed', detail: addResult.stderr.trim() };
-      }
-      const stagedDiff = await runGit(root, ['diff', '--no-ext-diff', '--cached', '--quiet']);
-      if (stagedDiff.exitCode !== 0 && stagedDiff.exitCode !== 1) {
-        return { ok: false, reason: 'git-failed', detail: stagedDiff.stderr.trim() };
-      }
-      if (stagedDiff.exitCode === 1) {
-        const snapshotMessage = `chore(snapshot): auto-save before restore to ${shortHash}\n`;
-        const snapshotCommit = await runGit(root, ['commit', '--quiet', '--file', '-'], {
-          define: commitDefine,
-          env: commitEnv,
-          input: snapshotMessage,
-        });
-        if (snapshotCommit.exitCode !== 0) {
-          return { ok: false, reason: 'git-failed', detail: snapshotCommit.stderr.trim() };
+      const tempDir = await mkdtemp(join(tmpdir(), 'psb-restore-idx-'));
+      const snapEnv: NodeJS.ProcessEnv = { GIT_INDEX_FILE: join(tempDir, 'index') };
+      try {
+        const seedRes = await runGit(root, ['read-tree', previousCommitId], { env: snapEnv });
+        if (seedRes.exitCode !== 0) {
+          return { ok: false, reason: 'git-failed', detail: seedRes.stderr.trim() };
         }
-        const nextHead = await runGit(root, ['rev-parse', '--verify', 'HEAD']);
-        if (nextHead.exitCode !== 0) {
-          return { ok: false, reason: 'git-failed', detail: nextHead.stderr.trim() };
+        const addResult = await runGit(
+          root,
+          ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'],
+          { env: snapEnv, input: `${allowedPaths.join('\0')}\0` },
+        );
+        if (addResult.exitCode !== 0) {
+          return { ok: false, reason: 'git-failed', detail: addResult.stderr.trim() };
         }
-        snapshotCommitId = nextHead.stdout.trim();
-        parentHead = snapshotCommitId;
+        const writeTreeRes = await runGit(root, ['write-tree'], { env: snapEnv });
+        if (writeTreeRes.exitCode !== 0) {
+          return { ok: false, reason: 'git-failed', detail: writeTreeRes.stderr.trim() };
+        }
+        const snapshotTreeId = writeTreeRes.stdout.trim();
+        if (snapshotTreeId !== previousTreeId) {
+          const snapshotMessage = `chore(snapshot): auto-save before restore to ${shortHash}\n`;
+          const snapshotCommit = await runGit(
+            root,
+            ['commit-tree', snapshotTreeId, '-p', previousCommitId],
+            {
+              define: commitDefine,
+              env: commitEnv,
+              input: snapshotMessage,
+            },
+          );
+          if (snapshotCommit.exitCode !== 0) {
+            return { ok: false, reason: 'git-failed', detail: snapshotCommit.stderr.trim() };
+          }
+          const candidateSnapId = snapshotCommit.stdout.trim();
+          const snapUpdateRef = await runGit(root, [
+            'update-ref',
+            'HEAD',
+            candidateSnapId,
+            previousCommitId,
+          ]);
+          if (snapUpdateRef.exitCode !== 0) {
+            return { ok: false, reason: 'head-moved', detail: snapUpdateRef.stderr.trim() };
+          }
+          snapshotCommitId = candidateSnapId;
+          parentHead = snapshotCommitId;
+
+          // 同步允许路径进真实索引（避免 read-tree -m -u 拒绝覆盖未暂存修改，同时不触碰排除路径的既有暂存）。
+          const lsIndexed = await runGit(root, ['ls-files', '-z', '--', ...allowedPaths], {
+            env: { GIT_OPTIONAL_LOCKS: '0' },
+          });
+          const indexedSet = new Set(
+            lsIndexed.exitCode === 0
+              ? lsIndexed.stdout.split('\u0000').filter((item) => item !== '')
+              : [],
+          );
+          const syncPaths = allowedPaths.filter(
+            (rel) => indexedSet.has(rel) || existsSync(join(root, ...rel.split('/'))),
+          );
+          if (syncPaths.length > 0) {
+            const syncRes = await runGit(
+              root,
+              ['add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'],
+              { input: `${syncPaths.join('\0')}\0` },
+            );
+            if (syncRes.exitCode !== 0) {
+              return {
+                ok: false,
+                reason: 'git-failed',
+                detail: syncRes.stderr.trim(),
+                snapshotCommitId,
+              };
+            }
+          }
+        }
+      } finally {
+        await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
       }
     }
   }
@@ -323,21 +405,57 @@ export async function gitRestoreCommitForward(
     input: restoreMessage,
   });
   if (commitTree.exitCode !== 0) {
-    return { ok: false, reason: 'git-failed', detail: commitTree.stderr.trim() };
+    return {
+      ok: false,
+      reason: 'git-failed',
+      detail: commitTree.stderr.trim(),
+      ...(snapshotCommitId === null ? {} : { snapshotCommitId }),
+    };
   }
   const restoredCommitId = commitTree.stdout.trim();
 
   // CAS 前进 HEAD：外部并发移动 HEAD 时失败，不覆盖他人提交。
   const updateRef = await runGit(root, ['update-ref', 'HEAD', restoredCommitId, parentHead]);
   if (updateRef.exitCode !== 0) {
-    return { ok: false, reason: 'head-moved', detail: updateRef.stderr.trim() };
+    return {
+      ok: false,
+      reason: 'head-moved',
+      detail: updateRef.stderr.trim(),
+      ...(snapshotCommitId === null ? {} : { snapshotCommitId }),
+    };
   }
 
   // 两树合并同步索引与工作区：删除新版新增文件、恢复旧版删除文件、保留 .gitignore 忽略文件零改动。
   const readTree = await runGit(root, ['read-tree', '-m', '-u', parentHead, restoredCommitId]);
   if (readTree.exitCode !== 0) {
     await runGit(root, ['update-ref', 'HEAD', parentHead, restoredCommitId]);
-    return { ok: false, reason: 'git-failed', detail: readTree.stderr.trim() };
+    return {
+      ok: false,
+      reason: 'git-failed',
+      detail: readTree.stderr.trim(),
+      ...(snapshotCommitId === null ? {} : { snapshotCommitId }),
+    };
+  }
+
+  // 两树合并对 parentHead 与 restoredCommitId 同哈希的已跟踪文件不做覆写；
+  // 若此类受跟踪文件在工作区已被删除（例如被排除快照目录内已入库的历史原片），
+  // 仅按索引补齐磁盘缺失项，绝不覆写已存在或被忽略的文件。
+  const missingTracked = await runGit(root, ['ls-files', '--deleted', '-z'], {
+    env: { GIT_OPTIONAL_LOCKS: '0' },
+  });
+  if (missingTracked.exitCode === 0 && missingTracked.stdout.length > 0) {
+    const checkoutMissing = await runGit(root, ['checkout-index', '--stdin', '-z', '--'], {
+      input: missingTracked.stdout,
+    });
+    if (checkoutMissing.exitCode !== 0) {
+      await runGit(root, ['update-ref', 'HEAD', parentHead, restoredCommitId]);
+      return {
+        ok: false,
+        reason: 'git-failed',
+        detail: checkoutMissing.stderr.trim(),
+        ...(snapshotCommitId === null ? {} : { snapshotCommitId }),
+      };
+    }
   }
 
   return {

@@ -96,7 +96,12 @@ async function routeProposalItems(options: {
   readonly commitCommand: string;
   readonly commitSummary: string;
   readonly commitDetails?: Readonly<Record<string, string | number>>;
-  readonly afterDirectApply?: (deps: KernelDeps) => Promise<void>;
+  readonly afterDirectApply?: (
+    deps: KernelDeps,
+  ) => Promise<
+    | { readonly ok: true; readonly extra?: Readonly<Record<string, unknown>> }
+    | { readonly ok: false; readonly failure: Record<string, unknown> }
+  >;
 }): Promise<McpToolCallResult> {
   const deps = effectiveDeps(options.ctx.deps);
 
@@ -184,9 +189,6 @@ async function routeProposalItems(options: {
     if (!written.ok) {
       return written;
     }
-    if (options.afterDirectApply !== undefined) {
-      await options.afterDirectApply(lockedDeps);
-    }
     const committed = await commitChanges({
       root: options.root,
       command: options.commitCommand,
@@ -198,11 +200,27 @@ async function routeProposalItems(options: {
     if (!committed.ok) {
       return { ok: false, failure: committed.failure };
     }
+    let afterExtra: Readonly<Record<string, unknown>> | undefined;
+    if (options.afterDirectApply !== undefined) {
+      const afterOutcome = await options.afterDirectApply(lockedDeps);
+      if (!afterOutcome.ok) {
+        return {
+          ok: false,
+          failure: {
+            ...afterOutcome.failure,
+            commitId: committed.commitId,
+            touchedPaths: written.touchedPaths,
+          },
+        };
+      }
+      afterExtra = afterOutcome.extra;
+    }
     const nextRev = await computeContentRevision(options.root, lockedDeps.now);
     return {
       ok: true,
       value: {
         staged: false,
+        ...(afterExtra === undefined ? {} : afterExtra),
         safetyTier,
         intentSize,
         touchedPaths: written.touchedPaths,
@@ -828,20 +846,42 @@ function resolveBlockInputItem(
 
   const requestedOrigin =
     raw['source'] === 'project' || raw['origin'] === 'project' ? 'project' : 'design';
-  const requestedFamilyId =
-    isRecord(raw['family']) && typeof raw['family']['id'] === 'string'
-      ? raw['family']['id']
-      : typeof raw['familyId'] === 'string'
-        ? raw['familyId']
-        : defaultFamily?.id;
+  const explicitFamilyId =
+    isRecord(raw['family']) &&
+    typeof raw['family']['id'] === 'string' &&
+    raw['family']['id'].trim() !== ''
+      ? raw['family']['id'].trim()
+      : typeof raw['familyId'] === 'string' && raw['familyId'].trim() !== ''
+        ? raw['familyId'].trim()
+        : undefined;
+  const preferredFamilyId = explicitFamilyId ?? defaultFamily?.id;
 
   const matchedEntry =
-    catalog.find(
-      (entry) =>
-        entry.origin === requestedOrigin &&
-        entry.blockId === blockId &&
-        (requestedFamilyId === undefined || entry.family?.id === requestedFamilyId),
-    ) ?? catalog.find((entry) => entry.origin === requestedOrigin && entry.blockId === blockId);
+    requestedOrigin === 'design' && explicitFamilyId !== undefined
+      ? catalog.find(
+          (entry) =>
+            entry.origin === requestedOrigin &&
+            entry.blockId === blockId &&
+            entry.family?.id === explicitFamilyId,
+        )
+      : (catalog.find(
+          (entry) =>
+            entry.origin === requestedOrigin &&
+            entry.blockId === blockId &&
+            (preferredFamilyId === undefined || entry.family?.id === preferredFamilyId),
+        ) ??
+        catalog.find((entry) => entry.origin === requestedOrigin && entry.blockId === blockId));
+
+  if (
+    requestedOrigin === 'design' &&
+    explicitFamilyId !== undefined &&
+    matchedEntry === undefined
+  ) {
+    return {
+      ok: false,
+      reason: `在风格族 ${explicitFamilyId} 中找不到板块：${blockId}`,
+    };
+  }
 
   const variantId =
     typeof raw['variantId'] === 'string'
@@ -1318,6 +1358,16 @@ async function handleUpdateSiteTheme(
 
 // ===== Track 1D 领域意图工具（5 个合并意图入口）=====
 
+function copyStringMap(src: Readonly<Record<string, string | undefined>>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(src)) {
+    if (typeof v === 'string') {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 async function handleUpsertWorksAndCollections(
   ctx: McpRuntimeContext,
   args: Record<string, unknown>,
@@ -1385,9 +1435,61 @@ async function handleUpsertWorksAndCollections(
       typeof raw['title'] === 'string' && raw['title'].trim() !== ''
         ? raw['title'].trim()
         : (existing?.title ?? '未命名作品');
-    const text = isRecord(raw['text'])
-      ? (raw['text'] as Record<string, string>)
-      : (existing?.text ?? {});
+    const text: Record<string, string> =
+      existing?.text === undefined ? {} : copyStringMap(existing.text);
+    if (raw['text'] !== undefined) {
+      if (!isRecord(raw['text'])) {
+        return errorResult('作品 text 必须是语言到字符串的映射对象');
+      }
+      for (const [loc, val] of Object.entries(raw['text'])) {
+        if (typeof val !== 'string') {
+          return errorResult(`作品 text.${loc} 必须是字符串`);
+        }
+        text[loc] = val;
+      }
+    }
+    let mergedTitleLocalized: Record<string, string> | undefined =
+      existing?.titleLocalized === undefined ? undefined : copyStringMap(existing.titleLocalized);
+    if (raw['titleLocalized'] !== undefined) {
+      if (!isRecord(raw['titleLocalized'])) {
+        return errorResult('作品 titleLocalized 必须是语言到字符串的映射对象');
+      }
+      mergedTitleLocalized = { ...(mergedTitleLocalized ?? {}) };
+      for (const [loc, val] of Object.entries(raw['titleLocalized'])) {
+        if (typeof val !== 'string') {
+          return errorResult(`作品 titleLocalized.${loc} 必须是字符串`);
+        }
+        mergedTitleLocalized[loc] = val;
+      }
+    }
+    let mergedSceneNotesLocalized: Record<string, Record<string, string>> | undefined =
+      existing?.kind === 'series' && existing.sceneNotesLocalized !== undefined
+        ? Object.fromEntries(
+            Object.entries(existing.sceneNotesLocalized).map(([aid, map]) => [
+              aid,
+              map === undefined ? {} : copyStringMap(map),
+            ]),
+          )
+        : undefined;
+    if (raw['sceneNotesLocalized'] !== undefined) {
+      if (!isRecord(raw['sceneNotesLocalized'])) {
+        return errorResult('作品 sceneNotesLocalized 必须是素材 ID 到多语言对象的映射');
+      }
+      mergedSceneNotesLocalized = { ...(mergedSceneNotesLocalized ?? {}) };
+      for (const [aid, locMap] of Object.entries(raw['sceneNotesLocalized'])) {
+        if (!isRecord(locMap)) {
+          return errorResult(`作品 sceneNotesLocalized.${aid} 必须是语言到字符串的映射对象`);
+        }
+        const nextLocMap: Record<string, string> = { ...(mergedSceneNotesLocalized[aid] ?? {}) };
+        for (const [loc, val] of Object.entries(locMap)) {
+          if (typeof val !== 'string') {
+            return errorResult(`作品 sceneNotesLocalized.${aid}.${loc} 必须是字符串`);
+          }
+          nextLocMap[loc] = val;
+        }
+        mergedSceneNotesLocalized[aid] = nextLocMap;
+      }
+    }
     const withdrawn =
       typeof raw['withdrawn'] === 'boolean' ? raw['withdrawn'] : (existing?.withdrawn ?? false);
     const coverAssetId =
@@ -1403,11 +1505,9 @@ async function handleUpsertWorksAndCollections(
             id: workId,
             kind: 'single',
             title,
-            ...(raw['titleLocalized'] !== undefined
+            ...(mergedTitleLocalized === undefined || Object.keys(mergedTitleLocalized).length === 0
               ? {}
-              : existing?.titleLocalized === undefined
-                ? {}
-                : { titleLocalized: existing.titleLocalized }),
+              : { titleLocalized: mergedTitleLocalized }),
             text,
             customFields: existing?.customFields ?? [],
             createdAt: existing?.createdAt ?? deps.now().toISOString(),
@@ -1418,11 +1518,9 @@ async function handleUpsertWorksAndCollections(
             id: workId,
             kind: 'series',
             title,
-            ...(raw['titleLocalized'] !== undefined
+            ...(mergedTitleLocalized === undefined || Object.keys(mergedTitleLocalized).length === 0
               ? {}
-              : existing?.titleLocalized === undefined
-                ? {}
-                : { titleLocalized: existing.titleLocalized }),
+              : { titleLocalized: mergedTitleLocalized }),
             text,
             customFields: existing?.customFields ?? [],
             createdAt: existing?.createdAt ?? deps.now().toISOString(),
@@ -1430,11 +1528,10 @@ async function handleUpsertWorksAndCollections(
             members: [...assetIds],
             coverAssetId,
             sceneNotes: existing?.kind === 'series' ? existing.sceneNotes : {},
-            ...(raw['sceneNotesLocalized'] !== undefined
+            ...(mergedSceneNotesLocalized === undefined ||
+            Object.keys(mergedSceneNotesLocalized).length === 0
               ? {}
-              : existing?.kind === 'series' && existing.sceneNotesLocalized !== undefined
-                ? { sceneNotesLocalized: existing.sceneNotesLocalized }
-                : {}),
+              : { sceneNotesLocalized: mergedSceneNotesLocalized }),
           };
 
     const parsed = WorkSchema.safeParse(nextWork);
@@ -1496,6 +1593,20 @@ async function handleUpsertWorksAndCollections(
     const nextWorkIds = Array.isArray(raw['workIds'])
       ? [...new Set(raw['workIds'].filter((id): id is string => typeof id === 'string'))]
       : (existing?.workIds ?? []);
+    let mergedNameLocalized: Record<string, string> | undefined =
+      existing?.nameLocalized === undefined ? undefined : copyStringMap(existing.nameLocalized);
+    if (raw['nameLocalized'] !== undefined) {
+      if (!isRecord(raw['nameLocalized'])) {
+        return errorResult('合集 nameLocalized 必须是语言到字符串的映射对象');
+      }
+      mergedNameLocalized = { ...(mergedNameLocalized ?? {}) };
+      for (const [loc, val] of Object.entries(raw['nameLocalized'])) {
+        if (typeof val !== 'string') {
+          return errorResult(`合集 nameLocalized.${loc} 必须是字符串`);
+        }
+        mergedNameLocalized[loc] = val;
+      }
+    }
     const nextCol: Collection = {
       id: colId,
       parentId,
@@ -1503,11 +1614,9 @@ async function handleUpsertWorksAndCollections(
         typeof raw['name'] === 'string' && raw['name'].trim() !== ''
           ? raw['name'].trim()
           : (existing?.name ?? '未命名合集'),
-      ...(raw['nameLocalized'] !== undefined
+      ...(mergedNameLocalized === undefined || Object.keys(mergedNameLocalized).length === 0
         ? {}
-        : existing?.nameLocalized === undefined
-          ? {}
-          : { nameLocalized: existing.nameLocalized }),
+        : { nameLocalized: mergedNameLocalized }),
       order:
         typeof raw['order'] === 'number' && Number.isInteger(raw['order'])
           ? raw['order']
@@ -1547,16 +1656,22 @@ async function handleUpsertWorksAndCollections(
       return errorResult(`非法的作品 ID：${workId}`);
     }
     const existing = workMap.get(workId);
+    if (existing === undefined) {
+      return errorResult(
+        `找不到待删除的作品：${workId}`,
+        preconditionError('not-found', `content/works/${workId}.md`),
+      );
+    }
     items.push({
       id: deps.newId(),
-      title: `删除作品 ${existing?.title ?? workId}`,
+      title: `删除作品 ${existing.title}`,
       meta: '移入回收区',
       operation: 'delete-work',
       targetKind: 'work',
       targetId: workId,
       targetPath: `content/works/${workId}.md`,
       risk: 'high',
-      ...(existing === undefined ? {} : { before: existing }),
+      before: existing,
       selectedByDefault: true,
     });
   }
@@ -1566,16 +1681,22 @@ async function handleUpsertWorksAndCollections(
       return errorResult(`非法的合集 ID：${colId}`);
     }
     const existing = workingCollections.find((c) => c.id === colId);
+    if (existing === undefined) {
+      return errorResult(
+        `找不到待删除的合集：${colId}`,
+        preconditionError('not-found', 'content/collections.json'),
+      );
+    }
     items.push({
       id: deps.newId(),
-      title: `删除合集 ${existing?.name ?? colId}`,
+      title: `删除合集 ${existing.name}`,
       meta: '移入回收区',
       operation: 'delete-collection',
       targetKind: 'collection',
       targetId: colId,
       targetPath: 'content/collections.json',
       risk: 'high',
-      ...(existing === undefined ? {} : { before: existing }),
+      before: existing,
       selectedByDefault: true,
     });
   }
@@ -1649,7 +1770,18 @@ async function handleManagePagesAndNav(
         ? args['order']
         : v2Pages.size;
     const inNavigation = args['inNavigation'] === true;
-    const intro = isRecord(args['intro']) ? (args['intro'] as Record<string, string>) : {};
+    const intro: Record<string, string> = {};
+    if (args['intro'] !== undefined) {
+      if (!isRecord(args['intro'])) {
+        return errorResult('页面 intro 必须是语言到字符串的映射对象');
+      }
+      for (const [loc, val] of Object.entries(args['intro'])) {
+        if (typeof val !== 'string') {
+          return errorResult(`页面 intro.${loc} 必须是字符串`);
+        }
+        intro[loc] = val;
+      }
+    }
     const body = typeof args['body'] === 'string' ? args['body'] : '';
 
     const page: PageV2 = {
@@ -1709,12 +1841,24 @@ async function handleManagePagesAndNav(
     if (existing === undefined) {
       return errorResult(`找不到页面：${pageId}`);
     }
+    const nextIntro: Record<string, string> = copyStringMap(existing.page.intro);
+    if (args['intro'] !== undefined) {
+      if (!isRecord(args['intro'])) {
+        return errorResult('页面 intro 必须是语言到字符串的映射对象');
+      }
+      for (const [loc, val] of Object.entries(args['intro'])) {
+        if (typeof val !== 'string') {
+          return errorResult(`页面 intro.${loc} 必须是字符串`);
+        }
+        nextIntro[loc] = val;
+      }
+    }
     const nextPage: PageV2 = {
       ...existing.page,
       ...(typeof args['title'] === 'string' && args['title'].trim() !== ''
         ? { title: args['title'].trim() }
         : {}),
-      ...(isRecord(args['intro']) ? { intro: args['intro'] as Record<string, string> } : {}),
+      ...(args['intro'] === undefined ? {} : { intro: nextIntro }),
       ...(args['parentId'] === null || typeof args['parentId'] === 'string'
         ? { parentId: args['parentId'] }
         : {}),
@@ -2212,14 +2356,31 @@ async function handleStyleAndProtection(
           afterDirectApply: async () => {
             const refreshedDoc = await readProjectDocument(root);
             const loaded = await loadBlockContent(root, { includePages: false });
-            if (refreshedDoc.ok && refreshedDoc.value.kind === 'v2' && loaded.ok) {
-              await ensureProjectProtectedVariants(
-                root,
-                refreshedDoc.value.value,
-                loaded.value.assets,
-                loaded.value.works,
-              );
+            if (!refreshedDoc.ok || refreshedDoc.value.kind !== 'v2' || !loaded.ok) {
+              return {
+                ok: false,
+                failure: {
+                  reason: 'protection-reapply-failed',
+                  error: '保护设置已保存，但重新加载站点数据失败，未能重算水印/保护变体',
+                },
+              };
             }
+            const summary = await ensureProjectProtectedVariants(
+              root,
+              refreshedDoc.value.value,
+              loaded.value.assets,
+              loaded.value.works,
+            );
+            if (summary.failed > 0) {
+              return {
+                ok: false,
+                failure: {
+                  reason: 'protection-reapply-failed',
+                  summary,
+                },
+              };
+            }
+            return { ok: true, extra: { protectionReapply: summary } };
           },
         }
       : {}),

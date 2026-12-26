@@ -149,8 +149,9 @@ async function lockedErrorFromRead(root: string): Promise<CliFailure> {
 export async function assertStillWritable(
   root: string,
   sessionId: string | undefined,
+  purpose?: 'project' | 'block-artifacts' | 'block-project',
 ): Promise<CliFailure | null> {
-  const permission = unwrap(await resolveWritePermission(root, sessionId));
+  const permission = unwrap(await resolveWritePermission(root, sessionId, purpose));
   return permission.writable
     ? null
     : (failureForPermission(permission) ?? preconditionError('invalid-state'));

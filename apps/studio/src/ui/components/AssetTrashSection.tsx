@@ -70,6 +70,12 @@ interface TrashCopy {
   readonly errorHomeProtected: string;
   readonly errorDetailPresetExists: string;
   readonly errorAlreadyExists: string;
+  readonly errorLocked: string;
+  readonly errorTargetExists: string;
+  readonly errorFileMissing: string;
+  readonly errorNotFound: string;
+  readonly skippedCollectionsSuffix: (count: number) => string;
+  readonly skippedWorksSuffix: (count: number) => string;
   readonly errorPurge: string;
 }
 
@@ -115,6 +121,12 @@ const TRASH_COPY: Readonly<Record<Locale, TrashCopy>> = {
     errorHomeProtected: '站点已有首页，无法重复恢复另一个首页',
     errorDetailPresetExists: '站点已有作品详情样板页，无法重复恢复',
     errorAlreadyExists: '项目中已存在相同编号的内容，无法重复恢复',
+    errorLocked: '当前有其他操作正在写入站点，请稍后重试',
+    errorTargetExists: '目标位置已存在同名文件，无法覆盖恢复',
+    errorFileMissing: '回收站中的备份文件已缺失，无法恢复',
+    errorNotFound: '未找到对应的回收站条目，请刷新列表后重试',
+    skippedCollectionsSuffix: (n) => `（有 ${n} 个关联已失效的合集未自动恢复）`,
+    skippedWorksSuffix: (n) => `（有 ${n} 件关联已失效的作品未自动恢复）`,
     errorPurge: '彻底删除失败',
   },
   'zh-TW': {
@@ -158,6 +170,12 @@ const TRASH_COPY: Readonly<Record<Locale, TrashCopy>> = {
     errorHomeProtected: '網站已有首頁，無法重複還原另一個首頁',
     errorDetailPresetExists: '網站已有作品詳情樣板頁，無法重複還原',
     errorAlreadyExists: '專案中已存在相同編號的內容，無法重複還原',
+    errorLocked: '目前有其他操作正在寫入網站，請稍後再試',
+    errorTargetExists: '目標位置已存在同名檔案，無法覆蓋還原',
+    errorFileMissing: '回收站中的備份檔案已遺失，無法還原',
+    errorNotFound: '找不到對應的回收站項目，請重新整理後再試',
+    skippedCollectionsSuffix: (n) => `（有 ${n} 個關聯已失效的合集未自動還原）`,
+    skippedWorksSuffix: (n) => `（有 ${n} 件關聯已失效的作品未自動還原）`,
     errorPurge: '徹底刪除失敗',
   },
   en: {
@@ -203,6 +221,12 @@ const TRASH_COPY: Readonly<Record<Locale, TrashCopy>> = {
     errorHomeProtected: 'Site already has a home page and cannot restore a second one',
     errorDetailPresetExists: 'Site already has a detail preset page and cannot restore another',
     errorAlreadyExists: 'An active item with the same ID already exists',
+    errorLocked: 'Another operation is currently writing to this site; please retry shortly',
+    errorTargetExists: 'A file already exists at the target path and cannot be overwritten',
+    errorFileMissing: 'The trashed backup file is missing and cannot be restored',
+    errorNotFound: 'Trash entry not found; please refresh the list',
+    skippedCollectionsSuffix: (n) => ` (${n} stale collection link${n === 1 ? '' : 's'} skipped)`,
+    skippedWorksSuffix: (n) => ` (${n} stale work link${n === 1 ? '' : 's'} skipped)`,
     errorPurge: 'Failed to delete permanently',
   },
   ja: {
@@ -247,6 +271,12 @@ const TRASH_COPY: Readonly<Record<Locale, TrashCopy>> = {
     errorHomeProtected: 'ホームページが既に存在するため復元できません',
     errorDetailPresetExists: '詳細テンプレートページが既に存在するため復元できません',
     errorAlreadyExists: '同じ ID の項目が既に存在します',
+    errorLocked: '別の処理が書き込み中のため、しばらくしてから再試行してください',
+    errorTargetExists: '復元先に同名ファイルが存在するため上書きできません',
+    errorFileMissing: 'ゴミ箱内の元ファイルが失われているため復元できません',
+    errorNotFound: '該当するゴミ箱項目が見つかりません。再読込してください',
+    skippedCollectionsSuffix: (n) => `（無効なコレクション参照 ${n} 件をスキップしました）`,
+    skippedWorksSuffix: (n) => `（無効な作品参照 ${n} 件をスキップしました）`,
     errorPurge: '完全削除に失敗しました',
   },
 };
@@ -333,25 +363,38 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
     readonly jumpToAssets?: boolean;
   } | null>(null);
 
+  const aliveRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
   const loadTrash = useCallback(async (): Promise<void> => {
+    const seq = ++loadSeqRef.current;
     setLoading(true);
     const result = await client.listTrash();
+    if (!aliveRef.current || seq !== loadSeqRef.current) {
+      return;
+    }
     setLoading(false);
     if (!result.ok) {
       setLoadError(true);
-      setNotice({ tone: 'err', text: copy.errorLoad });
+      setNotice({ tone: 'err', text: copyRef.current.errorLoad });
       return;
     }
     setLoadError(false);
     setNotice((prev) => (prev?.tone === 'err' ? null : prev));
     setItems(result.value.items);
     setCounts(result.value.counts);
-  }, [client, copy.errorLoad]);
+  }, [client]);
 
   useEffect(() => {
-    let alive = true;
+    const seq = ++loadSeqRef.current;
     void client.listTrash().then((result) => {
-      if (!alive) {
+      if (!aliveRef.current || seq !== loadSeqRef.current) {
         return;
       }
       setLoading(false);
@@ -365,15 +408,31 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
       setItems(result.value.items);
       setCounts(result.value.counts);
     });
-    return () => {
-      alive = false;
-    };
   }, [client, props.refreshKey]);
 
   const visibleItems = useMemo(
     () => (activeTab === 'all' ? items : items.filter((item) => item.kind === activeTab)),
     [activeTab, items],
   );
+
+  const resolveRestoreFailureText = (errorKind: string, reason: string | undefined): string => {
+    if (errorKind === 'locked') {
+      return copy.errorLocked;
+    }
+    if (reason === 'already-exists') {
+      return copy.errorAlreadyExists;
+    }
+    if (reason === 'target-exists') {
+      return copy.errorTargetExists;
+    }
+    if (reason === 'file-missing') {
+      return copy.errorFileMissing;
+    }
+    if (reason === 'not-found') {
+      return copy.errorNotFound;
+    }
+    return copy.errorRestore;
+  };
 
   const handleRestore = async (item: TrashedItemView): Promise<void> => {
     const rowKey = `${item.kind}:${item.id}`;
@@ -385,9 +444,15 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
 
     if (item.kind === 'asset') {
       const result = await client.restoreTrashedAsset(item.id);
+      if (!aliveRef.current) {
+        return;
+      }
       setBusyKey(null);
       if (!result.ok) {
-        setNotice({ tone: 'err', text: copy.errorRestore });
+        setNotice({
+          tone: 'err',
+          text: resolveRestoreFailureText(result.errorKind, result.precondition?.reason),
+        });
         return;
       }
       setPendingPurgeKey((prev) => (prev === rowKey ? null : prev));
@@ -398,6 +463,9 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
     }
 
     const result = await client.restoreTrashedContent(item.kind, item.id);
+    if (!aliveRef.current) {
+      return;
+    }
     setBusyKey(null);
     if (!result.ok) {
       const reason = result.precondition?.reason;
@@ -418,11 +486,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
         setNotice({ tone: 'err', text: copy.errorDetailPresetExists });
         return;
       }
-      if (reason === 'already-exists') {
-        setNotice({ tone: 'err', text: copy.errorAlreadyExists });
-        return;
-      }
-      setNotice({ tone: 'err', text: copy.errorRestore });
+      setNotice({ tone: 'err', text: resolveRestoreFailureText(result.errorKind, reason) });
       return;
     }
 
@@ -444,6 +508,14 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
     ) {
       okText += copy.addressAdjustedSuffix;
     }
+    const skippedCols = result.value.skippedCollectionIds?.length ?? 0;
+    if (skippedCols > 0) {
+      okText += copy.skippedCollectionsSuffix(skippedCols);
+    }
+    const skippedWorks = result.value.skippedWorkIds?.length ?? 0;
+    if (skippedWorks > 0) {
+      okText += copy.skippedWorksSuffix(skippedWorks);
+    }
 
     setPendingPurgeKey((prev) => (prev === rowKey ? null : prev));
     setNotice({ tone: 'ok', text: okText });
@@ -463,6 +535,9 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
       item.kind === 'asset'
         ? await client.purgeTrashedAsset(item.id)
         : await client.purgeTrashedContent(item.kind, item.id);
+    if (!aliveRef.current) {
+      return;
+    }
     setBusyKey(null);
     if (!result.ok) {
       setNotice({ tone: 'err', text: copy.errorPurge });

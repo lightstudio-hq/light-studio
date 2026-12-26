@@ -6,7 +6,8 @@ import { PageCompositionSchema, type PageComposition } from '@psb/core-schema';
 import { errorMessage, writeTextAtomic } from './atomic.js';
 import { stableJson } from './canonical.js';
 import { ProjectFileError } from './errors.js';
-import { compositionFilePath } from './paths.js';
+import { compositionFilePath, compositionsDirPath } from './paths.js';
+import { ID_PATTERN } from './project.js';
 import type { LockContext, Result } from './types.js';
 import { withProjectLock } from './lock.js';
 
@@ -19,6 +20,13 @@ function parseComposition(value: unknown, path: string): PageComposition {
 }
 
 export async function readComposition(root: string, id: string): Promise<PageComposition> {
+  if (!ID_PATTERN.test(id)) {
+    throw new ProjectFileError(
+      compositionsDirPath(root),
+      'invalid-shape',
+      'composition id must be a valid ULID',
+    );
+  }
   const path = compositionFilePath(root, id);
   let text: string;
   try {
@@ -35,8 +43,8 @@ export async function readComposition(root: string, id: string): Promise<PageCom
 }
 
 export async function writeComposition(root: string, composition: PageComposition): Promise<void> {
-  const path = compositionFilePath(root, composition.id);
-  const normalized = parseComposition(composition, path);
+  const normalized = parseComposition(composition, compositionsDirPath(root));
+  const path = compositionFilePath(root, normalized.id);
   await writeTextAtomic(path, stableJson(normalized));
 }
 

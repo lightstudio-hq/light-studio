@@ -26,6 +26,7 @@ asar: true
 asarUnpack:
   - '**/*.node'
 npmRebuild: false
+afterPack: scripts/after-pack.mjs
 extraResources:
   # 从 dist 整体拷、只留 kernel 与 package.json：electron-builder 的复制过滤器
   # 会无条件丢掉「源目录根部的 node_modules」（fileMatcher.js createFilter），
@@ -76,7 +77,7 @@ nsis:
   createStartMenuShortcut: true
   shortcutName: Light Studio
   # 卸载器「同时删除用户数据」复选框（默认不勾；删除面只有 %APPDATA%\light-studio 与
-  # %APPDATA%\@psb 两处壳私有目录，不碰项目目录）。静默卸载（/S）不出现该页、不删数据。见 scripts/nsis-uninstall.nsh。
+  # %APPDATA%\@psb\desktop 两处壳私有目录，仅在 @psb 为空时移除空壳父目录，不碰项目目录）。静默卸载（/S）不出现该页、不删数据。见 scripts/nsis-uninstall.nsh。
   include: scripts/nsis-uninstall.nsh
 portable:
   # NSIS 与 portable 的扩展名都是 .exe；顶层 artifactName（任务书 S3）留给安装包，

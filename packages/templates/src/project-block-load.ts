@@ -39,6 +39,8 @@ import {
 } from './block-manifest.js';
 import { parseBlockContentMarkers } from './block-markers.js';
 import { hasNestedInteractiveNode } from './block-render.js';
+import { mergeParamsDefaults } from './block-resource-view.js';
+import { decodeCssEscapes, decodedAtRuleName } from './css-values.js';
 import { diagnostic } from './diagnostics.js';
 import {
   BLOCK_MANIFEST_FILE,
@@ -362,7 +364,24 @@ function validateCustomHtml(
       if (name === 'style') {
         try {
           const parsed = postcss.parse(`a{${attr.value}}`, { from: undefined });
+          parsed.walkAtRules((atRule) => {
+            if (failureReason !== null) return;
+            const atName = decodedAtRuleName(atRule);
+            if (atName === 'import') {
+              failureReason = 'remote-import';
+            } else if (atName === 'font-face') {
+              failureReason = 'remote-font';
+            }
+          });
           parsed.walkDecls((decl) => {
+            if (failureReason !== null) return;
+            if (
+              decodeCssEscapes(decl.prop).toLowerCase() === 'position' &&
+              decodeCssEscapes(decl.value).trim().toLowerCase() === 'fixed'
+            ) {
+              failureReason = 'selector-global';
+              return;
+            }
             if (hasRemoteCssUrl(decl.value)) {
               failureReason = 'remote-url';
             }
@@ -423,18 +442,18 @@ function isAllowedCssUrl(raw: string): boolean {
 }
 
 function hasRemoteCssUrl(value: string): boolean {
-  const parsed = valueParser(value);
+  const parsed = valueParser(decodeCssEscapes(value));
   let unsafe = false;
   parsed.walk((node) => {
     if (node.type !== 'function') return;
-    const fn = node.value.toLowerCase();
+    const fn = decodeCssEscapes(node.value).toLowerCase();
     if (fn === 'url') {
       const token = node.nodes[0];
       if (
         token === undefined ||
         (token.type !== 'word' && token.type !== 'string') ||
         node.nodes.length !== 1 ||
-        !isAllowedCssUrl(token.value)
+        !isAllowedCssUrl(decodeCssEscapes(token.value))
       ) {
         unsafe = true;
       }
@@ -442,7 +461,7 @@ function hasRemoteCssUrl(value: string): boolean {
     }
     if (['image-set', '-webkit-image-set', 'image', 'src'].includes(fn)) {
       for (const child of node.nodes) {
-        if (child.type === 'string' && !isAllowedCssUrl(child.value)) {
+        if (child.type === 'string' && !isAllowedCssUrl(decodeCssEscapes(child.value))) {
           unsafe = true;
         }
       }
@@ -469,7 +488,7 @@ function validateCustomCss(
   let cssProblem: string | null = null;
   root.walkAtRules((atRule) => {
     if (cssProblem !== null) return;
-    const name = atRule.name.toLowerCase();
+    const name = decodedAtRuleName(atRule);
     if (name === 'import') {
       cssProblem = 'remote-import';
     } else if (name === 'font-face') {
@@ -1250,7 +1269,7 @@ export function projectBlockResourceView(loaded: ProjectLoadedBlock): BlockResou
       if (schema.type !== 'object' || !validateParamsValue(schema, params)) {
         return { ok: false, fields: ['$'] };
       }
-      return { ok: true, value: structuredClone(params) };
+      return { ok: true, value: mergeParamsDefaults(schema, params) as Params };
     },
   };
 }

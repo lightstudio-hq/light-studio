@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { HistoryRestoreIcon } from '@psb/ui-kit';
+import { ESCAPE_LAYER_PRIORITY, HistoryRestoreIcon, useEscapeLayer } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import { useDialogFocus } from '../hooks/use-dialog-focus.js';
@@ -178,21 +178,12 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
   }, [client, props.commitId]);
 
   const onCloseCallback = props.onClose;
-  useEffect(() => {
-    if (typeof window === 'undefined') {
-      return;
+  useEscapeLayer(true, ESCAPE_LAYER_PRIORITY.modal, () => {
+    if (!restoring) {
+      onCloseCallback();
     }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape' && !restoring) {
-        event.preventDefault();
-        onCloseCallback();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [onCloseCallback, restoring]);
+    return true;
+  });
 
   const handleRestore = async (): Promise<void> => {
     if (props.readOnly === true || props.isCurrent === true || restoring) {

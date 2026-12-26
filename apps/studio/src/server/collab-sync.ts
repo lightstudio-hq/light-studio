@@ -35,6 +35,8 @@ interface ProposalBaseline {
   readonly itemCount: number;
 }
 
+export type CollabSyncScope = 'lock' | 'proposals' | 'prototypes' | 'focus' | 'policy';
+
 interface CollabSnapshot {
   readonly activeSessionLock: ActiveSessionLockBaseline | null;
   readonly proposals: ReadonlyMap<string, ProposalBaseline>;
@@ -85,17 +87,30 @@ export class CollabSyncTracker {
     });
   }
 
-  refreshBaseline(): Promise<void> {
+  refreshBaseline(scopes?: readonly CollabSyncScope[]): Promise<void> {
     const activeRoot = this.root;
     if (activeRoot === null) {
       return Promise.resolve();
     }
-    this.clearTimer();
+    const scopeSet = scopes === undefined ? null : new Set<CollabSyncScope>(scopes);
     return this.enqueue(async () => {
       if (this.root !== activeRoot) {
         return;
       }
-      this.baseline = await this.captureSnapshot(activeRoot);
+      if (scopeSet === null) {
+        this.baseline = await this.captureSnapshot(activeRoot);
+        return;
+      }
+      const next = await this.captureSnapshot(activeRoot, scopeSet);
+      this.baseline = {
+        activeSessionLock: scopeSet.has('lock')
+          ? next.activeSessionLock
+          : this.baseline.activeSessionLock,
+        proposals: scopeSet.has('proposals') ? next.proposals : this.baseline.proposals,
+        prototypes: scopeSet.has('prototypes') ? next.prototypes : this.baseline.prototypes,
+        focusUpdatedAt: scopeSet.has('focus') ? next.focusUpdatedAt : this.baseline.focusUpdatedAt,
+        policyTier: scopeSet.has('policy') ? next.policyTier : this.baseline.policyTier,
+      };
     });
   }
 
@@ -147,13 +162,17 @@ export class CollabSyncTracker {
     return next;
   }
 
-  private async captureSnapshot(root: string): Promise<CollabSnapshot> {
+  private async captureSnapshot(
+    root: string,
+    scopeSet: ReadonlySet<CollabSyncScope> | null = null,
+  ): Promise<CollabSnapshot> {
+    const read = (scope: CollabSyncScope): boolean => scopeSet === null || scopeSet.has(scope);
     const [lockRes, proposalsRes, prototypesRes, focusRes, policyRes] = await Promise.all([
-      readLockInfo(root).catch(() => null),
-      listProposals(root).catch(() => null),
-      listPrototypes(root).catch(() => null),
-      readAiFocus(root).catch(() => null),
-      readAiPolicy(root, this.now).catch(() => null),
+      read('lock') ? readLockInfo(root).catch(() => null) : Promise.resolve(null),
+      read('proposals') ? listProposals(root).catch(() => null) : Promise.resolve(null),
+      read('prototypes') ? listPrototypes(root).catch(() => null) : Promise.resolve(null),
+      read('focus') ? readAiFocus(root).catch(() => null) : Promise.resolve(null),
+      read('policy') ? readAiPolicy(root, this.now).catch(() => null) : Promise.resolve(null),
     ]);
 
     let activeSessionLock: ActiveSessionLockBaseline | null = null;
@@ -281,6 +300,15 @@ export class CollabSyncTracker {
             itemCount: curr.itemCount,
           });
         }
+      }
+    }
+    for (const id of prev.proposals.keys()) {
+      if (!next.proposals.has(id)) {
+        this.hub.broadcast({
+          type: 'proposal.resolved',
+          proposalId: id,
+          status: 'discarded',
+        });
       }
     }
 

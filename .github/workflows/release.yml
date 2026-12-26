@@ -58,6 +58,8 @@ jobs:
         run: node scripts/refresh-block-digests.mjs --family all --check
 
       - name: pnpm check
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
         run: pnpm check
 
       - name: Package Windows desktop app
@@ -189,10 +191,16 @@ jobs:
       - name: Check block digests
         run: node scripts/refresh-block-digests.mjs --family all --check
 
-      - name: Build desktop shell and run desktop unit tests
-        run: |
-          pnpm --filter @psb/desktop build
-          pnpm exec vitest run tests/unit/desktop
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium
+
+      - name: pnpm check
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm check
+
+      - name: Build desktop shell
+        run: pnpm --filter @psb/desktop build
 
       - name: Package macOS desktop app (${{ matrix.arch }})
         env:
@@ -220,6 +228,30 @@ jobs:
             if (cliHelp.status !== 0) {
               console.error(cliHelp.stdout, cliHelp.stderr);
               throw new Error(`macOS psb --help exited with ${cliHelp.status}`);
+            }
+            const manifest = JSON.parse(fs.readFileSync(path.join(latest, "manifest.json"), "utf8"));
+            const zipArt = manifest.artifacts.find((a) => a.kind === "zip" || String(a.file).endsWith(".zip"));
+            if (!zipArt) {
+              throw new Error("Missing macOS .zip artifact in manifest.json");
+            }
+            const os = require("node:os");
+            const extractDir = fs.mkdtempSync(path.join(os.tmpdir(), "psb-mac-zip-smoke-"));
+            try {
+              const zipPath = path.join(latest, path.basename(zipArt.file));
+              const ditto = spawnSync("ditto", ["-xk", zipPath, extractDir], { encoding: "utf8", timeout: 60_000 });
+              if (ditto.status !== 0) {
+                console.error(ditto.stdout, ditto.stderr);
+                throw new Error(`ditto -xk failed with ${ditto.status}`);
+              }
+              const extractedPsb = path.join(extractDir, "LightStudio.app", "Contents", "Resources", "bin", "psb");
+              fs.accessSync(extractedPsb, fs.constants.X_OK);
+              const zipCliHelp = spawnSync(extractedPsb, ["--help"], { encoding: "utf8", timeout: 30_000 });
+              if (zipCliHelp.status !== 0) {
+                console.error(zipCliHelp.stdout, zipCliHelp.stderr);
+                throw new Error(`Extracted macOS zip psb --help exited with ${zipCliHelp.status}`);
+              }
+            } finally {
+              fs.rmSync(extractDir, { recursive: true, force: true });
             }
             const smoke = spawnSync(process.execPath, ["apps/desktop/scripts/smoke-packaged.mjs"], {
               stdio: "inherit",
@@ -327,6 +359,9 @@ jobs:
             if (!tag) {
               throw new Error("Could not determine release tag");
             }
+            if (tag.startsWith("-") || !/^v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?$/u.test(tag)) {
+              throw new Error(`Invalid release tag format: ${tag}`);
+            }
 
             const stagingAll = path.resolve("release-staging-all");
             const uploadDir = path.resolve("release-upload");
@@ -361,6 +396,9 @@ jobs:
                 throw new Error(`Missing staged manifest: ${entry.file}`);
               }
               const manifest = JSON.parse(fs.readFileSync(mPath, "utf8"));
+              if (manifest.version !== tag.slice(1)) {
+                throw new Error(`Manifest version mismatch for ${entry.file}: expected ${tag.slice(1)}, got ${manifest.version}`);
+              }
               loadedManifests.push({ ...entry, manifest });
               for (const art of manifest.artifacts) {
                 if (art.kind === "app") continue;

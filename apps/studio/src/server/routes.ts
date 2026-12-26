@@ -9,6 +9,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 
+import { isProjectRoot } from '@psb/project-io';
 import { createMcpServer } from '@psb/skill-cli';
 
 import { checkAuth, checkBinaryChunkCsrf, isJsonWriteRequest, normalizeOrigin } from './auth.js';
@@ -138,7 +139,11 @@ import { handleTasteRoutes } from './routes-ai/taste-routes.js';
 import type { AiRouteContext, AiRouteHandler } from './routes-ai/types.js';
 
 /** 事件流订阅：`/api/events`（token 照查——EventSource 带不了头，客户端用 fetch 流）。 */
-function openEventStream(res: ServerResponse, hub: EventHub): void {
+function openEventStream(
+  res: ServerResponse,
+  hub: EventHub,
+  meta?: { readonly sid?: string },
+): void {
   if (hub.isFull) {
     const payload = JSON.stringify({
       ok: false,
@@ -159,7 +164,7 @@ function openEventStream(res: ServerResponse, hub: EventHub): void {
     'x-accel-buffering': 'no',
   });
   res.write('retry: 3000\n\n');
-  hub.add(res);
+  hub.add(res, meta);
 }
 
 export interface RouterDeps {
@@ -201,6 +206,8 @@ function isDesktopOnlyRoute(pathname: string): boolean {
     pathname === '/api/open' ||
     pathname === '/api/import/scan' ||
     pathname === '/api/import/apply' ||
+    pathname === '/api/export' ||
+    pathname === '/api/check-export' ||
     pathname === '/api/mcp/apply' ||
     pathname === '/api/deploy' ||
     pathname.startsWith('/api/deploy/') ||
@@ -302,10 +309,18 @@ export async function handleRequest(
           sendEnvelope(res, notOpen());
           return;
         }
-        sendEnvelope(res, {
-          ok: true,
-          value: { tokens: await tokenManager.listTokens(deps.service.root) },
-        });
+        try {
+          sendEnvelope(res, {
+            ok: true,
+            value: { tokens: await tokenManager.listTokens(deps.service.root) },
+          });
+        } catch {
+          sendRawJson(res, 503, {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'mcp-token-store-corrupt' },
+          });
+        }
       });
       return;
     }
@@ -332,6 +347,14 @@ export async function handleRequest(
         ...(Object.hasOwn(body, 'expiresAt') ? { expiresAt: body['expiresAt'] } : {}),
       });
       if (!issued.ok) {
+        if (issued.code === 'store-corrupt') {
+          sendRawJson(res, 503, {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'mcp-token-store-corrupt' },
+          });
+          return;
+        }
         if (issued.code === 'token-limit') {
           sendEnvelope(res, {
             ok: false,
@@ -387,6 +410,14 @@ export async function handleRequest(
       });
       const revoked = await tokenManager.revokeToken(deps.service.root, tokenId);
       if (!revoked.ok) {
+        if (revoked.reason === 'store-corrupt') {
+          sendRawJson(res, 503, {
+            ok: false,
+            errorKind: 'precondition',
+            precondition: { reason: 'mcp-token-store-corrupt' },
+          });
+          return;
+        }
         sendEnvelope(res, {
           ok: false,
           errorKind: 'precondition',
@@ -468,6 +499,18 @@ export async function handleRequest(
       sendTransportFailure(res, notFound(`${method} ${pathname}`));
       return;
     }
+    if (authMode === 'server-session' && deps.serverAuth !== undefined) {
+      const session = await deps.serverAuth.authenticateRequest(req);
+      if (session === null) {
+        sendTransportFailure(res, {
+          status: 401,
+          body: { ok: false, errorKind: 'precondition', reason: 'session' },
+        });
+        return;
+      }
+      openEventStream(res, deps.hub, { sid: session.sid });
+      return;
+    }
     openEventStream(res, deps.hub);
     return;
   }
@@ -492,6 +535,9 @@ export async function handleRequest(
         'content-type': contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy':
+          "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; object-src 'none'; connect-src 'none'; base-uri 'self'",
       });
       res.end(bytes);
     },
@@ -616,6 +662,8 @@ export async function handleRequest(
         'content-type': result.contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "frame-ancestors 'self'; object-src 'none'; connect-src 'none'",
       });
       res.end(bytes);
     });
@@ -664,6 +712,8 @@ export async function handleRequest(
         'content-type': result.contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "frame-ancestors 'self'; object-src 'none'; connect-src 'none'",
       });
       res.end(bytes);
     });
@@ -706,6 +756,8 @@ export async function handleRequest(
         'content-type': result.contentType,
         'content-length': bytes.length,
         'cache-control': 'no-store',
+        'x-content-type-options': 'nosniff',
+        'content-security-policy': "frame-ancestors 'self'; object-src 'none'; connect-src 'none'",
       });
       res.end(bytes);
     });
@@ -1386,13 +1438,19 @@ export async function handleRequest(
     case '/api/auth/status':
       await respondRead(res, method, pathname, async () => {
         if (authMode === 'server-session' && deps.serverAuth !== undefined) {
+          const authStatus = await deps.serverAuth.getStatus(
+            req,
+            runtimeMode,
+            runtimeMode === 'server' ? deps.service.root !== null : undefined,
+          );
+          const projectCorrupt =
+            runtimeMode === 'server' &&
+            deps.service.root === null &&
+            deps.pinnedProjectRoot !== undefined &&
+            (await isProjectRoot(deps.pinnedProjectRoot));
           sendEnvelope(res, {
             ok: true,
-            value: await deps.serverAuth.getStatus(
-              req,
-              runtimeMode,
-              runtimeMode === 'server' ? deps.service.root !== null : undefined,
-            ),
+            value: projectCorrupt ? { ...authStatus, projectCorrupt: true } : authStatus,
           });
           return;
         }
@@ -1418,13 +1476,17 @@ export async function handleRequest(
         const lifecycleMutex = deps.lifecycleMutex;
         const beforeCommit =
           runtimeMode === 'server' && targetRoot !== undefined && lifecycleMutex !== undefined
-            ? async (siteInit: unknown): Promise<AuthActionResponse | null> => {
+            ? async (
+                siteInit: unknown,
+                writeAuth: () => Promise<void>,
+              ): Promise<AuthActionResponse | null> => {
                 const initResult = await initServerProject({
                   root: targetRoot,
                   input: siteInit,
                   service: deps.service,
                   hub: deps.hub,
                   mutex: lifecycleMutex,
+                  beforeMove: writeAuth,
                 });
                 if (initResult.ok) {
                   return null;
@@ -1544,6 +1606,7 @@ export async function handleRequest(
     case '/api/backup/archive':
       await respondWrite(res, req, method, pathname, async (body) => {
         await streamProjectBackupArchive(res, deps.service.root, body, {
+          appVersion: deps.service.appVersion,
           now: deps.service.importDeps.now,
         });
       });
@@ -1591,7 +1654,7 @@ export async function handleRequest(
             res,
             await restoreManager.initRestore({
               root: targetRoot,
-              hasProject: deps.service.root !== null,
+              hasProject: deps.service.root !== null || (await isProjectRoot(targetRoot)),
               runningTaskKind:
                 deps.service.runningTaskKind === 'build' ||
                 deps.service.runningTaskKind === 'publish'
@@ -2178,7 +2241,10 @@ export async function handleRequest(
           sendEnvelope(res, usageFailure('body', '{} 或省略', describeType(body)));
           return;
         }
-        sendEnvelope(res, await reapplyProjectMediaProtection(deps.service.root));
+        sendEnvelope(
+          res,
+          await reapplyProjectMediaProtection(deps.service.root, deps.service.importDeps),
+        );
       });
       return;
     case '/api/content/assets/batch':
@@ -2836,7 +2902,11 @@ async function respondWrite(
   }
   const body = await readJsonBody(req);
   if (!body.ok) {
-    sendEnvelope(res, usageFailure('body', 'application/json', body.reason));
+    sendEnvelope(
+      res,
+      usageFailure('body', 'application/json', body.reason),
+      body.reason === 'too-large' ? 413 : 200,
+    );
     return;
   }
   await handle(body.value);
@@ -2874,11 +2944,11 @@ function serverOnlyFailure() {
 }
 
 const REMOTE_WINDOWS_DRIVE_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
 const REMOTE_WINDOWS_UNC_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;])\\\\[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
 const REMOTE_POSIX_HOST_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|lib64|bin|sbin|workspace|workspaces|media|nix|snap|storage|System|Applications)(?:\/[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
 
 function escapeRemoteRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -2902,7 +2972,7 @@ function redactRemoteHostString(value: string, serverRoot: string): string {
   const sorted = [...variants].sort((a, b) => b.length - a.length);
   for (const variant of sorted) {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
-    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’]|file:\\/\\/\\/?)${escapeRemoteRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
+    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’\\[{<,;]|file:\\/\\/\\/?)${escapeRemoteRegExp(variant)}(?=$|[\\\\/\\s"'\`,;>:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
     redacted = redacted.replace(new RegExp(pattern, flags), '.');
   }
   return redacted
@@ -2967,6 +3037,7 @@ function sendRawJson(
     'content-type': 'application/json; charset=utf-8',
     'cache-control': 'no-store',
     'content-length': String(Buffer.byteLength(payload)),
+    ...(status === 413 ? { connection: 'close' } : {}),
     ...(extraHeaders ?? {}),
   });
   res.end(payload);
@@ -3046,13 +3117,15 @@ async function handleRemoteMcpRoute(
   const lockout = guard.checkAuthLockout(clientIp, nowMs);
   if (!lockout.allowed) {
     const retryAfterSec = lockout.retryAfterSec ?? 60;
-    await writeAudit({
-      tokenId: null,
-      label: null,
-      method: 'auth',
-      outcome: 'auth-locked',
-      status: 429,
-    });
+    if (guard.shouldLogAuthLockout(clientIp, nowMs)) {
+      await writeAudit({
+        tokenId: null,
+        label: null,
+        method: 'auth',
+        outcome: 'auth-locked',
+        status: 429,
+      });
+    }
     sendTransportFailure(res, {
       status: 429,
       body: {
@@ -3075,6 +3148,22 @@ async function handleRemoteMcpRoute(
       ? { ok: false as const, reason: 'missing' as const }
       : await tokenManager.verifyBearerHeader(tokenRoot, req.headers['authorization']);
   if (!verified.ok) {
+    if (verified.reason === 'store-corrupt') {
+      await writeAudit({
+        tokenId: null,
+        label: null,
+        method: 'auth',
+        outcome: 'token-store-corrupt',
+        status: 503,
+      });
+      sendRawJson(res, 503, {
+        ok: false,
+        errorKind: 'precondition',
+        reason: 'mcp-token-store-corrupt',
+        precondition: { reason: 'mcp-token-store-corrupt' },
+      });
+      return;
+    }
     const failureState = guard.recordAuthFailure(clientIp, nowMs);
     if (failureState.locked) {
       const retryAfterSec = failureState.retryAfterSec ?? 60;
@@ -3118,7 +3207,6 @@ async function handleRemoteMcpRoute(
     });
     return;
   }
-  guard.recordAuthSuccess(clientIp);
   const tokenMeta = verified.token;
   const tokenScope = tokenMeta.scope ?? 'read-write';
   const rateLimitKey = tokenMeta.tokenId || clientIp;
@@ -3406,11 +3494,33 @@ async function handleRemoteMcpRoute(
       root: activeProjectRoot,
       quiet: true,
       serverMode: true,
+      tokenScope,
+      ownerTokenId: tokenMeta.tokenId,
+      sessionOwnership: {
+        bind: (collabSessionId, ownerTokenId) =>
+          sessionStore.bindCollabSession(collabSessionId, ownerTokenId),
+        owns: (collabSessionId, ownerTokenId) =>
+          sessionStore.ownsCollabSession(collabSessionId, ownerTokenId),
+        release: (collabSessionId) => sessionStore.releaseCollabSession(collabSessionId),
+      },
       deps: deps.service.kernelDeps,
     });
 
   const isReadOnlyCall = isMcpCallAllowedForScope('read-only', rpcMethod, rpcParams).allowed;
-  const releaseWriteSlot = isReadOnlyCall ? null : await sessionStore.acquireWriteSlot();
+  let releaseWriteSlot: (() => void) | null = null;
+  if (!isReadOnlyCall) {
+    try {
+      releaseWriteSlot = await sessionStore.acquireWriteSlot();
+    } catch {
+      sendRawJson(res, 503, {
+        ok: false,
+        errorKind: 'precondition',
+        reason: 'mcp-shutting-down',
+        precondition: { reason: 'mcp-shutting-down' },
+      });
+      return;
+    }
+  }
   try {
     let activeSession;
     if (rpcMethod === 'initialize') {

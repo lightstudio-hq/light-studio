@@ -74,14 +74,58 @@ export interface McpToolCallResult {
   readonly structuredContent?: unknown;
 }
 
+export interface McpSessionOwnershipRegistry {
+  bind(collabSessionId: string, ownerTokenId: string): void;
+  owns(collabSessionId: string, ownerTokenId: string): boolean;
+  release(collabSessionId: string): void;
+}
+
 export interface McpRuntimeContext {
   readonly root: string;
   readonly quiet: boolean;
   readonly deps: KernelDeps;
   readonly supportsElicitation?: boolean;
   readonly serverMode?: boolean;
+  readonly tokenScope?: 'read-only' | 'read-write';
+  readonly ownerTokenId?: string;
+  readonly sessionOwnership?: McpSessionOwnershipRegistry;
   sessionId?: string;
   sessionRoot?: string;
+}
+
+export function redactLockForScope<T extends { readonly sessionId?: string }>(
+  lock: T | null,
+  ctx: McpRuntimeContext,
+): T | Omit<T, 'sessionId'> | null {
+  if (lock === null) {
+    return null;
+  }
+  if (isServerMode(ctx) && ctx.tokenScope === 'read-only' && 'sessionId' in lock) {
+    const { sessionId: _omitted, ...rest } = lock;
+    return rest;
+  }
+  return lock;
+}
+
+export function assertRemoteSessionOwnership(
+  ctx: McpRuntimeContext,
+  explicitSessionId: string | undefined,
+): McpToolCallResult | null {
+  if (
+    !isServerMode(ctx) ||
+    explicitSessionId === undefined ||
+    ctx.sessionOwnership === undefined ||
+    ctx.ownerTokenId === undefined
+  ) {
+    return null;
+  }
+  if (!ctx.sessionOwnership.owns(explicitSessionId, ctx.ownerTokenId)) {
+    return errorResult('无权操作其他令牌或未知归属的协作会话', {
+      errorKind: 'precondition',
+      precondition: { reason: 'session-ownership' },
+    });
+  }
+  return null;
 }
 
 export type McpToolHandler = (
@@ -348,16 +392,36 @@ export function effectiveDeps(deps: KernelDeps): KernelDeps {
   };
 }
 
+export function sameResolvedPath(left: string, right: string): boolean {
+  const a = resolve(left);
+  const b = resolve(right);
+  return process.platform === 'win32' ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+export function boundSessionIdForRoot(ctx: McpRuntimeContext, root: string): string | undefined {
+  if (typeof ctx.sessionId !== 'string') {
+    return undefined;
+  }
+  const sid = ctx.sessionId.trim();
+  if (sid === '') {
+    return undefined;
+  }
+  if (ctx.sessionRoot !== undefined && !sameResolvedPath(ctx.sessionRoot, root)) {
+    return undefined;
+  }
+  return sid;
+}
+
 export function isServerMode(ctx: McpRuntimeContext): boolean {
   return ctx.serverMode === true;
 }
 
 const WINDOWS_DRIVE_PATH_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\r\n"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*(?:\\|\/)[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*|(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/\/?)[A-Za-z]:(?:\\|\/(?!\/))[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*/gu;
 const WINDOWS_UNC_PATH_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’])\\\\[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;])\\\\[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]+/gu;
 const POSIX_HOST_PATH_RE =
-  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|bin|sbin)(?:\/[^\s"'`,;)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
+  /(?<=^|[\s"'`(=:：，。、；（）【】「」『』《》“”‘’[{<,;]|file:\/\/)\/(?:Users|home|var|tmp|etc|opt|srv|root|mnt|app|data|private|usr|Library|Volumes|proc|sys|dev|run|boot|lib|lib64|bin|sbin|workspace|workspaces|media|nix|snap|storage|System|Applications)(?:\/[^\s"'`,;>)}\]：，。、；（）【】「」『』《》“”‘’]*)?/gu;
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
@@ -383,7 +447,7 @@ export function redactHostPath(value: string, ctx: McpRuntimeContext): string {
   const sortedVariants = [...rootVariants].sort((a, b) => b.length - a.length);
   for (const variant of sortedVariants) {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(variant) ? 'giu' : 'gu';
-    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
+    const pattern = `(?<=^|[\\s"'\`(=:：，。、；（）【】「」『』《》“”‘’\\[{<,;]|file:\\/\\/\\/?)${escapeRegExp(variant)}(?=$|[\\\\/\\s"'\`,;>:)}\\]：，。、；（）【】「」『』《》“”‘’])`;
     redacted = redacted.replace(new RegExp(pattern, flags), '.');
   }
 
@@ -398,7 +462,7 @@ export function redactHostPath(value: string, ctx: McpRuntimeContext): string {
   }
   for (const prefix of [...hostPrefixes].sort((a, b) => b.length - a.length)) {
     const flags = process.platform === 'win32' || /^[A-Za-z]:/u.test(prefix) ? 'giu' : 'gu';
-    const pattern = `${escapeRegExp(prefix)}(?:[\\\\/][^\\s"'\`,;)}\\]：，。、；（）【】「」『』《》“”‘’]*)?`;
+    const pattern = `${escapeRegExp(prefix)}(?:[\\\\/][^\\s"'\`,;>)}\\]：，。、；（）【】「」『』《》“”‘’]*)?`;
     redacted = redacted.replace(new RegExp(pattern, flags), '[redacted]');
   }
 
@@ -617,16 +681,17 @@ export async function runWithV2WriteLock<T>(
     return errorResult('仅支持 v2 板块站点写入操作', projectDoc.failure);
   }
   const deps = effectiveDeps(ctx.deps);
-  const boundSessionId =
-    ctx.sessionId !== undefined &&
-    (ctx.sessionRoot === undefined || resolve(ctx.sessionRoot) === resolve(root))
-      ? ctx.sessionId
-      : undefined;
+  const boundSessionId = boundSessionIdForRoot(ctx, root);
   const rawSessionId = sessionIdOverride ?? boundSessionId;
   const effectiveSessionId =
     typeof rawSessionId === 'string' && rawSessionId.trim() !== ''
       ? rawSessionId.trim()
       : undefined;
+  const ownershipError =
+    sessionIdOverride !== undefined ? assertRemoteSessionOwnership(ctx, effectiveSessionId) : null;
+  if (ownershipError !== null) {
+    return ownershipError;
+  }
   const locked = await withWriteLock(
     root,
     {

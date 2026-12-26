@@ -690,13 +690,10 @@ const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
 
 /** `--root`：绝对化 + 单段长度预算 + Windows 保留名（§3.1）。 */
 function parseRoot(raw: string | undefined, cwd: string): string | CliFailure {
-  if (raw === undefined) {
-    return resolve(cwd);
-  }
-  if (raw.trim() === '') {
+  if (raw !== undefined && raw.trim() === '') {
     return usageError({ arg: '--root', expected: '非空路径', received: raw });
   }
-  const absolute = resolve(cwd, raw);
+  const absolute = raw === undefined ? resolve(cwd) : resolve(cwd, raw);
   if (absolute.length > 240) {
     return usageError({ arg: '--root', expected: '路径长度 ≤ 240', received: absolute });
   }

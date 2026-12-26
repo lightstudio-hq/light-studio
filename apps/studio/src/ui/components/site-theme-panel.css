@@ -354,7 +354,7 @@
 
 .psb-theme-kit-preview[data-kit='monolith-slab'] {
   color: var(--psb-accent-ink);
-  background-color: var(--psb-accent);
+  background-color: var(--psb-accent-solid);
   border: 1px solid var(--psb-text);
   box-shadow: 2px 2px 0 var(--psb-text);
   font-weight: var(--psb-weight-medium);
@@ -791,7 +791,7 @@
 
 .psb-theme-kit-preview[data-kit='sm-kit-05'] {
   border-radius: 5px;
-  background-color: var(--psb-accent);
+  background-color: var(--psb-accent-solid);
   color: var(--psb-accent-ink);
   font-weight: var(--psb-weight-medium);
 }

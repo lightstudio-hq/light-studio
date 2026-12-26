@@ -11,7 +11,9 @@ export interface RawPreviewResult {
   readonly previewWidth: number;
   readonly previewHeight: number;
   readonly previewOrientation: Orientation;
+  readonly previewOrientationExplicit: boolean;
   readonly containerOrientation: Orientation;
+  readonly containerOrientationExplicit: boolean;
   readonly hasExif: boolean;
   readonly space: string | undefined;
 }
@@ -49,7 +51,7 @@ const MAX_IFD_VISITS = 64;
 const MAX_IFD_ENTRIES = 4096;
 const MAX_SUBIFDS_PER_TAG = 16;
 const MAX_ISOBMFF_DEPTH = 8;
-const MAX_ISOBMFF_BOXES = 4096;
+const MAX_ISOBMFF_TOTAL_BOXES = 4096;
 const MAX_TRAK_SAMPLES = 32;
 const MAX_SCANNED_JPEGS = 16;
 const MAX_JPEG_SOI_PROBES = 256;
@@ -63,11 +65,11 @@ const CANON_META_UUIDS: ReadonlySet<string> = new Set([
 ]);
 const CANON_PREVIEW_UUID = 'eaf42b5e1c984b88b9fbb7dc406e4d16';
 
-function toValidOrientation(value: number | undefined): Orientation {
+function parseOptionalOrientation(value: number | undefined): Orientation | undefined {
   if (value !== undefined && Number.isInteger(value) && value >= 1 && value <= 8) {
     return value as Orientation;
   }
-  return 1;
+  return undefined;
 }
 
 function readU16(bytes: Buffer, offset: number, littleEndian: boolean): number | undefined {
@@ -499,11 +501,17 @@ function collectRafCandidates(bytes: Buffer): readonly Buffer[] {
   return isJpegPrefix(slice) ? [slice] : [];
 }
 
-function parseIsobmffBoxes(bytes: Buffer): readonly IsobmffBox[] {
+function parseIsobmffBoxes(
+  bytes: Buffer,
+  maxBoxes = MAX_ISOBMFF_TOTAL_BOXES,
+): readonly IsobmffBox[] {
+  if (maxBoxes <= 0) {
+    return [];
+  }
   const boxes: IsobmffBox[] = [];
   let offset = 0;
 
-  while (offset + 8 <= bytes.byteLength && boxes.length < MAX_ISOBMFF_BOXES) {
+  while (offset + 8 <= bytes.byteLength && boxes.length < maxBoxes) {
     const size32 = bytes.readUInt32BE(offset);
     const type = bytes.subarray(offset + 4, offset + 8).toString('ascii');
     let headerLen = 8;
@@ -555,25 +563,27 @@ function extractEmbeddedJpegFromPayload(payload: Buffer): Buffer | null {
   if (soiRel < 0) {
     return null;
   }
-  const slice = payload.subarray(soiRel);
+  const end = findJpegEnd(payload, soiRel);
+  const slice =
+    end !== null && end > soiRel + 4 ? payload.subarray(soiRel, end) : payload.subarray(soiRel);
   return isJpegPrefix(slice) ? slice : null;
 }
 
-function readSingleIfdOrientation(tiffBytes: Buffer): Orientation {
+function readSingleIfdOrientation(tiffBytes: Buffer): Orientation | undefined {
   if (tiffBytes.byteLength < 10) {
-    return 1;
+    return undefined;
   }
   const magic = tiffBytes.subarray(0, 4).toString('latin1');
   if (magic !== 'II*\0' && magic !== 'MM\0*') {
-    return 1;
+    return undefined;
   }
   const le = magic === 'II*\0';
   const ifd0 = readU32(tiffBytes, 4, le);
   if (ifd0 === undefined || ifd0 < 8 || ifd0 + 2 > tiffBytes.byteLength) {
-    return 1;
+    return undefined;
   }
 
-  let orientation: Orientation = 1;
+  let orientation: Orientation | undefined;
   traverseTiffIfds(tiffBytes, le, [ifd0], (ifdIndex, entries) => {
     if (ifdIndex !== 0) {
       return;
@@ -581,7 +591,7 @@ function readSingleIfdOrientation(tiffBytes: Buffer): Orientation {
     for (const entry of entries) {
       if (entry.tag === 0x0112) {
         const vals = readUintTagValues(tiffBytes, entry, le, 1);
-        orientation = toValidOrientation(vals[0]);
+        orientation = parseOptionalOrientation(vals[0]);
         break;
       }
     }
@@ -724,6 +734,7 @@ interface Cr3ParsedInfo {
   readonly cmt1: Buffer | undefined;
   readonly cmt2: Buffer | undefined;
   readonly containerOrientation: Orientation;
+  readonly containerOrientationExplicit: boolean;
   readonly hasExif: boolean;
 }
 
@@ -733,6 +744,7 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
   let cmt1: Buffer | undefined;
   let cmt2: Buffer | undefined;
   let containerOrientation: Orientation = 1;
+  let containerOrientationExplicit = false;
   let hasExif = false;
 
   interface BoxTask {
@@ -740,10 +752,22 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
     readonly depth: number;
   }
 
-  const stack: BoxTask[] = parseIsobmffBoxes(bytes).map((box) => ({ box, depth: 0 }));
+  let remainingBoxes = MAX_ISOBMFF_TOTAL_BOXES;
+  const topBoxes = parseIsobmffBoxes(bytes, remainingBoxes);
+  remainingBoxes -= topBoxes.length;
+  const queue: BoxTask[] = topBoxes.map((box) => ({ box, depth: 0 }));
 
-  while (stack.length > 0) {
-    const task = stack.shift();
+  const enqueueChildren = (children: readonly IsobmffBox[], nextDepth: number): void => {
+    if (nextDepth > MAX_ISOBMFF_DEPTH) {
+      return;
+    }
+    for (const child of children) {
+      queue.push({ box: child, depth: nextDepth });
+    }
+  };
+
+  for (let cursor = 0; cursor < queue.length; cursor += 1) {
+    const task = queue[cursor];
     if (task === undefined || task.depth > MAX_ISOBMFF_DEPTH) {
       continue;
     }
@@ -758,8 +782,9 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
       cmt1 = box.data;
       hasExif = true;
       const ori = readSingleIfdOrientation(box.data);
-      if (ori !== 1 && containerOrientation === 1) {
+      if (ori !== undefined && !containerOrientationExplicit) {
         containerOrientation = ori;
+        containerOrientationExplicit = true;
       }
       continue;
     }
@@ -779,7 +804,11 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
     }
 
     if (box.type === 'stbl') {
-      const stblChildren = parseIsobmffBoxes(box.data);
+      if (remainingBoxes <= 0) {
+        continue;
+      }
+      const stblChildren = parseIsobmffBoxes(box.data, remainingBoxes);
+      remainingBoxes -= stblChildren.length;
       for (const sample of extractTrakJpegSamples(stblChildren, bytes)) {
         pushCandidate(candidates, seenKeys, sample);
       }
@@ -787,21 +816,30 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
     }
 
     if (box.type === 'moov' || box.type === 'trak' || box.type === 'mdia' || box.type === 'minf') {
-      for (const child of parseIsobmffBoxes(box.data)) {
-        stack.push({ box: child, depth: depth + 1 });
+      if (depth >= MAX_ISOBMFF_DEPTH || remainingBoxes <= 0) {
+        continue;
       }
+      const children = parseIsobmffBoxes(box.data, remainingBoxes);
+      remainingBoxes -= children.length;
+      enqueueChildren(children, depth + 1);
       continue;
     }
 
     if (box.type === 'uuid' && box.uuidHex !== undefined) {
-      let children = parseIsobmffBoxes(box.data);
+      if (depth >= MAX_ISOBMFF_DEPTH || remainingBoxes <= 0) {
+        continue;
+      }
+      let children = parseIsobmffBoxes(box.data, remainingBoxes);
+      remainingBoxes -= children.length;
       if (
         box.uuidHex === CANON_PREVIEW_UUID &&
         !children.some((c) => c.type === 'PRVW' || c.type === 'THMB') &&
-        box.data.byteLength > 8
+        box.data.byteLength > 8 &&
+        remainingBoxes > 0
       ) {
         // 真实佳能 CR3 的 eaf42b5e... 盒载荷前有 8 字节头，其后才是 PRVW 子盒。
-        children = parseIsobmffBoxes(box.data.subarray(8));
+        children = parseIsobmffBoxes(box.data.subarray(8), remainingBoxes);
+        remainingBoxes -= children.length;
       }
       if (
         CANON_META_UUIDS.has(box.uuidHex) ||
@@ -810,9 +848,7 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
           (c) => c.type === 'CMT1' || c.type === 'CMT2' || c.type === 'PRVW' || c.type === 'THMB',
         )
       ) {
-        for (const child of children) {
-          stack.push({ box: child, depth: depth + 1 });
-        }
+        enqueueChildren(children, depth + 1);
       }
     }
   }
@@ -822,6 +858,7 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
     cmt1,
     cmt2,
     containerOrientation,
+    containerOrientationExplicit,
     hasExif,
   };
 }
@@ -829,6 +866,7 @@ function inspectCr3Container(bytes: Buffer): Cr3ParsedInfo {
 interface TiffParsedInfo {
   readonly directCandidates: readonly Buffer[];
   readonly containerOrientation: Orientation;
+  readonly containerOrientationExplicit: boolean;
   readonly hasExif: boolean;
 }
 
@@ -838,12 +876,18 @@ function collectTiffDirectInfo(
 ): TiffParsedInfo {
   const started = getTiffStartOffsets(bytes, format);
   if (started === null) {
-    return { directCandidates: [], containerOrientation: 1, hasExif: false };
+    return {
+      directCandidates: [],
+      containerOrientation: 1,
+      containerOrientationExplicit: false,
+      hasExif: false,
+    };
   }
 
   const candidates: Buffer[] = [];
   const seenKeys = new Set<string>();
   let containerOrientation: Orientation = 1;
+  let containerOrientationExplicit = false;
   let hasExif = false;
 
   traverseTiffIfds(bytes, started.littleEndian, started.offsets, (ifdIndex, entries) => {
@@ -853,11 +897,17 @@ function collectTiffDirectInfo(
     let stripLength: number | undefined;
 
     for (const entry of entries) {
-      if (entry.tag === 0x0112 && (ifdIndex === 0 || containerOrientation === 1)) {
+      if (entry.tag === 0x0112) {
         const vals = readUintTagValues(bytes, entry, started.littleEndian, 1);
-        const ori = toValidOrientation(vals[0]);
-        if (ifdIndex === 0 || ori !== 1) {
-          containerOrientation = ori;
+        const ori = parseOptionalOrientation(vals[0]);
+        if (ori !== undefined) {
+          if (ifdIndex === 0 && !containerOrientationExplicit) {
+            containerOrientation = ori;
+            containerOrientationExplicit = true;
+          } else if (!containerOrientationExplicit && ori !== 1) {
+            containerOrientation = ori;
+            containerOrientationExplicit = true;
+          }
         }
       } else if (entry.tag === 0x8769) {
         const ptrs = readUintTagValues(bytes, entry, started.littleEndian, 1);
@@ -915,6 +965,7 @@ function collectTiffDirectInfo(
   return {
     directCandidates: candidates,
     containerOrientation,
+    containerOrientationExplicit,
     hasExif,
   };
 }
@@ -924,6 +975,7 @@ interface EvaluatedPreview {
   readonly previewWidth: number;
   readonly previewHeight: number;
   readonly previewOrientation: Orientation;
+  readonly previewOrientationExplicit: boolean;
   readonly hasExif: boolean;
   readonly space: string | undefined;
 }
@@ -957,7 +1009,8 @@ async function evaluateCandidates(
       continue;
     }
 
-    const previewOrientation = toValidOrientation(metadata.orientation);
+    const explicitPreviewOrientation = parseOptionalOrientation(metadata.orientation);
+    const previewOrientation = explicitPreviewOrientation ?? 1;
     const area = metadata.width * metadata.height;
     const bestArea = best === undefined ? -1 : best.previewWidth * best.previewHeight;
 
@@ -971,6 +1024,7 @@ async function evaluateCandidates(
         previewWidth: metadata.width,
         previewHeight: metadata.height,
         previewOrientation,
+        previewOrientationExplicit: explicitPreviewOrientation !== undefined,
         hasExif: metadata.exif !== undefined,
         space: metadata.space,
       };
@@ -989,6 +1043,7 @@ export async function extractRawPreview(
   absPath: string,
 ): Promise<RawPreviewResult> {
   let containerOrientation: Orientation = 1;
+  let containerOrientationExplicit = false;
   let containerHasExif = false;
   let directCandidates: readonly Buffer[];
 
@@ -998,11 +1053,13 @@ export async function extractRawPreview(
     const cr3Info = inspectCr3Container(bytes);
     directCandidates = cr3Info.previewCandidates;
     containerOrientation = cr3Info.containerOrientation;
+    containerOrientationExplicit = cr3Info.containerOrientationExplicit;
     containerHasExif = cr3Info.hasExif;
   } else {
     const tiffInfo = collectTiffDirectInfo(bytes, format);
     directCandidates = tiffInfo.directCandidates;
     containerOrientation = tiffInfo.containerOrientation;
+    containerOrientationExplicit = tiffInfo.containerOrientationExplicit;
     containerHasExif = tiffInfo.hasExif;
   }
 
@@ -1050,7 +1107,9 @@ export async function extractRawPreview(
     previewWidth: best.previewWidth,
     previewHeight: best.previewHeight,
     previewOrientation: best.previewOrientation,
+    previewOrientationExplicit: best.previewOrientationExplicit,
     containerOrientation,
+    containerOrientationExplicit,
     hasExif: containerHasExif || best.hasExif,
     space: best.space,
   };
@@ -1093,6 +1152,9 @@ function normalizeCr3Cmt2Buffer(cmt2: Buffer): Buffer {
   }
 
   const delta = 26;
+  if (ifd0Offset > 0xffff_ffff - delta) {
+    return cmt2;
+  }
   const wrapped = Buffer.alloc(delta + cmt2.byteLength);
   wrapped.write(le ? 'II' : 'MM', 0, 'ascii');
   writeU16(wrapped, 2, 42, le);
@@ -1116,9 +1178,10 @@ function normalizeCr3Cmt2Buffer(cmt2: Buffer): Buffer {
     const typeSize = TIFF_TYPE_SIZES[type] ?? 0;
     if (typeSize * count > 4) {
       const oldOff = readU32(wrapped, eOff + 8, le);
-      if (oldOff !== undefined) {
-        writeU32(wrapped, eOff + 8, oldOff + delta, le);
+      if (oldOff === undefined || oldOff > 0xffff_ffff - delta) {
+        return cmt2;
       }
+      writeU32(wrapped, eOff + 8, oldOff + delta, le);
     }
   }
 

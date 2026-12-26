@@ -5,12 +5,18 @@
  * 在此之上增加成品 HTML 的站内链接与本地图片引用检查。只读：不写 dist、不写项目、
  * 不取锁、不打 zip。结果用独立 finding 载荷表达，不新增诊断 code。
  */
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readFile, readdir, realpath, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { LATEST_SCHEMA_VERSION, isProjectRoot, readSchemaVersion } from '@psb/project-io';
+import {
+  LATEST_SCHEMA_VERSION,
+  isProjectRoot,
+  readProjectDocument,
+  readSchemaVersion,
+} from '@psb/project-io';
 
 import type { GlobalArgs } from '../args.js';
+import { isSafeRelativeDistPath, resolveSafeDistFile } from './check.js';
 import {
   DIST_DIR,
   envFailure,
@@ -109,7 +115,12 @@ export async function checkExportedSite(
       return failed(preconditionError('dist-missing', DIST_DIR));
     return failed(envFailure(error));
   }
-  const formal = await formalLocaleDirectories(distRoot);
+  const projectDoc = await readProjectDocument(root);
+  const allowedLocales =
+    projectDoc.ok && projectDoc.value.kind === 'v2'
+      ? projectDoc.value.value.site.locales
+      : undefined;
+  const formal = await formalLocaleDirectories(distRoot, allowedLocales);
   if (!formal.ok) return failed(formal.failure);
   if (formal.locales.length === 0) return failed(preconditionError('dist-missing', DIST_DIR));
 
@@ -120,6 +131,9 @@ export async function checkExportedSite(
     return failed(envFailure(error));
   }
 
+  const projectMultiLocale = allowedLocales !== undefined ? allowedLocales.length > 1 : false;
+  const isMultiLocale = formal.locales.length > 1 || projectMultiLocale;
+
   const artifacts: ExportSiteArtifact[] = [];
   const findings: ExportSiteFinding[] = [];
   let checkedReferences = 0;
@@ -129,6 +143,17 @@ export async function checkExportedSite(
   let pages = 0;
 
   for (const locale of formal.locales) {
+    if (!isSafeRelativeDistPath(locale.locale) || locale.locale.includes('/')) {
+      findings.push({
+        kind: 'incomplete',
+        from: DIST_DIR,
+        target: locale.locale,
+        detail: '语言目录名不合法，已跳过读取',
+      });
+      continue;
+    }
+    const localeDir = join(distRoot, locale.locale);
+    const localeReal = await realpath(localeDir).catch(() => null);
     const manifest = locale.manifest;
     const manifestPagesList = manifestPages(manifest);
     const buildId = typeof manifest['buildId'] === 'string' ? manifest['buildId'] : null;
@@ -139,10 +164,19 @@ export async function checkExportedSite(
       pages: manifestPagesList,
     });
     for (const pagePath of manifestPagesList) {
-      const absolute = join(distRoot, locale.locale, ...pagePath.split('/'));
+      const safePath = localeReal === null ? null : await resolveSafeDistFile(localeReal, pagePath);
+      if (safePath === null) {
+        findings.push({
+          kind: 'incomplete',
+          from: `${DIST_DIR}/${locale.locale}`,
+          target: pagePath,
+          detail: '清单声明的页面路径不合法、不存在或越出产物目录',
+        });
+        continue;
+      }
       let html: string;
       try {
-        html = await readFile(absolute, 'utf8');
+        html = await readFile(safePath, 'utf8');
       } catch {
         findings.push({
           kind: 'incomplete',
@@ -157,7 +191,7 @@ export async function checkExportedSite(
         locale: locale.locale,
         pagePath,
         basePath: manifestBasePath(manifest),
-        multiLocale: formal.locales.length > 1,
+        multiLocale: isMultiLocale,
         files,
       });
       checkedReferences += scanned.checked;
@@ -169,7 +203,10 @@ export async function checkExportedSite(
   }
 
   const freshness = await verifyFormalFreshness(root, ctx, formal.locales);
-  if (freshness !== null)
+  if (freshness !== null) {
+    if (freshness.errorKind !== 'precondition') {
+      return failed(freshness);
+    }
     findings.unshift({
       kind: 'stale',
       from: DIST_DIR,
@@ -177,6 +214,7 @@ export async function checkExportedSite(
       detail:
         '正式发布目录已旧于当前项目（注：「构建预览」只刷新预览，不会更新正式产物），请点第 2 步「发布」后再检查或导出',
     });
+  }
   for (const locale of formal.locales) {
     const mismatch = await firstManifestEntryMismatch(
       join(distRoot, locale.locale),
@@ -194,7 +232,7 @@ export async function checkExportedSite(
   const hasStale = findings.some((finding) => finding.kind === 'stale');
   const hasIncomplete = findings.some((finding) => finding.kind === 'incomplete');
   const status: ExportSiteValue['status'] =
-    findings.length === 0 ? 'ok' : hasStale ? 'stale' : hasIncomplete ? 'incomplete' : 'issues';
+    findings.length === 0 ? 'ok' : hasIncomplete ? 'incomplete' : hasStale ? 'stale' : 'issues';
   const hint =
     status === 'ok'
       ? undefined

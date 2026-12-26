@@ -548,4 +548,121 @@ describe('unified content trash primitives (ADR-0121)', () => {
       reason: 'invalid-id',
     });
   });
+
+  it('blocks restoring a single work when another live (even withdrawn) single work already uses the same assetId', async () => {
+    const root = await makeTempDir('content-trash-single-conflict', dirs);
+    await seedV2Site(root);
+
+    // 软删除 WORK_1（使用 ASSET_1）
+    expect(
+      (await moveWorkToTrash(root, { id: WORK_1, deletedAt: '2026-12-21T10:00:00.000Z' })).ok,
+    ).toBe(true);
+
+    // 新建一个 withdrawn: true 且同样引用 ASSET_1 的单图作品
+    const conflictId = '01J9Z6Q8V3XK2M4N5P7R9T1W2Z';
+    await writeFile(
+      join(worksDirPath(root), `${conflictId}.md`),
+      writeFrontMatter(
+        {
+          id: conflictId,
+          kind: 'single',
+          assetId: ASSET_1,
+          title: '同原片撤回稿',
+          withdrawn: true,
+        },
+        '',
+      ),
+      'utf8',
+    );
+
+    const outcome = await restoreWorkFromTrash(root, WORK_1);
+    expect(outcome).toEqual({
+      ok: false,
+      reason: 'single-asset-conflict',
+      conflictingWorkId: conflictId,
+    });
+  });
+
+  it('rejects home restore when index is occupied by another entity (AUD-177) and keeps long parent child address <= 60 chars (AUD-178)', async () => {
+    // 1. AUD-177: 无活动 home 文件，但另一实体占用了 addresses.zh-CN.index
+    const homeRoot = await makeTempDir('content-trash-home-idx', dirs);
+    await seedV2Site(homeRoot);
+    await unlink(join(pagesDirPath(homeRoot), `${PAGE_HOME}.md`));
+    const projectPath = join(homeRoot, PROJECT_FILE_NAME);
+    const homeProj = JSON.parse(await readFile(projectPath, 'utf8')) as {
+      addresses: Record<string, Record<string, string>>;
+    };
+    homeProj.addresses['zh-CN'] = {
+      ...homeProj.addresses['zh-CN'],
+      [PAGE_PARENT]: 'index',
+    };
+    await writeFile(projectPath, canonicalJson(homeProj), 'utf8');
+
+    const trashPagesDir = trashContentEntityPath(homeRoot, 'pages');
+    await mkdir(trashPagesDir, { recursive: true });
+    await writeFile(
+      join(trashPagesDir, `${PAGE_HOME_2}.md`),
+      writeFrontMatter(samplePageV2Front(PAGE_HOME_2, 'home', null, '旧首页'), ''),
+      'utf8',
+    );
+    await writeFile(
+      trashManifestPath(homeRoot),
+      canonicalJson([
+        {
+          deletedAt: '2026-12-21T11:00:00.000Z',
+          command: 'content page delete',
+          commit: '',
+          kind: 'page',
+          id: PAGE_HOME_2,
+          title: '旧首页',
+          originalPath: `content/pages/${PAGE_HOME_2}.md`,
+          trashPath: `.trash/content/pages/${PAGE_HOME_2}.md`,
+          detached: [],
+          references: {
+            collectionIds: [],
+            pageIds: [],
+            workIds: [],
+            childCollectionIds: [],
+            childPageIds: [],
+            navigationSlots: [],
+          },
+        },
+      ]),
+      'utf8',
+    );
+    const homeConflict = await restorePageFromTrash(homeRoot, PAGE_HOME_2);
+    expect(homeConflict.ok).toBe(false);
+    if (!homeConflict.ok) {
+      expect(homeConflict.reason).toBe('home-protected');
+    }
+
+    // 2. AUD-178: 父页面地址长 58 字符时，恢复子页面分配的新地址长度必须 <= 60
+    const longRoot = await makeTempDir('content-trash-long-parent', dirs);
+    await seedV2Site(longRoot);
+    const longParentAddr = 'a'.repeat(58);
+    const longProjectPath = join(longRoot, PROJECT_FILE_NAME);
+    const longProj = JSON.parse(await readFile(longProjectPath, 'utf8')) as {
+      addresses: Record<string, Record<string, string>>;
+    };
+    longProj.addresses['zh-CN'] = {
+      ...longProj.addresses['zh-CN'],
+      [PAGE_PARENT]: longParentAddr,
+    };
+    delete longProj.addresses['zh-CN'][PAGE_CHILD];
+    await writeFile(longProjectPath, canonicalJson(longProj), 'utf8');
+
+    expect(
+      (await movePageToTrash(longRoot, { id: PAGE_CHILD, deletedAt: '2026-12-21T11:05:00.000Z' }))
+        .ok,
+    ).toBe(true);
+    const restoredLong = await restorePageFromTrash(longRoot, PAGE_CHILD);
+    expect(restoredLong.ok).toBe(true);
+    const afterDoc = await readProjectDocument(longRoot);
+    expect(afterDoc.ok && afterDoc.value.kind === 'v2').toBe(true);
+    if (afterDoc.ok && afterDoc.value.kind === 'v2') {
+      const assigned = afterDoc.value.value.addresses['zh-CN']?.[PAGE_CHILD];
+      expect(typeof assigned).toBe('string');
+      expect((assigned ?? '').length).toBeLessThanOrEqual(60);
+    }
+  });
 });

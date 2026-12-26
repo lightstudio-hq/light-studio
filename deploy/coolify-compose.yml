@@ -31,6 +31,7 @@ services:
       PSB_MEDIA_CONCURRENCY: '${PSB_MEDIA_CONCURRENCY:-1}'
       PSB_TRUSTED_PROXIES: '${PSB_TRUSTED_PROXIES:-loopback,private}'
       PSB_SETUP_CODE: '${PSB_SETUP_CODE:-}'
+      # 含 `$` 的 scrypt 串在 `.env` 里请用单引号包住，或内联时将 `$` 转义为 `$$`
       PSB_INIT_PASSWORD_HASH: '${PSB_INIT_PASSWORD_HASH:-}'
     volumes:
       - psb_project:/srv/psb/project

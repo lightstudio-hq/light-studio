@@ -224,9 +224,14 @@ export async function startStudio(options: StartStudioOptions): Promise<void> {
   }
 
   let shuttingDown = false;
+  let parentWatchTimer: NodeJS.Timeout | null = null;
   const shutdown = (): void => {
     if (shuttingDown) return;
     shuttingDown = true;
+    if (parentWatchTimer !== null) {
+      clearInterval(parentWatchTimer);
+      parentWatchTimer = null;
+    }
     const forceTimer = setTimeout(() => process.exit(1), 6000);
     forceTimer.unref();
     void server
@@ -242,4 +247,25 @@ export async function startStudio(options: StartStudioOptions): Promise<void> {
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);
+  if (process.env['PSB_DESKTOP_PARENT_STDIN_WATCH'] === '1') {
+    process.stdin.resume();
+    process.stdin.once('end', shutdown);
+    process.stdin.once('close', shutdown);
+  }
+  const rawParentPid = process.env['PSB_DESKTOP_PARENT_PID']?.trim();
+  const parentPid =
+    rawParentPid !== undefined && /^\d+$/u.test(rawParentPid) ? Number(rawParentPid) : NaN;
+  if (Number.isInteger(parentPid) && parentPid > 0) {
+    parentWatchTimer = setInterval(() => {
+      try {
+        process.kill(parentPid, 0);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code === 'ESRCH') {
+          shutdown();
+        }
+      }
+    }, 2000);
+    parentWatchTimer.unref();
+  }
 }

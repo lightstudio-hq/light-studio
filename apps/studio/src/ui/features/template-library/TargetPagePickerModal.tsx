@@ -1,4 +1,4 @@
-import { type ReactElement, useState } from 'react';
+import { type ReactElement, useEffect, useRef, useState } from 'react';
 import { ArrowRightIcon, CloseIcon } from '@psb/ui-kit';
 
 import type { StudioClient } from '../../data/client.js';
@@ -38,12 +38,20 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
   const [busyPageId, setBusyPageId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [donePage, setDonePage] = useState<{ id: string; title: string } | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   if (!open) return null;
 
   const editablePages = pages.filter((page) => !page.withdrawn);
 
   const handleClose = (): void => {
+    if (busyPageId !== null) return;
     setBusyPageId(null);
     setErrorMsg(null);
     setDonePage(null);
@@ -56,6 +64,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
     setErrorMsg(null);
     try {
       const res = await client.getPageContent(page.id);
+      if (!aliveRef.current) return;
       if (!res.ok) {
         setErrorMsg(errorKindLabels[res.errorKind] ?? res.errorKind);
         setBusyPageId(null);
@@ -114,6 +123,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
       );
 
       const saved = await client.savePage(page.id, patch);
+      if (!aliveRef.current) return;
       if (!saved.ok) {
         setErrorMsg(errorKindLabels[saved.errorKind] ?? saved.errorKind);
         setBusyPageId(null);
@@ -124,6 +134,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
       setBusyPageId(null);
       props.onApplied(page.id);
     } catch (err) {
+      if (!aliveRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : copy.loadError);
       setBusyPageId(null);
     }
@@ -139,6 +150,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
 
   return (
     <ModalDialog
+      dismissDisabled={busyPageId !== null}
       open={open}
       onClose={handleClose}
       dataPsb="target-page-picker"
@@ -158,6 +170,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
           aria-label={copy.pagePicker.close}
           title={copy.pagePicker.close}
           data-psb="picker-close-btn"
+          disabled={busyPageId !== null}
           onClick={handleClose}
         >
           <CloseIcon size={18} />

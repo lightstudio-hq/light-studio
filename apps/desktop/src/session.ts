@@ -34,9 +34,24 @@ function sortRecent(entries: readonly RecentEntry[]): RecentEntry[] {
   });
 }
 
-function normalizeRecentKey(root: string): string {
+export function normalizeProjectPathKey(
+  root: string,
+  platform: NodeJS.Platform = process.platform,
+): string {
   const normalized = resolve(root).replace(/[\\/]+$/u, '');
-  return process.platform === 'win32' ? normalized.toLowerCase() : normalized;
+  return platform === 'win32' ? normalized.toLowerCase() : normalized;
+}
+
+export function isSameProjectRoot(
+  left: string,
+  right: string,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  return normalizeProjectPathKey(left, platform) === normalizeProjectPathKey(right, platform);
+}
+
+function normalizeRecentKey(root: string): string {
+  return normalizeProjectPathKey(root);
 }
 
 async function writeJsonAtomic(filePath: string, payload: unknown): Promise<void> {

@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -190,6 +190,42 @@ describe('gitRestoreCommitForward', () => {
     }
   });
 
+  it('re-materializes tracked files deleted on disk under excluded prefixes while keeping untracked excluded files out of snapshots', async () => {
+    const root = await initRepo('missing-tracked-original');
+    await mkdir(join(root, 'assets', 'originals'), { recursive: true });
+    const trackedOrig = join(root, 'assets', 'originals', 'tracked.png');
+    await writeFile(trackedOrig, 'TRACKED-ORIGINAL-BYTES', 'utf8');
+    await writeFile(join(root, 'page.md'), 'v1\n', 'utf8');
+    const commit1 = await rawCommit(root, 'feat: v1 with tracked original');
+
+    await writeFile(join(root, 'page.md'), 'v2\n', 'utf8');
+    await rawCommit(root, 'feat: v2');
+
+    // Delete the tracked original on disk and add an untracked file under assets/originals/.
+    await rm(trackedOrig, { force: true });
+    const untrackedOrig = join(root, 'assets', 'originals', 'untracked.png');
+    await writeFile(untrackedOrig, 'UNTRACKED-BYTES', 'utf8');
+    await writeFile(join(root, 'page.md'), 'dirty v3\n', 'utf8');
+
+    const outcome = await gitRestoreCommitForward(root, commit1, APP_GIT_IDENTITY);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+
+    expect(outcome.snapshotCommitId).not.toBeNull();
+    // Untracked original must remain excluded from the auto-snapshot and untouched on disk.
+    const snapShow = await runGit(root, [
+      'cat-file',
+      '-e',
+      `${outcome.snapshotCommitId}:assets/originals/untracked.png`,
+    ]);
+    expect(snapShow.exitCode).not.toBe(0);
+    expect(await readFile(untrackedOrig, 'utf8')).toBe('UNTRACKED-BYTES');
+
+    // Tracked original missing on disk must be re-materialized from the index.
+    expect(await readFile(trackedOrig, 'utf8')).toBe('TRACKED-ORIGINAL-BYTES');
+    expect(await readFile(join(root, 'page.md'), 'utf8')).toBe('v1\n');
+  });
+
   it('rejects invalid hashes, nonexistent commits, and active index.lock', async () => {
     const root = await initRepo('guards');
     await writeFile(join(root, 'a.txt'), 'v1\n', 'utf8');
@@ -254,5 +290,36 @@ describe('gitRestoreCommitForward', () => {
     if (!detached.ok) {
       expect(detached.detail).toContain('detached-head');
     }
+  });
+
+  it('ignores locally configured core.hooksPath and diff.external by default in runGit', async () => {
+    const root = await initRepo('hook-bypass');
+    const hooksDir = join(root, '..', `hooks-${Date.now()}`);
+    await mkdir(hooksDir, { recursive: true });
+    const marker = join(hooksDir, 'hook-ran.txt');
+    const hookFile = join(hooksDir, 'pre-commit');
+    await writeFile(hookFile, `#!/bin/sh\necho ran > "${marker.replaceAll('\\', '/')}"\nexit 1\n`, {
+      mode: 0o755,
+    });
+    const extDiffFile = join(hooksDir, 'ext-diff.sh');
+    const diffMarker = join(hooksDir, 'diff-ran.txt');
+    await writeFile(
+      extDiffFile,
+      `#!/bin/sh\necho diff > "${diffMarker.replaceAll('\\', '/')}"\nexit 0\n`,
+      { mode: 0o755 },
+    );
+    await runGit(root, ['config', '--local', 'core.hooksPath', hooksDir.replaceAll('\\', '/')]);
+    await runGit(root, ['config', '--local', 'diff.external', extDiffFile.replaceAll('\\', '/')]);
+
+    await writeFile(join(root, 'a.txt'), 'changed\n', 'utf8');
+    const diffRes = await runGit(root, ['diff', '--', 'a.txt']);
+    expect(diffRes.exitCode).toBe(0);
+    expect(await readFile(diffMarker, 'utf8').catch(() => null)).toBeNull();
+
+    await runGit(root, ['add', 'a.txt']);
+    const commitRes = await runGit(root, ['commit', '-m', 'should bypass hook']);
+    expect(commitRes.exitCode).toBe(0);
+    expect(await readFile(marker, 'utf8').catch(() => null)).toBeNull();
+    await rm(hooksDir, { recursive: true, force: true });
   });
 });

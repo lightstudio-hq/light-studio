@@ -605,38 +605,253 @@ function classifyFsErrorReason(error: unknown): 'io-permission' | 'io-error' {
     : 'io-error';
 }
 
+function parseTomlKeySegments(rawKey: string): string[] | null {
+  const segments: string[] = [];
+  let i = 0;
+  const len = rawKey.length;
+  while (i < len) {
+    while (i < len && (rawKey[i] === ' ' || rawKey[i] === '\t')) i += 1;
+    if (i >= len) break;
+    const ch = rawKey[i]!;
+    if (ch === '"') {
+      let value = '';
+      i += 1;
+      while (i < len && rawKey[i] !== '"') {
+        if (rawKey[i] === '\\' && i + 1 < len) {
+          value += rawKey[i + 1]!;
+          i += 2;
+        } else {
+          value += rawKey[i]!;
+          i += 1;
+        }
+      }
+      if (i >= len) return null;
+      i += 1;
+      segments.push(value);
+    } else if (ch === "'") {
+      const end = rawKey.indexOf("'", i + 1);
+      if (end < 0) return null;
+      segments.push(rawKey.slice(i + 1, end));
+      i = end + 1;
+    } else {
+      let value = '';
+      while (i < len && rawKey[i] !== '.' && rawKey[i] !== ' ' && rawKey[i] !== '\t') {
+        value += rawKey[i]!;
+        i += 1;
+      }
+      if (value.length === 0) return null;
+      segments.push(value);
+    }
+    while (i < len && (rawKey[i] === ' ' || rawKey[i] === '\t')) i += 1;
+    if (i < len) {
+      if (rawKey[i] !== '.') return null;
+      i += 1;
+    }
+  }
+  return segments.length > 0 ? segments : null;
+}
+
+function splitTomlStatements(text: string): readonly string[] | null {
+  const statements: string[] = [];
+  let start = 0;
+  let quote: '"""' | "'''" | '"' | "'" | null = null;
+  let inComment = false;
+  let bracketDepth = 0;
+  let braceDepth = 0;
+  let escaped = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (inComment) {
+      if (ch === '\n') {
+        inComment = false;
+        if (quote === null && bracketDepth === 0 && braceDepth === 0) {
+          statements.push(text.slice(start, i));
+          start = i + 1;
+        }
+      }
+      continue;
+    }
+    if (quote !== null) {
+      if (quote === '"' || quote === '"""') {
+        if (escaped) {
+          escaped = false;
+          continue;
+        }
+        if (ch === '\\') {
+          escaped = true;
+          continue;
+        }
+      }
+      if (quote === '"""' && text.startsWith('"""', i)) {
+        quote = null;
+        i += 2;
+        continue;
+      }
+      if (quote === "'''" && text.startsWith("'''", i)) {
+        quote = null;
+        i += 2;
+        continue;
+      }
+      if (quote === '"' && ch === '"') {
+        quote = null;
+        continue;
+      }
+      if (quote === "'" && ch === "'") {
+        quote = null;
+        continue;
+      }
+      if ((quote === '"' || quote === "'") && ch === '\n') {
+        return null;
+      }
+      continue;
+    }
+    if (ch === '#') {
+      inComment = true;
+      continue;
+    }
+    if (text.startsWith('"""', i)) {
+      quote = '"""';
+      i += 2;
+      continue;
+    }
+    if (text.startsWith("'''", i)) {
+      quote = "'''";
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[') {
+      bracketDepth += 1;
+      continue;
+    }
+    if (ch === ']') {
+      bracketDepth -= 1;
+      if (bracketDepth < 0) return null;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth -= 1;
+      if (braceDepth < 0) return null;
+      continue;
+    }
+    if (ch === '\n' && bracketDepth === 0 && braceDepth === 0) {
+      statements.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+
+  if (quote !== null || bracketDepth !== 0 || braceDepth !== 0) {
+    return null;
+  }
+  if (start <= text.length) {
+    statements.push(text.slice(start));
+  }
+  return statements;
+}
+
+function findTopLevelEquals(statement: string): number {
+  let quote: '"' | "'" | null = null;
+  let escaped = false;
+  for (let i = 0; i < statement.length; i += 1) {
+    const ch = statement[i]!;
+    if (quote !== null) {
+      if (quote === '"' && escaped) {
+        escaped = false;
+        continue;
+      }
+      if (quote === '"' && ch === '\\') {
+        escaped = true;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '#') return -1;
+    if (ch === '=') return i;
+  }
+  return -1;
+}
+
 function mergeCodexToml(
   existing: string,
   snippet: string,
 ): { readonly ok: true; readonly text: string } | { readonly ok: false } {
-  const normalizedExisting = existing.replace(/^\uFEFF/u, '');
+  const normalizedExisting = existing
+    .replace(/^\uFEFF/u, '')
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\r', '\n');
   if (normalizedExisting.includes('\0')) {
     return { ok: false };
   }
-  const lines = normalizedExisting.split(/\r?\n/u);
-  const kept: string[] = [];
-  let skipping = false;
+  const statements = splitTomlStatements(normalizedExisting);
+  if (statements === null) {
+    return { ok: false };
+  }
 
-  for (const line of lines) {
-    const trimmed = line.trim();
+  const kept: string[] = [];
+  let section: 'root' | 'mcp-servers' | 'skip-target' | 'other' = 'root';
+
+  for (const statement of statements) {
+    const trimmed = statement.trim();
     if (trimmed.startsWith('[')) {
-      const headerName = parseTomlTableHeader(trimmed);
+      const headerLine = trimmed.split('\n', 1)[0] ?? trimmed;
+      const headerName = parseTomlTableHeader(headerLine.trim());
       if (headerName === null) {
         return { ok: false };
       }
-      const normalizedHeader = headerName.replaceAll('"', '').replaceAll("'", '');
-      if (
-        normalizedHeader === `mcp_servers.${MCP_SERVER_NAME}` ||
-        normalizedHeader.startsWith(`mcp_servers.${MCP_SERVER_NAME}.`)
-      ) {
-        skipping = true;
+      const headerSegs = parseTomlKeySegments(headerName);
+      if (headerSegs === null) {
+        return { ok: false };
+      }
+      if (headerSegs[0] === 'mcp_servers' && headerSegs[1] === MCP_SERVER_NAME) {
+        section = 'skip-target';
         continue;
       }
-      skipping = false;
+      if (headerSegs.length === 1 && headerSegs[0] === 'mcp_servers') {
+        section = 'mcp-servers';
+        kept.push(statement);
+        continue;
+      }
+      section = 'other';
+      kept.push(statement);
+      continue;
     }
-    if (!skipping) {
-      kept.push(line);
+
+    if (section === 'skip-target') {
+      continue;
     }
+
+    if (trimmed.length > 0 && !trimmed.startsWith('#')) {
+      const eqIndex = findTopLevelEquals(statement);
+      if (eqIndex > 0) {
+        const keySegs = parseTomlKeySegments(statement.slice(0, eqIndex).trim());
+        if (
+          section === 'root' &&
+          keySegs !== null &&
+          keySegs[0] === 'mcp_servers' &&
+          keySegs[1] === MCP_SERVER_NAME
+        ) {
+          continue;
+        }
+        if (section === 'mcp-servers' && keySegs !== null && keySegs[0] === MCP_SERVER_NAME) {
+          continue;
+        }
+      }
+    }
+
+    kept.push(statement);
   }
 
   while (kept.length > 0 && kept[kept.length - 1]?.trim() === '') {
@@ -853,41 +1068,70 @@ export function buildMcpBundleArchive(options?: {
   };
 }
 
-function parseJsonRpcMessages(buffer: string): {
+const MAX_PROBE_BUFFER_BYTES = 2 * 1024 * 1024;
+const MAX_PROBE_HEADER_BYTES = 4 * 1024;
+const MAX_PROBE_FRAME_BYTES = 2 * 1024 * 1024;
+
+function findHeaderEnd(
+  buffer: Buffer,
+): { readonly index: number; readonly sepLength: number } | null {
+  const crlf = buffer.indexOf('\r\n\r\n');
+  const lf = buffer.indexOf('\n\n');
+  if (crlf < 0 && lf < 0) return null;
+  if (crlf >= 0 && (lf < 0 || crlf < lf)) {
+    return { index: crlf, sepLength: 4 };
+  }
+  return { index: lf, sepLength: 2 };
+}
+
+function parseJsonRpcMessages(buffer: Buffer): {
   readonly messages: readonly Record<string, unknown>[];
-  readonly rest: string;
+  readonly rest: Buffer;
+  readonly error?: string;
 } {
   const messages: Record<string, unknown>[] = [];
   let cursor = buffer;
 
   while (cursor.length > 0) {
-    const trimmedStart = cursor.replace(/^(?:\r?\n)+/u, '');
-    if (trimmedStart.length === 0) {
-      cursor = '';
+    let start = 0;
+    while (start < cursor.length && (cursor[start] === 0x0d || cursor[start] === 0x0a)) {
+      start += 1;
+    }
+    if (start > 0) {
+      cursor = cursor.subarray(start);
+    }
+    if (cursor.length === 0) {
       break;
     }
-    if (/^content-length:/iu.test(trimmedStart)) {
-      const headerEndMatch = /\r?\n\r?\n/u.exec(trimmedStart);
-      if (headerEndMatch === null) {
-        cursor = trimmedStart;
+
+    const head = cursor.subarray(0, Math.min(cursor.length, 16)).toString('latin1');
+    if (/^content-length:/iu.test(head)) {
+      const headerEnd = findHeaderEnd(cursor);
+      if (headerEnd === null) {
+        if (cursor.length > MAX_PROBE_HEADER_BYTES) {
+          return { messages, rest: Buffer.alloc(0), error: 'probe header exceeded limit' };
+        }
         break;
       }
-      const headerText = trimmedStart.slice(0, headerEndMatch.index);
+      if (headerEnd.index > MAX_PROBE_HEADER_BYTES) {
+        return { messages, rest: Buffer.alloc(0), error: 'probe header exceeded limit' };
+      }
+      const headerText = cursor.subarray(0, headerEnd.index).toString('latin1');
       const lenMatch = /content-length:\s*(\d+)/iu.exec(headerText);
-      const bodyStart = headerEndMatch.index + headerEndMatch[0].length;
+      const bodyStart = headerEnd.index + headerEnd.sepLength;
       if (lenMatch === null) {
-        cursor = trimmedStart.slice(bodyStart);
+        cursor = cursor.subarray(bodyStart);
         continue;
       }
       const length = Number.parseInt(lenMatch[1]!, 10);
-      const body = trimmedStart.slice(bodyStart);
-      if (Buffer.byteLength(body, 'utf8') < length) {
-        cursor = trimmedStart;
+      if (!Number.isSafeInteger(length) || length < 0 || length > MAX_PROBE_FRAME_BYTES) {
+        return { messages, rest: Buffer.alloc(0), error: 'probe frame exceeded limit' };
+      }
+      if (cursor.length - bodyStart < length) {
         break;
       }
-      const rawBuf = Buffer.from(body, 'utf8');
-      const frame = rawBuf.subarray(0, length).toString('utf8');
-      cursor = rawBuf.subarray(length).toString('utf8');
+      const frame = cursor.subarray(bodyStart, bodyStart + length).toString('utf8');
+      cursor = cursor.subarray(bodyStart + length);
       try {
         const parsed = JSON.parse(frame) as unknown;
         if (isPlainObject(parsed)) {
@@ -899,13 +1143,18 @@ function parseJsonRpcMessages(buffer: string): {
       continue;
     }
 
-    const nl = trimmedStart.indexOf('\n');
+    const nl = cursor.indexOf(0x0a);
     if (nl < 0) {
-      cursor = trimmedStart;
+      if (cursor.length > MAX_PROBE_FRAME_BYTES) {
+        return { messages, rest: Buffer.alloc(0), error: 'probe frame exceeded limit' };
+      }
       break;
     }
-    const line = trimmedStart.slice(0, nl).trim();
-    cursor = trimmedStart.slice(nl + 1);
+    if (nl > MAX_PROBE_FRAME_BYTES) {
+      return { messages, rest: Buffer.alloc(0), error: 'probe frame exceeded limit' };
+    }
+    const line = cursor.subarray(0, nl).toString('utf8').trim();
+    cursor = cursor.subarray(nl + 1);
     if (line.length === 0) {
       continue;
     }
@@ -958,8 +1207,10 @@ export async function probeMcpConnection(options?: {
 
   return new Promise<McpProbeResult>((resolveProbe) => {
     let settled = false;
-    let stdoutBuffer = '';
+    let stdoutBuffer: Buffer = Buffer.alloc(0);
     let stderrTail = '';
+    let stdinError: string | null = null;
+    let stdinFallbackTimer: NodeJS.Timeout | null = null;
     let serverInfo: { readonly name: string; readonly version: string } | null = null;
     let toolsRequested = false;
 
@@ -973,8 +1224,14 @@ export async function probeMcpConnection(options?: {
 
     const cleanup = (): void => {
       clearTimeout(timer);
+      if (stdinFallbackTimer !== null) {
+        clearTimeout(stdinFallbackTimer);
+        stdinFallbackTimer = null;
+      }
       try {
-        child.stdin.end();
+        if (!child.stdin.destroyed) {
+          child.stdin.end();
+        }
       } catch {
         // 忽略关闭失败。
       }
@@ -995,6 +1252,48 @@ export async function probeMcpConnection(options?: {
       cleanup();
       resolveProbe(result);
     };
+
+    const safeWriteStdin = (payload: string): void => {
+      if (settled || child.stdin.destroyed || !child.stdin.writable) {
+        return;
+      }
+      try {
+        child.stdin.write(payload);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        stdinError = msg;
+      }
+    };
+
+    child.stdin.on('error', (error: NodeJS.ErrnoException) => {
+      stdinError = error.message;
+      if (settled) {
+        return;
+      }
+      if (error.code === 'EPIPE' || error.code === 'ERR_STREAM_DESTROYED') {
+        if (stdinFallbackTimer === null) {
+          stdinFallbackTimer = setTimeout(() => {
+            stdinFallbackTimer = null;
+            finish({
+              ok: false,
+              latencyMs: Math.max(0, Math.round(performance.now() - started)),
+              serverInfo,
+              toolCount: 0,
+              error: stderrTail.trim() || stdinError || 'probe stdin closed',
+            });
+          }, 50);
+          stdinFallbackTimer.unref?.();
+        }
+        return;
+      }
+      finish({
+        ok: false,
+        latencyMs: Math.max(0, Math.round(performance.now() - started)),
+        serverInfo,
+        toolCount: 0,
+        error: stderrTail.trim() || error.message,
+      });
+    });
 
     const timer = setTimeout(() => {
       finish({
@@ -1021,8 +1320,32 @@ export async function probeMcpConnection(options?: {
     });
 
     child.stdout.on('data', (chunk: Buffer) => {
-      stdoutBuffer += chunk.toString('utf8');
+      if (settled) {
+        return;
+      }
+      if (stdoutBuffer.length + chunk.length > MAX_PROBE_BUFFER_BYTES) {
+        finish({
+          ok: false,
+          latencyMs: Math.max(0, Math.round(performance.now() - started)),
+          serverInfo,
+          toolCount: 0,
+          error: 'probe stdout buffer exceeded limit',
+        });
+        return;
+      }
+      stdoutBuffer =
+        stdoutBuffer.length === 0 ? Buffer.from(chunk) : Buffer.concat([stdoutBuffer, chunk]);
       const parsed = parseJsonRpcMessages(stdoutBuffer);
+      if (parsed.error !== undefined) {
+        finish({
+          ok: false,
+          latencyMs: Math.max(0, Math.round(performance.now() - started)),
+          serverInfo,
+          toolCount: 0,
+          error: parsed.error,
+        });
+        return;
+      }
       stdoutBuffer = parsed.rest;
 
       for (const msg of parsed.messages) {
@@ -1053,10 +1376,10 @@ export async function probeMcpConnection(options?: {
           }
           if (!toolsRequested) {
             toolsRequested = true;
-            child.stdin.write(
+            safeWriteStdin(
               `${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`,
             );
-            child.stdin.write(
+            safeWriteStdin(
               `${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`,
             );
           }
@@ -1095,7 +1418,7 @@ export async function probeMcpConnection(options?: {
           latencyMs: Math.max(0, Math.round(performance.now() - started)),
           serverInfo,
           toolCount: 0,
-          error: stderrTail.trim() || `process exited with code ${String(code)}`,
+          error: stderrTail.trim() || stdinError || `process exited with code ${String(code)}`,
         });
       }
     });
@@ -1110,6 +1433,6 @@ export async function probeMcpConnection(options?: {
         clientInfo: { name: 'light-studio-probe', version: '1.0.0' },
       },
     };
-    child.stdin.write(`${JSON.stringify(initReq)}\n`);
+    safeWriteStdin(`${JSON.stringify(initReq)}\n`);
   });
 }

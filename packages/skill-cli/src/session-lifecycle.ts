@@ -9,7 +9,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { readdir, rm } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { hostname } from 'node:os';
 
 import {
@@ -24,9 +24,9 @@ import {
   draftsDirPath,
   gitDirPath,
   isProjectRoot,
-  lockFilePath,
   readLockInfo,
   readSchemaVersion,
+  releaseLockIfMatches,
   resolveWritePermission,
   type ExclusiveLockAcquireResult,
   type LockInfo,
@@ -78,6 +78,7 @@ export interface FinishAiSessionOptions {
   readonly sessionId: string;
   readonly deps?: KernelDeps;
   readonly allowSkipChecks?: boolean;
+  readonly noCommit?: boolean;
   readonly summary?: string;
 }
 
@@ -154,6 +155,20 @@ async function listUnmergedConflictPaths(root: string): Promise<readonly string[
   return [...paths].sort();
 }
 
+function collectPathsToStage(status: {
+  readonly unstaged: readonly string[];
+  readonly untracked: readonly string[];
+}): readonly string[] {
+  const unique = new Set<string>();
+  for (const item of [...status.unstaged, ...status.untracked]) {
+    const posix = item.split('\\').join('/');
+    if (!isExcludedInternalPath(posix)) {
+      unique.add(posix);
+    }
+  }
+  return [...unique].sort();
+}
+
 function collectDirtyHumanPaths(status: {
   readonly staged: readonly string[];
   readonly unstaged: readonly string[];
@@ -167,6 +182,18 @@ function collectDirtyHumanPaths(status: {
     }
   }
   return [...unique].sort();
+}
+
+const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
+
+function commitFailureOf(diagnostics: readonly { readonly code: string }[]) {
+  if (diagnostics.some((entry) => entry.code === 'git.lock_conflict')) {
+    return envError({ reason: 'git-index-locked' });
+  }
+  return envError({
+    reason: 'git-nonzero',
+    stderrTail: diagnostics.map((entry) => entry.code).join(', '),
+  });
 }
 
 /**
@@ -230,6 +257,7 @@ export async function preTakeoverCleanup(
     }
 
     const pathsToCommit = collectDirtyHumanPaths(status.value);
+    const pathsToStage = collectPathsToStage(status.value);
     if (pathsToCommit.length === 0) {
       return {
         ok: true,
@@ -242,9 +270,12 @@ export async function preTakeoverCleanup(
       summary: 'human: pre-ai handoff checkpoint',
     });
     const service = createGitService(root);
-    const committed = await service.commit({ message, paths: pathsToCommit });
+    const committed = await service.commit({
+      message,
+      ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
+    });
     if (!committed.ok) {
-      return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
+      return { ok: false, failure: commitFailureOf(committed.diagnostics) };
     }
     return {
       ok: true,
@@ -318,10 +349,21 @@ export async function beginAiSession(
     return { ok: false, failure: lockedError(toLockSnapshot(recheck.value)) };
   }
 
-  const sessionId =
+  const rawSessionId =
     options.sessionId !== undefined && options.sessionId.trim().length > 0
       ? options.sessionId.trim()
-      : deps.newId();
+      : undefined;
+  if (rawSessionId !== undefined && !SESSION_ID_PATTERN.test(rawSessionId)) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: '--session',
+        expected: '1-64 ASCII letters, digits, _ or -',
+        received: rawSessionId,
+      }),
+    };
+  }
+  const sessionId = rawSessionId ?? deps.newId();
   const record: LockInfo = {
     pid: process.pid,
     host: hostname(),
@@ -385,6 +427,16 @@ export async function finishAiSession(
       failure: usageError({ arg: '--session', expected: '必填', received: '' }),
     };
   }
+  if (!SESSION_ID_PATTERN.test(sessionId)) {
+    return {
+      ok: false,
+      failure: usageError({
+        arg: '--session',
+        expected: '1-64 ASCII letters, digits, _ or -',
+        received: sessionId,
+      }),
+    };
+  }
 
   const read = await readLockInfo(root);
   if (!read.ok) {
@@ -425,7 +477,7 @@ export async function finishAiSession(
   let commitId: string | null = null;
   let committedPaths: readonly string[] = [];
 
-  if (existsSync(gitDirPath(root))) {
+  if (options.noCommit !== true && existsSync(gitDirPath(root))) {
     if (existsSync(gitIndexLockPath(root))) {
       return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
     }
@@ -446,15 +498,19 @@ export async function finishAiSession(
         return { ok: false, failure: envError({ reason: 'git-nonzero' }) };
       }
       const pathsToCommit = collectDirtyHumanPaths(status.value);
+      const pathsToStage = collectPathsToStage(status.value);
       if (pathsToCommit.length > 0) {
         const message = formatCommitMessage({
           command: 'session',
           summary: options.summary ?? 'ai: complete session edits',
         });
         const service = createGitService(root);
-        const committed = await service.commit({ message, paths: pathsToCommit });
+        const committed = await service.commit({
+          message,
+          ...(pathsToStage.length > 0 ? { paths: pathsToStage } : {}),
+        });
         if (!committed.ok) {
-          return { ok: false, failure: envError({ reason: 'git-index-locked' }) };
+          return { ok: false, failure: commitFailureOf(committed.diagnostics) };
         }
         commitId = committed.value.id;
         committedPaths = pathsToCommit;
@@ -464,7 +520,7 @@ export async function finishAiSession(
     }
   }
 
-  const removeFailure = await removeLockSafe(root);
+  const removeFailure = await removeLockSafe(root, lock);
   if (removeFailure !== null) {
     return { ok: false, failure: removeFailure };
   }
@@ -481,9 +537,12 @@ export async function finishAiSession(
   };
 }
 
-async function removeLockSafe(root: string): Promise<CliFailure | null> {
+async function removeLockSafe(root: string, expected: LockInfo): Promise<CliFailure | null> {
   try {
-    await rm(lockFilePath(root), { force: true });
+    const released = await releaseLockIfMatches(root, expected);
+    if (!released) {
+      return lockedError(toLockSnapshot(expected));
+    }
     return null;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;

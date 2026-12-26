@@ -17,7 +17,7 @@ import { join } from 'node:path';
 
 import type { CheckInput, TemplateSnapshot } from '@psb/checks';
 import type { Asset, Collection, Diagnostic, Module, Page, Work } from '@psb/core-schema';
-import { sha256Hex } from '@psb/media';
+import { MEDIA_ERROR_CODES, MediaError, sha256File } from '@psb/media';
 import type { Project } from '@psb/project-io';
 import type { StyleFindings } from '@psb/templates';
 import { TOKEN_NAMES } from '@psb/ui-tokens';
@@ -29,6 +29,31 @@ import type {
   ResolveBlockOptions,
   ResolvedPageBlocks,
 } from '@psb/core-schema';
+
+const ASSET_CHECK_CONCURRENCY = 8;
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workerCount = Math.min(Math.max(1, limit), items.length);
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      for (;;) {
+        const index = cursor;
+        cursor += 1;
+        if (index >= items.length) {
+          return;
+        }
+        results[index] = await fn(items[index]!);
+      }
+    }),
+  );
+  return results;
+}
 
 export async function buildBlockCheckInput(
   snapshot: BlockSourceSnapshot,
@@ -42,7 +67,6 @@ export async function buildBlockCheckInput(
   const blockPages: readonly ResolvedPageBlocks[] = (options.locales ?? [options.locale]).flatMap(
     (locale) => composeBlockPages(snapshot, { ...options, locale }),
   );
-  const usedAssets = new Set(blockPages.flatMap((page) => page.dependencies.assetIds));
   return {
     blockPages,
     ...(facts.diagnostics === undefined ? {} : { blockDiagnostics: facts.diagnostics }),
@@ -71,31 +95,29 @@ export async function buildBlockCheckInput(
       };
     }),
     works: snapshot.works.map(toWorkSnapshot),
-    assets: await Promise.all(
-      snapshot.assets.map(async (asset) => {
-        const titleLocalized = toLocalizedText(asset.titleLocalized);
-        return {
-          id: asset.id,
-          sha256: asset.sha256,
-          width: asset.width,
-          height: asset.height,
-          title: asset.title,
-          ...(titleLocalized === undefined ? {} : { titleLocalized }),
-          originalPath: asset.originalPath,
-          ...(asset.exif === null
-            ? {}
-            : {
-                exif: {
-                  capturedAt: asset.exif.capturedAt,
-                  camera: asset.exif.camera,
-                },
-              }),
-          ...(facts.root !== undefined && usedAssets.has(asset.id)
-            ? { file: await assetFileFacts(facts.root, asset, facts.fullHash ?? false) }
-            : {}),
-        };
-      }),
-    ),
+    assets: await mapWithConcurrency(snapshot.assets, ASSET_CHECK_CONCURRENCY, async (asset) => {
+      const titleLocalized = toLocalizedText(asset.titleLocalized);
+      return {
+        id: asset.id,
+        sha256: asset.sha256,
+        width: asset.width,
+        height: asset.height,
+        title: asset.title,
+        ...(titleLocalized === undefined ? {} : { titleLocalized }),
+        originalPath: asset.originalPath,
+        ...(asset.exif == null
+          ? {}
+          : {
+              exif: {
+                capturedAt: asset.exif.capturedAt,
+                camera: asset.exif.camera,
+              },
+            }),
+        ...(facts.root !== undefined
+          ? { file: await assetFileFacts(facts.root, asset, facts.fullHash ?? false) }
+          : {}),
+      };
+    }),
     collections: snapshot.collections.map(toCollectionSnapshot),
     templates: { missing: [] },
     tokenNames: TOKEN_NAMES,
@@ -238,20 +260,22 @@ async function assetFileFacts(root: string, asset: Asset, fullHash: boolean) {
     if (!fullHash) {
       return { exists: true, readable: true, bytes: info.size };
     }
-    const bytes = await readFile(absolute);
+    const sha256 = await sha256File(absolute);
     return {
       exists: true,
       readable: true,
       bytes: info.size,
-      sha256: sha256Hex(new Uint8Array(bytes)),
+      sha256,
     };
   } catch (error) {
     // stat 失败按「不存在」；读得出来 stat、读不出字节才是「不可读」（发布级才走这条）。
     if (!fullHash) {
       return { exists: false };
     }
-    const code = (error as NodeJS.ErrnoException).code;
-    return code === 'ENOENT' ? { exists: false } : { exists: true, readable: false };
+    const missing =
+      (error instanceof MediaError && error.code === MEDIA_ERROR_CODES.missingFile) ||
+      (error as NodeJS.ErrnoException).code === 'ENOENT';
+    return missing ? { exists: false } : { exists: true, readable: false };
   }
 }
 
@@ -281,6 +305,7 @@ function toLocalizedText(
  * 逐条跳过；两个列表本身不是数组则整条记录按「没有」处理。
  */
 interface PrevRecordFacts {
+  readonly locale: string;
   readonly excluded: readonly unknown[];
   readonly blocking: readonly unknown[];
 }
@@ -321,7 +346,7 @@ async function readFirstPrevRecord(
       if (!Array.isArray(excluded) || !Array.isArray(blocking)) {
         return null;
       }
-      return { excluded, blocking };
+      return { locale, excluded, blocking };
     } catch {
       return null;
     }
@@ -336,6 +361,52 @@ async function readFirstPrevRecord(
  * 的作品 − 上一版 `excluded[]` / `blocking[]` 的 work 目标 = 上一版进了产物的作品**。
  * 没有可用记录（首次发布、缺失、损坏、形状不对）⇒ 空集 ⇒ 发布级不升级任何结论。
  */
+async function readManifestWorkIds(
+  root: string,
+  locale: string,
+): Promise<ReadonlySet<string> | null> {
+  const manifestPath = join(root, 'dist', locale, 'site-manifest.json');
+  try {
+    const raw: unknown = JSON.parse(await readFile(manifestPath, 'utf8'));
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+      return null;
+    }
+    const pages = (raw as Record<string, unknown>)['pages'];
+    if (!Array.isArray(pages)) {
+      return null;
+    }
+    const workIds = new Set<string>();
+    for (const entry of pages) {
+      if (typeof entry !== 'object' || entry === null) {
+        continue;
+      }
+      const page = entry as Record<string, unknown>;
+      if (page['kind'] === 'work' && typeof page['id'] === 'string') {
+        workIds.add(page['id']);
+      }
+      const inputs = page['inputs'];
+      if (Array.isArray(inputs)) {
+        for (const item of inputs) {
+          if (typeof item !== 'object' || item === null) {
+            continue;
+          }
+          const path = (item as Record<string, unknown>)['path'];
+          if (typeof path !== 'string') {
+            continue;
+          }
+          const match = /^content\/works\/([^/]+)\.md$/u.exec(path);
+          if (match?.[1] !== undefined) {
+            workIds.add(match[1]);
+          }
+        }
+      }
+    }
+    return workIds;
+  } catch {
+    return null;
+  }
+}
+
 export async function readPrevPublishedWorkIds(
   root: string,
   locales: readonly string[],
@@ -364,9 +435,14 @@ export async function readPrevPublishedWorkIds(
       notPublished.add(item['pageId']);
     }
   }
+  const manifestWorkIds = await readManifestWorkIds(root, facts.locale);
   const published = new Set<string>();
   for (const work of works) {
-    if (!notPublished.has(work.id)) {
+    if (manifestWorkIds !== null) {
+      if (manifestWorkIds.has(work.id) && !notPublished.has(work.id)) {
+        published.add(work.id);
+      }
+    } else if (!notPublished.has(work.id)) {
       published.add(work.id);
     }
   }
@@ -399,29 +475,27 @@ export async function buildCheckInput(
   const { root, project } = { root: options.root, project: layers.project };
 
   const fullHash = options.assetFullHash === true;
-  const assets = await Promise.all(
-    layers.assets.map(async (asset) => {
-      const titleLocalized = toLocalizedText(asset.titleLocalized);
-      return {
-        id: asset.id,
-        sha256: asset.sha256,
-        width: asset.width,
-        height: asset.height,
-        title: asset.title,
-        ...(titleLocalized === undefined ? {} : { titleLocalized }),
-        originalPath: asset.originalPath,
-        ...(asset.exif === null
-          ? {}
-          : {
-              exif: {
-                capturedAt: asset.exif.capturedAt,
-                camera: asset.exif.camera,
-              },
-            }),
-        file: await assetFileFacts(root, asset, fullHash),
-      };
-    }),
-  );
+  const assets = await mapWithConcurrency(layers.assets, ASSET_CHECK_CONCURRENCY, async (asset) => {
+    const titleLocalized = toLocalizedText(asset.titleLocalized);
+    return {
+      id: asset.id,
+      sha256: asset.sha256,
+      width: asset.width,
+      height: asset.height,
+      title: asset.title,
+      ...(titleLocalized === undefined ? {} : { titleLocalized }),
+      originalPath: asset.originalPath,
+      ...(asset.exif == null
+        ? {}
+        : {
+            exif: {
+              capturedAt: asset.exif.capturedAt,
+              camera: asset.exif.camera,
+            },
+          }),
+      file: await assetFileFacts(root, asset, fullHash),
+    };
+  });
 
   return {
     project: {

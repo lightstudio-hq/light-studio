@@ -57,6 +57,13 @@ if (electronDist !== undefined && electronDist.length > 0) {
   console.log(`[package] electronDist=${resolve(electronDist)}`);
 }
 
+if (process.platform === 'darwin') {
+  const sourcePsbBin = join(APP_DIR, 'resources', 'bin', 'psb');
+  if (existsSync(sourcePsbBin)) {
+    chmodSync(sourcePsbBin, 0o755);
+  }
+}
+
 const builderArgs = [builderCli, `--config.directories.output=${release.dir}`, '--publish=never'];
 if (process.platform === 'darwin') {
   builderArgs.push('--mac', `--${targetArch}`);
@@ -118,7 +125,8 @@ function requiredResourcesForPlatform() {
     if (existsSync(psbBin)) {
       const mode = statSync(psbBin).mode;
       if ((mode & 0o111) === 0) {
-        chmodSync(psbBin, 0o755);
+        console.error(`[package] macOS psb CLI launcher is missing executable bit: ${psbBin}`);
+        process.exit(1);
       }
     }
     return [

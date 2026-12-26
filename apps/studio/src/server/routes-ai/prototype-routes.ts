@@ -14,6 +14,7 @@
  * - `GET  /api/ai/prototypes/:protoId/assets/:assetName`
  */
 
+import { randomBytes } from 'node:crypto';
 import { readFile, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 
@@ -34,6 +35,8 @@ import {
   createMcpServer,
   loadAssetFiles,
   loadContentTolerant,
+  sanitizePrototypeCss,
+  sanitizePrototypeFragmentHtml,
   validateCustomBlockScript,
 } from '@psb/skill-cli';
 
@@ -43,8 +46,9 @@ import { preconditionFailure } from '../state.js';
 import type { StudioEnvelope, StudioFailure } from '../types.js';
 import type { AiRouteContext } from './types.js';
 
-const PREVIEW_CSP =
-  "default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'";
+function buildPreviewCsp(nonce: string): string {
+  return `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}' blob:; img-src data: blob:; font-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'`;
+}
 
 const PHOTO_ASSET_RE = /^photo-(\d+)\.webp$/u;
 
@@ -228,7 +232,9 @@ function renderPrototypeFragmentHtml(options: {
     resolvedItems
       .map((item) =>
         inner.replace(/\{\{([A-Za-z0-9_.-]+)\}\}/gu, (_m2, key: string) => {
-          const val = item[key];
+          const normalizedKey = key.startsWith('item.') ? key.slice('item.'.length) : key;
+          if (!Object.hasOwn(item, normalizedKey)) return '';
+          const val = item[normalizedKey];
           if (typeof val === 'string') return escapeHtml(val);
           return '';
         }),
@@ -263,7 +269,7 @@ function renderPrototypeFragmentHtml(options: {
     return escapeHtml(list?.[0] ?? `${options.title} 摄影叙事示例。`);
   });
 
-  // 4. 改写图片 src（把 photo-N.webp / relative path / 空 src 映射到安全同源照片路由）
+  // 4. 改写图片 src（把 photo-N.webp / relative path / 空 src 映射到安全同源照片路由或内联 data URI）
   let imgCounter = 0;
   rendered = rendered.replace(
     /(<img\b[^>]*?\bsrc\s*=\s*)(["'])([^"']*)\2/giu,
@@ -279,10 +285,35 @@ function renderPrototypeFragmentHtml(options: {
     },
   );
 
-  // 5. 若片段内部含 {{...}} 残余，兜底清空，避免原样泄露花括号
+  // 5. 若片段内部含 {{...}} 残余，兜底清空，避免原样泄露花括号；再过 parse5 白名单清洗
   rendered = rendered.replace(/\{\{[^{}]+\}\}/gu, escapeHtml(options.title));
 
-  return rendered;
+  return sanitizePrototypeFragmentHtml(rendered);
+}
+
+async function inlinePreviewPhotoDataUris(
+  html: string,
+  root: string | null,
+  protoId: string,
+  fallbackSeed: number,
+): Promise<string> {
+  const photoBase = `/api/ai/prototypes/${encodeURIComponent(protoId)}/assets/photo-`;
+  const escapedBase = photoBase.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const pattern = new RegExp(`${escapedBase}(\\d+)\\.webp(?:\\?seed=(\\d+))?`, 'gu');
+  const matches = [...html.matchAll(pattern)];
+  if (matches.length === 0) {
+    return html;
+  }
+  const cache = new Map<string, string>();
+  for (const match of matches) {
+    const key = match[0];
+    if (cache.has(key)) continue;
+    const idx = Number.parseInt(match[1] ?? '1', 10);
+    const seed = match[2] !== undefined ? Number.parseInt(match[2], 10) : Math.max(0, fallbackSeed);
+    const resolved = await resolvePublicPreviewPhoto(root, idx, Number.isFinite(seed) ? seed : 0);
+    cache.set(key, `data:${resolved.mime};base64,${resolved.bytes.toString('base64')}`);
+  }
+  return html.replace(pattern, (full) => cache.get(full) ?? full);
 }
 
 const TONE_OVERRIDES: Record<'dark' | 'light', Readonly<Record<string, string>>> = {
@@ -460,7 +491,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         return;
       }
       ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${id}` });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
       sendEnvelope(ctx.res, { ok: true, value: outcome.value });
     });
     return true;
@@ -507,7 +538,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         type: 'file.changed',
         path: `.studio/ai-prototypes/${newProtoId}`,
       });
-      await ctx.deps.collabSync?.refreshBaseline();
+      await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
       sendEnvelope(ctx.res, { ok: true, value: outcome.value });
     });
     return true;
@@ -564,21 +595,53 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         .map(([k, v]) => `${k}: ${v};`)
         .join(' ');
 
-      const renderedFragment = renderPrototypeFragmentHtml({
+      const rawRenderedFragment = renderPrototypeFragmentHtml({
         protoId,
         title: workspace.manifest.title,
         fragmentHtml: workspace.files['fragment.html'] ?? '',
         dataJson: workspace.files['data.json'],
         photoSeed,
       });
+      const renderedFragment = await inlinePreviewPhotoDataUris(
+        rawRenderedFragment,
+        root,
+        protoId,
+        photoSeed,
+      );
 
       const parsedData = parsePrototypeDataJson(workspace.files['data.json']);
       const scriptText = workspace.files['script.mjs'];
-      const hasValidScript = scriptText !== undefined && validateCustomBlockScript(scriptText).ok;
+      const hasValidScript =
+        scriptText !== undefined &&
+        scriptText.trim() !== '' &&
+        validateCustomBlockScript(scriptText).ok;
+      const safeCss = sanitizePrototypeCss(workspace.files['style.css'] ?? '');
+      const nonce = randomBytes(16).toString('hex');
 
-      const styleHref = `/api/ai/prototypes/${encodeURIComponent(protoId)}/assets/style.css`;
       const runnerTag = hasValidScript
-        ? `<script type="module" src="/api/ai/prototypes/${encodeURIComponent(protoId)}/assets/runner.mjs"></script>`
+        ? `<script type="module" nonce="${nonce}">
+const root = document.getElementById('psb-proto-root');
+if (root) {
+  const reducedMotion = root.dataset.motion === 'reduced';
+  let inputs = {};
+  let params = {};
+  try { inputs = JSON.parse(root.dataset.inputs || '{}'); } catch { inputs = {}; }
+  try { params = JSON.parse(root.dataset.params || '{}'); } catch { params = {}; }
+  const controller = new AbortController();
+  window.addEventListener('pagehide', () => controller.abort(), { once: true });
+  const blobUrl = URL.createObjectURL(new Blob([${JSON.stringify(scriptText).replaceAll('</', '<\\/')}], { type: 'text/javascript' }));
+  try {
+    const mod = await import(blobUrl);
+    if (typeof mod.init === 'function') {
+      await mod.init({ root, inputs, params, signal: controller.signal, reducedMotion });
+    }
+  } catch {
+    // 静态退化兜底：脚本异常时保留完整 HTML 排版
+  } finally {
+    URL.revokeObjectURL(blobUrl);
+  }
+}
+</script>`
         : '';
 
       const html = `<!doctype html>
@@ -593,11 +656,11 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
   html, body { margin: 0; padding: 0; background: var(--psb-bg, #0f1218); color: var(--psb-ink, #f4f2ec); font-family: var(--psb-font-body, system-ui, sans-serif); min-height: 100%; }
   #psb-proto-root { padding: 24px; min-height: 100vh; }
   ${motion === 'reduced' ? '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }' : ''}
+  ${safeCss}
 </style>
-<link rel="stylesheet" href="${styleHref}">
 </head>
 <body>
-  <main id="psb-proto-root" class="psb-block-scope" data-proto-id="${escapeHtml(protoId)}" data-tone="${tone}" data-motion="${motion}" data-inputs="${escapeHtml(JSON.stringify(parsedData.text))}" data-params="${escapeHtml(JSON.stringify(parsedData.params))}">
+  <main id="psb-proto-root" class="psb-block-scope" data-proto-id="${escapeHtml(protoId)}" data-tone="${tone}" data-motion="${motion}" data-photo-seed="${String(photoSeed)}" data-inputs="${escapeHtml(JSON.stringify(parsedData.text))}" data-params="${escapeHtml(JSON.stringify(parsedData.params))}">
     ${renderedFragment}
   </main>
   ${runnerTag}
@@ -609,7 +672,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
         'content-type': 'text/html; charset=utf-8',
         'content-length': bytes.length,
         'cache-control': 'no-store',
-        'content-security-policy': PREVIEW_CSP,
+        'content-security-policy': buildPreviewCsp(nonce),
         'x-content-type-options': 'nosniff',
       });
       ctx.res.end(bytes);
@@ -799,7 +862,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
           return;
         }
         ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${protoId}` });
-        await ctx.deps.collabSync?.refreshBaseline();
+        await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         sendEnvelope(ctx.res, {
           ok: true,
           value: { prototype: saved },
@@ -828,7 +891,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
             type: 'file.changed',
             path: `.studio/ai-prototypes/${protoId}`,
           });
-          await ctx.deps.collabSync?.refreshBaseline();
+          await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         }
         sendEnvelope(ctx.res, { ok: true, value: outcome.value });
         return;
@@ -871,7 +934,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
             title: `转正组件 ${resolvedBlockId}`,
             itemCount: 1,
           });
-          await ctx.deps.collabSync?.refreshBaseline();
+          await ctx.deps.collabSync?.refreshBaseline(['prototypes', 'proposals']);
         } else if (outcome.value['mode'] === 'promoted') {
           const resolvedTargetDir =
             typeof outcome.value['targetDir'] === 'string'
@@ -882,7 +945,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
             type: 'file.changed',
             path: resolvedTargetDir,
           });
-          await ctx.deps.collabSync?.refreshBaseline();
+          await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         }
 
         const envelope: StudioEnvelope = { ok: true, value: outcome.value };
@@ -902,7 +965,7 @@ export async function handlePrototypeRoutes(ctx: AiRouteContext): Promise<boolea
           return;
         }
         ctx.deps.hub.broadcast({ type: 'file.changed', path: `.studio/ai-prototypes/${protoId}` });
-        await ctx.deps.collabSync?.refreshBaseline();
+        await ctx.deps.collabSync?.refreshBaseline(['prototypes']);
         sendEnvelope(ctx.res, {
           ok: true,
           value: { deleted, protoId },

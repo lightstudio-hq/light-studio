@@ -33,10 +33,14 @@ export function t(key: string, params?: MessageParams, locale?: Locale): string 
     locale !== undefined && LOCALES.includes(locale) ? locale : SOURCE_LOCALE;
 
   let templateLocale: Locale = requestedLocale;
-  let template = CATALOGS[requestedLocale][key];
+  let template = Object.hasOwn(CATALOGS[requestedLocale], key)
+    ? CATALOGS[requestedLocale][key]
+    : undefined;
   if (template === undefined) {
     templateLocale = SOURCE_LOCALE;
-    template = CATALOGS[SOURCE_LOCALE][key];
+    template = Object.hasOwn(CATALOGS[SOURCE_LOCALE], key)
+      ? CATALOGS[SOURCE_LOCALE][key]
+      : undefined;
   }
   if (template === undefined) {
     return `[${key}]`;

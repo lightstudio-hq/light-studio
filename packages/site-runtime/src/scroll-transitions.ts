@@ -138,6 +138,7 @@ export function initScrollTransitions(doc = typeof document !== 'undefined' ? do
       }
       el.dataset.transitionState = 'entering';
       const frame = computeTransitionFrame(el.dataset.scrollTransition, p, isMobile);
+      el.style.position = 'relative';
       el.style.clipPath = frame.clipPath;
       el.style.transform = frame.transform;
       el.style.opacity = frame.opacity;

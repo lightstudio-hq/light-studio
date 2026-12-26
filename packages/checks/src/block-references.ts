@@ -96,7 +96,6 @@ export function checkBlockDeletion(
           'block.binding_missing',
           {
             blockId: reference.blockId,
-            instanceId: reference.instanceId,
             inputName: reference.inputName,
             entityId: deletion.id,
             kind: deletion.kind,

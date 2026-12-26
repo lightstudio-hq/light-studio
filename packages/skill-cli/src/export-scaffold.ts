@@ -62,22 +62,24 @@ export function buildMultiLocaleGatewayHtml(input: {
     .map((loc) => {
       const isPrimary = loc === input.defaultLocale;
       const escapedLoc = escapeHtml(loc);
+      const encodedLoc = escapeHtml(encodeURIComponent(loc));
       const label = escapeHtml(nativeLocaleLabel(loc));
       return (
         `<a class="psb-gw-link${isPrimary ? ' is-primary' : ''}" ` +
-        `href="./${escapedLoc}/index.html" hreflang="${escapedLoc}" lang="${escapedLoc}">${label}</a>`
+        `href="./${encodedLoc}/index.html" hreflang="${escapedLoc}" lang="${escapedLoc}">${label}</a>`
       );
     })
     .join('');
 
   const escapedDefault = escapeHtml(input.defaultLocale);
+  const encodedDefault = escapeHtml(encodeURIComponent(input.defaultLocale));
   const escapedTitle = escapeHtml(input.siteName);
 
   return (
     `<!doctype html>\n<html lang="${escapedDefault}"><head><meta charset="utf-8">` +
     '<meta name="viewport" content="width=device-width,initial-scale=1">' +
     `<meta http-equiv="Content-Security-Policy" content="${escapeHtml(csp)}">` +
-    `<meta http-equiv="refresh" content="0; url=./${escapedDefault}/index.html">` +
+    `<meta http-equiv="refresh" content="0; url=./${encodedDefault}/index.html">` +
     `<title>${escapedTitle}</title><style>${styleCss}</style></head>` +
     `<body data-psb-light="${isLight ? 'true' : 'false'}"><main class="psb-gw-card">` +
     `<h1>${escapedTitle}</h1><nav class="psb-gw-links" aria-label="Language">${linksHtml}</nav>` +

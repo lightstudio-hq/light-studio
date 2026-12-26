@@ -39,6 +39,11 @@ describe('§1 启动与会话文件', () => {
     expect(typeof session['startedAt']).toBe('string');
     // startedAt 来自注入时钟：测试里不出现真实「现在」
     expect(session['startedAt']).toBe('2026-10-18T00:00:00.000Z');
+    if (process.platform !== 'win32') {
+      const { stat } = await import('node:fs/promises');
+      const info = await stat(join(root, '.studio', 'session.json'));
+      expect(info.mode & 0o777).toBe(0o600);
+    }
   });
 });
 

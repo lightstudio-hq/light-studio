@@ -196,7 +196,12 @@ function buildContentList(source: ContentListSource): ContentListItem[] {
   const owningCollections = new Map<string, string[]>();
   for (const collection of source.collections) {
     for (const workId of collection.workIds) {
-      owningCollections.set(workId, [...(owningCollections.get(workId) ?? []), collection.id]);
+      const list = owningCollections.get(workId);
+      if (list === undefined) {
+        owningCollections.set(workId, [collection.id]);
+      } else {
+        list.push(collection.id);
+      }
     }
   }
 

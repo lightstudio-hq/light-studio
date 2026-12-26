@@ -186,8 +186,12 @@ export async function listCompositions(
 /** Return validated recipe documents for callers that must instantiate compositions. */
 export async function listCompositionRecipes(
   source: ResourceSource,
+  options?: { readonly preloadedFamily?: FamilyManifest },
 ): Promise<Result<readonly CompositionRecipeListing[]>> {
-  const family = await loadStyleFamily(source);
+  const family =
+    options?.preloadedFamily !== undefined
+      ? ({ ok: true, value: options.preloadedFamily } as const)
+      : await loadStyleFamily(source);
   if (!family.ok) {
     return family;
   }

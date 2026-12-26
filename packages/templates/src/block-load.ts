@@ -175,9 +175,20 @@ export async function loadBlock(
 export async function loadBlockVariants(
   source: ResourceSource,
   ref: Omit<BlockRef, 'variantId'>,
-  options: { approvedOnly?: boolean } = {},
+  options: {
+    approvedOnly?: boolean;
+    preloadedFamily?: FamilyManifest;
+    preloadedRootPath?: string;
+  } = {},
 ): Promise<Result<readonly BlockBundle[]>> {
-  return loadBlockBundles(source, ref, true, options.approvedOnly);
+  return loadBlockBundles(
+    source,
+    ref,
+    true,
+    options.approvedOnly,
+    options.preloadedFamily,
+    options.preloadedRootPath,
+  );
 }
 
 async function loadBlockBundles(
@@ -185,9 +196,18 @@ async function loadBlockBundles(
   ref: BlockRef,
   allVariants: boolean,
   approvedOnly = false,
+  preloadedFamily?: FamilyManifest,
+  preloadedRootPath?: string,
 ): Promise<Result<BlockBundle[]>> {
   try {
-    return await readBlockBundles(source, ref, allVariants, approvedOnly);
+    return await readBlockBundles(
+      source,
+      ref,
+      allVariants,
+      approvedOnly,
+      preloadedFamily,
+      preloadedRootPath,
+    );
   } catch (error) {
     // 来源实现的意外故障按 `io` 收敛（diagnostics.md §6.11 的 resource_invalid 原因枚举）；
     // 具体资源定位不到时退回 block.json 本身。
@@ -212,8 +232,13 @@ async function readBlockBundles(
   ref: BlockRef,
   allVariants: boolean,
   approvedOnly: boolean,
+  preloadedFamily?: FamilyManifest,
+  preloadedRootPath?: string,
 ): Promise<Result<BlockBundle[]>> {
-  const family = await loadStyleFamily(source);
+  const family =
+    preloadedFamily !== undefined
+      ? ({ ok: true, value: preloadedFamily } as const)
+      : await loadStyleFamily(source);
   if (!family.ok) {
     return family;
   }
@@ -247,8 +272,9 @@ async function readBlockBundles(
       diagnostics: [blockResource(manifestPath, ref.blockId, BLOCK_MANIFEST_FILE, 'not-file')],
     };
   }
+  const rootPath = preloadedRootPath ?? (await source.rootPath());
   const resolved = await source.realpath(manifestPath);
-  if (resolved === null || !isWithinRoot(await source.rootPath(), resolved)) {
+  if (resolved === null || !isWithinRoot(rootPath, resolved)) {
     return {
       ok: false,
       diagnostics: [blockResource(manifestPath, ref.blockId, BLOCK_MANIFEST_FILE, 'escape')],
@@ -413,7 +439,6 @@ async function readBlockBundles(
     variants = [variant];
   }
 
-  const rootPath = await source.rootPath();
   const previewError = await validatePreviewResources(
     source,
     rootPath,

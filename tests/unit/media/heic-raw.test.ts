@@ -893,4 +893,79 @@ describe('失败拦截：伪造后缀、截断 HEIC、坏 HEVC 负载、无预�
     await writeFile(rafPath, noPreviewRaf);
     await expectMediaError(readImageMeta(rafPath), MEDIA_ERROR_CODES.decodeFailed);
   });
+
+  it('并发 decodeHeicToRgba 串行执行且各自返回独立像素缓冲', async () => {
+    const heicBytes = await readFile(SYNTHETIC_HEIC_PATH);
+    const baseline = await heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH);
+    const results = await Promise.all([
+      heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH),
+      heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH),
+      heicModule.decodeHeicToRgba(heicBytes, SYNTHETIC_HEIC_PATH),
+    ]);
+    for (const item of results) {
+      expect(item.width).toBe(baseline.width);
+      expect(item.height).toBe(baseline.height);
+      expect(item.rgba.equals(baseline.rgba)).toBe(true);
+    }
+    const firstByte = results[0].rgba[0] ?? 0;
+    results[0].rgba[0] = (firstByte ^ 0xff) & 0xff;
+    expect(results[1].rgba.equals(baseline.rgba)).toBe(true);
+    expect(results[2].rgba.equals(baseline.rgba)).toBe(true);
+  });
+
+  it('RAW 预览图显式标注 Orientation=1 时优先于容器 Orientation=6，且 renderVariants 拒绝 SVG 输入', async () => {
+    const oriented1Jpeg = await makeJpegWithExif(48, 32, { r: 100, g: 120, b: 140 }, undefined, 1);
+    const nef = buildTiffDoc({
+      buildIfd0: (allocData) => {
+        const jpgOff = allocData(oriented1Jpeg);
+        const subRaw = makeSubIfd([
+          { tag: 0x0100, type: 4, count: 1, value: 48 },
+          { tag: 0x0101, type: 4, count: 1, value: 32 },
+          { tag: 0x0103, type: 3, count: 1, value: 34713 },
+          { tag: 0x0106, type: 3, count: 1, value: 32803 },
+        ]);
+        const subPreview = makeSubIfd([
+          { tag: 0x0201, type: 4, count: 1, value: jpgOff },
+          { tag: 0x0202, type: 4, count: 1, value: oriented1Jpeg.byteLength },
+        ]);
+        return [
+          asciiTag(0x010f, 'NIKON CORPORATION'),
+          shortTag(0x0112, 6),
+          longTag(0x014a, [allocData(subRaw), allocData(subPreview)]),
+        ];
+      },
+    });
+    const nefPath = path.join(scratch, 'explicit-preview-ori-1.nef');
+    await writeFile(nefPath, nef);
+    const meta = await readImageMeta(nefPath);
+    expect(meta.format).toBe('nef');
+    expect(meta.orientation).toBe(1);
+    expect(meta.width).toBe(48);
+    expect(meta.height).toBe(32);
+
+    const svgPath = path.join(scratch, 'vector.svg');
+    await writeFile(
+      svgPath,
+      '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32"/></svg>',
+      'utf8',
+    );
+    await expectMediaError(
+      renderVariants(
+        {
+          absPath: svgPath,
+          sha256: await sha256File(svgPath),
+          outDir: path.join(scratch, 'svg-out'),
+        },
+        {
+          sourceWidth: 32,
+          sourceHeight: 32,
+          widths: [32],
+          formats: ['webp'],
+          maxWidth: 32,
+          encoderVersion: 1,
+        },
+      ),
+      MEDIA_ERROR_CODES.unsupportedFormat,
+    );
+  });
 });

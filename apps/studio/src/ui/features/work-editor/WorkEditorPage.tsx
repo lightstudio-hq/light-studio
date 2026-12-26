@@ -46,6 +46,10 @@ export interface WorkEditorPageProps {
   readonly works?: readonly WorkSummaryView[];
   /** 界面语言；缺省取启动时定的界面语言（`?lang=en` 时为 en，见 ADR-0024）。 */
   readonly lang?: StudioLang;
+  /** 站点主语言（可选；传入时首帧即可确定，无需等 /api/state）。 */
+  readonly sourceLocale?: string;
+  /** 站点启用语言列表（可选）。 */
+  readonly locales?: readonly string[];
   /** 保存成功后通知外层（StudioApp 重拉 /api/state，列表标题跟着变）。 */
   readonly onSaved?: () => void;
 }
@@ -185,9 +189,15 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   const { locked: readOnly } = useReadOnlyLock(client);
   const [state, setState] = useState<WorkEditorViewState>({ status: 'loading' });
   const [assetId, setAssetId] = useState<string | null>(null);
-  const [sourceLocale, setSourceLocale] = useState('zh-CN');
-  const [locales, setLocales] = useState<readonly string[]>(['zh-CN']);
-  const [activeLocale, setActiveLocale] = useState('zh-CN');
+  const initialSourceLocale =
+    props.sourceLocale !== undefined && props.sourceLocale.trim().length > 0
+      ? props.sourceLocale
+      : 'zh-CN';
+  const initialLocales =
+    props.locales !== undefined && props.locales.length > 0 ? props.locales : [initialSourceLocale];
+  const [sourceLocale, setSourceLocale] = useState(initialSourceLocale);
+  const [locales, setLocales] = useState<readonly string[]>(initialLocales);
+  const [activeLocale, setActiveLocale] = useState(initialSourceLocale);
   const [rescanningExif, setRescanningExif] = useState(false);
   const [rescanExifStatus, setRescanExifStatus] = useState<
     { readonly ok: true; readonly updated: number } | { readonly ok: false } | null
@@ -203,15 +213,28 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
   const [pendingHash, setPendingHash] = useState<string | null>(null);
   const leaveTargetRef = useRef<string | null>(null);
   const skipRouteGuardRef = useRef(false);
-  const activeLocaleInitializedRef = useRef(false);
-  const sourceLocaleRef = useRef('zh-CN');
+  const activeLocaleInitializedRef = useRef(props.sourceLocale !== undefined);
+  const sourceLocaleRef = useRef(initialSourceLocale);
   const userEditedTextRef = useRef(false);
 
   useEffect(() => {
     let alive = true;
-    void client.getWorkContent(props.workId).then((result) => {
+    const waitStateFirst = props.sourceLocale === undefined;
+    const workPromise = client.getWorkContent(props.workId);
+    const statePromise = waitStateFirst ? client.state().catch(() => null) : Promise.resolve(null);
+    void Promise.all([workPromise, statePromise]).then(([result, stateResult]) => {
       if (!alive) {
         return;
+      }
+      if (stateResult !== null && stateResult.ok) {
+        const locale = stateResult.value.project.site.sourceLocale;
+        const nextLocales = stateResult.value.project.site.locales ?? [locale];
+        activeLocaleInitializedRef.current = true;
+        sourceLocaleRef.current = locale;
+        setLocales(nextLocales);
+        setActiveLocale(locale);
+        setSourceLocale(locale);
+        setStateAssets(stateResult.value.assets ?? []);
       }
       if (!result.ok) {
         setState({
@@ -252,7 +275,7 @@ export function WorkEditorPage(props: WorkEditorPageProps): ReactElement {
     return () => {
       alive = false;
     };
-  }, [client, props.workId]);
+  }, [client, props.sourceLocale, props.workId]);
 
   useEffect(() => {
     let cancelled = false;

@@ -37,10 +37,12 @@ export function resolveHref(input: { from: string; to: string; basePath: string 
     return joinBasePath(input.basePath, to);
   }
 
-  const from = toPosixPath(input.from);
-  const relative = posix.relative(posix.dirname(from), to);
+  const from = toPosixPath(input.from).replace(/^\/+/, '');
+  const normalizedTo = to.replace(/^\/+/, '');
+  const fromDir = from === '' ? '.' : posix.dirname(from);
+  const relative = posix.relative(fromDir, normalizedTo);
   if (relative === '') {
-    return `./${posix.basename(to)}`;
+    return `./${posix.basename(normalizedTo)}`;
   }
   return relative;
 }

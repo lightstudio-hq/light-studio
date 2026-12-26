@@ -639,6 +639,13 @@ function RawAssetInspector(props: {
   const [locationLocDraft, setLocationLocDraft] = useState<Record<string, string> | null>(null);
   const [captionLocDraft, setCaptionLocDraft] = useState<Record<string, string> | null>(null);
   const [savingMeta, setSavingMeta] = useState(false);
+  const rawAliveRef = useRef(true);
+  useEffect(() => {
+    rawAliveRef.current = true;
+    return () => {
+      rawAliveRef.current = false;
+    };
+  }, []);
 
   const effectivePrimaryTitle = titleDraft ?? baseTitle;
   const effectiveTitleLoc = titleLocDraft ?? baseTitleLoc;
@@ -699,6 +706,10 @@ function RawAssetInspector(props: {
     if (props.readOnly || savingMeta) {
       return;
     }
+    const snapTitleDraft = titleDraft;
+    const snapTitleLocDraft = titleLocDraft;
+    const snapLocationLocDraft = locationLocDraft;
+    const snapCaptionLocDraft = captionLocDraft;
     setSavingMeta(true);
     if (props.onSaveAssetPatch !== undefined) {
       const cleanedTitleLoc = cleanLocalizedMap(effectiveTitleLoc);
@@ -710,10 +721,13 @@ function RawAssetInspector(props: {
         locationName?: Readonly<Record<string, string>> | null;
         text?: Readonly<Record<string, string>>;
       } = {};
-      if (titleDraft !== null) {
+      if (snapTitleDraft !== null) {
         patch.title = effectivePrimaryTitle;
       }
-      if (titleLocDraft !== null || (titleDraft !== null && Object.keys(baseTitleLoc).length > 0)) {
+      if (
+        snapTitleLocDraft !== null ||
+        (snapTitleDraft !== null && Object.keys(baseTitleLoc).length > 0)
+      ) {
         if (Object.keys(cleanedTitleLoc).length > 0) {
           if (effectivePrimaryTitle.trim().length > 0) {
             cleanedTitleLoc[props.sourceLocale] = effectivePrimaryTitle.trim();
@@ -725,19 +739,22 @@ function RawAssetInspector(props: {
           patch.titleLocalized = null;
         }
       }
-      if (locationLocDraft !== null) {
+      if (snapLocationLocDraft !== null) {
         patch.locationName = Object.keys(cleanedLocMap).length > 0 ? cleanedLocMap : null;
       }
-      if (captionLocDraft !== null) {
+      if (snapCaptionLocDraft !== null) {
         patch.text = cleanedCapMap;
       }
       void Promise.resolve(props.onSaveAssetPatch(asset.id, patch)).then((res) => {
+        if (!rawAliveRef.current) {
+          return;
+        }
         setSavingMeta(false);
         if (res !== false) {
-          setTitleDraft(null);
-          setTitleLocDraft(null);
-          setLocationLocDraft(null);
-          setCaptionLocDraft(null);
+          setTitleDraft((prev) => (prev === snapTitleDraft ? null : prev));
+          setTitleLocDraft((prev) => (prev === snapTitleLocDraft ? null : prev));
+          setLocationLocDraft((prev) => (prev === snapLocationLocDraft ? null : prev));
+          setCaptionLocDraft((prev) => (prev === snapCaptionLocDraft ? null : prev));
         }
       });
       return;
@@ -745,12 +762,14 @@ function RawAssetInspector(props: {
     void props
       .onSaveAssetMeta(asset.id, sourceLocationFallback, sourceCaptionFallback)
       .then((ok) => {
+        if (!rawAliveRef.current) {
+          return;
+        }
         setSavingMeta(false);
         if (ok) {
-          setTitleDraft(null);
-          setTitleLocDraft(null);
-          setLocationLocDraft(null);
-          setCaptionLocDraft(null);
+          // Fallback onSaveAssetMeta only persists source-locale location/caption; keep title drafts intact.
+          setLocationLocDraft((prev) => (prev === snapLocationLocDraft ? null : prev));
+          setCaptionLocDraft((prev) => (prev === snapCaptionLocDraft ? null : prev));
         }
       });
   };
@@ -1061,13 +1080,15 @@ function WorkQuickInspector(props: {
     readonly sceneNotesLocalized: Readonly<Record<string, Readonly<Record<string, string>>>>;
   } | null>(null);
 
+  const localizedSeqRef = useRef(0);
   useEffect(() => {
     if (client === null) {
       return;
     }
     let alive = true;
+    const seq = ++localizedSeqRef.current;
     void client.getWorkContent(work.id).then((res) => {
-      if (!alive || !res.ok) {
+      if (!alive || !res.ok || seq !== localizedSeqRef.current) {
         return;
       }
       setLoadedLocalized({
@@ -1152,12 +1173,28 @@ function WorkQuickInspector(props: {
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
+  const latestSaveRef = useRef<{
+    dirty: boolean;
+    ready: boolean;
+    flush: () => Promise<void>;
+  }>({
+    dirty: false,
+    ready: false,
+    flush: () => Promise.resolve(),
+  });
   const aliveRef = useRef(true);
 
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      if (autoSaveTimerRef.current !== null) {
+        clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+        if (latestSaveRef.current.dirty && latestSaveRef.current.ready) {
+          void latestSaveRef.current.flush();
+        }
+      }
     };
   }, []);
 
@@ -1190,8 +1227,10 @@ function WorkQuickInspector(props: {
     return patch;
   };
 
+  const workMetaReady = props.workMeta !== null && !props.workMetaLoading;
+
   const commitSave = async (overrides?: { readonly withdrawn?: boolean }): Promise<void> => {
-    if (props.readOnly || saving || titleOverLimit) {
+    if (props.readOnly || saving || titleOverLimit || !workMetaReady) {
       return;
     }
     const snapTitleDraft = titleDraft;
@@ -1208,6 +1247,7 @@ function WorkQuickInspector(props: {
     setSaving(false);
     if (ok) {
       if ('titleLocalized' in patch) {
+        localizedSeqRef.current += 1;
         const nextTitleLoc =
           patch['titleLocalized'] === null
             ? {}
@@ -1231,6 +1271,11 @@ function WorkQuickInspector(props: {
 
   useEffect(() => {
     commitSaveRef.current = () => commitSave();
+    latestSaveRef.current = {
+      dirty: dirty && !props.readOnly && !titleOverLimit && savedNotice !== 'error',
+      ready: workMetaReady,
+      flush: () => commitSave(),
+    };
   });
 
   // 自动防抖保存（对齐原型 mi-autosave-hint 即时落盘手感，同时有显式撤销和保存按钮）
@@ -1244,7 +1289,7 @@ function WorkQuickInspector(props: {
       props.readOnly ||
       saving ||
       titleOverLimit ||
-      props.workMetaLoading ||
+      !workMetaReady ||
       savedNotice === 'error'
     ) {
       return;
@@ -1271,6 +1316,7 @@ function WorkQuickInspector(props: {
     titleLocDraft,
     titleOverLimit,
     withdrawnDraft,
+    workMetaReady,
   ]);
 
   const handleResetEdits = (): void => {
@@ -1354,14 +1400,32 @@ function WorkQuickInspector(props: {
   }, [dirty, memberNoteDirty, text.leaveConfirm]);
 
   const commitSeriesMembersOrder = (nextMembers: readonly string[]): void => {
-    if (props.readOnly || nextMembers === memberIds) {
+    if (props.readOnly || savingMemberAction || nextMembers === memberIds) {
       return;
     }
-    setMembersOptimistic({ forKey: baseMembersKey, list: nextMembers });
+    const optimistic = { forKey: baseMembersKey, list: nextMembers };
+    setMembersOptimistic(optimistic);
     setSavingMemberAction(true);
-    void props.onSaveWorkMeta(work.id, { members: [...nextMembers] }).finally(() => {
-      setSavingMemberAction(false);
-    });
+    void props
+      .onSaveWorkMeta(work.id, { members: [...nextMembers] })
+      .then((ok) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!ok) {
+          setMembersOptimistic((prev) => (prev === optimistic ? null : prev));
+        }
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setMembersOptimistic((prev) => (prev === optimistic ? null : prev));
+        }
+      })
+      .finally(() => {
+        if (aliveRef.current) {
+          setSavingMemberAction(false);
+        }
+      });
   };
 
   const handleMoveActiveMember = (direction: 'up' | 'down'): void => {
@@ -1428,26 +1492,38 @@ function WorkQuickInspector(props: {
       }
       patch['sceneNotesLocalized'] = Object.keys(nextAll).length === 0 ? null : nextAll;
     }
+    const snapNoteDraft = sceneNoteDraftState;
     setSavingMemberAction(true);
-    void props.onSaveWorkMeta(work.id, patch).then((ok) => {
-      setSavingMemberAction(false);
-      if (ok) {
-        if ('sceneNotesLocalized' in patch) {
-          const nextLocNotes =
-            patch['sceneNotesLocalized'] === null
-              ? {}
-              : (patch['sceneNotesLocalized'] as Readonly<
-                  Record<string, Readonly<Record<string, string>>>
-                >);
-          setLoadedLocalized((prev) => ({
-            workId: work.id,
-            titleLocalized: prev?.workId === work.id ? prev.titleLocalized : {},
-            sceneNotesLocalized: nextLocNotes,
-          }));
+    void props
+      .onSaveWorkMeta(work.id, patch)
+      .then((ok) => {
+        if (!aliveRef.current) {
+          return;
         }
-        setSceneNoteDraftState(null);
-      }
-    });
+        setSavingMemberAction(false);
+        if (ok) {
+          if ('sceneNotesLocalized' in patch) {
+            localizedSeqRef.current += 1;
+            const nextLocNotes =
+              patch['sceneNotesLocalized'] === null
+                ? {}
+                : (patch['sceneNotesLocalized'] as Readonly<
+                    Record<string, Readonly<Record<string, string>>>
+                  >);
+            setLoadedLocalized((prev) => ({
+              workId: work.id,
+              titleLocalized: prev?.workId === work.id ? prev.titleLocalized : {},
+              sceneNotesLocalized: nextLocNotes,
+            }));
+          }
+          setSceneNoteDraftState((prev) => (prev === snapNoteDraft ? null : prev));
+        }
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setSavingMemberAction(false);
+        }
+      });
   };
 
   const resolveThumbDropPosition = (
@@ -1564,7 +1640,12 @@ function WorkQuickInspector(props: {
                     data-psb="mi-series-thumb"
                     draggable={!props.readOnly && memberIds.length > 1}
                     key={mid}
-                    onClick={() => setPreviewMemberId(mid)}
+                    onClick={() => {
+                      if (memberNoteDirty) {
+                        handleSaveMemberNote();
+                      }
+                      setPreviewMemberId(mid);
+                    }}
                     onDragEnd={() => {
                       draggedMemberRef.current = null;
                       setDraggedMemberId(null);
@@ -1879,7 +1960,12 @@ function WorkQuickInspector(props: {
                     className={`psb-locale-pill${effectiveActiveLocale === loc ? ' is-active' : ''}`}
                     data-psb={`mi-work-locale-${loc}`}
                     key={loc}
-                    onClick={() => setActiveLocale(loc)}
+                    onClick={() => {
+                      if (memberNoteDirty) {
+                        handleSaveMemberNote();
+                      }
+                      setActiveLocale(loc);
+                    }}
                     role="tab"
                     type="button"
                   >
@@ -2086,8 +2172,9 @@ function WorkQuickInspector(props: {
                 checked={effectiveWithdrawn}
                 className="ui-switch-input"
                 data-psb="mi-withdrawn-switch"
-                disabled={props.readOnly}
+                disabled={props.readOnly || !workMetaReady || saving}
                 onChange={(event) => {
+                  if (!workMetaReady) return;
                   const next = event.target.checked;
                   setWithdrawnDraft(next);
                   setSavedNotice('idle');
@@ -2123,7 +2210,7 @@ function WorkQuickInspector(props: {
                 <button
                   className="btn btn-primary btn-sm"
                   data-psb="mi-save-work-btn"
-                  disabled={props.readOnly || saving || titleOverLimit}
+                  disabled={props.readOnly || !workMetaReady || saving || titleOverLimit}
                   onClick={() => void commitSave()}
                   type="button"
                 >

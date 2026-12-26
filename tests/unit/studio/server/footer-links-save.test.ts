@@ -48,7 +48,7 @@ describe('ADR-0122 Studio server site.footerLinks persistence & UI model helpers
               footerLinks: [
                 {
                   label: { 'zh-CN': '  京ICP备2026000001号-1  ', en: '   ' },
-                  url: 'https://beian.miit.gov.cn/',
+                  url: '  https://beian.miit.gov.cn/  ',
                   icon: 'none',
                 },
                 {

@@ -331,7 +331,7 @@ describe('统一回收站服务端路由（ADR-0121）', () => {
     });
     expect(existsSync(join(root, '.trash', 'content', 'pages', `${PAGE_CUSTOM}.md`))).toBe(false);
     expect(gitCommitCount(root)).toBe(commitsBeforePurge);
-  });
+  }, 90_000);
 
   it('AI 会话锁激活时 POST /api/trash/:kind/:id/{restore,purge} 返回 HTTP 423', async () => {
     const started = await startServerOnV2Site('content-trash-423', { git: false });

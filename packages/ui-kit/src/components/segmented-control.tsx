@@ -17,9 +17,11 @@ export interface SegmentedControlProps<T extends string> {
   readonly value: T;
   readonly options: readonly SegmentedControlOption<T>[];
   readonly onChange: (value: T) => void;
+  readonly disabled?: boolean;
 }
 
 export function SegmentedControl<T extends string>(props: SegmentedControlProps<T>): ReactElement {
+  const disabled = props.disabled === true;
   return (
     <div
       className="psb-segmented"
@@ -33,8 +35,11 @@ export function SegmentedControl<T extends string>(props: SegmentedControlProps<
           type="button"
           className="psb-segmented-option"
           aria-pressed={props.value === option.value}
+          disabled={disabled}
           onClick={() => {
-            props.onChange(option.value);
+            if (!disabled) {
+              props.onChange(option.value);
+            }
           }}
         >
           {option.label}

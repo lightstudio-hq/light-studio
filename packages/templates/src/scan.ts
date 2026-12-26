@@ -164,6 +164,8 @@ export interface StyleScan {
   readonly findings: StyleFindings;
   /** 不在白名单里的断点，按出现顺序。 */
   readonly unknownBreakpoints: readonly BreakpointFinding[];
+  /** 解析失败的样式文件相对路径（不另造诊断码，供调用方按需检查）。 */
+  readonly parseErrors: readonly string[];
 }
 
 /**
@@ -179,6 +181,7 @@ export function scanStyleSource(bundle: TemplateBundle): StyleScan {
   const barePixels: StyleFinding[] = [];
   const breakpoints: BreakpointFinding[] = [];
   const unknownBreakpoints: BreakpointFinding[] = [];
+  const parseErrors: string[] = [];
 
   for (const style of bundle.styles) {
     const path = style.path;
@@ -186,6 +189,7 @@ export function scanStyleSource(bundle: TemplateBundle): StyleScan {
     try {
       root = parse(style.text, { from: path });
     } catch {
+      parseErrors.push(path);
       continue;
     }
 
@@ -234,6 +238,7 @@ export function scanStyleSource(bundle: TemplateBundle): StyleScan {
   return {
     findings: { importantOverrides, colorLiterals, photoFilters, barePixels, breakpoints },
     unknownBreakpoints,
+    parseErrors,
   };
 }
 

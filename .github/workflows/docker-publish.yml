@@ -21,10 +21,58 @@ permissions:
   packages: write
 
 jobs:
-  build-and-push:
-    name: Build & Push Multi-Arch Docker Image (GHCR)
+  check:
+    name: Full Repository Check
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+
+      - name: pnpm install --frozen-lockfile
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Configure CI Git identity
+        run: |
+          git config --global user.name "Light Studio CI"
+          git config --global user.email "ci@lightstudio.local"
+
+      - name: Check block digests
+        run: node scripts/refresh-block-digests.mjs --family all --check
+
+      - name: pnpm check
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: pnpm check
+
+  build-and-push:
+    name: Build & Push Multi-Arch Docker Image (GHCR)
+    needs: [check]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate optional image_tag input
+        id: validate-tag
+        env:
+          INPUT_IMAGE_TAG: ${{ inputs.image_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${INPUT_IMAGE_TAG:-}"
+          if [[ -n "$tag" ]] && [[ ! "$tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "Invalid image_tag: $tag" >&2
+            exit 1
+          fi
+          printf 'image_tag=%s\n' "$tag" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
         uses: actions/checkout@v7
 
@@ -46,7 +94,7 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Smoke test linux/amd64 container health endpoint
+      - name: Smoke test linux/amd64 container health and admin UI
         shell: bash
         run: |
           set -euo pipefail
@@ -76,6 +124,10 @@ jobs:
                 }
                 console.log("Health smoke passed:", JSON.stringify(payload.value));
               ' "$body"
+              admin_resp="$(curl -fsS -D - http://127.0.0.1:4318/admin/)"
+              printf '%s' "$admin_resp" | grep -qi '^content-type:.*text/html'
+              printf '%s' "$admin_resp" | grep -qiE '<!doctype html>|<div id="root"'
+              echo "Admin UI smoke passed (linux/amd64)"
               exit 0
             fi
             sleep 1
@@ -83,6 +135,55 @@ jobs:
 
           echo "Container failed /api/health smoke check:" >&2
           docker logs psb-smoke >&2 || true
+          exit 1
+
+      - name: Build linux/arm64 image for QEMU smoke test
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/arm64
+          load: true
+          push: false
+          tags: light-studio:smoke-arm64
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test linux/arm64 container under QEMU
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup() {
+            docker rm -f psb-smoke-arm64 >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          docker run -d \
+            --platform linux/arm64 \
+            --name psb-smoke-arm64 \
+            -p 127.0.0.1:4319:4318 \
+            -e PSB_ADMIN_ORIGIN=https://smoke.example.com \
+            light-studio:smoke-arm64
+
+          for i in $(seq 1 60); do
+            if body="$(curl -fsS http://127.0.0.1:4319/api/health 2>/dev/null)"; then
+              node -e '
+                const payload = JSON.parse(process.argv[1]);
+                if (!payload || payload.ok !== true || !payload.value || payload.value.runtimeMode !== "server") {
+                  throw new Error("Unexpected linux/arm64 /api/health envelope");
+                }
+              ' "$body"
+              admin_resp="$(curl -fsS -D - http://127.0.0.1:4319/admin/)"
+              printf '%s' "$admin_resp" | grep -qi '^content-type:.*text/html'
+              printf '%s' "$admin_resp" | grep -qiE '<!doctype html>|<div id="root"'
+              echo "Health and admin UI smoke passed (linux/arm64)"
+              exit 0
+            fi
+            sleep 1
+          done
+
+          echo "linux/arm64 container failed smoke check:" >&2
+          docker logs psb-smoke-arm64 >&2 || true
           exit 1
 
       - name: Log in to GitHub Container Registry
@@ -101,8 +202,8 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
-            type=raw,value=${{ inputs.image_tag }},enable=${{ inputs.image_tag != '' }}
-            type=sha,enable=${{ github.event_name == 'workflow_dispatch' && inputs.image_tag == '' }}
+            type=raw,value=${{ steps.validate-tag.outputs.image_tag }},enable=${{ steps.validate-tag.outputs.image_tag != '' }}
+            type=sha,enable=${{ github.event_name == 'workflow_dispatch' && steps.validate-tag.outputs.image_tag == '' }}
 
       - name: Build and push multi-arch Light Studio server image
         uses: docker/build-push-action@v7

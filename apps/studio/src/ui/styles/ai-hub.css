@@ -313,20 +313,20 @@
 }
 
 .psb-ai-badge--ok {
-  border-color: rgba(63, 185, 117, 0.45);
-  background: rgba(63, 185, 117, 0.14);
+  border-color: var(--psb-success-line);
+  background: var(--psb-success-dim);
   color: var(--ok);
 }
 
 .psb-ai-badge--warn {
-  border-color: rgba(224, 169, 68, 0.48);
-  background: rgba(224, 169, 68, 0.14);
+  border-color: var(--psb-warning-line);
+  background: var(--psb-warning-dim);
   color: var(--warn);
 }
 
 .psb-ai-badge--error {
-  border-color: rgba(229, 111, 106, 0.48);
-  background: rgba(229, 111, 106, 0.14);
+  border-color: var(--psb-danger-line);
+  background: var(--psb-danger-dim);
   color: var(--danger);
 }
 
@@ -475,8 +475,8 @@
   gap: 10px;
   padding: 10px 12px;
   border-radius: var(--r-sm);
-  border: 1px solid rgba(229, 111, 106, 0.45);
-  background: rgba(229, 111, 106, 0.12);
+  border: 1px solid var(--psb-danger-line);
+  background: var(--psb-danger-dim);
   color: var(--danger);
   font-size: 13px;
 }
@@ -484,8 +484,8 @@
 .psb-ai-probe-box {
   padding: 10px 12px;
   border-radius: var(--r-sm);
-  border: 1px solid rgba(63, 185, 117, 0.45);
-  background: rgba(63, 185, 117, 0.1);
+  border: 1px solid var(--psb-success-line);
+  background: var(--psb-success-dim);
   color: var(--text);
   font-size: 13px;
   line-height: 1.5;
@@ -493,8 +493,8 @@
 }
 
 .psb-ai-probe-box--error {
-  border-color: rgba(229, 111, 106, 0.48);
-  background: rgba(229, 111, 106, 0.12);
+  border-color: var(--psb-danger-line);
+  background: var(--psb-danger-dim);
   color: var(--danger);
 }
 
@@ -507,20 +507,20 @@
 }
 
 .psb-ai-feedback--ok {
-  border: 1px solid rgba(63, 185, 117, 0.48);
-  background: rgba(63, 185, 117, 0.12);
+  border: 1px solid var(--psb-success-line);
+  background: var(--psb-success-dim);
   color: var(--text);
 }
 
 .psb-ai-feedback--error {
-  border: 1px solid rgba(229, 111, 106, 0.48);
-  background: rgba(229, 111, 106, 0.12);
+  border: 1px solid var(--psb-danger-line);
+  background: var(--psb-danger-dim);
   color: var(--danger);
 }
 
 .psb-ai-feedback--warn {
-  border: 1px solid rgba(224, 169, 68, 0.48);
-  background: rgba(224, 169, 68, 0.12);
+  border: 1px solid var(--psb-warning-line);
+  background: var(--psb-warning-dim);
   color: var(--warn);
 }
 

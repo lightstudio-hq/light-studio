@@ -911,7 +911,7 @@ describe('soft-minimal 正式风格族全量迁移校验（Render Contract v4）
     expect(aboutRendered.ok).toBe(true);
     if (aboutRendered.ok) {
       const out = aboutRendered.value.rendered.html;
-      expect(out).toContain('<strong>纪实摄影</strong>');
+      expect(out).toMatch(/<strong\b[^>]*data-psb-instance="[^"]+"[^>]*>纪实摄影<\/strong>/u);
       expect(out).toContain('href="https://example.com/bio"');
       expect(out).not.toContain('alert(1)');
       expect(out).not.toContain('javascript:');

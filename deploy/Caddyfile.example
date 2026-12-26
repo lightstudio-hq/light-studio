@@ -22,8 +22,19 @@ photos.example.com {
 		}
 	}
 
-	# 2. 登录接口边缘保护（需 xcaddy 集成 github.com/mholt/caddy-ratelimit 后取消注释 rate_limit；
+	# 2. 登录与首次设密接口边缘保护（需 xcaddy 集成 github.com/mholt/caddy-ratelimit 后取消注释 rate_limit；
 	#    标准 caddy:2-alpine 仍由应用内置连续失败锁定保护）
+	handle /api/auth/setup {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy light-studio:4318 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+		}
+	}
+
 	handle /api/auth/login {
 		request_body {
 			max_size 1MB
@@ -73,8 +84,9 @@ photos.example.com {
 		}
 	}
 
-	# 5. 同域管理端入口 /admin/（精确匹配，避免劫持 /admin-notes/ 等公开页）
-	@admin path /admin /admin/*
+	# 5. 同域管理端入口 /admin/（精确匹配，避免劫持 /admin-notes/ 等公开页；/admin 自动补斜杠）
+	redir /admin /admin/ 301
+	@admin path /admin/*
 	handle @admin {
 		reverse_proxy light-studio:4318 {
 			header_up X-Real-IP {remote_host}

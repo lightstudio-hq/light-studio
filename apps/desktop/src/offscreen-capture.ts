@@ -24,7 +24,79 @@ import { DEFAULT_DESKTOP_LOCALE, getDesktopMessages, type DesktopLocale } from '
 const MAX_CAPTURE_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_VIEWPORTS_PER_REQUEST = 8;
 const MAX_FULL_PAGE_HEIGHT = 4096;
+const MAX_VIEWPORT_SCALED_PIXELS = 24_000_000;
 const MAX_CONSOLE_ERRORS = 20;
+const OFFSCREEN_ISOLATED_WORLD_ID = 9473;
+
+function withDeadline<T>(promise: Promise<T>, deadlineMs: number, label: string): Promise<T> {
+  const remaining = deadlineMs - Date.now();
+  if (remaining <= 0) {
+    return Promise.reject(new Error(`${label} timeout`));
+  }
+  return new Promise<T>((resolvePromise, rejectPromise) => {
+    const timer = setTimeout(() => {
+      rejectPromise(new Error(`${label} timeout`));
+    }, remaining);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolvePromise(value);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        rejectPromise(err instanceof Error ? err : new Error(String(err)));
+      },
+    );
+  });
+}
+
+export function resolveCaptureAllowedOrigins(
+  target: ValidatedOffscreenCaptureRequest['target'],
+  renderServerOrigin: string,
+): {
+  readonly navigationOrigins: ReadonlySet<string>;
+  readonly requestOrigins: ReadonlySet<string>;
+} {
+  if (target.kind === 'url') {
+    const targetOrigin = new URL(target.url).origin;
+    return {
+      navigationOrigins: new Set([targetOrigin]),
+      requestOrigins: new Set([targetOrigin]),
+    };
+  }
+  const renderOrigin = new URL(renderServerOrigin).origin;
+  const requestOrigins = new Set([renderOrigin]);
+  if (target.baseUrl !== undefined && isLoopbackHttpUrl(target.baseUrl)) {
+    requestOrigins.add(new URL(target.baseUrl).origin);
+  }
+  return {
+    navigationOrigins: new Set([renderOrigin]),
+    requestOrigins,
+  };
+}
+
+export function isAllowedCaptureNavigationUrl(
+  rawUrl: string,
+  allowedOrigins: ReadonlySet<string>,
+  options: { readonly isMainFrame: boolean; readonly exactMainUrl?: string | undefined } = {
+    isMainFrame: true,
+  },
+): boolean {
+  if (rawUrl === 'about:blank') {
+    return true;
+  }
+  if (!isLoopbackHttpUrl(rawUrl)) {
+    return false;
+  }
+  const parsed = new URL(rawUrl);
+  if (!allowedOrigins.has(parsed.origin)) {
+    return false;
+  }
+  if (options.isMainFrame && options.exactMainUrl !== undefined) {
+    return parsed.href === options.exactMainUrl;
+  }
+  return true;
+}
 
 export interface OffscreenViewportRequest {
   readonly name: string;
@@ -218,12 +290,18 @@ export function validateCapturePayload(
       typeof dprRaw === 'number' && Number.isFinite(dprRaw)
         ? Math.max(1, Math.min(3, dprRaw))
         : undefined;
+    const roundedWidth = Math.round(width);
+    const roundedHeight = Math.round(height);
+    const effDpr = deviceScaleFactor ?? 1;
+    if (roundedWidth * roundedHeight * effDpr * effDpr > MAX_VIEWPORT_SCALED_PIXELS) {
+      return { ok: false, error: m.viewportSizeOutOfRange(name) };
+    }
     const toneRaw = vp['tone'];
     const tone = toneRaw === 'dark' || toneRaw === 'light' ? toneRaw : undefined;
     viewports.push({
       name,
-      width: Math.round(width),
-      height: Math.round(height),
+      width: roundedWidth,
+      height: roundedHeight,
       ...(deviceScaleFactor === undefined ? {} : { deviceScaleFactor }),
       ...(typeof vp['fullPage'] === 'boolean' ? { fullPage: vp['fullPage'] } : {}),
       ...(tone === undefined ? {} : { tone }),
@@ -494,12 +572,17 @@ async function encodePngToWebpInBrowser(
   pngBytes: Buffer,
   quality: number,
   maxWidth: number,
+  deadlineMs: number,
 ): Promise<Buffer | null> {
   try {
     const b64 = pngBytes.toString('base64');
     const q = Math.max(0.05, Math.min(1, quality / 100));
-    const webpB64 = (await win.webContents.executeJavaScript(
-      `(async (inputB64, qVal, maxW) => {
+    const webpB64 = (await withDeadline(
+      win.webContents.executeJavaScriptInIsolatedWorld(
+        OFFSCREEN_ISOLATED_WORLD_ID,
+        [
+          {
+            code: `(async (inputB64, qVal, maxW) => {
         if (typeof OffscreenCanvas !== 'function' || typeof createImageBitmap !== 'function') {
           return null;
         }
@@ -525,7 +608,12 @@ async function encodePngToWebpInBrowser(
         }
         return btoa(str);
       })(${JSON.stringify(b64)}, ${String(q)}, ${String(maxWidth)})`,
-      true,
+          },
+        ],
+        true,
+      ),
+      deadlineMs,
+      'Offscreen WebP encode',
     )) as unknown;
     if (typeof webpB64 === 'string' && webpB64.length > 0) {
       return Buffer.from(webpB64, 'base64');
@@ -619,10 +707,11 @@ export async function startOffscreenCaptureServer(
   getLocale: () => DesktopLocale = () => DEFAULT_DESKTOP_LOCALE,
 ): Promise<OffscreenCaptureServer> {
   const token = randomBytes(24).toString('hex');
-  const renderedHtmlRoutes = new Map<string, Buffer>();
+  const renderedHtmlRoutes = new Map<string, { readonly html: Buffer; readonly csp: string }>();
   let serverPort = 0;
   let captureQueue: Promise<void> = Promise.resolve();
   let sharedCaptureSession: Session | null = null;
+  let currentAllowedOrigins: ReadonlySet<string> | null = null;
 
   const getCaptureSession = (): Session => {
     if (sharedCaptureSession !== null) {
@@ -633,7 +722,17 @@ export async function startOffscreenCaptureServer(
       callback(false);
     });
     s.webRequest.onBeforeRequest((details, callback) => {
-      callback({ cancel: !isAllowedCaptureRequestUrl(details.url) });
+      const allowed = isAllowedCaptureRequestUrl(details.url);
+      if (!allowed) {
+        callback({ cancel: true });
+        return;
+      }
+      if (currentAllowedOrigins !== null && isLoopbackHttpUrl(details.url)) {
+        const origin = new URL(details.url).origin;
+        callback({ cancel: !currentAllowedOrigins.has(origin) });
+        return;
+      }
+      callback({ cancel: false });
     });
     sharedCaptureSession = s;
     return s;
@@ -642,18 +741,31 @@ export async function startOffscreenCaptureServer(
   const runCaptureSerialized = async (
     request: ValidatedOffscreenCaptureRequest,
   ): Promise<OffscreenCaptureResponse> => {
+    const queueDeadline = Date.now() + request.timeoutMs;
+    const prev = captureQueue;
     let release!: () => void;
     const next = new Promise<void>((res) => {
       release = res;
     });
-    const prev = captureQueue;
     captureQueue = prev.then(
       () => next,
       () => next,
     );
-    await prev;
     try {
-      return await executeOffscreenCapture(request);
+      await withDeadline(prev, queueDeadline, 'Offscreen capture queue');
+    } catch {
+      void prev.finally(() => {
+        release();
+      });
+      return {
+        available: false,
+        backend: 'desktop-electron',
+        viewports: [],
+        reason: 'Offscreen capture queue timeout',
+      };
+    }
+    try {
+      return await executeOffscreenCapture(request, queueDeadline);
     } finally {
       release();
     }
@@ -661,27 +773,53 @@ export async function startOffscreenCaptureServer(
 
   const executeOffscreenCapture = async (
     request: ValidatedOffscreenCaptureRequest,
+    deadlineMs: number,
   ): Promise<OffscreenCaptureResponse> => {
     if (!app.isReady()) {
-      await app.whenReady();
+      await withDeadline(app.whenReady(), deadlineMs, 'Electron ready');
     }
 
     const reqId = randomBytes(8).toString('hex');
     const captureSession = getCaptureSession();
+    const renderServerOrigin = `http://127.0.0.1:${String(serverPort)}`;
 
+    const { navigationOrigins, requestOrigins } = resolveCaptureAllowedOrigins(
+      request.target,
+      renderServerOrigin,
+    );
+    currentAllowedOrigins = requestOrigins;
     const firstVp = request.viewports[0]!;
     let routeKey: string | null = null;
     let targetUrl: string;
     if (request.target.kind === 'url') {
       targetUrl = request.target.url;
     } else {
+      const originList = [...requestOrigins].join(' ');
+      const csp = [
+        "default-src 'none'",
+        `script-src ${originList} 'unsafe-inline'`,
+        `style-src ${originList} 'unsafe-inline'`,
+        `img-src ${originList} data: blob:`,
+        `font-src ${originList} data:`,
+        `media-src ${originList} data: blob:`,
+        `connect-src ${originList}`,
+        `base-uri ${originList}`,
+        "form-action 'none'",
+        "object-src 'none'",
+        "frame-src 'none'",
+        "frame-ancestors 'none'",
+      ].join('; ');
       routeKey = `/__render/${reqId}`;
-      renderedHtmlRoutes.set(
-        routeKey,
-        Buffer.from(injectBaseTagIfLoopback(request.target.html, request.target.baseUrl), 'utf8'),
-      );
-      targetUrl = `http://127.0.0.1:${String(serverPort)}${routeKey}`;
+      renderedHtmlRoutes.set(routeKey, {
+        html: Buffer.from(
+          injectBaseTagIfLoopback(request.target.html, request.target.baseUrl),
+          'utf8',
+        ),
+        csp,
+      });
+      targetUrl = `${renderServerOrigin}${routeKey}`;
     }
+    const exactMainUrl = request.target.kind === 'html' ? new URL(targetUrl).href : undefined;
 
     const win = new BrowserWindow({
       show: false,
@@ -712,43 +850,49 @@ export async function startOffscreenCaptureServer(
       }
     });
 
-    win.webContents.on('window-open' as never, () => undefined);
+    win.webContents.on('will-navigate', (event, url) => {
+      if (
+        !isAllowedCaptureNavigationUrl(url, navigationOrigins, {
+          isMainFrame: true,
+          exactMainUrl,
+        })
+      ) {
+        event.preventDefault();
+      }
+    });
+    win.webContents.on('will-frame-navigate', (details) => {
+      if (
+        !isAllowedCaptureNavigationUrl(details.url, requestOrigins, {
+          isMainFrame: details.isMainFrame,
+          exactMainUrl: details.isMainFrame ? exactMainUrl : undefined,
+        })
+      ) {
+        details.preventDefault();
+      }
+    });
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
     let debuggerAttached = false;
-    let loadTimeoutHandle: ReturnType<typeof setTimeout> | null = null;
+    const onDebuggerMessage = (_event: unknown, method: string): void => {
+      if (method === 'Runtime.exceptionThrown') {
+        pageErrorCount += 1;
+      }
+    };
     try {
       try {
         win.webContents.debugger.attach('1.3');
         debuggerAttached = true;
+        win.webContents.debugger.on('message', onDebuggerMessage);
+        await withDeadline(
+          win.webContents.debugger.sendCommand('Runtime.enable'),
+          deadlineMs,
+          'Offscreen CDP Runtime.enable',
+        ).catch(() => undefined);
       } catch {
         debuggerAttached = false;
       }
 
-      await Promise.race([
-        win.loadURL(targetUrl),
-        new Promise<never>((_, rejectTimeout) => {
-          loadTimeoutHandle = setTimeout(
-            () => rejectTimeout(new Error('Offscreen loadURL timeout')),
-            request.timeoutMs,
-          );
-        }),
-      ]);
-
-      // 注入 window error 计数器（只读监听）
-      await win.webContents
-        .executeJavaScript(
-          `(() => {
-            if (!window.__psbErrInstalled) {
-              window.__psbErrInstalled = true;
-              window.__psbPageErrorCount = 0;
-              window.addEventListener('error', () => { window.__psbPageErrorCount += 1; });
-              window.addEventListener('unhandledrejection', () => { window.__psbPageErrorCount += 1; });
-            }
-          })()`,
-          true,
-        )
-        .catch(() => undefined);
+      await withDeadline(win.loadURL(targetUrl), deadlineMs, 'Offscreen loadURL');
 
       const results: OffscreenViewportCaptureResult[] = [];
       for (const vp of request.viewports) {
@@ -757,18 +901,20 @@ export async function startOffscreenCaptureServer(
           const dpr = vp.deviceScaleFactor ?? 1;
           win.setContentSize(vp.width, vp.height);
           if (debuggerAttached) {
-            await win.webContents.debugger
-              .sendCommand('Emulation.setDeviceMetricsOverride', {
+            await withDeadline(
+              win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
                 width: vp.width,
                 height: vp.height,
                 screenWidth: vp.width,
                 screenHeight: vp.height,
                 deviceScaleFactor: dpr,
                 mobile: false,
-              })
-              .catch(() => undefined);
-            await win.webContents.debugger
-              .sendCommand('Emulation.setEmulatedMedia', {
+              }),
+              deadlineMs,
+              'Offscreen CDP metrics',
+            ).catch(() => undefined);
+            await withDeadline(
+              win.webContents.debugger.sendCommand('Emulation.setEmulatedMedia', {
                 media: 'screen',
                 features: [
                   {
@@ -779,17 +925,31 @@ export async function startOffscreenCaptureServer(
                     ? []
                     : [{ name: 'prefers-color-scheme', value: vp.tone }]),
                 ],
-              })
-              .catch(() => undefined);
+              }),
+              deadlineMs,
+              'Offscreen CDP media',
+            ).catch(() => undefined);
           }
 
           if (vp.fullPage === true) {
-            const measuredHeight = (await win.webContents
-              .executeJavaScript(
-                `Math.min(${String(MAX_FULL_PAGE_HEIGHT)}, Math.max(${String(vp.height)}, Math.ceil(document.documentElement?.scrollHeight || 0)))`,
+            const maxHeightForPixels = Math.max(
+              vp.height,
+              Math.floor(MAX_VIEWPORT_SCALED_PIXELS / (vp.width * dpr * dpr)),
+            );
+            const effectiveMaxFullPageHeight = Math.min(MAX_FULL_PAGE_HEIGHT, maxHeightForPixels);
+            const measuredHeight = (await withDeadline(
+              win.webContents.executeJavaScriptInIsolatedWorld(
+                OFFSCREEN_ISOLATED_WORLD_ID,
+                [
+                  {
+                    code: `Math.min(${String(effectiveMaxFullPageHeight)}, Math.max(${String(vp.height)}, Math.ceil(document.documentElement?.scrollHeight || 0)))`,
+                  },
+                ],
                 true,
-              )
-              .catch(() => vp.height)) as unknown;
+              ),
+              deadlineMs,
+              'Offscreen fullPage measure',
+            ).catch(() => vp.height)) as unknown;
             if (
               typeof measuredHeight === 'number' &&
               Number.isFinite(measuredHeight) &&
@@ -798,31 +958,35 @@ export async function startOffscreenCaptureServer(
               const targetH = Math.round(measuredHeight);
               win.setContentSize(vp.width, targetH);
               if (debuggerAttached) {
-                await win.webContents.debugger
-                  .sendCommand('Emulation.setDeviceMetricsOverride', {
+                await withDeadline(
+                  win.webContents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
                     width: vp.width,
                     height: targetH,
                     screenWidth: vp.width,
                     screenHeight: targetH,
                     deviceScaleFactor: dpr,
                     mobile: false,
-                  })
-                  .catch(() => undefined);
+                  }),
+                  deadlineMs,
+                  'Offscreen CDP fullPage metrics',
+                ).catch(() => undefined);
               }
             }
           }
 
-          const rawProbe = (await win.webContents.executeJavaScript(
-            `${OFFSCREEN_SETTLE_AND_PROBE_JS}(${String(request.waitForMs)}, ${String(vp.width)}, ${String(vp.height)})`,
-            true,
+          const rawProbe = (await withDeadline(
+            win.webContents.executeJavaScriptInIsolatedWorld(
+              OFFSCREEN_ISOLATED_WORLD_ID,
+              [
+                {
+                  code: `${OFFSCREEN_SETTLE_AND_PROBE_JS}(${String(request.waitForMs)}, ${String(vp.width)}, ${String(vp.height)})`,
+                },
+              ],
+              true,
+            ),
+            deadlineMs,
+            'Offscreen DOM probe',
           )) as Record<string, unknown>;
-
-          const runtimeErrCount = (await win.webContents
-            .executeJavaScript('Number(window.__psbPageErrorCount || 0)', true)
-            .catch(() => 0)) as unknown;
-          if (typeof runtimeErrCount === 'number' && Number.isFinite(runtimeErrCount)) {
-            pageErrorCount = Math.max(pageErrorCount, runtimeErrCount);
-          }
 
           const num = (key: string): number => {
             const val = rawProbe?.[key];
@@ -850,7 +1014,11 @@ export async function startOffscreenCaptureServer(
             contrastWarnings,
           };
 
-          const nativeImg = await win.webContents.capturePage();
+          const nativeImg = await withDeadline(
+            win.webContents.capturePage(),
+            deadlineMs,
+            'Offscreen capturePage',
+          );
           const imgSize = nativeImg.getSize(1);
           const bitmap = nativeImg.toBitmap({ scaleFactor: 1 });
           const pixelMetrics = computeOffscreenPixelMetrics(bitmap, imgSize.width, imgSize.height);
@@ -866,6 +1034,7 @@ export async function startOffscreenCaptureServer(
               pngBytes,
               request.quality,
               maxWidth,
+              deadlineMs,
             );
             if (webpBytes !== null) {
               mimeType = 'image/webp';
@@ -891,6 +1060,9 @@ export async function startOffscreenCaptureServer(
             bytes: 0,
             error: error instanceof Error ? error.message : String(error),
           });
+          if (Date.now() >= deadlineMs) {
+            break;
+          }
         }
       }
 
@@ -907,14 +1079,13 @@ export async function startOffscreenCaptureServer(
         reason: error instanceof Error ? error.message : String(error),
       };
     } finally {
-      if (loadTimeoutHandle !== null) {
-        clearTimeout(loadTimeoutHandle);
-      }
+      currentAllowedOrigins = null;
       if (routeKey !== null) {
         renderedHtmlRoutes.delete(routeKey);
       }
       if (debuggerAttached && !win.isDestroyed()) {
         try {
+          win.webContents.debugger.removeListener('message', onDebuggerMessage);
           win.webContents.debugger.detach();
         } catch {
           // ignore
@@ -931,18 +1102,20 @@ export async function startOffscreenCaptureServer(
   const server: HttpServer = createHttpServer((req, res) => {
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     if (req.method === 'GET' && pathname.startsWith('/__render/')) {
-      const htmlBytes = renderedHtmlRoutes.get(pathname);
-      if (htmlBytes === undefined) {
+      const route = renderedHtmlRoutes.get(pathname);
+      if (route === undefined) {
         res.writeHead(404);
         res.end('Not Found');
         return;
       }
       res.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
-        'content-length': String(htmlBytes.byteLength),
+        'content-length': String(route.html.byteLength),
         'cache-control': 'no-store',
+        'content-security-policy': route.csp,
+        'x-content-type-options': 'nosniff',
       });
-      res.end(htmlBytes);
+      res.end(route.html);
       return;
     }
 
@@ -995,11 +1168,14 @@ export async function startOffscreenCaptureServer(
     port: serverPort,
     close: () =>
       new Promise<void>((resolveClose) => {
+        renderedHtmlRoutes.clear();
+        currentAllowedOrigins = null;
         if (sharedCaptureSession !== null) {
           sharedCaptureSession.webRequest.onBeforeRequest(null);
           sharedCaptureSession = null;
         }
         server.close(() => resolveClose());
+        server.closeAllConnections?.();
       }),
   };
 }

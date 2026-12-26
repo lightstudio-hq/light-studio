@@ -846,11 +846,15 @@ function ReadyWorkBody(props: {
     if (props.readOnly || props.onCustomFieldsChange === undefined) {
       return;
     }
-    const nextIdx = customFields.length + 1;
-    props.onCustomFieldsChange([
-      ...customFields,
-      { key: `field_${nextIdx}`, label: '', value: '' },
-    ]);
+    const existing = new Set(customFields.map((field) => field.key));
+    const stamp = Date.now();
+    let seq = 1;
+    let key = `field_${stamp}_${seq}`;
+    while (existing.has(key)) {
+      seq += 1;
+      key = `field_${stamp}_${seq}`;
+    }
+    props.onCustomFieldsChange([...customFields, { key, label: '', value: '' }]);
   };
 
   const updateCustomField = (

@@ -212,6 +212,20 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     );
     expect(rolled.ok).toBe(true);
     expect(rollbackCalledIds).toEqual(['dep-v1']);
+
+    // preview 环境不支持回退，必须在发请求前被拒绝（AUD-155）
+    const previewRollback = await rollbackDeploySync(
+      root,
+      ctx,
+      {
+        target: { ...target, branch: 'preview', environment: 'preview' as const },
+        credentials: creds,
+        remoteDeploymentId: 'dep-prev',
+      },
+      opts,
+    );
+    expect(previewRollback.ok).toBe(false);
+    expect(rollbackCalledIds).toEqual(['dep-v1']);
   });
 
   it('GitHub Pages：校验 push 权限、仅清理受管旧文件且完整保留 README.md 与 CNAME，并支持正向提交退回', async () => {
@@ -805,5 +819,169 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     expect(stderrOutput).toContain('REQ-ENV-1');
     assertNoSecrets(stderrOutput);
     expect(stdoutChunks).toHaveLength(0);
+  });
+
+  it('回归：GitHub /pages 403 降为告警、截断目录树与空仓库 409 拦截、OSS 200 坏清单与 DeleteResult Error 拦截', async () => {
+    const root = await copyMinimalFixture('deploy-sync-edge-regressions');
+    createdDirs.push(root);
+    await upgradeDirToV2(root);
+    await deriveOriginals(root);
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const ctx = { cwd: root, deps, json: true } as const;
+    const built = await runBuild(ctx, {
+      global: { root, waitSeconds: 0, noCommit: true, quiet: true },
+      build: { locales: [], preview: false, allowPartial: false },
+    });
+    expect(built.failure).toBeUndefined();
+
+    const ghTarget = {
+      platform: 'github-pages' as const,
+      owner: 'demo',
+      repo: 'photos',
+      branch: 'gh-pages',
+      publishDir: '/' as const,
+    };
+    const ghCreds = { token: 'ghp_test_token_1234567890' };
+
+    // 1. /pages 403 -> warning, truncated: true -> throw
+    const ghTruncatedFetch: typeof fetch = (input) => {
+      const u = urlOf(input);
+      if (u.endsWith('/repos/demo/photos')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ permissions: { push: true } }), { status: 200 }),
+        );
+      }
+      if (u.endsWith('/repos/demo/photos/pages')) {
+        return Promise.resolve(new Response('Forbidden', { status: 403 }));
+      }
+      if (u.includes('/git/ref/heads/')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ object: { sha: 'c1' } }), { status: 200 }),
+        );
+      }
+      if (u.endsWith('/git/commits/c1')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ tree: { sha: 't1' } }), { status: 200 }),
+        );
+      }
+      if (u.includes('/git/trees/t1')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ tree: [], truncated: true }), { status: 200 }),
+        );
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }));
+    };
+
+    const ghPre = await preflightDeploySync(root, ctx, ghTarget, ghCreds, {
+      fetchImpl: ghTruncatedFetch,
+    });
+    expect(ghPre.ok).toBe(true);
+    expect(ghPre.notices.some((n) => n.code === 'github.pages_permission_limited')).toBe(true);
+    await expect(
+      planDeploySync(root, ctx, ghTarget, ghCreds, { fetchImpl: ghTruncatedFetch }),
+    ).rejects.toThrow(/truncated/iu);
+
+    // 2. GitHub empty repo 409
+    const ghEmptyFetch: typeof fetch = (input) => {
+      const u = urlOf(input);
+      if (u.endsWith('/repos/demo/photos')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ permissions: { push: true } }), { status: 200 }),
+        );
+      }
+      if (u.endsWith('/repos/demo/photos/pages')) {
+        return Promise.resolve(new Response('Not Found', { status: 404 }));
+      }
+      if (u.includes('/git/ref/heads/')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ message: 'Git Repository is empty.' }), { status: 409 }),
+        );
+      }
+      return Promise.resolve(new Response('not found', { status: 404 }));
+    };
+    await expect(
+      planDeploySync(root, ctx, ghTarget, ghCreds, { fetchImpl: ghEmptyFetch }),
+    ).rejects.toThrow(/完全为空/u);
+
+    // 3. OSS HTTP 200 corrupt manifest -> throw
+    const ossTarget = {
+      platform: 'alibaba-oss' as const,
+      region: 'cn-hangzhou',
+      bucket: 'demo-photos',
+    };
+    const ossCreds = { accessKeyId: 'LTAI_TEST_ID_1234', accessKeySecret: 'oss_secret_5678' };
+    const ossCorruptFetch: typeof fetch = (input) => {
+      const u = urlOf(input);
+      if (new URL(u).searchParams.has('website')) {
+        return Promise.resolve(
+          new Response(
+            '<WebsiteConfiguration><SupportSubDir>true</SupportSubDir></WebsiteConfiguration>',
+            {
+              status: 200,
+            },
+          ),
+        );
+      }
+      if (u.includes(MANAGED_MANIFEST_FILE)) {
+        return Promise.resolve(new Response('{corrupt', { status: 200 }));
+      }
+      return Promise.resolve(new Response('', { status: 200 }));
+    };
+    await expect(
+      planDeploySync(root, ctx, ossTarget, ossCreds, { fetchImpl: ossCorruptFetch }),
+    ).rejects.toThrow(/损坏或包含非法路径/u);
+
+    // 4. OSS batch delete HTTP 200 with <DeleteResult><Error> -> sync fails explicitly
+    const oldManifest = JSON.stringify({
+      schemaVersion: 1,
+      platform: 'alibaba-oss',
+      updatedAt: '2026-12-01T00:00:00.000Z',
+      files: {
+        'stale-old.html': {
+          sha256: 'a'.repeat(64),
+          cacheControl: 'no-cache',
+          contentType: 'text/html; charset=utf-8',
+        },
+      },
+    });
+    const ossPartialDelFetch: typeof fetch = (input, init) => {
+      const u = urlOf(input);
+      const parsed = new URL(u);
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (parsed.searchParams.has('website')) {
+        return Promise.resolve(
+          new Response(
+            '<WebsiteConfiguration><SupportSubDir>true</SupportSubDir></WebsiteConfiguration>',
+            {
+              status: 200,
+            },
+          ),
+        );
+      }
+      if (method === 'GET' && u.includes(MANAGED_MANIFEST_FILE)) {
+        return Promise.resolve(new Response(oldManifest, { status: 200 }));
+      }
+      if (method === 'POST' && parsed.searchParams.has('delete')) {
+        return Promise.resolve(
+          new Response(
+            '<DeleteResult><Error><Key>stale-old.html</Key><Code>AccessDenied</Code></Error></DeleteResult>',
+            { status: 200 },
+          ),
+        );
+      }
+      return Promise.resolve(new Response('', { status: 200 }));
+    };
+    const syncRes = await executeDeploySync(
+      root,
+      ctx,
+      { target: ossTarget, credentials: ossCreds },
+      { fetchImpl: ossPartialDelFetch, skipLiveVerify: true },
+    );
+    expect(syncRes.ok).toBe(false);
+    expect(syncRes.error).toContain('部分失败');
+    expect(syncRes.error).toContain('stale-old.html');
   });
 });

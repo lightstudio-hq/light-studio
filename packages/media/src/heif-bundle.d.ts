@@ -24,6 +24,7 @@ declare module 'libheif-js/libheif-wasm/libheif-bundle.mjs' {
 
   export interface HeifContext {
     delete(): void;
+    readonly $$?: HeifEmbindHandleInner;
   }
 
   export interface HeifImageHandle {
@@ -110,6 +111,7 @@ declare module 'libheif-js/libheif-wasm/libheif-bundle.mjs' {
 
   export interface LibheifModule {
     readonly HEAPU8?: Uint8Array;
+    readonly HEAP32?: Int32Array;
     readonly heif_error_code: HeifErrorCodeMap;
     readonly heif_colorspace: HeifColorspaceMap;
     readonly heif_chroma: HeifChromaMap;
@@ -138,6 +140,19 @@ declare module 'libheif-js/libheif-wasm/libheif-bundle.mjs' {
       handlePtr: number,
       typeFilterPtr: number,
     ) => number;
+    readonly _heif_image_handle_get_color_profile_type?: (handlePtr: number) => number;
+    readonly _heif_image_handle_get_raw_color_profile_size?: (handlePtr: number) => number;
+    readonly _heif_image_handle_get_raw_color_profile?: (
+      sretPtr: number,
+      handlePtr: number,
+      outDataPtr: number,
+    ) => void;
+    readonly _heif_context_get_primary_image_ID?: (
+      sretPtr: number,
+      ctxPtr: number,
+      outIdPtr: number,
+    ) => void;
+    readonly _heif_item_get_item_type?: (ctxPtr: number, itemId: number) => number;
   }
 
   export default function libheifFactory(options?: Record<string, unknown>): LibheifModule;

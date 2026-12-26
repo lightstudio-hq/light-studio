@@ -53,7 +53,7 @@ export function interpolate(
 ): string {
   const separator = listSeparator(locale);
   return template.replace(PLACEHOLDER_PATTERN, (match: string, name: string): string => {
-    const value = params?.[name];
+    const value = params !== undefined && Object.hasOwn(params, name) ? params[name] : undefined;
     if (value === undefined) {
       return match;
     }

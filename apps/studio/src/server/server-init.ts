@@ -47,7 +47,10 @@ export const DEFAULT_PROJECT_GITIGNORE = [
   '.studio/',
   '.trash/',
   'dist/',
+  'exports/',
+  'checks/',
   'assets/originals/',
+  'assets/public/',
   '',
 ].join('\n');
 
@@ -193,6 +196,7 @@ export async function initServerProject(options: {
   readonly hub: EventHub;
   readonly mutex: ServerLifecycleMutex;
   readonly kernelDepsOverride?: KernelDeps;
+  readonly beforeMove?: () => Promise<void>;
 }): Promise<ServiceResult<ServerSiteInitPayload>> {
   const parsed = parseServerSiteInitRequest(options.input);
   if (!parsed.ok) {
@@ -264,6 +268,14 @@ export async function initServerProject(options: {
 
       const value = outcome.value as { readonly created?: readonly string[] } | undefined;
       const createdCount = Array.isArray(value?.created) ? value.created.length : 0;
+
+      if (options.beforeMove !== undefined) {
+        try {
+          await options.beforeMove();
+        } catch (error) {
+          return ioFailure(error);
+        }
+      }
 
       const entries = (await readdir(stagingRoot)).filter(
         (name) => name !== '.studio' && name !== '.lock',

@@ -393,18 +393,28 @@ function localeArtifactPath(locale: string, address: string): string {
   return `${locale}/${pageArtifactPath(address === '' ? 'index' : address)}`;
 }
 
+function escapeStyleText(text: string): string {
+  return text.replace(/<\/style/giu, '<\\/style');
+}
+
 function alternateLinks(page: ComposedPage, ctx: RenderContext): ReactElement[] {
+  const distinctLocales = new Set(page.hreflang.map((entry) => entry.locale));
+  const useLocalePrefix = distinctLocales.size > 1 || ctx.hreflangBasePath !== undefined;
+  const hrefCtx =
+    ctx.hreflangBasePath === undefined ? ctx : { ...ctx, basePath: ctx.hreflangBasePath };
   return page.hreflang.map((entry) =>
     create('link', {
       key: `${entry.locale}-${entry.address}`,
       rel: 'alternate',
       hrefLang: entry.locale,
-      // from / to 都用 dist 根相对（from 也要拼语言段，否则自指条目会算成
-      // `<locale>/<locale>/…`），相对推导交给唯一的 resolveHref（§8）。
+      // 多语言或显式 hreflangBasePath 时 from / to 都用 dist 根相对（拼语言段）；
+      // 单语言时保持页自身相对路径，避免生成不存在的 `<locale>/...` 目录。
       href: internalHref(
-        `${page.locale}/${page.path}`,
-        localeArtifactPath(entry.locale, entry.address),
-        ctx,
+        useLocalePrefix ? `${page.locale}/${page.path}` : page.path,
+        useLocalePrefix
+          ? localeArtifactPath(entry.locale, entry.address)
+          : pageArtifactPath(entry.address === '' ? 'index' : entry.address),
+        hrefCtx,
       ),
     }),
   );
@@ -426,7 +436,7 @@ function tokenStyle(
     return null;
   }
   return create('style', {
-    dangerouslySetInnerHTML: { __html: `:root{${declarations.join('')}}` },
+    dangerouslySetInnerHTML: { __html: escapeStyleText(`:root{${declarations.join('')}}`) },
   });
 }
 
@@ -441,7 +451,10 @@ function headElement(input: DocumentInput, bundle: TemplateBundle): ReactElement
     page.indexable ? null : create('meta', { name: 'robots', content: 'noindex' }),
     ...alternateLinks(page, ctx),
     ...bundle.styles.map((style) =>
-      create('style', { key: style.path, dangerouslySetInnerHTML: { __html: style.text } }),
+      create('style', {
+        key: style.path,
+        dangerouslySetInnerHTML: { __html: escapeStyleText(style.text) },
+      }),
     ),
     tokenStyle(ctx, bundle.manifest.tokens.defaults),
   );

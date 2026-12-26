@@ -6,6 +6,7 @@ import {
   MANAGED_MANIFEST_FILE,
   PROTECTED_REMOTE_FILES,
   collectDeployReadyBundle,
+  isSafeRemoteRelativePath,
 } from '../manifest.js';
 import {
   formatOssV4SignatureDebug,
@@ -167,6 +168,7 @@ function parseOssManagedManifest(rawText: string): OssManagedManifest | null {
   }
   const files: Record<string, OssManagedFileMeta> = {};
   for (const [k, v] of Object.entries(rec['files'] as Record<string, unknown>)) {
+    if (!isSafeRemoteRelativePath(k)) return null;
     if (typeof v !== 'object' || v === null) return null;
     const f = v as Record<string, unknown>;
     if (
@@ -321,7 +323,13 @@ async function fetchRemoteOssManifest(
       options,
     });
   }
-  return parseOssManagedManifest(await res.text());
+  const parsed = parseOssManagedManifest(await res.text());
+  if (parsed === null) {
+    throw new Error(
+      '远端 OSS 受管清单 .psb-sync-manifest.json 损坏或包含非法路径，已中止同步以防误删或覆盖文件。',
+    );
+  }
+  return parsed;
 }
 
 function diffAgainstOssManifest(
@@ -569,6 +577,20 @@ async function applyFilesToOss(
           options,
         });
       }
+      const delBody = await delRes.text().catch(() => '');
+      if (/<Error\b[\s\S]*?<\/Error>/iu.test(delBody)) {
+        const errorDetails = [...delBody.matchAll(/<Error\b[^>]*>([\s\S]*?)<\/Error>/giu)].map(
+          (match) => {
+            const inner = match[1] ?? '';
+            const key = /<Key>([\s\S]*?)<\/Key>/iu.exec(inner)?.[1]?.trim() ?? 'unknown';
+            const code = /<Code>([\s\S]*?)<\/Code>/iu.exec(inner)?.[1]?.trim() ?? 'Error';
+            return `${key} (${code})`;
+          },
+        );
+        throw new Error(
+          `OSS 清理过期受管文件时发生部分失败：${sanitizeSecretText(errorDetails.join(', '), [creds.accessKeyId, creds.accessKeySecret])}`,
+        );
+      }
     }
     onProgress?.({ phase: 'cleanup', done: diff.deleted.length, total: diff.deleted.length });
   }
@@ -632,7 +654,8 @@ export async function syncAlibabaOss(
   editionTag?: string,
 ): Promise<{
   readonly url: string;
-  readonly snapshotId: string;
+  readonly snapshotId?: string;
+  readonly snapshotWarning?: string;
   readonly uploadedCount: number;
   readonly deletedCount: number;
   readonly skippedCount: number;
@@ -650,20 +673,32 @@ export async function syncAlibabaOss(
 
   onProgress?.({ phase: 'diff', done: 0, total: collected.files.length });
   const applied = await applyFilesToOss(target, creds, collected.files, options, onProgress);
-  const snapshotId = newId();
-  await saveDeploySnapshot(root, {
-    snapshotId,
-    platform: 'alibaba-oss',
-    targetKey: targetKeyForOss(target),
-    ...(editionTag === undefined ? {} : { editionTag }),
-    files: collected.files,
-    now,
-  });
-  return {
-    ...applied,
-    snapshotId,
-    filesCount: collected.files.length,
-  };
+  const candidateSnapshotId = newId();
+  try {
+    await saveDeploySnapshot(root, {
+      snapshotId: candidateSnapshotId,
+      platform: 'alibaba-oss',
+      targetKey: targetKeyForOss(target),
+      ...(editionTag === undefined ? {} : { editionTag }),
+      files: collected.files,
+      now,
+    });
+    return {
+      ...applied,
+      snapshotId: candidateSnapshotId,
+      filesCount: collected.files.length,
+    };
+  } catch (error) {
+    const detail = sanitizeSecretText(error instanceof Error ? error.message : String(error), [
+      creds.accessKeyId,
+      creds.accessKeySecret,
+    ]);
+    return {
+      ...applied,
+      snapshotWarning: `远端 OSS 同步已完成，但保存本地恢复快照失败：${detail}`,
+      filesCount: collected.files.length,
+    };
+  }
 }
 
 export async function rollbackAlibabaOss(

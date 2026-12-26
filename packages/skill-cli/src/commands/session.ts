@@ -23,6 +23,7 @@ import {
   lockFilePath,
   readLockInfo,
   readSchemaVersion,
+  releaseLockIfMatches,
   resolveWritePermission,
   type ExclusiveLockAcquireResult,
   type LockInfo,
@@ -204,7 +205,11 @@ async function runEnd(ctx: CommandContext, input: SessionInput): Promise<Command
     return failed(usageError({ arg: '--session', expected: '必填', received: '' }));
   }
 
-  const outcome = await finishAiSession(root, { sessionId, deps: ctx.deps });
+  const outcome = await finishAiSession(root, {
+    sessionId,
+    deps: ctx.deps,
+    noCommit: input.global.noCommit,
+  });
   if (!outcome.ok) {
     return failed(outcome.failure);
   }
@@ -250,9 +255,20 @@ async function runForceUnlock(ctx: CommandContext, input: SessionInput): Promise
   const parsed = await readLockInfo(root);
   const lock = parsed.ok && parsed.value !== null ? toLockSnapshot(parsed.value) : null;
 
-  const removeFailure = await removeLockFile(root);
-  if (removeFailure !== null) {
-    return failed(removeFailure);
+  if (parsed.ok && parsed.value !== null) {
+    try {
+      const released = await releaseLockIfMatches(root, parsed.value);
+      if (!released) {
+        return failed(lockedError(lock));
+      }
+    } catch (error) {
+      return failed(envFailureFor(error));
+    }
+  } else {
+    const removeFailure = await removeLockFile(root);
+    if (removeFailure !== null) {
+      return failed(removeFailure);
+    }
   }
 
   if (input.session.reason !== undefined) {

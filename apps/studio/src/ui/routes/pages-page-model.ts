@@ -916,8 +916,9 @@ export function linkPageFrontmatterTarget(
     }
   }
 
-  // 2) 未指定具体槽位或兜底：优先往第一个带 `links` 槽位的板块追加（若尚无指向同一页面）
+  // 2) 未指定具体槽位或兜底：优先往第一个带 `links` 槽位的非系统板块追加（若尚无指向同一页面）
   for (const block of nextBlocks) {
+    if (block['source'] === 'system') continue;
     const bindings = block['bindings'];
     if (!isRecord(bindings)) continue;
     for (const slot of Object.values(bindings)) {
@@ -941,9 +942,10 @@ export function linkPageFrontmatterTarget(
     }
   }
 
-  // 3) 其次找一个未占用的 blockLink 槽位（不覆写既有非页面 / 他页跳转）
+  // 3) 其次找一个未占用的非系统 blockLink 槽位（不覆写既有非页面 / 他页跳转）
   let hadOccupiedNonPage = false;
   for (const block of nextBlocks) {
+    if (block['source'] === 'system') continue;
     const existing = block['blockLink'];
     if (existing === undefined) {
       block['clickAction'] = 'link';

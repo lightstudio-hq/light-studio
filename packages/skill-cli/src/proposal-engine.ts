@@ -229,6 +229,7 @@ export interface StagedPrototypeUpdate {
 }
 
 export interface PendingPublishAction {
+  readonly itemId?: string;
   readonly mode: 'build' | 'publish';
   readonly locales: readonly string[];
   readonly allowPartial: boolean;
@@ -735,15 +736,43 @@ function applyItemToMemoryState(state: MemorySiteState, item: ProposalItem): voi
           nextSite.author = patch['author'];
         }
         if (isRecord(patch?.['footer'])) {
-          nextSite.footer = applyLocalizedPatch(nextSite.footer, patch['footer']);
+          const mergedFooter = applyLocalizedPatch(nextSite.footer, patch['footer']);
+          for (const [loc, val] of Object.entries(patch['footer'])) {
+            if (typeof val === 'string' && val.trim() === '') {
+              delete mergedFooter[loc];
+            }
+          }
+          nextSite.footer = mergedFooter;
         }
         if (Array.isArray(patch?.['footerLinks'])) {
           if (patch['footerLinks'].length === 0) {
             delete nextSite.footerLinks;
           } else {
-            nextSite.footerLinks = structuredClone(
-              patch['footerLinks'],
-            ) as ProjectV2['site']['footerLinks'];
+            nextSite.footerLinks = patch['footerLinks'].map((entry: unknown) => {
+              if (!isRecord(entry) || !isRecord(entry['label'])) {
+                return structuredClone(entry);
+              }
+              const rawLabel = entry['label'];
+              if (Object.values(rawLabel).some((val) => typeof val !== 'string')) {
+                return structuredClone(entry);
+              }
+              const normalizedLabel: Record<string, string> = {};
+              for (const [loc, val] of Object.entries(rawLabel)) {
+                const trimmed = (val as string).trim();
+                if (trimmed !== '') {
+                  normalizedLabel[loc] = trimmed;
+                }
+              }
+              const normalizedEntry: Record<string, unknown> = {
+                ...structuredClone(entry),
+                label: normalizedLabel,
+                ...(typeof entry['url'] === 'string' ? { url: entry['url'].trim() } : {}),
+              };
+              if (normalizedEntry['icon'] === undefined || normalizedEntry['icon'] === 'none') {
+                delete normalizedEntry['icon'];
+              }
+              return normalizedEntry;
+            }) as ProjectV2['site']['footerLinks'];
           }
         }
         const nextSettings = { ...state.project.settings };
@@ -1026,6 +1055,7 @@ function applyItemToMemoryState(state: MemorySiteState, item: ProposalItem): voi
       const noCommit = patch?.['noCommit'] === true;
       const platform = typeof patch?.['platform'] === 'string' ? patch['platform'] : undefined;
       state.pendingPublishes.push({
+        itemId: item.id,
         mode,
         locales,
         allowPartial,
@@ -1865,6 +1895,37 @@ export async function commitMemorySiteStateToDisk(
 > {
   const touched = new Set<string>();
   const nowIso = deps.now().toISOString();
+  const undoActions: Array<() => Promise<void>> = [];
+
+  const captureFileUndo = async (absPath: string): Promise<void> => {
+    let previous: Buffer | null = null;
+    try {
+      previous = await readFile(absPath);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code !== 'ENOENT') {
+        throw error;
+      }
+    }
+    undoActions.push(async () => {
+      if (previous === null) {
+        await rm(absPath, { force: true });
+      } else {
+        await writeFile(absPath, previous);
+      }
+    });
+  };
+
+  const runUndo = async (): Promise<readonly string[]> => {
+    const errors: string[] = [];
+    for (let i = undoActions.length - 1; i >= 0; i -= 1) {
+      try {
+        await undoActions[i]!();
+      } catch (undoErr) {
+        errors.push(undoErr instanceof Error ? undoErr.message : String(undoErr));
+      }
+    }
+    return errors;
+  };
 
   // 1. 先写入更新文件（作品 / 合集 / 页面 / project.json），解除旧引用后再执行删除进回收区
   try {
@@ -1872,19 +1933,21 @@ export async function commitMemorySiteStateToDisk(
       const entry = state.works.get(workId);
       if (entry === undefined) continue;
       const rel = `content/works/${workId}.md`;
-      await writeTextAtomic(
-        join(worksDirPath(root), `${workId}.md`),
-        writeFrontMatter(entry.work, entry.body),
-      );
+      const abs = join(worksDirPath(root), `${workId}.md`);
+      await captureFileUndo(abs);
+      await writeTextAtomic(abs, writeFrontMatter(entry.work, entry.body));
       touched.add(rel);
     }
 
     if (state.touchedCollections) {
-      await writeTextAtomic(collectionsFilePath(root), canonicalJson(state.collections));
+      const abs = collectionsFilePath(root);
+      await captureFileUndo(abs);
+      await writeTextAtomic(abs, canonicalJson(state.collections));
       touched.add('content/collections.json');
     }
 
     if (state.touchedAssets) {
+      await captureFileUndo(join(root, 'content', 'assets.json'));
       await writeAssetsIndex(root, state.assets);
       touched.add('content/assets.json');
       const allWorks = [...state.works.values()].map((entry) => entry.work);
@@ -1906,19 +1969,25 @@ export async function commitMemorySiteStateToDisk(
       const entry = state.pages.get(pageId);
       if (entry === undefined) continue;
       const rel = `content/pages/${pageId}.md`;
-      await writeTextAtomic(
-        join(pagesDirPath(root), `${pageId}.md`),
-        writeFrontMatter(entry.page, entry.body),
-      );
+      const abs = join(pagesDirPath(root), `${pageId}.md`);
+      await captureFileUndo(abs);
+      await writeTextAtomic(abs, writeFrontMatter(entry.page, entry.body));
       touched.add(rel);
     }
 
     if (state.touchedProject) {
+      await captureFileUndo(join(root, PROJECT_FILE_NAME));
       await writeProjectV2(root, state.project);
       touched.add(PROJECT_FILE_NAME);
     }
 
     for (const stagedEntry of state.stagedBlocks.values()) {
+      const targetDir = projectBlockDirPath(root, stagedEntry.blockId, stagedEntry.version);
+      for (const [name, content] of Object.entries(stagedEntry.files)) {
+        if (content !== undefined) {
+          await captureFileUndo(join(targetDir, name));
+        }
+      }
       const writtenBlockPaths = await writeStagedBlockFilesToDisk(
         root,
         stagedEntry.blockId,
@@ -1933,6 +2002,10 @@ export async function commitMemorySiteStateToDisk(
     for (const protoUpdate of state.stagedProtoUpdates.values()) {
       const existingProto = await readPrototype(root, protoUpdate.protoId).catch(() => null);
       if (existingProto !== null) {
+        const prevManifest = existingProto.manifest;
+        undoActions.push(async () => {
+          await writePrototypeFiles(root, protoUpdate.protoId, { manifest: prevManifest });
+        });
         await writePrototypeFiles(root, protoUpdate.protoId, {
           manifest: {
             ...existingProto.manifest,
@@ -1945,36 +2018,68 @@ export async function commitMemorySiteStateToDisk(
       }
     }
   } catch (error) {
+    const rollbackErrors = await runUndo();
+    if (rollbackErrors.length > 0) {
+      const baseMsg = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        failure: ioFailureOf(
+          new Error(`${baseMsg}; rollback failed: ${rollbackErrors.join('; ')}`),
+        ),
+      };
+    }
     return { ok: false, failure: ioFailureOf(error) };
   }
 
   // 2. 再执行删除（经 project-io `.trash/` 写路径保证牵连与 .gitignore 正确）
+  const movedTrashIds: string[] = [];
   for (const workId of state.deletedWorkIds) {
     const res = await moveWorkToTrash(root, { id: workId, deletedAt: nowIso });
     if (!res.ok) {
+      const rollbackErrors = await runUndo();
+      const suffix =
+        movedTrashIds.length > 0 || rollbackErrors.length > 0
+          ? ` (movedTrash=${movedTrashIds.join(',')}; rollbackErrors=${rollbackErrors.join('; ')})`
+          : '';
       return {
         ok: false,
-        failure: preconditionError('invalid-state', `content/works/${workId}.md`),
+        failure: preconditionError('invalid-state', `content/works/${workId}.md${suffix}`),
       };
     }
+    movedTrashIds.push(workId);
     for (const p of res.record.changedPaths) touched.add(p);
     touched.add(res.record.originalPath);
   }
   for (const colId of state.deletedCollectionIds) {
     const res = await moveCollectionToTrash(root, { id: colId, deletedAt: nowIso });
     if (!res.ok) {
-      return { ok: false, failure: preconditionError('invalid-state', 'content/collections.json') };
+      const rollbackErrors = await runUndo();
+      const suffix =
+        movedTrashIds.length > 0 || rollbackErrors.length > 0
+          ? ` (movedTrash=${movedTrashIds.join(',')}; rollbackErrors=${rollbackErrors.join('; ')})`
+          : '';
+      return {
+        ok: false,
+        failure: preconditionError('invalid-state', `content/collections.json${suffix}`),
+      };
     }
+    movedTrashIds.push(colId);
     for (const p of res.record.changedPaths) touched.add(p);
   }
   for (const pageId of state.deletedPageIds) {
     const res = await movePageToTrash(root, { id: pageId, deletedAt: nowIso });
     if (!res.ok) {
+      const rollbackErrors = await runUndo();
+      const suffix =
+        movedTrashIds.length > 0 || rollbackErrors.length > 0
+          ? ` (movedTrash=${movedTrashIds.join(',')}; rollbackErrors=${rollbackErrors.join('; ')})`
+          : '';
       return {
         ok: false,
-        failure: preconditionError('invalid-state', `content/pages/${pageId}.md`),
+        failure: preconditionError('invalid-state', `content/pages/${pageId}.md${suffix}`),
       };
     }
+    movedTrashIds.push(pageId);
     for (const p of res.record.changedPaths) touched.add(p);
     touched.add(res.record.originalPath);
   }
@@ -1985,9 +2090,14 @@ export async function commitMemorySiteStateToDisk(
       newId: deps.newId,
     });
     if (!recorded.ok) {
+      const rollbackErrors = await runUndo();
+      const suffix =
+        movedTrashIds.length > 0 || rollbackErrors.length > 0
+          ? ` (movedTrash=${movedTrashIds.join(',')}; rollbackErrors=${rollbackErrors.join('; ')})`
+          : '';
       return {
         ok: false,
-        failure: preconditionError('invalid-state', '.studio/deployments.json'),
+        failure: preconditionError('invalid-state', `.studio/deployments.json${suffix}`),
       };
     }
   }
@@ -2008,6 +2118,7 @@ export interface ApplyProposalOptions {
   readonly expectedRevision?: string;
   readonly noCommit?: boolean;
   readonly sessionId?: string;
+  readonly requireAutoTier?: boolean;
 }
 
 const NON_SOURCE_MUTATING_OPERATIONS: ReadonlySet<ProposalOperationKind> = new Set([
@@ -2096,6 +2207,21 @@ export async function applyProposal(
       const pendingGate = await pendingHistoryGate(root);
       if (pendingGate !== null) {
         return { ok: false, failure: pendingGate };
+      }
+      if (options.requireAutoTier === true) {
+        const policy = await readAiPolicy(root, deps.now);
+        if (!policy.ok || policy.value.safetyTier !== 'auto') {
+          return {
+            ok: false,
+            failure: {
+              errorKind: 'precondition',
+              precondition: {
+                reason: 'human-approval-required',
+                path: '.studio/ai-policy.json',
+              },
+            },
+          };
+        }
       }
 
       const freshRead = await readProposal(root, proposalId);
@@ -2278,7 +2404,8 @@ export async function applyProposal(
   const { deferred } = locked.value;
   const cmdCtx = { cwd: root, deps, json: true };
   const publishResults: Record<string, unknown>[] = [];
-  for (const action of deferred.pendingPublishes) {
+  for (let idx = 0; idx < deferred.pendingPublishes.length; idx += 1) {
+    const action = deferred.pendingPublishes[idx]!;
     const global = {
       root,
       waitSeconds: 0,
@@ -2304,6 +2431,48 @@ export async function applyProposal(
             },
           });
     if (outcome.failure !== undefined) {
+      const pendingItemIds = new Set(
+        deferred.pendingPublishes
+          .slice(idx)
+          .map((pending) => pending.itemId)
+          .filter((itemId): itemId is string => itemId !== undefined),
+      );
+      const committedIds = new Set(
+        [...deferred.allAppliedIds].filter((itemId) => !pendingItemIds.has(itemId)),
+      );
+      const partialStatus: ProposalRecord['status'] =
+        committedIds.size > 0 ? 'partially-applied' : deferred.proposal.status;
+      await withWriteLock(
+        root,
+        {
+          appVersion: deps.appVersion,
+          ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+        },
+        { waitSeconds: 0, purpose: 'block-project' },
+        async () => {
+          const revRes = await computeContentRevision(root, deps.now);
+          const resolvedRev = revRes.ok ? revRes.value.revision : deferred.currentRevision;
+          const partialItems: ProposalItem[] = deferred.proposal.items.map((item) => {
+            if (committedIds.has(item.id)) {
+              return { ...item, status: 'applied' };
+            }
+            if (item.status === 'discarded') {
+              return item;
+            }
+            return { ...item, status: 'pending' };
+          });
+          const partialProposal: ProposalRecord = {
+            ...deferred.proposal,
+            status: partialStatus,
+            baseRevision: resolvedRev,
+            updatedAt: deps.now().toISOString(),
+            items: partialItems,
+            appliedItemIds: [...committedIds],
+            ...(deferred.commitId === null ? {} : { commitId: deferred.commitId }),
+          };
+          await writeProposal(root, partialProposal);
+        },
+      );
       return { ok: false, failure: outcome.failure };
     }
     publishResults.push({
@@ -2367,49 +2536,67 @@ export async function discardProposal(
   root: string,
   proposalId: string,
   deps: KernelDeps,
+  options: { readonly sessionId?: string } = {},
 ): Promise<
   | { readonly ok: true; readonly value: { readonly proposal: ProposalRecord } }
   | { readonly ok: false; readonly failure: CliFailure }
 > {
-  const read = await readProposal(root, proposalId);
-  if (!read.ok) {
-    return {
-      ok: false,
-      failure: usageError({
-        arg: 'proposalId',
-        expected: 'valid proposal id',
-        received: proposalId,
-      }),
-    };
+  const locked = await withWriteLock(
+    root,
+    {
+      appVersion: deps.appVersion,
+      ...(options.sessionId === undefined ? {} : { sessionId: options.sessionId }),
+    },
+    { waitSeconds: 0, purpose: 'block-project' },
+    async (): Promise<
+      | { readonly ok: true; readonly value: { readonly proposal: ProposalRecord } }
+      | { readonly ok: false; readonly failure: CliFailure }
+    > => {
+      const read = await readProposal(root, proposalId);
+      if (!read.ok) {
+        return {
+          ok: false,
+          failure: usageError({
+            arg: 'proposalId',
+            expected: 'valid proposal id',
+            received: proposalId,
+          }),
+        };
+      }
+      if (read.value === null) {
+        return {
+          ok: false,
+          failure: preconditionError('not-found', `.studio/ai-proposals/${proposalId}.json`),
+        };
+      }
+      const proposal = read.value;
+      if (proposal.status === 'applied') {
+        return {
+          ok: false,
+          failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+        };
+      }
+      const updated: ProposalRecord = {
+        ...proposal,
+        status: 'discarded',
+        updatedAt: deps.now().toISOString(),
+        items: proposal.items.map((item) => ({
+          ...item,
+          status: item.status === 'applied' ? 'applied' : 'discarded',
+        })),
+      };
+      const saved = await writeProposal(root, updated);
+      if (!saved.ok) {
+        return {
+          ok: false,
+          failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
+        };
+      }
+      return { ok: true, value: { proposal: saved.value } };
+    },
+  );
+  if (!locked.ok) {
+    return { ok: false, failure: locked.failure };
   }
-  if (read.value === null) {
-    return {
-      ok: false,
-      failure: preconditionError('not-found', `.studio/ai-proposals/${proposalId}.json`),
-    };
-  }
-  const proposal = read.value;
-  if (proposal.status === 'applied') {
-    return {
-      ok: false,
-      failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
-    };
-  }
-  const updated: ProposalRecord = {
-    ...proposal,
-    status: 'discarded',
-    updatedAt: deps.now().toISOString(),
-    items: proposal.items.map((item) => ({
-      ...item,
-      status: item.status === 'applied' ? 'applied' : 'discarded',
-    })),
-  };
-  const saved = await writeProposal(root, updated);
-  if (!saved.ok) {
-    return {
-      ok: false,
-      failure: preconditionError('invalid-state', `.studio/ai-proposals/${proposalId}.json`),
-    };
-  }
-  return { ok: true, value: { proposal: saved.value } };
+  return locked.value;
 }

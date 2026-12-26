@@ -246,7 +246,7 @@ export function hasVaultSecretForPlatform(
   if (vaultHintsByPlatform !== undefined) {
     return vaultHintsByPlatform[entryPlatform] !== undefined;
   }
-  return entryPlatform === activePlatform ? activeHint !== null : activeHint !== null;
+  return entryPlatform === activePlatform && activeHint !== null;
 }
 
 export function resolveTargetForRollback(

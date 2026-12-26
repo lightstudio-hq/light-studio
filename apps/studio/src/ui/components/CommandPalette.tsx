@@ -4,21 +4,24 @@
  * - 支持方向键选择、回车跳转、Esc 关闭与四语界标；
  * - 跳转复用 hash 路由，自动触发 `BEFORE_ROUTE_CHANGE` 守卫。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, ReactElement } from 'react';
 import {
   CloseIcon,
   CollectionIcon,
+  ESCAPE_LAYER_PRIORITY,
   FileTextIcon,
   InboxIcon,
   NavIcon,
   PhotoIcon,
   SearchIcon,
+  useEscapeLayer,
   type NavIconName,
 } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage } from '../app/messages.js';
 import type { CollectionSummaryView, PageSummaryView, WorkSummaryView } from '../data/types.js';
+import { useDialogFocus } from '../hooks/use-dialog-focus.js';
 import {
   buildCommandPaletteItems,
   filterCommandPaletteItems,
@@ -77,12 +80,30 @@ function renderPaletteItemIcon(item: CommandPaletteItem): ReactElement {
 export function CommandPalette(props: CommandPaletteProps): ReactElement | null {
   const lang = useUiLanguage();
   const copy = pickText(PALETTE_COPY, lang);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
-  const prevOpenRef = useRef(false);
-  const returnFocusRef = useRef<HTMLElement | null>(null);
+  const listboxId = useId();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
+  const [prevOpen, setPrevOpen] = useState(props.open);
+  if (prevOpen !== props.open) {
+    setPrevOpen(props.open);
+    setQuery('');
+    setActiveIndex(0);
+  }
+  useDialogFocus(dialogRef, props.open);
+
+  const handleClose = useCallback((): void => {
+    setQuery('');
+    setActiveIndex(0);
+    props.onClose();
+  }, [props]);
+
+  useEscapeLayer(props.open, ESCAPE_LAYER_PRIORITY.modal, () => {
+    handleClose();
+    return true;
+  });
 
   const includeProposals = props.onOpenProposals !== undefined;
   const allItems = useMemo(
@@ -98,28 +119,6 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
   );
   const filtered = useMemo(() => filterCommandPaletteItems(allItems, query), [allItems, query]);
   const effectiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
-
-  useEffect(() => {
-    const wasOpen = prevOpenRef.current;
-    prevOpenRef.current = props.open;
-    if (props.open && !wasOpen) {
-      returnFocusRef.current =
-        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
-          ? document.activeElement
-          : null;
-      setQuery('');
-      setActiveIndex(0);
-      inputRef.current?.focus();
-    } else if (!props.open && wasOpen) {
-      setQuery('');
-      setActiveIndex(0);
-      const target = returnFocusRef.current;
-      returnFocusRef.current = null;
-      if (target !== null && target.isConnected) {
-        target.focus();
-      }
-    }
-  }, [props.open]);
 
   useEffect(() => {
     if (!props.open) {
@@ -150,18 +149,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
     props.onNavigate(item.hash);
   };
 
-  const handleClose = (): void => {
-    setQuery('');
-    setActiveIndex(0);
-    props.onClose();
-  };
-
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      handleClose();
-      return;
-    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (filtered.length > 0) {
@@ -202,10 +190,16 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
       onKeyDown={handleKeyDown}
       role="dialog"
     >
-      <div className="psb-cmdk-panel">
+      <div className="psb-cmdk-panel" ref={dialogRef}>
         <div className="psb-cmdk-head">
           <SearchIcon className="psb-cmdk-search-icon" size={16} />
           <input
+            aria-activedescendant={
+              filtered.length > 0 ? `${listboxId}-opt-${String(effectiveIndex)}` : undefined
+            }
+            aria-autocomplete="list"
+            aria-controls={filtered.length > 0 ? listboxId : undefined}
+            aria-expanded={filtered.length > 0}
             aria-label={copy.placeholder}
             className="psb-cmdk-input"
             data-psb="command-palette-input"
@@ -215,6 +209,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
             }}
             placeholder={copy.placeholder}
             ref={inputRef}
+            role="combobox"
             type="search"
             value={query}
           />
@@ -234,26 +229,30 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
           </div>
         ) : (
           <ul
+            aria-label={copy.title}
             className="psb-cmdk-list"
             data-psb="command-palette-list"
+            id={listboxId}
             ref={listRef}
             role="listbox"
           >
             {filtered.map((item, idx) => (
-              <li key={item.id} role="option" aria-selected={idx === effectiveIndex}>
-                <button
-                  className="psb-cmdk-item-btn"
-                  data-active={idx === effectiveIndex ? 'true' : 'false'}
-                  data-psb={`cmdk-item-${item.id}`}
-                  onClick={() => choose(item)}
-                  type="button"
-                >
-                  <span className="psb-cmdk-item-main">
-                    {renderPaletteItemIcon(item)}
-                    <span>{item.label}</span>
-                  </span>
-                  <span className="psb-cmdk-kind">{copy.kindLabels[item.kind]}</span>
-                </button>
+              <li
+                aria-selected={idx === effectiveIndex}
+                className="psb-cmdk-item-btn"
+                data-active={idx === effectiveIndex ? 'true' : 'false'}
+                data-psb={`cmdk-item-${item.id}`}
+                id={`${listboxId}-opt-${String(idx)}`}
+                key={item.id}
+                onClick={() => choose(item)}
+                onMouseDown={(event) => event.preventDefault()}
+                role="option"
+              >
+                <span className="psb-cmdk-item-main">
+                  {renderPaletteItemIcon(item)}
+                  <span>{item.label}</span>
+                </span>
+                <span className="psb-cmdk-kind">{copy.kindLabels[item.kind]}</span>
               </li>
             ))}
           </ul>

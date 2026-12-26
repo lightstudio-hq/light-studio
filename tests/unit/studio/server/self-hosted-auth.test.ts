@@ -625,4 +625,71 @@ describe('自托管模式 ①：双模切换、/admin/ 托管、认证限流、H
     });
     expect(blockedGood.status).toBe(429);
   });
+
+  it('并发失败登录在退避等待前立即落锁，且忽略非受信对端的 X-Forwarded-Proto', async () => {
+    const { ServerAuthManager } = await import('../../../../apps/studio/src/server/server-auth.js');
+    const root = await createTypicalProject('auth-race-and-proxy');
+    dirs.push(root);
+    const manager = new ServerAuthManager({
+      root,
+      now: () => FIXED_NOW,
+      adminOrigin: 'https://photos.example.com',
+      authFailDelaysMs: [250],
+    });
+
+    // 非受信对端伪造 x-forwarded-proto: https 必须被拒（https-required）
+    const fakeProxyReq = {
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'photos.example.com',
+        host: 'photos.example.com',
+      },
+      socket: { remoteAddress: '203.0.113.55', encrypted: false },
+    } as never;
+    const spoofedSetup = await manager.setup(fakeProxyReq, { password: 'correct-password' });
+    expect(spoofedSetup.status).toBe(403);
+    expect(spoofedSetup.envelope).toMatchObject({
+      ok: false,
+      precondition: { reason: 'https-required' },
+    });
+
+    // 经受信本机代理完成 setup
+    const trustedReq = {
+      headers: {
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'photos.example.com',
+        'x-real-ip': '198.51.100.10',
+        host: 'photos.example.com',
+      },
+      socket: { remoteAddress: '127.0.0.1', encrypted: false },
+    } as never;
+    const setupOk = await manager.setup(trustedReq, { password: 'correct-password' });
+    expect(setupOk.status).toBe(200);
+
+    // 并发 6 次错密：第 5 次在 sleep 前立即落锁，第 6 次及紧随的正确口令均应被 429 拦截
+    const bursts = await Promise.all([
+      manager.login(trustedReq, { password: 'bad' }),
+      manager.login(trustedReq, { password: 'bad' }),
+      manager.login(trustedReq, { password: 'bad' }),
+      manager.login(trustedReq, { password: 'bad' }),
+      manager.login(trustedReq, { password: 'bad' }),
+      manager.login(trustedReq, { password: 'bad' }),
+    ]);
+    expect(bursts.some((r) => r.status === 429)).toBe(true);
+    const lockedGood = await manager.login(trustedReq, { password: 'correct-password' });
+    expect(lockedGood.status).toBe(429);
+  });
+
+  it('server-password.mjs init-password 支持在无 project.json 的空目录初始化密码', async () => {
+    const emptyRoot = await freshDir('empty-init-password');
+    dirs.push(emptyRoot);
+    const out = execFileSync(
+      process.execPath,
+      [SCRIPT_PATH, 'init-password', '--project', emptyRoot, '--password-stdin', '--json'],
+      { input: 'empty-dir-pass\n', encoding: 'utf8' },
+    );
+    const parsed = JSON.parse(out) as { ok: boolean; value: { authFile: string } };
+    expect(parsed.ok).toBe(true);
+    expect(existsSync(parsed.value.authFile)).toBe(true);
+  });
 });

@@ -102,22 +102,47 @@ function isTokenRecord(value: unknown): value is McpTokenRecord {
   );
 }
 
-async function readTokensStore(root: string): Promise<McpTokensStore> {
+export class McpTokenStoreCorruptError extends Error {
+  constructor(message = 'MCP token store is unreadable or corrupted') {
+    super(message);
+    this.name = 'McpTokenStoreCorruptError';
+  }
+}
+
+type ReadTokensStoreResult =
+  | { readonly ok: true; readonly store: McpTokensStore }
+  | { readonly ok: false; readonly reason: 'store-corrupt' };
+
+async function readTokensStore(root: string): Promise<ReadTokensStoreResult> {
   const filePath = mcpTokensFilePath(root);
+  let rawText: string;
   try {
-    const rawText = await readFile(filePath, 'utf8');
+    rawText = await readFile(filePath, 'utf8');
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+      return { ok: true, store: { version: 1, tokens: [] } };
+    }
+    return { ok: false, reason: 'store-corrupt' };
+  }
+  try {
     const parsed = JSON.parse(rawText.replace(/^\uFEFF/u, '')) as unknown;
     if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return { version: 1, tokens: [] };
+      return { ok: false, reason: 'store-corrupt' };
     }
     const rec = parsed as Record<string, unknown>;
     if (rec['version'] !== 1 || !Array.isArray(rec['tokens'])) {
-      return { version: 1, tokens: [] };
+      return { ok: false, reason: 'store-corrupt' };
     }
-    const tokens = rec['tokens'].filter(isTokenRecord);
-    return { version: 1, tokens };
+    const tokens: McpTokenRecord[] = [];
+    for (const item of rec['tokens']) {
+      if (!isTokenRecord(item)) {
+        return { ok: false, reason: 'store-corrupt' };
+      }
+      tokens.push(item);
+    }
+    return { ok: true, store: { version: 1, tokens } };
   } catch {
-    return { version: 1, tokens: [] };
+    return { ok: false, reason: 'store-corrupt' };
   }
 }
 
@@ -204,23 +229,30 @@ export type IssueTokenOutcome =
   | {
       readonly ok: false;
       readonly reason: string;
-      readonly code?: 'invalid-input' | 'token-limit';
+      readonly code?: 'invalid-input' | 'token-limit' | 'store-corrupt';
       readonly field?: 'label' | 'scope' | 'expiresAt';
     };
 
 export type RevokeTokenOutcome =
   | { readonly ok: true; readonly revoked: true; readonly tokenId: string }
-  | { readonly ok: false; readonly reason: 'not-found' | 'invalid-id' };
+  | { readonly ok: false; readonly reason: 'not-found' | 'invalid-id' | 'store-corrupt' };
 
 export type VerifyTokenOutcome =
   | { readonly ok: true; readonly token: McpTokenSummary }
-  | { readonly ok: false; readonly reason: 'missing' | 'invalid' | 'revoked' | 'expired' };
+  | {
+      readonly ok: false;
+      readonly reason: 'missing' | 'invalid' | 'revoked' | 'expired' | 'store-corrupt';
+    };
 
 export class McpTokenManager {
   constructor(private readonly options: McpTokenManagerOptions) {}
 
   async listTokens(root: string): Promise<readonly McpTokenSummary[]> {
-    const store = await readTokensStore(root);
+    const read = await readTokensStore(root);
+    if (!read.ok) {
+      throw new McpTokenStoreCorruptError();
+    }
+    const store = read.store;
     const nowMs = this.options.now().getTime();
     return [...store.tokens]
       .sort((a, b) => (a.createdAt > b.createdAt ? -1 : a.createdAt < b.createdAt ? 1 : 0))
@@ -275,7 +307,15 @@ export class McpTokenManager {
     }
 
     return runSerializedForRoot(root, async () => {
-      const store = await readTokensStore(root);
+      const read = await readTokensStore(root);
+      if (!read.ok) {
+        return {
+          ok: false,
+          reason: '令牌存储文件损坏或无法读取，已拒绝写入以防覆盖已有记录',
+          code: 'store-corrupt',
+        };
+      }
+      const store = read.store;
       const currentNow = this.options.now();
       const currentNowMs = currentNow.getTime();
       const activeCount = store.tokens.filter(
@@ -331,7 +371,11 @@ export class McpTokenManager {
     }
 
     return runSerializedForRoot(root, async () => {
-      const store = await readTokensStore(root);
+      const read = await readTokensStore(root);
+      if (!read.ok) {
+        return { ok: false, reason: 'store-corrupt' };
+      }
+      const store = read.store;
       const index = store.tokens.findIndex((entry) => entry.tokenId === trimmed);
       if (index < 0) {
         return { ok: false, reason: 'not-found' };
@@ -366,7 +410,11 @@ export class McpTokenManager {
       return { ok: false, reason: 'invalid' };
     }
 
-    const store = await readTokensStore(root);
+    const read = await readTokensStore(root);
+    if (!read.ok) {
+      return { ok: false, reason: 'store-corrupt' };
+    }
+    const store = read.store;
     const nowDate = this.options.now();
     const nowMs = nowDate.getTime();
     let matchedActive: McpTokenRecord | null = null;
@@ -408,7 +456,11 @@ export class McpTokenManager {
 
     const matchedId = matchedActive.tokenId;
     const updatedOutcome = await runSerializedForRoot<VerifyTokenOutcome>(root, async () => {
-      const freshStore = await readTokensStore(root);
+      const freshRead = await readTokensStore(root);
+      if (!freshRead.ok) {
+        return { ok: false, reason: 'store-corrupt' };
+      }
+      const freshStore = freshRead.store;
       const freshNowDate = this.options.now();
       const freshNowMs = freshNowDate.getTime();
       const idx = freshStore.tokens.findIndex((entry) => entry.tokenId === matchedId);

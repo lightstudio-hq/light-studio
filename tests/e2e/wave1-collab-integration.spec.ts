@@ -37,7 +37,8 @@ const STYLE_FAMILIES_DIR = join(REPO_ROOT, 'apps', 'site-runtime', 'style-famili
 const PROJECT_DIR = join(REPO_ROOT, 'tests', '.tmp', 'e2e-studio');
 
 const SCREENSHOT_DIR =
-  'C:\\Users\\twt\\.gemini\\antigravity\\scratch\\teamwork\\b7c4f09e-c6d3-41be-8355-d8a9d819822a\\.agents\\teamwork\\teamwork_orchestrator_w1\\screenshots';
+  process.env['PSB_W1_SCREENSHOT_DIR']?.trim() ||
+  join(REPO_ROOT, 'tests', '.tmp', 'wave1-collab-screenshots');
 
 const HOME_PAGE_ID = '01JD8Q2W3X4Y5Z6A7B8C9DP001';
 const ROOT_COLLECTION_ID = '01JD8Q2W3X4Y5Z6A7B8C9DC001';

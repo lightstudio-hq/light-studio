@@ -48,6 +48,15 @@ function writeFixtureTree(): string {
     ].join('\n'),
     'apps/desktop/src/update.ts':
       "export const DEFAULT_UPDATE_MANIFEST_URL = 'https://github.com/OWNER/lightstudio/releases/latest/download/update-manifest.json';\n",
+    'scripts/build-showcase-pages.mjs':
+      '开源仓库：<a href="https://github.com/OWNER/lightstudio">OWNER/lightstudio</a>（GNU AGPL-3.0）\n',
+    '.github/ISSUE_TEMPLATE/showcase_proposal.yml': [
+      '- [guide](https://github.com/OWNER/lightstudio/blob/main/.github/skills/contrib-showcase-site/SKILL.md)',
+      '- [ways](https://github.com/OWNER/lightstudio/blob/main/docs/contributing/ways-to-contribute.md)',
+      '',
+    ].join('\n'),
+    '.github/workflows/release.yml':
+      'const repoName = (process.env.GITHUB_REPOSITORY || "OWNER/lightstudio").trim();\n',
     'package.json': `${JSON.stringify(
       {
         name: 'lightstudio',
@@ -117,7 +126,7 @@ describe('scripts/set-repo-owner.mjs', () => {
     ]);
     expect(res.status, res.stderr).toBe(0);
     expect(res.stdout).toContain('[dry-run]');
-    expect(res.stdout).toContain('更新 12 个文件');
+    expect(res.stdout).toContain('更新 15 个文件');
     expect(readFileSync(path.join(root, '.github/CODEOWNERS'), 'utf8')).toContain('* @OWNER');
     expect(readFileSync(path.join(root, 'deploy/docker-compose.yml'), 'utf8')).toContain(
       'ghcr.io/OWNER/lightstudio:latest',
@@ -135,7 +144,7 @@ describe('scripts/set-repo-owner.mjs', () => {
       root,
     ]);
     expect(first.status, first.stderr).toBe(0);
-    expect(first.stdout).toContain('更新 12 个文件');
+    expect(first.stdout).toContain('更新 15 个文件');
 
     const codeowners = readFileSync(path.join(root, '.github/CODEOWNERS'), 'utf8');
     expect(codeowners).toContain('# keep @OWNER in comment');
@@ -163,6 +172,17 @@ describe('scripts/set-repo-owner.mjs', () => {
     );
     expect(readFileSync(path.join(root, 'apps/desktop/src/update.ts'), 'utf8')).toContain(
       'https://github.com/AliceStudio/LightStudio-Fork/releases/latest/download/update-manifest.json',
+    );
+    expect(readFileSync(path.join(root, 'scripts/build-showcase-pages.mjs'), 'utf8')).toContain(
+      'https://github.com/AliceStudio/LightStudio-Fork">AliceStudio/LightStudio-Fork<',
+    );
+    expect(
+      readFileSync(path.join(root, '.github/ISSUE_TEMPLATE/showcase_proposal.yml'), 'utf8'),
+    ).toContain(
+      'https://github.com/AliceStudio/LightStudio-Fork/blob/main/.github/skills/contrib-showcase-site/SKILL.md',
+    );
+    expect(readFileSync(path.join(root, '.github/workflows/release.yml'), 'utf8')).toContain(
+      '(process.env.GITHUB_REPOSITORY || "AliceStudio/LightStudio-Fork")',
     );
 
     const links = readFileSync(

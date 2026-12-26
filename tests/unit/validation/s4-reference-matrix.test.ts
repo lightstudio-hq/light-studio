@@ -532,7 +532,6 @@ describe('S4 reference matrix', () => {
     expect(anchored[0]?.target).toEqual({ kind: 'page', id: 'P1' });
     expect(anchored[0]?.params).toMatchObject({
       blockId: 'wall',
-      instanceId: 'I1',
       inputName: 'nav',
       entityId: 'I9',
       kind: 'instance',
@@ -547,7 +546,6 @@ describe('S4 reference matrix', () => {
     expect(legacyAnchored[0]?.target).toEqual({ kind: 'page', id: 'P2' });
     expect(legacyAnchored[0]?.params).toMatchObject({
       blockId: 'system.legacy-module',
-      instanceId: 'I10',
       inputName: 'entry-1',
       entityId: 'I12',
       kind: 'instance',

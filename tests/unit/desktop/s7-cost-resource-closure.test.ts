@@ -159,12 +159,14 @@ describe('B-CFG 打包配置闭包', () => {
 
     // 卸载清理面必须与桌面实际写入的两处壳私有目录同源：
     // 1) services.ts 写入的 %APPDATA%\light-studio（活跃站点与离屏截图指针）
-    // 2) Electron 默认 userData（%APPDATA%\@psb）
+    // 2) Electron 默认 userData（%APPDATA%\@psb\desktop；父目录仅在为空时移除）
     const uninstallText = readFileSync(uninstallScript, 'utf8');
     const winPointerDir = resolveDesktopUserPointerDir({ APPDATA: 'C:\\FakeAppData' }, 'win32');
     const pointerFolderName = basename(winPointerDir);
     expect(uninstallText).toContain(`RMDir /r "$APPDATA\\${pointerFolderName}"`);
-    expect(uninstallText).toContain('RMDir /r "$APPDATA\\@psb"');
+    expect(uninstallText).toContain('RMDir /r "$APPDATA\\@psb\\desktop"');
+    expect(uninstallText).toContain('RMDir "$APPDATA\\@psb"');
+    expect(uninstallText).not.toContain('RMDir /r "$APPDATA\\@psb"');
     expect(uninstallText).not.toContain('PSB_PROJECT_ROOT');
 
     // build/icon.png 是生成物（不入库，见 make-icon.mjs 头注释），所以断言生成链：

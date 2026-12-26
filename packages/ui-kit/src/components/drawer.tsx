@@ -9,6 +9,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useCallback, useEffect, useId, useRef } from 'react';
 
+import { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from './escape-stack.js';
+
 import { CloseIcon } from './icons.js';
 
 export interface DrawerProps {
@@ -47,21 +49,10 @@ export function Drawer(props: DrawerProps): ReactElement {
     wasOpen.current = open;
   }, [open]);
 
-  useEffect(() => {
-    if (!open) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        handleClose();
-      }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-    };
-  }, [open, handleClose]);
+  useEscapeLayer(open, ESCAPE_LAYER_PRIORITY.drawer, () => {
+    handleClose();
+    return true;
+  });
 
   return (
     <>

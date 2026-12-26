@@ -78,13 +78,22 @@ async function sha256File(file) {
   return hash.digest('hex');
 }
 
-/** 下载到 `build/` 下的临时文件；网络失败原样抛出。 */
+const DOWNLOAD_TIMEOUT_MS =
+  Number.parseInt(process.env['PSB_GIT_DOWNLOAD_TIMEOUT_MS'] ?? '', 10) || 180_000;
+
+/** 下载到 `build/` 下的临时文件；网络失败或超时清理残缺文件后原样抛出。 */
 async function download(manifest, target) {
-  const response = await fetch(manifest.url, { redirect: 'follow' });
+  const signal = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+  const response = await fetch(manifest.url, { redirect: 'follow', signal });
   if (!response.ok || response.body === null) {
     throw new Error(`下载失败：HTTP ${response.status} ${manifest.url}`);
   }
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(target));
+  try {
+    await pipeline(Readable.fromWeb(response.body), createWriteStream(target), { signal });
+  } catch (error) {
+    await rm(target, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /**

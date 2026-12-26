@@ -376,6 +376,26 @@ describe('ai-prototypes 读写列删闭环与安全边界', () => {
       '<section>escaped</section>',
     );
     await rm(resolve(outside, 'non-existent'), { force: true });
+
+    // 指向同级原型目录或父目录的内部软链接同样必须拒绝（AUD-176）
+    const siblingTarget = aiPrototypeDirPath(root, 'sibling-real');
+    await mkdir(siblingTarget, { recursive: true });
+    await writeFile(
+      join(siblingTarget, 'prototype.json'),
+      JSON.stringify(sampleManifest('sibling-real')),
+      'utf8',
+    );
+    const linkedSibling = await createSymlinkOrSkip(
+      siblingTarget,
+      aiPrototypeDirPath(root, 'sibling-link'),
+      'dir',
+    );
+    if (linkedSibling) {
+      await expect(readPrototype(root, 'sibling-link')).rejects.toMatchObject({
+        name: 'PrototypeStorageError',
+        reason: 'escape',
+      });
+    }
   });
 
   it('readPrototype 对仅含旧版 index.html 的原型提供只读回退映射至 fragment.html', async () => {

@@ -56,6 +56,12 @@ describe('runRendererScript / §12 逃逸与非法返回', () => {
     ['process', 'function render() { return process.version; }', 'process'],
     ['globalThis', 'function render() { return globalThis; }', 'globalThis'],
     ['fetch', 'function render() { return fetch("/"); }', 'fetch'],
+    ['constructor', 'function render() { return ({}).constructor; }', 'constructor'],
+    ['Promise', 'function render() { return Promise.reject(1); }', 'Promise'],
+    ['async', 'async function render() { return ""; }', 'async'],
+    ['WebAssembly', 'function render() { return WebAssembly; }', 'WebAssembly'],
+    ['Reflect', 'function render() { return Reflect; }', 'Reflect'],
+    ['Proxy', 'function render() { return Proxy; }', 'Proxy'],
   ])('%s → template.renderer_escape', async (_name, script, capability) => {
     const result = await runRendererScript(script, {}, { templateId: TEMPLATE_ID });
 

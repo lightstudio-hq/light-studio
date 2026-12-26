@@ -463,7 +463,7 @@ describe('S5 纯状态机', () => {
     expect(targetHash('page', 'P1')).toBe('#/pages/P1');
     expect(targetHash('module', 'P1#2')).toBe('#/pages/P1');
     expect(targetHash('collection', 'C1')).toBe('#/collections');
-    expect(targetHash('asset', 'A1')).toBe('#/library');
+    expect(targetHash('asset', 'A1')).toBe('#/media');
     expect(targetHash('project', 'project.json')).toBeNull();
     expect(targetHash('artifact', 'dist/x.html')).toBeNull();
   });
@@ -637,7 +637,7 @@ describe('阶段 6 三步发布层次与自托管版本回切', () => {
       }),
     );
     expect(serverOut).not.toContain('data-psb="export-reveal"');
-    expect(serverOut).toContain('data-psb="export-zip"');
+    expect(serverOut).not.toContain('data-psb="export-zip"');
     expect(serverOut).toContain('data-psb="publish-rollback-panel"');
     expect(serverOut).toContain('data-psb="publish-rollback-btn"');
     expect(serverOut).toContain('切回上一发布版本');

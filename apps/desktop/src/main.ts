@@ -17,7 +17,7 @@
  * 显示窗口 / 打开最近项目 / 退出；构建任务成功完成且窗口不可见时发系统通知，
  * 点击唤回窗口。托盘与通知的失败一律只记日志，不阻断主流程。
  */
-import { existsSync } from 'node:fs';
+import { constants as fsConstants, existsSync, realpathSync } from 'node:fs';
 import {
   appendFile,
   copyFile,
@@ -47,6 +47,7 @@ import {
   session as electronSession,
   shell,
   Tray,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
   type OpenDialogOptions,
@@ -97,6 +98,7 @@ import {
 } from './services.js';
 import {
   addRecent,
+  isSameProjectRoot,
   readRecentFile,
   readWindowBounds,
   removeRecent,
@@ -167,21 +169,40 @@ if (process.platform === 'win32') {
  * electron#49002），协议由壳运行时注册。测试/冒烟隔离模式下跳过——注册写
  * HKCU，是机器级共享状态，不随自动化测试产生。
  */
-if (
-  process.platform === 'win32' &&
-  userDataOverride === undefined &&
-  !process.env['PORTABLE_EXECUTABLE_FILE']
-) {
+const isPortableRuntime = Boolean(process.env['PORTABLE_EXECUTABLE_FILE']);
+let protocolRegistered = false;
+
+if (process.platform === 'win32' && userDataOverride === undefined && !isPortableRuntime) {
   const registered =
     process.defaultApp && process.argv[1] !== undefined
       ? app.setAsDefaultProtocolClient(BUILD_DONE_PROTOCOL, process.execPath, [
           resolve(process.argv[1]),
         ])
       : app.setAsDefaultProtocolClient(BUILD_DONE_PROTOCOL);
+  protocolRegistered = registered;
   if (!registered) {
     console.warn(
       `[psb-desktop] Failed to register protocol ${BUILD_DONE_PROTOCOL}; notification clicks cannot restore the window`,
     );
+  }
+}
+
+let openDialogInFlight = false;
+
+async function showSingleOpenDialog(
+  win: BrowserWindow | undefined,
+  options: OpenDialogOptions,
+): Promise<Electron.OpenDialogReturnValue> {
+  if (openDialogInFlight) {
+    return { canceled: true, filePaths: [] };
+  }
+  openDialogInFlight = true;
+  try {
+    return await (win === undefined
+      ? dialog.showOpenDialog(options)
+      : dialog.showOpenDialog(win, options));
+  } finally {
+    openDialogInFlight = false;
   }
 }
 
@@ -263,14 +284,56 @@ function applyLocaleToShell(locale: DesktopLocale): void {
   }
 }
 
+function isTrustedIpcEvent(
+  event: IpcMainEvent | IpcMainInvokeEvent,
+  options: { readonly allowLauncher?: boolean } = {},
+): boolean {
+  const frame = event.senderFrame;
+  if (frame === null || frame !== event.sender.mainFrame) {
+    return false;
+  }
+  const frameUrl = frame.url;
+  if (
+    options.allowLauncher === true &&
+    launcherWindow !== null &&
+    !launcherWindow.isDestroyed() &&
+    event.sender === launcherWindow.webContents &&
+    frameUrl.startsWith('file://')
+  ) {
+    return true;
+  }
+  if (session === null) {
+    return false;
+  }
+  try {
+    const allowed = new URL(session.uiUrl);
+    const actual = new URL(frameUrl);
+    return actual.origin === allowed.origin && actual.pathname.startsWith(allowed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function assertTrustedIpc(
+  event: IpcMainInvokeEvent,
+  options: { readonly allowLauncher?: boolean } = {},
+): void {
+  if (!isTrustedIpcEvent(event, options)) {
+    throw new Error('Untrusted IPC sender');
+  }
+}
+
 // D-147：preload 在窗口加载时 sendSync 一次，处理器必须先于第一个窗口注册。
 ipcMain.on('psb:session:sync', (event) => {
-  event.returnValue = session;
+  event.returnValue = isTrustedIpcEvent(event, { allowLauncher: false }) ? session : null;
 });
 ipcMain.on('psb:ui-lang:sync', (event) => {
-  event.returnValue = getActiveLocale();
+  event.returnValue = isTrustedIpcEvent(event, { allowLauncher: true })
+    ? getActiveLocale()
+    : DEFAULT_DESKTOP_LOCALE;
 });
-ipcMain.handle('psb:ui-lang:set', async (_event, rawLang: unknown) => {
+ipcMain.handle('psb:ui-lang:set', async (event, rawLang: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
   const current = getActiveLocale();
   const next = resolveDesktopLocale(typeof rawLang === 'string' ? rawLang : undefined, current);
   activeLocale = next;
@@ -279,44 +342,95 @@ ipcMain.handle('psb:ui-lang:set', async (_event, rawLang: unknown) => {
   applyLocaleToShell(next);
   return next;
 });
-ipcMain.handle('psb:project:pick', () => pickProjectRoot(1));
+ipcMain.handle('psb:project:pick', (event) => {
+  assertTrustedIpc(event);
+  return pickProjectRoot(1);
+});
 // 导入页的照片来源目录：任意本机文件夹（校验与扫描由内核导入链路负责）。
-ipcMain.handle('psb:directory:pick', (event) =>
-  pickDirectory(
+ipcMain.handle('psb:directory:pick', (event) => {
+  assertTrustedIpc(event);
+  return pickDirectory(
     BrowserWindow.fromWebContents(event.sender) ?? undefined,
     getDesktopMessages(getActiveLocale()).dialogs.pickPhotosTitle,
-  ),
-);
-ipcMain.handle('psb:project:open', (_event, root: unknown) => openProject(root));
+  );
+});
+ipcMain.handle('psb:project:open', (event, root: unknown) => {
+  assertTrustedIpc(event);
+  return openProject(root);
+});
 // 阶段 3-1 顶栏与启动页最近站点管理：严格白名单具名通道。
-ipcMain.handle('psb:project:recent', () => getRecentProjectsForUi());
-ipcMain.handle('psb:project:recent-remove', (_event, root: unknown) => removeRecentProject(root));
-ipcMain.handle('psb:project:recent-pin', (_event, root: unknown) => togglePinRecentProject(root));
-ipcMain.handle('psb:logs:open', () => openLogsFolder());
-ipcMain.handle('psb:project:switch', (event, root: unknown) => switchProject(event, root));
-ipcMain.handle('psb:site:new-from-app', () => {
+ipcMain.handle('psb:project:recent', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return getRecentProjectsForUi();
+});
+ipcMain.handle('psb:project:recent-remove', (event, root: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return removeRecentProject(root);
+});
+ipcMain.handle('psb:project:recent-pin', (event, root: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return togglePinRecentProject(root);
+});
+ipcMain.handle('psb:logs:open', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return openLogsFolder();
+});
+ipcMain.handle('psb:project:switch', (event, root: unknown) => {
+  assertTrustedIpc(event);
+  return switchProject(event, root);
+});
+ipcMain.handle('psb:site:new-from-app', (event) => {
+  assertTrustedIpc(event);
   showLauncher();
   return { ok: true };
 });
 // 首启启动页（W16 F1-03 / ADR-0088 D-245 / 阶段 U2）：新建、目录预检、照片预选、备份恢复与打开。
-ipcMain.handle('psb:site:create', (event, payload: unknown) =>
-  createSiteFromLauncher(event, payload),
-);
-ipcMain.handle('psb:site:open', (event, dirPath: unknown) => openSiteFromLauncher(event, dirPath));
-ipcMain.handle('psb:site:pick-new-dir', (event) => pickNewSiteDirectoryForLauncher(event));
-ipcMain.handle('psb:site:inspect-dir', (_event, dirPath: unknown) =>
-  inspectDirectoryForLauncher(dirPath),
-);
-ipcMain.handle('psb:site:pick-seed-files', (event) => pickSeedFilesForLauncher(event));
-ipcMain.handle('psb:site:pick-seed-dir', (event) => pickSeedDirectoryForLauncher(event));
-ipcMain.handle('psb:site:pick-backup', (event) => pickBackupArchiveForLauncher(event));
-ipcMain.handle('psb:site:restore', (event, payload: unknown) =>
-  restoreSiteFromLauncher(event, payload),
-);
-ipcMain.handle('psb:reveal', (_event, target: unknown) => revealInFolder(target));
-ipcMain.handle('psb:import:paths', (_event, paths: unknown) => resolveImportPathsForSession(paths));
-ipcMain.handle('psb:notify:build-done', () => notifyBuildDone());
+ipcMain.handle('psb:site:create', (event, payload: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return createSiteFromLauncher(event, payload);
+});
+ipcMain.handle('psb:site:open', (event, dirPath: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return openSiteFromLauncher(event, dirPath);
+});
+ipcMain.handle('psb:site:pick-new-dir', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickNewSiteDirectoryForLauncher(event);
+});
+ipcMain.handle('psb:site:inspect-dir', (event, dirPath: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return inspectDirectoryForLauncher(dirPath);
+});
+ipcMain.handle('psb:site:pick-seed-files', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickSeedFilesForLauncher(event);
+});
+ipcMain.handle('psb:site:pick-seed-dir', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickSeedDirectoryForLauncher(event);
+});
+ipcMain.handle('psb:site:pick-backup', (event) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return pickBackupArchiveForLauncher(event);
+});
+ipcMain.handle('psb:site:restore', (event, payload: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return restoreSiteFromLauncher(event, payload);
+});
+ipcMain.handle('psb:reveal', (event, target: unknown) => {
+  assertTrustedIpc(event);
+  return revealInFolder(target);
+});
+ipcMain.handle('psb:import:paths', (event, paths: unknown) => {
+  assertTrustedIpc(event);
+  return resolveImportPathsForSession(paths);
+});
+ipcMain.handle('psb:notify:build-done', (event) => {
+  assertTrustedIpc(event);
+  return notifyBuildDone();
+});
 ipcMain.handle('psb:window:theme', (event, rawTheme: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
   const theme = rawTheme === 'light' ? 'light' : 'dark';
   const overlay = titlebarOverlayForTheme(theme);
   const win = BrowserWindow.fromWebContents(event.sender);
@@ -334,31 +448,42 @@ ipcMain.handle('psb:window:theme', (event, rawTheme: unknown) => {
 });
 // 检查更新·手动提示（ADR-0060）：只读清单 + 比版本，不下载不执行；失败收敛成
 // 固定形态枚举。开下载页是第二个具名通道，协议在主进程再校验一道。
-ipcMain.handle('psb:update:check', (_event, url: unknown) =>
-  checkUpdateFrom(url, app.getVersion(), fetch),
-);
-ipcMain.handle('psb:update:open-page', (_event, url: unknown) => openUpdatePage(url));
+ipcMain.handle('psb:update:check', (event, url: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return checkUpdateFrom(url, app.getVersion(), fetch);
+});
+ipcMain.handle('psb:update:open-page', (event, url: unknown) => {
+  assertTrustedIpc(event, { allowLauncher: true });
+  return openUpdatePage(url);
+});
 // AI 协作说明（ADR-0089）：本机生成，含当前站点绝对目录、正式命令与冲突处置。
 // 返回空串表示还没有打开的站点（设置页据此不渲染卡片）。
-ipcMain.handle('psb:ai:instructions', () => buildAiInstructions());
+ipcMain.handle('psb:ai:instructions', (event) => {
+  assertTrustedIpc(event);
+  return buildAiInstructions();
+});
 // 第 2 期一键同步上线凭证保险箱与主进程安全中继（ADR-0106）：只回传脱敏摘要，永不向渲染层泄露明文密钥。
-ipcMain.handle('psb:deploy-vault:status', () =>
-  listVaultStatus(app.getPath('userData'), safeStorage),
-);
-ipcMain.handle('psb:deploy-vault:save', (_event, payload: unknown) =>
-  saveVaultSecret(app.getPath('userData'), safeStorage, payload),
-);
-ipcMain.handle('psb:deploy-vault:delete', (_event, profileKey: unknown) =>
-  deleteVaultSecret(app.getPath('userData'), profileKey),
-);
-ipcMain.handle('psb:deploy:run', (_event, rawRequest: unknown) =>
-  runStudioDeployWithVault({
+ipcMain.handle('psb:deploy-vault:status', (event) => {
+  assertTrustedIpc(event);
+  return listVaultStatus(app.getPath('userData'), safeStorage);
+});
+ipcMain.handle('psb:deploy-vault:save', (event, payload: unknown) => {
+  assertTrustedIpc(event);
+  return saveVaultSecret(app.getPath('userData'), safeStorage, payload);
+});
+ipcMain.handle('psb:deploy-vault:delete', (event, profileKey: unknown) => {
+  assertTrustedIpc(event);
+  return deleteVaultSecret(app.getPath('userData'), profileKey);
+});
+ipcMain.handle('psb:deploy:run', (event, rawRequest: unknown) => {
+  assertTrustedIpc(event);
+  return runStudioDeployWithVault({
     userDataDir: app.getPath('userData'),
     adapter: safeStorage,
     session,
     rawRequest,
-  }),
-);
+  });
+});
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -387,8 +512,9 @@ if (!app.requestSingleInstanceLock()) {
 }
 
 // 托盘可用时关窗只隐藏；托盘不可用（或正在退出）才走到这里，此时关窗即退出。
+let restartingSession = false;
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
+  if (process.platform !== 'darwin' && !booting && !restartingSession) {
     app.quit();
   }
 });
@@ -569,7 +695,7 @@ function failStartup(error: unknown): void {
 }
 
 /** 开发路径（D-145）：serve.mjs + Vite dev，两棵子进程都看护。 */
-async function startDevSession(projectRoot: string): Promise<StartedSession> {
+async function startDevSession(projectRoot: string, attachWatch = true): Promise<StartedSession> {
   const locale = getActiveLocale();
   const bridge = await ensureOffscreenCaptureServer();
   const captureEnv = bridge === null ? undefined : { url: bridge.url, token: bridge.token };
@@ -579,7 +705,9 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
     locale,
     captureEnv,
   );
-  watchForCrash(api, 'apiService');
+  if (attachWatch) {
+    watchForCrash(api, 'apiService');
+  }
   let ui: Awaited<ReturnType<typeof startUiWithRetry>>;
   try {
     ui = await startUiWithRetry(
@@ -598,7 +726,9 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
     }
     throw error;
   }
-  watchForCrash(ui.child, 'uiProcess');
+  if (attachWatch) {
+    watchForCrash(ui.child, 'uiProcess');
+  }
   return {
     api,
     ui: ui.child,
@@ -609,7 +739,10 @@ async function startDevSession(projectRoot: string): Promise<StartedSession> {
 }
 
 /** 安装包路径（S4）：只起 resources/kernel，界面也由它提供，不再依赖 pnpm。 */
-async function startPackagedSession(projectRoot: string): Promise<StartedSession> {
+async function startPackagedSession(
+  projectRoot: string,
+  attachWatch = true,
+): Promise<StartedSession> {
   const locale = getActiveLocale();
   const bridge = await ensureOffscreenCaptureServer();
   const captureEnv = bridge === null ? undefined : { url: bridge.url, token: bridge.token };
@@ -620,7 +753,9 @@ async function startPackagedSession(projectRoot: string): Promise<StartedSession
     locale,
     captureEnv,
   );
-  watchForCrash(api, 'kernelProcess');
+  if (attachWatch) {
+    watchForCrash(api, 'kernelProcess');
+  }
   return {
     api,
     ui: null,
@@ -698,28 +833,31 @@ async function openProject(root: unknown): Promise<{ ok: boolean }> {
 }
 
 async function restartSession(projectRoot: string): Promise<void> {
-  stopRunning();
-  session = null;
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (win !== launcherWindow && !win.isDestroyed()) {
-      if (!win.isMinimized()) {
-        const maximized = win.isMaximized();
-        const rect = maximized ? win.getNormalBounds() : win.getBounds();
-        void writeWindowBounds(app.getPath('userData'), {
-          x: rect.x,
-          y: rect.y,
-          width: rect.width,
-          height: rect.height,
-          maximized,
-        }).catch(() => undefined);
-      }
-      win.destroy();
-    }
-  }
+  restartingSession = true;
   try {
+    stopRunning();
+    session = null;
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win !== launcherWindow && !win.isDestroyed()) {
+        if (!win.isMinimized()) {
+          const maximized = win.isMaximized();
+          const rect = maximized ? win.getNormalBounds() : win.getBounds();
+          void writeWindowBounds(app.getPath('userData'), {
+            x: rect.x,
+            y: rect.y,
+            width: rect.width,
+            height: rect.height,
+            maximized,
+          }).catch(() => undefined);
+        }
+        win.destroy();
+      }
+    }
     await startSession(projectRoot);
   } catch (error: unknown) {
     failStartup(error);
+  } finally {
+    restartingSession = false;
   }
 }
 
@@ -865,7 +1003,7 @@ async function switchProject(
   }
   const senderWindow = BrowserWindow.fromWebContents(event.sender);
   const fromLauncher = launcherWindow !== null && senderWindow === launcherWindow;
-  if (!fromLauncher && state.projectRoot !== null && resolve(state.projectRoot) === abs) {
+  if (!fromLauncher && state.projectRoot !== null && isSameProjectRoot(state.projectRoot, abs)) {
     showMainWindow();
     return { ok: true };
   }
@@ -1030,9 +1168,7 @@ async function pickSeedFilesForLauncher(event: IpcMainInvokeEvent): Promise<{
       properties: ['openFile', 'multiSelections'],
       filters: [{ name: dialogs.photoFilesFilterName, extensions: PHOTO_DIALOG_EXTENSIONS }],
     };
-    const res = await (parent === undefined
-      ? dialog.showOpenDialog(options)
-      : dialog.showOpenDialog(parent, options));
+    const res = await showSingleOpenDialog(parent, options);
     if (res.canceled || res.filePaths.length === 0) {
       return { canceled: true, files: [] };
     }
@@ -1077,9 +1213,7 @@ async function pickSeedDirectoryForLauncher(
       buttonLabel: dialogs.selectFolderButton,
       properties: ['openDirectory'],
     };
-    const res = await (parent === undefined
-      ? dialog.showOpenDialog(options)
-      : dialog.showOpenDialog(parent, options));
+    const res = await showSingleOpenDialog(parent, options);
     const first = res.filePaths[0];
     picked = res.canceled || first === undefined ? null : first;
   }
@@ -1120,9 +1254,7 @@ async function pickBackupArchiveForLauncher(event: IpcMainInvokeEvent): Promise<
       properties: ['openFile'],
       filters: [{ name: dialogs.backupArchiveFilterName, extensions: ['tar.gz', 'tgz', 'gz'] }],
     };
-    const res = await (parent === undefined
-      ? dialog.showOpenDialog(options)
-      : dialog.showOpenDialog(parent, options));
+    const res = await showSingleOpenDialog(parent, options);
     const first = res.filePaths[0];
     candidate = res.canceled || first === undefined ? null : first;
   }
@@ -1159,16 +1291,19 @@ async function stageSeedFilesToTempDir(filePaths: readonly string[]): Promise<st
   const usedNames = new Set<string>();
   for (let i = 0; i < validFiles.length; i += 1) {
     const src = validFiles[i]!;
-    let fileName = basename(src);
-    if (usedNames.has(fileName.toLowerCase())) {
-      fileName = `${String(i + 1)}-${fileName}`;
+    const baseName = basename(src);
+    let fileName = baseName;
+    let suffix = 1;
+    while (usedNames.has(fileName.toLowerCase())) {
+      suffix += 1;
+      fileName = `${String(suffix)}-${baseName}`;
     }
     usedNames.add(fileName.toLowerCase());
     const dest = join(stageDir, fileName);
     try {
       await link(src, dest);
     } catch {
-      await copyFile(src, dest);
+      await copyFile(src, dest, fsConstants.COPYFILE_EXCL);
     }
   }
   return stageDir;
@@ -1424,14 +1559,127 @@ async function openSiteFromLauncher(
   return await enterSessionFromLauncher(root);
 }
 
-/** 启动页两条路径的收尾：若已有主会话先停旧树与旧窗；会话成功才销毁启动页。 */
+function killProcessPair(
+  pair: { readonly api: ChildProcess; readonly ui: ChildProcess | null } | null,
+): void {
+  if (pair === null) {
+    return;
+  }
+  for (const child of [pair.api, pair.ui]) {
+    if (child !== null && child.pid !== undefined) {
+      killTree(child.pid);
+    }
+  }
+}
+
+/** 启动页两条路径的收尾：同站短路；先起新后端、建新窗成功后再停旧树与旧窗，失败保留旧会话。 */
 async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult> {
-  const previousRoot = state.projectRoot;
-  if (running !== null) {
-    stopRunning();
-    session = null;
-    for (const win of BrowserWindow.getAllWindows()) {
-      if (win !== launcherWindow && !win.isDestroyed()) {
+  if (
+    running !== null &&
+    state.projectRoot !== null &&
+    isSameProjectRoot(state.projectRoot, root)
+  ) {
+    closeLauncher();
+    showMainWindow();
+    return { ok: true, projectRoot: root };
+  }
+  if (booting) {
+    const m = getDesktopMessages(getActiveLocale());
+    return {
+      ok: false,
+      canceled: false,
+      code: 'editor-start-failed',
+      message: m.launcherErrors.editorStartFailed(root, m.errors.bootAlreadyRunning),
+    };
+  }
+  booting = true;
+  let started: StartedSession | null = null;
+  let nextSiteName: string | null;
+  try {
+    try {
+      started = isPackagedRuntime()
+        ? await startPackagedSession(root, false)
+        : await startDevSession(root, false);
+      if (isPackagedRuntime()) {
+        await openProjectOnServer(started.uiUrl, started.token, root);
+      }
+      nextSiteName = await readSiteDisplayName(root);
+    } catch (error: unknown) {
+      if (started !== null) {
+        killProcessPair({ api: started.api, ui: started.ui });
+      }
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        canceled: false,
+        code: 'editor-start-failed',
+        message: getDesktopMessages(getActiveLocale()).launcherErrors.editorStartFailed(
+          root,
+          detail,
+        ),
+      };
+    }
+
+    const prevRunning = running;
+    const prevSession = session;
+    const prevRoot = state.projectRoot;
+    const prevSiteName = activeSiteName;
+    const prevWindows = BrowserWindow.getAllWindows().filter(
+      (win) => win !== launcherWindow && !win.isDestroyed(),
+    );
+
+    const nextGeneration = generation + 1;
+    generation = nextGeneration;
+    running = { api: started.api, ui: started.ui };
+    state.projectRoot = root;
+    activeSiteName = nextSiteName;
+    session = {
+      root,
+      apiPort: started.apiPort,
+      token: started.token,
+      uiUrl: started.uiUrl,
+    };
+    if (isPackagedRuntime()) {
+      installPreviewToken(started.apiPort, started.token);
+    }
+
+    try {
+      await createMainWindowWithBounds(started.uiUrl);
+    } catch (error: unknown) {
+      generation += 1;
+      running = prevRunning;
+      state.projectRoot = prevRoot;
+      activeSiteName = prevSiteName;
+      session = prevSession;
+      if (isPackagedRuntime() && prevSession !== null) {
+        installPreviewToken(prevSession.apiPort, prevSession.token);
+      }
+      if (prevRunning !== null) {
+        watchForCrash(prevRunning.api, isPackagedRuntime() ? 'kernelProcess' : 'apiService');
+        if (prevRunning.ui !== null) {
+          watchForCrash(prevRunning.ui, 'uiProcess');
+        }
+      }
+      killProcessPair({ api: started.api, ui: started.ui });
+      const detail = error instanceof Error ? error.message : String(error);
+      return {
+        ok: false,
+        canceled: false,
+        code: 'editor-start-failed',
+        message: getDesktopMessages(getActiveLocale()).launcherErrors.editorStartFailed(
+          root,
+          detail,
+        ),
+      };
+    }
+
+    watchForCrash(started.api, isPackagedRuntime() ? 'kernelProcess' : 'apiService');
+    if (started.ui !== null) {
+      watchForCrash(started.ui, 'uiProcess');
+    }
+
+    for (const win of prevWindows) {
+      if (!win.isDestroyed()) {
         if (!win.isMinimized()) {
           const maximized = win.isMaximized();
           const rect = maximized ? win.getNormalBounds() : win.getBounds();
@@ -1446,23 +1694,14 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
         win.destroy();
       }
     }
+    killProcessPair(prevRunning);
+    createTray();
+    void recordRecent(root).then(() => refreshTrayMenu());
+    closeLauncher();
+    return { ok: true, projectRoot: root };
+  } finally {
+    booting = false;
   }
-  try {
-    await startSession(root);
-  } catch (error: unknown) {
-    stopRunning();
-    session = null;
-    state.projectRoot = previousRoot;
-    const detail = error instanceof Error ? error.message : String(error);
-    return {
-      ok: false,
-      canceled: false,
-      code: 'editor-start-failed',
-      message: getDesktopMessages(getActiveLocale()).launcherErrors.editorStartFailed(root, detail),
-    };
-  }
-  closeLauncher();
-  return { ok: true, projectRoot: root };
 }
 
 /**
@@ -1480,16 +1719,23 @@ function buildAiInstructions(): string {
   }
   const packaged = isPackagedRuntime();
   const isWin = process.platform === 'win32';
-  const command = packaged
-    ? `"${join(process.resourcesPath, 'bin', isWin ? 'psb.cmd' : 'psb')}"`
-    : `node "${join(REPO_ROOT, 'scripts', 'psb.mjs')}"`;
-  const git =
-    packaged && isWin ? `"${join(process.resourcesPath, 'git', 'cmd', 'git.exe')}"` : 'git';
+  const portable = packaged && isWin && isPortableRuntime;
+  const command = portable
+    ? 'psb'
+    : packaged
+      ? `"${join(process.resourcesPath, 'bin', isWin ? 'psb.cmd' : 'psb')}"`
+      : `node "${join(REPO_ROOT, 'scripts', 'psb.mjs')}"`;
+  const git = portable
+    ? 'git'
+    : packaged && isWin
+      ? `"${join(process.resourcesPath, 'git', 'cmd', 'git.exe')}"`
+      : 'git';
   return getDesktopMessages(getActiveLocale()).aiInstructions.format({
     root,
     command,
     git,
     packaged,
+    portable,
   });
 }
 
@@ -1549,14 +1795,7 @@ function watchForCrash(
 /** 杀当前两棵树并使它们的崩溃监听失效（重启与退出共用）。 */
 function stopRunning(): void {
   generation += 1;
-  if (running === null) {
-    return;
-  }
-  for (const child of [running.api, running.ui]) {
-    if (child !== null && child.pid !== undefined) {
-      killTree(child.pid);
-    }
-  }
+  killProcessPair(running);
   running = null;
 }
 
@@ -1683,14 +1922,15 @@ function notifyBuildDone(): boolean {
       console.warn('[psb-desktop] OS notifications unavailable; skipping build-done notification');
       return false;
     }
-    const { title, body, xml } = buildBuildDoneToast(getActiveLocale());
+    const { title, body, xml } = buildBuildDoneToast(getActiveLocale(), {
+      useProtocolActivation: protocolRegistered,
+    });
     const notification = new Notification({
       title,
       body,
-      // D-166 / D-322：Windows 用协议激活的 toast XML——通知中心里 Electron 的 click
-      // 不触发（electron#49002），点击经 light-studio:// 第二次启动转发回壳；
-      // 弹出期点击与 macOS 仍走下面的 click 回调，两条路径都收敛到 showMainWindow。
-      ...(process.platform === 'win32' ? { toastXml: xml } : {}),
+      // D-166 / D-322：Windows 用协议激活的 toast XML——仅当协议成功注册时启用，
+      // 便携版/未注册时退回普通通知，由 click 回调唤回窗口。
+      ...(process.platform === 'win32' && protocolRegistered ? { toastXml: xml } : {}),
     });
     lastNotification = notification;
     notification.on('click', () => {
@@ -1721,8 +1961,17 @@ function revealInFolder(target: unknown): boolean {
   if (!isInside(session.root, abs) || !existsSync(abs)) {
     return false;
   }
-  shell.showItemInFolder(abs);
-  return true;
+  try {
+    const realRoot = realpathSync(session.root);
+    const realAbs = realpathSync(abs);
+    if (!isInside(realRoot, realAbs)) {
+      return false;
+    }
+    shell.showItemInFolder(realAbs);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -1802,9 +2051,7 @@ async function pickDirectory(
     buttonLabel: dialogs.selectFolderButton,
     properties: ['openDirectory'],
   };
-  const result = await (win === undefined
-    ? dialog.showOpenDialog(options)
-    : dialog.showOpenDialog(win, options));
+  const result = await showSingleOpenDialog(win, options);
   const first = result.filePaths[0];
   return result.canceled || first === undefined ? null : first;
 }

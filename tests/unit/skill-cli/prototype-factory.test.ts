@@ -415,6 +415,45 @@ describe('prototype-factory：init / check / autoFix', () => {
       fixed.value.report.issues.some((i) => i.code === 'script.script-forbidden-network'),
     ).toBe(true);
   });
+
+  it('检测 BOM 脚本、parse5 特殊写法 <img/onerror>、<template> 内脚本与转义行内 style', async () => {
+    const root = await createV2GitSite('proto-security-regressions');
+    const { deps } = makeDeps(root, { productionStyleFamilyRoots: STYLE_FAMILY_ROOTS });
+
+    await initPrototype(
+      root,
+      {
+        id: 'bom-ok-proto',
+        title: 'BOM 脚本',
+        script: '\uFEFFexport function init() {}\n',
+      },
+      deps,
+    );
+    const bomReport = await checkPrototype(root, 'bom-ok-proto', deps);
+    expect(bomReport.ok).toBe(true);
+    if (bomReport.ok) {
+      expect(bomReport.value.issues.filter((i) => i.source === 'script')).toHaveLength(0);
+    }
+
+    await initPrototype(
+      root,
+      {
+        id: 'html-bypass-proto',
+        title: '绕过检测',
+        html: '<section data-slot="root"><img/onerror="alert(1)" src="#x"><template><script>alert(1)</script></template><p style="p\\6f sition: f\\69 xed; background: \\75 rl(https://evil.example/a.png)">{{text.heading}}</p></section>',
+      },
+      deps,
+    );
+    const bypassReport = await checkPrototype(root, 'html-bypass-proto', deps);
+    expect(bypassReport.ok).toBe(true);
+    if (!bypassReport.ok) return;
+    const codes = bypassReport.value.issues.map((i) => i.code);
+    expect(bypassReport.value.verdict).toBe('red');
+    expect(codes).toContain('html.forbidden_attr');
+    expect(codes).toContain('html.forbidden_tag');
+    expect(codes).toContain('html.remote_style_url');
+    expect(codes).toContain('html.style_position-fixed');
+  });
 });
 
 describe('prototype-factory：promote（collision / dry-run / tiered / auto）与 clone-block', () => {

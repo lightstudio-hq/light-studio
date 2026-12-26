@@ -325,6 +325,7 @@ function DevicePreviewBody(
               key={previewUrl}
               className="tl-device-iframe"
               data-psb="preview-iframe"
+              sandbox="allow-scripts allow-same-origin"
               src={previewUrl}
               title={target.title}
               style={{

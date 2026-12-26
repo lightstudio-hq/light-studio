@@ -68,9 +68,19 @@ export function isSafeExternalUrl(raw: string): boolean {
     }
     try {
       const parsed = new URL(raw);
-      return (
-        (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.length > 0
-      );
+      if (
+        (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+        parsed.hostname.length === 0
+      ) {
+        return false;
+      }
+      if (parsed.hostname.toLowerCase() === 'beian.mps.gov.cn') {
+        const codeMatch = /(?:^|[?#&])code=([^&#]*)/iu.exec(`${parsed.search}${parsed.hash}`);
+        if (codeMatch !== null && !/^\d+$/u.test(codeMatch[1] ?? '')) {
+          return false;
+        }
+      }
+      return true;
     } catch {
       return false;
     }

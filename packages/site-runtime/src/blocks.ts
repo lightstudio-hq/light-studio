@@ -347,18 +347,30 @@ function neutralBlock(
           count?: number;
           intro?: string;
         };
+        const title = entry.title ?? '';
+        const intro = entry.intro ?? '';
+        const hasCount = typeof entry.count === 'number';
+        const hasHref = typeof entry.href === 'string' && entry.href !== '';
+        if (!hasHref && title === '' && intro === '' && !hasCount) return [];
+        const href = hasHref ? resolvedBlockHref(page, entry.href!) : undefined;
+        const extra =
+          href !== undefined && isSafeExternalUrl(href)
+            ? ' target="_blank" rel="noopener noreferrer"'
+            : '';
         return [
           '<article><p>' +
-            (entry.href
+            (href !== undefined
               ? '<a href="' +
-                escapeBlockText(entry.href) +
-                '">' +
-                escapeBlockText(entry.title ?? '') +
+                escapeBlockText(href) +
+                '"' +
+                extra +
+                '>' +
+                escapeBlockText(title) +
                 '</a>'
-              : escapeBlockText(entry.title ?? '')) +
+              : escapeBlockText(title)) +
             '</p>' +
-            (entry.intro ? '<p>' + escapeBlockText(entry.intro) + '</p>' : '') +
-            (typeof entry.count === 'number' ? '<p>' + String(entry.count) + '</p>' : '') +
+            (intro !== '' ? '<p>' + escapeBlockText(intro) + '</p>' : '') +
+            (hasCount ? '<p>' + String(entry.count) + '</p>' : '') +
             '</article>',
         ];
       }
@@ -371,8 +383,8 @@ function neutralBlock(
           typeof link['href'] !== 'string'
         )
           return [];
-        const targetHref = link['href'];
-        const extra = /^https?:\/\//i.test(targetHref)
+        const targetHref = resolvedBlockHref(page, link['href']);
+        const extra = isSafeExternalUrl(targetHref)
           ? ' target="_blank" rel="noopener noreferrer"'
           : '';
         return [

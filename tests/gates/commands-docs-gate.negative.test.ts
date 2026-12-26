@@ -200,4 +200,30 @@ describe('pnpm commands:check 的负例自测', () => {
     const result = await runGate(path.join(base, 'not-there'));
     expect(result.code, result.output).toBe(2);
   });
+
+  it('content work 未知动作与错误选项必须失败（不再被死分支放行）', async () => {
+    const dir = await fixture({
+      '.agents/skills/psb-fix/SKILL.md': `${FIX_SKILL}- 跑 \`psb content work create --ghost\`。\n`,
+    });
+    const result = await runGate(dir);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain('--ghost');
+  });
+
+  it('SKILL.en.md 纳入检查且不误报 CSS 变量与 .psb-digest', async () => {
+    const okDir = await fixture({
+      '.agents/skills/psb-fix/SKILL.en.md':
+        '---\nname: psb-fix\ndescription: Fix\n---\n\nUse `--psb-bg` and `.psb-digest`, then run `psb check`.\n',
+    });
+    const okResult = await runGate(okDir);
+    expect(okResult.code, okResult.output).toBe(0);
+
+    const badDir = await fixture({
+      '.agents/skills/psb-fix/SKILL.en.md':
+        '---\nname: psb-fix\ndescription: Fix\n---\n\nRun `psb frobnicate`.\n',
+    });
+    const badResult = await runGate(badDir);
+    expect(badResult.code, badResult.output).toBe(1);
+    expect(badResult.output).toContain('SKILL.en.md');
+  });
 });

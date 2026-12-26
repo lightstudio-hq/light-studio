@@ -80,11 +80,20 @@ const zPageArtifactPath = z
   .regex(/^(?:[^/]+\/)*[^/]+\.html$/, 'html artifact path')
   .refine((path) => !path.startsWith('/') && !path.includes('\\'), 'relative path');
 
-/** 本语言 slug：不含路径分隔符（地址池是平铺的，ADR-0010）。 */
-const zSlug = z
+/** 产物地址：支持子页多段路径（`parent/child`），拒绝空段、反斜杠、首尾斜杠与 `.` / `..`。 */
+const zArtifactAddress = z
   .string()
   .min(1)
-  .refine((slug) => !slug.includes('/') && !slug.includes('\\'), 'slug');
+  .refine(
+    (address) =>
+      !address.includes('\\') &&
+      !address.startsWith('/') &&
+      !address.endsWith('/') &&
+      address
+        .split('/')
+        .every((segment) => segment.length > 0 && segment !== '.' && segment !== '..'),
+    'artifact address',
+  );
 
 /** 按路径升序（`build-output.md` §3.1：`inputs` 按路径排序）。 */
 function isSortedByPath(entries: readonly SourceFileDigest[]): boolean {
@@ -104,7 +113,7 @@ export const PageArtifactSchema = z.object({
   id: zId,
   kind: PageArtifactKindSchema,
   path: zPageArtifactPath,
-  address: zSlug,
+  address: zArtifactAddress,
   title: z.string(),
   bytes: z.number().int().nonnegative(),
   sha256: zSha256,
@@ -122,7 +131,7 @@ export const PageArtifactSchema = z.object({
     .array(z.object({ path: zRelativePath, sha256: zSha256 }))
     .refine(isSortedByPath, 'inputs 必须按 path 升序'),
   indexable: z.boolean(),
-  hreflang: z.array(z.object({ locale: zLocale, address: zSlug })),
+  hreflang: z.array(z.object({ locale: zLocale, address: zArtifactAddress })),
 });
 export type PageArtifact = z.infer<typeof PageArtifactSchema>;
 

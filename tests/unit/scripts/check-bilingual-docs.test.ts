@@ -37,6 +37,7 @@ const EXPECTED_19_SKILLS = [
 
 const BODY_SAMPLE =
   '# Sample Document\n\nThis is a sufficiently long markdown body exceeding fifty characters for bilingual doc validation.\n';
+const SKILL_SAMPLE = `---\nname: sample\nversion: 4\n---\n\n${BODY_SAMPLE}`;
 
 interface RunResult {
   readonly code: number;
@@ -78,8 +79,8 @@ async function createCleanFixture(base: string): Promise<string> {
     'docs/specs/data-model.en.md': BODY_SAMPLE,
   };
   for (const skill of EXPECTED_19_SKILLS) {
-    files[`.agents/skills/${skill}/SKILL.md`] = BODY_SAMPLE;
-    files[`.agents/skills/${skill}/SKILL.en.md`] = BODY_SAMPLE;
+    files[`.agents/skills/${skill}/SKILL.md`] = SKILL_SAMPLE;
+    files[`.agents/skills/${skill}/SKILL.en.md`] = SKILL_SAMPLE;
   }
   for (const [rel, content] of Object.entries(files)) {
     const full = path.join(dir, rel);
@@ -134,7 +135,7 @@ describe('scripts/check-bilingual-docs.mjs', () => {
 
     const commandsCheck = await runNodeScript(commandsDocsScriptPath, ['--root', repoRoot]);
     expect(commandsCheck.code, commandsCheck.output).toBe(0);
-    expect(commandsCheck.output).toContain('19 份说明书');
+    expect(commandsCheck.output).toContain('38 份说明书');
   });
 
   it('干净的临时样本目录必须通过', async () => {
@@ -221,16 +222,25 @@ describe('scripts/check-bilingual-docs.mjs', () => {
 
     await writeFile(
       path.join(dir, '.agents', 'skills', 'psb-deploy', 'SKILL.en.md'),
-      BODY_SAMPLE,
+      SKILL_SAMPLE,
       'utf8',
     );
     await writeFile(
       path.join(dir, '.agents', 'skills', 'psb-prototype', 'SKILL.en.md'),
-      '---\nname: psb-prototype\n---\nToo short.\n',
+      '---\nname: psb-prototype\nversion: 4\n---\nToo short.\n',
       'utf8',
     );
     const shortProto = await runBilingualCheck(['--root', dir]);
     expect(shortProto.code, shortProto.output).toBe(1);
     expect(shortProto.output).toContain('.agents/skills/psb-prototype/SKILL.en.md');
+
+    await writeFile(
+      path.join(dir, '.agents', 'skills', 'psb-prototype', 'SKILL.en.md'),
+      `---\nname: psb-prototype\nversion: 3\n---\n\n${BODY_SAMPLE}`,
+      'utf8',
+    );
+    const mismatchVersion = await runBilingualCheck(['--root', dir]);
+    expect(mismatchVersion.code, mismatchVersion.output).toBe(1);
+    expect(mismatchVersion.output).toContain('双语版本不一致');
   });
 });

@@ -36,6 +36,7 @@ import { classifyWriteIntent, shouldStageProposal, stageProposal } from '../../p
 import type { CommandOutcome } from '../../types.js';
 import {
   assertNoServerRootOverride,
+  boundSessionIdForRoot,
   effectiveDeps,
   errorResult,
   isRecord,
@@ -100,7 +101,7 @@ async function handleBuildOrPublish(
   const noCommit = args['noCommit'] === true;
   const deps = effectiveDeps(ctx.deps);
   const cmdCtx = makeCommandContext(root, deps);
-  const global = makeGlobalArgs(root, true, noCommit, ctx.sessionId);
+  const global = makeGlobalArgs(root, true, noCommit, boundSessionIdForRoot(ctx, root));
 
   if (mode === 'export' || mode === 'build' || mode === 'publish') {
     const policyRes = await readAiPolicy(root, deps.now);
@@ -678,7 +679,7 @@ async function handlePublishAndDeploy(
     });
   }
   const publishOutcome = await runPublish(cmdCtx, {
-    global: makeGlobalArgs(root, true, noCommit, ctx.sessionId),
+    global: makeGlobalArgs(root, true, noCommit, boundSessionIdForRoot(ctx, root)),
     publish: {
       locales,
       excludes: [],

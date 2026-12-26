@@ -1099,7 +1099,7 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
   const isRunning = props.uploading || props.creatingWorks === true;
   const bottomPhase: 'pick' | 'running' | 'done' = isRunning
     ? 'running'
-    : completedCount > 0 && queuedItems.length === 0 && !props.uploading
+    : completedCount > 0 && selectedQueuedItems.length === 0 && !props.uploading
       ? 'done'
       : 'pick';
 

@@ -406,14 +406,14 @@
 }
 
 .psb-proposals-btn--primary:hover:not(:disabled) {
-  background: var(--accent, #5c9cff);
-  border-color: var(--accent, #5c9cff);
+  background: var(--accent-solid-hover, #2563eb);
+  border-color: var(--accent-solid-hover, #2563eb);
 }
 
 .psb-proposals-btn--warn {
-  background: rgba(245, 158, 11, 0.12);
-  border-color: rgba(245, 158, 11, 0.4);
-  color: var(--warn, #f59e0b);
+  background: var(--psb-warning-dim, rgba(224, 169, 68, 0.14));
+  border-color: var(--psb-warning-line, rgba(224, 169, 68, 0.4));
+  color: var(--warn, #e0a944);
 }
 
 .psb-proposals-btn--warn:hover:not(:disabled) {
@@ -546,21 +546,21 @@
 }
 
 .psb-detail-risk.is-low {
-  background: rgba(63, 185, 117, 0.14);
-  border-color: rgba(63, 185, 117, 0.35);
-  color: var(--ok, #3fb975);
+  background: var(--psb-success-dim, rgba(76, 201, 130, 0.14));
+  border-color: var(--psb-success-line, rgba(76, 201, 130, 0.38));
+  color: var(--ok, #4cc982);
 }
 
 .psb-detail-risk.is-medium {
-  background: rgba(245, 158, 11, 0.14);
-  border-color: rgba(245, 158, 11, 0.35);
-  color: var(--warn, #f59e0b);
+  background: var(--psb-warning-dim, rgba(224, 169, 68, 0.14));
+  border-color: var(--psb-warning-line, rgba(224, 169, 68, 0.4));
+  color: var(--warn, #e0a944);
 }
 
 .psb-detail-risk.is-high {
-  background: rgba(229, 111, 106, 0.14);
-  border-color: rgba(229, 111, 106, 0.4);
-  color: var(--danger, #f87171);
+  background: var(--psb-danger-dim, rgba(247, 148, 142, 0.14));
+  border-color: var(--psb-danger-line, rgba(247, 148, 142, 0.4));
+  color: var(--danger, #f7948e);
 }
 
 .psb-detail-grid {

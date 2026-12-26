@@ -100,6 +100,13 @@ export interface PageEditorPageProps {
   readonly onSaved?: () => void;
   /** 外层协作锁态（SSE session.locked / session.released 实时透传）。 */
   readonly readOnly?: boolean;
+  /** 切页保留预览模式与跳转轨迹（可选受控）。 */
+  readonly previewMode?: boolean;
+  readonly onPreviewModeChange?: (next: boolean) => void;
+  readonly routeHistory?: readonly Readonly<{ pageId: string; title: string }>[];
+  readonly onRouteHistoryChange?: (
+    next: readonly Readonly<{ pageId: string; title: string }>[],
+  ) => void;
 }
 
 type ReadyState = Extract<PageEditorViewState, { status: 'ready' }>;
@@ -134,6 +141,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   const [siteThemeDraftState, setSiteThemeDraftState] = useState<SiteThemeView | undefined>(
     undefined,
   );
+  const [siteFooterOverrides, setSiteFooterOverrides] = useState<Record<string, string>>({});
   const siteThemeSaved = savedSiteThemeOverride ?? props.siteTheme ?? loadedSiteTheme;
   const siteThemeDraft = siteThemeDraftState ?? siteThemeSaved;
   const isDirtyRef = useRef(false);
@@ -160,6 +168,14 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   >({});
   const initialLoadedLayoutRef = useRef<unknown>(undefined);
   const initialDigestsLoadedRef = useRef(false);
+  const fallbackDigestSeqRef = useRef(0);
+  const pageAliveRef = useRef(true);
+  useEffect(() => {
+    pageAliveRef.current = true;
+    return () => {
+      pageAliveRef.current = false;
+    };
+  }, []);
   const [building, setBuilding] = useState<BuildViewState>(initialBuildView);
   // 自动构建任务的认领 id：发布任务走同一条事件流，只认领自己发起的构建。
   const previewRequest = useRef(0);
@@ -168,8 +184,16 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     localeRef.current = effectivePreviewLocale;
   }, [effectivePreviewLocale]);
   // 当前页在预览语言下的地址（W16 F1-B M2 首败修正）：站点无首页时语言根探测恒
-  // 404，预览面板要以「当前页地址」探测；地址随 props/语言变化时重探。
-  const previewAddress = props.addresses?.[effectivePreviewLocale]?.[props.pageId] ?? '';
+  // 404，预览面板要以「当前页地址」探测；detail-preset 页缺页级地址时回退到第一件作品地址。
+  const currentPageKind = props.pages?.find((page) => page.id === props.pageId)?.kind ?? 'custom';
+  const rawPreviewAddress = props.addresses?.[effectivePreviewLocale]?.[props.pageId] ?? '';
+  const fallbackDetailWorkAddress =
+    currentPageKind === 'detail-preset' && rawPreviewAddress === ''
+      ? (props.works
+          ?.map((w) => props.addresses?.[effectivePreviewLocale]?.[w.id])
+          .find((addr) => typeof addr === 'string' && addr.trim() !== '') ?? '')
+      : '';
+  const previewAddress = rawPreviewAddress !== '' ? rawPreviewAddress : fallbackDetailWorkAddress;
   const previewAddressRef = useRef(previewAddress);
   useEffect(() => {
     previewAddressRef.current = previewAddress;
@@ -180,12 +204,27 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     compositions: CompositionsPayload;
   }>({ status: 'loading', blocks: { families: [] }, compositions: { families: [] } });
   const [projectMeta, setProjectMeta] = useState<{
+    readonly loaded: boolean;
     readonly lock: LockSnapshotView | null;
     readonly site?: SiteView;
     readonly navigation?: ProjectView['navigation'];
     readonly schemaVersion?: number;
     readonly addresses?: Readonly<Record<string, Readonly<Record<string, string>>>>;
-  }>({ lock: null });
+  }>({ loaded: false, lock: null });
+
+  const footerDirty = useMemo(
+    () =>
+      Object.entries(siteFooterOverrides).some(
+        ([loc, val]) => val !== (projectMeta.site?.footer[loc] ?? ''),
+      ),
+    [projectMeta.site?.footer, siteFooterOverrides],
+  );
+  useEffect(() => {
+    isDirtyRef.current =
+      (state.status === 'ready' && isPageDirty(state.draft, state.saved)) ||
+      !sameSiteTheme(siteThemeDraft, siteThemeSaved) ||
+      footerDirty;
+  }, [footerDirty, siteThemeDraft, siteThemeSaved, state]);
 
   const refreshProjectMeta = useCallback(() => {
     return client
@@ -196,6 +235,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
           setLoadedSiteTheme(result.value.project.site.theme);
         }
         setProjectMeta({
+          loaded: true,
           lock: result.value.lock,
           site: result.value.project.site,
           navigation: result.value.project.navigation,
@@ -427,13 +467,14 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       return;
     }
     let alive = true;
+    const seq = ++fallbackDigestSeqRef.current;
     void client
       .pageFallbackDigests(props.pageId, {
         layout: readyLayout,
         locale: props.sourceLocale,
       })
       .then((res) => {
-        if (alive && res.ok) {
+        if (alive && fallbackDigestSeqRef.current === seq && res.ok) {
           setFallbackDigests(res.value.digests);
         }
       })
@@ -741,7 +782,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     }
     const pageDirty = isPageDirty(state.draft, state.saved);
     const themeDirty = !sameSiteTheme(siteThemeDraft, siteThemeSaved);
-    if (!pageDirty && !themeDirty) {
+    if (!pageDirty && !themeDirty && !footerDirty) {
       return; // 与视图的禁用同口径：不脏不发请求
     }
     const draft: PageDraft = state.draft;
@@ -772,33 +813,56 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
           return;
         }
       }
-      if (themeDirty && nextTheme !== undefined) {
-        const themeResult = await client.save({
+      if (themeDirty || footerDirty) {
+        const sitePatch: Record<string, unknown> = {};
+        if (themeDirty && nextTheme !== undefined) {
+          sitePatch['theme'] = nextTheme;
+        }
+        if (footerDirty) {
+          const mergedFooter = {
+            ...(projectMeta.site?.footer ?? {}),
+            ...siteFooterOverrides,
+          };
+          const cleanedFooter: Record<string, string> = {};
+          for (const [loc, val] of Object.entries(mergedFooter)) {
+            if (typeof val === 'string' && val.trim() !== '') {
+              cleanedFooter[loc] = val;
+            }
+          }
+          sitePatch['footer'] = cleanedFooter;
+        }
+        const siteResult = await client.save({
           kind: 'project',
           id: 'project.json',
-          patch: { site: { theme: nextTheme } },
+          patch: { site: sitePatch },
         });
-        if (!themeResult.ok) {
+        if (!siteResult.ok) {
           patchReady((current) => ({
             ...current,
             saving: false,
             ...(pageDirty && pageOk ? { saved: draft } : {}),
             outcome: {
               kind: 'failed',
-              errorKind: themeResult.errorKind,
-              ...(themeResult.precondition?.path === undefined
+              errorKind: siteResult.errorKind,
+              ...(siteResult.precondition?.path === undefined
                 ? {}
-                : { path: themeResult.precondition.path }),
-              ...(themeResult.issues === undefined ? {} : { issues: themeResult.issues }),
-              ...(themeResult.diagnostics === undefined
+                : { path: siteResult.precondition.path }),
+              ...(siteResult.issues === undefined ? {} : { issues: siteResult.issues }),
+              ...(siteResult.diagnostics === undefined
                 ? {}
-                : { diagnostics: themeResult.diagnostics }),
+                : { diagnostics: siteResult.diagnostics }),
             },
           }));
           return;
         }
-        setSavedSiteThemeOverride(nextTheme);
-        setSiteThemeDraftState(nextTheme);
+        if (themeDirty && nextTheme !== undefined) {
+          setSavedSiteThemeOverride(nextTheme);
+          setSiteThemeDraftState(nextTheme);
+        }
+        if (footerDirty) {
+          setSiteFooterOverrides({});
+          await refreshProjectMeta();
+        }
       }
       patchReady((current) => ({
         ...current,
@@ -810,10 +874,11 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       markPreviewStale();
       setPreview((current) => (current === undefined ? current : { ...current, stale: true }));
       if (draft.layout !== undefined) {
+        const seq = ++fallbackDigestSeqRef.current;
         void client
           .pageFallbackDigests(props.pageId, { locale: props.sourceLocale })
           .then((digestResult) => {
-            if (digestResult.ok) {
+            if (pageAliveRef.current && fallbackDigestSeqRef.current === seq && digestResult.ok) {
               setFallbackDigests(digestResult.value.digests);
             }
           })
@@ -829,36 +894,185 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     })();
   }, [
     client,
+    footerDirty,
     introAll,
     pageReadOnly,
     patchReady,
     preview,
+    projectMeta.site?.footer,
     props,
+    refreshProjectMeta,
+    siteFooterOverrides,
     siteThemeDraft,
     siteThemeSaved,
     startAutoBuild,
     state,
   ]);
 
+  const memoBlocks = useMemo(
+    () =>
+      filterBlockCatalog(
+        catalog.blocks.families,
+        props.styleFamily,
+        currentPageKind,
+        true,
+        catalog.blocks.projectBlocks ?? [],
+      ),
+    [catalog.blocks.families, catalog.blocks.projectBlocks, props.styleFamily, currentPageKind],
+  );
+  const memoCompositions = useMemo(
+    () =>
+      catalog.compositions.families.flatMap(({ id, version, digest, compositions }) =>
+        compositions
+          .filter((entry) => entry.recipe.pageKinds.some((kind) => kind === currentPageKind))
+          .map((entry) => ({ ...entry, family: { id, version, digest } })),
+      ),
+    [catalog.compositions.families, currentPageKind],
+  );
+  const memoAvailableLocales = useMemo(
+    () => props.locales ?? [props.sourceLocale],
+    [props.locales, props.sourceLocale],
+  );
+  const memoAllAddresses = useMemo(
+    () => projectMeta.addresses ?? props.addresses ?? {},
+    [projectMeta.addresses, props.addresses],
+  );
+  const memoEditorOptions = useMemo(
+    () => ({
+      pageId: props.pageId,
+      locale: props.sourceLocale,
+      pages: props.pages ?? [],
+      works: props.works ?? [],
+      collections,
+      assets: props.assets ?? [],
+    }),
+    [props.pageId, props.sourceLocale, props.pages, props.works, collections, props.assets],
+  );
+  const handleSaveAndFlush = useCallback((): void => {
+    lastTextEditAtRef.current = 0;
+    onSave();
+  }, [onSave]);
+  const handleOpenPreviewWindow = useCallback((url: string): void => {
+    if (typeof window !== 'undefined') {
+      window.open(url, '_blank', 'noopener');
+    }
+  }, []);
+  const handlePagesUpdated = useCallback((): void => {
+    void refreshProjectMeta();
+    onSaved?.();
+  }, [onSaved, refreshProjectMeta]);
+  const handleDeletePage = useCallback(
+    async (targetId: string) => {
+      const res = await client.deletePage(targetId);
+      if (res.ok) {
+        await refreshProjectMeta();
+        onSaved?.();
+        return true;
+      }
+      const detailParts: string[] = [];
+      if (res.precondition?.reason) detailParts.push(res.precondition.reason);
+      if (res.children && res.children.length > 0) {
+        detailParts.push(`(${res.children.join(', ')})`);
+      }
+      return detailParts.length > 0 ? detailParts.join(' ') : false;
+    },
+    [client, onSaved, refreshProjectMeta],
+  );
+  const handleSetHomePage = useCallback(
+    async (targetId: string) => {
+      const res = await client.setHomePage(targetId);
+      if (res.ok) {
+        markPreviewStale();
+        await refreshProjectMeta();
+        onSaved?.();
+        return true;
+      }
+      const detailParts: string[] = [];
+      if (res.precondition?.reason) detailParts.push(res.precondition.reason);
+      if (res.incompatible && res.incompatible.length > 0) {
+        detailParts.push(
+          `(${res.incompatible.map((entry) => `${entry.pageId}: ${entry.blocks.join(', ')}`).join('; ')})`,
+        );
+      }
+      return detailParts.length > 0 ? detailParts.join(' ') : false;
+    },
+    [client, onSaved, refreshProjectMeta],
+  );
+  const handleToggleNav = useCallback(
+    async (targetPage: PageSummaryView, putIn: boolean) => {
+      if (!projectMeta.loaded) {
+        return '项目信息仍在加载，请稍后再试。';
+      }
+      const nextNav = buildToggledNavigation(
+        projectMeta.navigation ?? [],
+        targetPage,
+        putIn,
+        props.sourceLocale,
+      );
+      const res = await client.save({
+        kind: 'project',
+        id: 'project.json',
+        patch: { navigation: nextNav },
+      });
+      if (res.ok) {
+        markPreviewStale();
+        await refreshProjectMeta();
+        onSaved?.();
+        return undefined;
+      }
+      return res.precondition?.reason ?? res.errorKind;
+    },
+    [
+      client,
+      onSaved,
+      projectMeta.loaded,
+      projectMeta.navigation,
+      props.sourceLocale,
+      refreshProjectMeta,
+    ],
+  );
+  const handleSiteFooterSave = useCallback(
+    async (nextFooter: Localized<string>) => {
+      if (projectMeta.site === undefined) return false;
+      const cleaned: Record<string, string> = {};
+      for (const [loc, val] of Object.entries(nextFooter)) {
+        if (typeof val === 'string' && val.trim() !== '') cleaned[loc] = val;
+      }
+      const res = await client.save({
+        kind: 'project',
+        id: 'project.json',
+        patch: { site: { footer: cleaned } },
+      });
+      if (res.ok) {
+        setSiteFooterOverrides({});
+        markPreviewStale();
+        await refreshProjectMeta();
+        onSaved?.();
+      }
+      return res.ok;
+    },
+    [client, onSaved, projectMeta.site, refreshProjectMeta],
+  );
+  const handleExportComposition = useCallback(
+    async (name: string) => {
+      if (state.status !== 'ready' || state.draft.layout === undefined) return false;
+      const result = await client.saveComposition({
+        pageId: props.pageId,
+        name,
+        layout: state.draft.layout,
+      });
+      if (!result.ok) return false;
+      const recipes = await client.compositions();
+      if (recipes.ok) setCatalog((current) => ({ ...current, compositions: recipes.value }));
+      return true;
+    },
+    [client, props.pageId, state],
+  );
+
   if (state.status === 'ready' && state.draft.layout === undefined)
     return <LegacyPageSummary draft={state.draft} />;
   if (state.status === 'ready' && state.draft.layout !== undefined) {
-    const pageKind = props.pages?.find((page) => page.id === props.pageId)?.kind ?? 'custom';
-    const family = props.styleFamily;
-    const blocks = filterBlockCatalog(
-      catalog.blocks.families,
-      family,
-      pageKind,
-      true,
-      catalog.blocks.projectBlocks ?? [],
-    );
     const projectBlockDiagnostics = catalog.blocks.projectBlockDiagnostics;
-    const compositions = catalog.compositions.families.flatMap(
-      ({ id, version, digest, compositions }) =>
-        compositions
-          .filter((entry) => entry.recipe.pageKinds.some((kind) => kind === pageKind))
-          .map((entry) => ({ ...entry, family: { id, version, digest } })),
-    );
     return (
       <BlockEditorView
         state={state}
@@ -869,26 +1083,13 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
           : { schemaVersion: projectMeta.schemaVersion })}
         {...(projectMeta.site === undefined ? {} : { site: projectMeta.site })}
         {...(projectMeta.navigation === undefined ? {} : { navigation: projectMeta.navigation })}
-        allAddresses={projectMeta.addresses ?? props.addresses ?? {}}
+        allAddresses={memoAllAddresses}
         sourceLocale={props.sourceLocale}
-        editLocale={
-          (props.locales ?? [props.sourceLocale]).includes(editLocale)
-            ? editLocale
-            : props.sourceLocale
-        }
-        onEditLocaleChange={(nextLoc) => {
-          setEditLocale(nextLoc);
-        }}
-        options={{
-          pageId: props.pageId,
-          locale: props.sourceLocale,
-          pages: props.pages ?? [],
-          works: props.works ?? [],
-          collections,
-          assets: props.assets ?? [],
-        }}
-        blocks={blocks}
-        compositions={compositions}
+        editLocale={memoAvailableLocales.includes(editLocale) ? editLocale : props.sourceLocale}
+        onEditLocaleChange={setEditLocale}
+        options={memoEditorOptions}
+        blocks={memoBlocks}
+        compositions={memoCompositions}
         catalogStatus={catalog.status}
         diagnostics={blockDiagnostics}
         fallbackDigests={fallbackDigests}
@@ -896,7 +1097,9 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         {...(siteThemeDraft === undefined ? {} : { siteTheme: siteThemeDraft })}
         siteThemeDirty={!sameSiteTheme(siteThemeDraft, siteThemeSaved)}
         onSiteThemeChange={setSiteThemeDraftState}
-        locales={props.locales ?? [props.sourceLocale]}
+        footerDraftOverrides={siteFooterOverrides}
+        onFooterDraftOverridesChange={setSiteFooterOverrides}
+        locales={memoAvailableLocales}
         onIntroLocaleChange={onIntroLocaleChange}
         pageAddresses={pageAddresses}
         onPageStructureChange={onPageStructureChange}
@@ -904,94 +1107,33 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         building={building.status === 'running'}
         {...(building.status === 'failed' ? { buildFailed: true } : {})}
         onDraftChange={applyDraftWithHistory}
-        onSave={() => {
-          lastTextEditAtRef.current = 0;
-          onSave();
-        }}
+        onSave={handleSaveAndFlush}
         onBuild={startAutoBuild}
         {...(preview === undefined ? {} : { previewState: preview })}
         previewLocale={effectivePreviewLocale}
         onPreviewLocaleChange={setPreviewLocale}
-        previewAddress={props.addresses?.[effectivePreviewLocale]?.[props.pageId] ?? ''}
-        onOpenPreviewWindow={(url) => {
-          if (typeof window !== 'undefined') {
-            window.open(url, '_blank', 'noopener');
-          }
-        }}
+        previewAddress={previewAddress}
+        {...(props.previewMode === undefined ? {} : { previewMode: props.previewMode })}
+        {...(props.onPreviewModeChange === undefined
+          ? {}
+          : { onPreviewModeChange: props.onPreviewModeChange })}
+        {...(props.routeHistory === undefined ? {} : { routeHistory: props.routeHistory })}
+        {...(props.onRouteHistoryChange === undefined
+          ? {}
+          : { onRouteHistoryChange: props.onRouteHistoryChange })}
+        onOpenPreviewWindow={handleOpenPreviewWindow}
         {...(props.styleFamily === undefined ? {} : { styleFamily: props.styleFamily })}
         onDuplicatePage={onDuplicatePage}
         canUndo={canUndo}
         canRedo={canRedo}
         onUndo={undoDraft}
         onRedo={redoDraft}
-        onPagesUpdated={() => {
-          void refreshProjectMeta();
-          props.onSaved?.();
-        }}
-        onDeletePage={async (targetId) => {
-          const res = await client.deletePage(targetId);
-          if (res.ok) {
-            await refreshProjectMeta();
-            props.onSaved?.();
-          }
-          return res.ok;
-        }}
-        onSetHomePage={async (targetId) => {
-          const res = await client.setHomePage(targetId);
-          if (res.ok) {
-            markPreviewStale();
-            await refreshProjectMeta();
-            props.onSaved?.();
-          }
-          return res.ok;
-        }}
-        onToggleNav={async (targetPage, putIn) => {
-          const nextNav = buildToggledNavigation(
-            projectMeta.navigation ?? [],
-            targetPage,
-            putIn,
-            props.sourceLocale,
-          );
-          const res = await client.save({
-            kind: 'project',
-            id: 'project.json',
-            patch: { navigation: nextNav },
-          });
-          if (res.ok) {
-            markPreviewStale();
-            await refreshProjectMeta();
-            props.onSaved?.();
-          }
-        }}
-        onSiteFooterSave={async (nextFooter: Localized<string>) => {
-          if (projectMeta.site === undefined) return false;
-          const cleaned: Record<string, string> = {};
-          for (const [loc, val] of Object.entries(nextFooter)) {
-            if (typeof val === 'string' && val.trim() !== '') cleaned[loc] = val;
-          }
-          const res = await client.save({
-            kind: 'project',
-            id: 'project.json',
-            patch: { site: { ...projectMeta.site, footer: cleaned } },
-          });
-          if (res.ok) {
-            markPreviewStale();
-            await refreshProjectMeta();
-            props.onSaved?.();
-          }
-          return res.ok;
-        }}
-        onExport={async (name) => {
-          const result = await client.saveComposition({
-            pageId: props.pageId,
-            name,
-            layout: state.draft.layout,
-          });
-          if (!result.ok) return false;
-          const recipes = await client.compositions();
-          if (recipes.ok) setCatalog((current) => ({ ...current, compositions: recipes.value }));
-          return true;
-        }}
+        onPagesUpdated={handlePagesUpdated}
+        onDeletePage={handleDeletePage}
+        onSetHomePage={handleSetHomePage}
+        onToggleNav={handleToggleNav}
+        onSiteFooterSave={handleSiteFooterSave}
+        onExport={handleExportComposition}
       />
     );
   }

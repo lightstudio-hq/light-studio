@@ -18,10 +18,11 @@ version: 4
 
 ## How I Work
 
-1. **Pre-flight verification**: Run `psb verify` (equivalent to `psb check --level publish`); if it fails, hand off to `psb-fix` first.
-2. **Build & publish**:
-   - Run `psb build` followed by `psb publish` on CLI (run `psb --help` for flags), or call MCP `psb_build_or_publish` (`mode: "build"` / `"publish"`).
+1. **Build & publish**:
+   - On a fresh site without `dist/<locale>/` yet, run `psb build` followed by `psb publish` first (run `psb --help` for flags); if outputs already exist, you may run `psb verify` beforehand and hand off failures to `psb-fix`.
+   - Via MCP, call `psb_build_or_publish` (`mode: "build"` / `"publish"`).
    - Incremental fingerprints reuse unchanged derived assets; new works, protection changes, or rotations automatically regenerate affected `AVIF + WebP` outputs.
+2. **Publish-level verification**: After formal outputs are generated, run `psb verify` (equivalent to `psb check --level publish`) to confirm publish-level checks pass; hand off errors to `psb-fix`.
 3. **Post-publish local check**: Spot-check formal `dist/<locale>/` homepage, one work detail page, mobile width, and image loading.
 4. **Hand off deployment**: Once formal outputs are ready, hand off to `psb-deploy` for deploy-ready ZIP export, `psb deploy-check`, Desktop sync guidance, or live URL verification.
 

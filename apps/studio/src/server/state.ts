@@ -10,8 +10,9 @@
  * §4.2 判定顺序，锁被他人持有 / 版本过新原样变成信封里的 `locked` / `version`。
  */
 
-import { readFile, readdir } from 'node:fs/promises';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { existsSync } from 'node:fs';
+import { readFile, readdir, rm } from 'node:fs/promises';
+import { join, relative, resolve, sep } from 'node:path';
 
 import {
   AssetSchema,
@@ -37,7 +38,12 @@ import {
   type ParamItem,
 } from '@psb/core-schema';
 import type { Project, ProjectV2 } from '@psb/core-schema';
-import { gitLog } from '@psb/git-service';
+import {
+  GitIsolatedCommitError,
+  formatCommitMessage,
+  gitCommitPathsIsolated,
+  gitLog,
+} from '@psb/git-service';
 import { extractAmbientColors } from '@psb/media';
 import {
   ID_PATTERN,
@@ -52,6 +58,7 @@ import {
   readLockInfo,
   readProject,
   readProjectDocument,
+  resolveSafeOriginalPath,
   worksDirPath,
   writeFrontMatter,
   writeProjectV2,
@@ -280,6 +287,9 @@ export class StudioService {
   private activeRoot: string | null = null;
   private revision = 0;
   private rollbackInFlight = false;
+  private saveQueue: Promise<void> = Promise.resolve();
+  private inProcessSaveDepth = 0;
+  private activeBuildPromise: Promise<void> | null = null;
   private readonly deps: KernelDeps;
 
   constructor(private readonly options: StudioServiceOptions) {
@@ -424,6 +434,7 @@ export class StudioService {
   /** —— POST /api/open —— */
   async open(
     rawRoot: string,
+    options?: { readonly preserveRevision?: boolean },
   ): Promise<ServiceResult<{ root: string; project: unknown; counts: ProjectCounts }>> {
     const root = resolve(rawRoot);
     if (!(await isProjectRoot(root))) {
@@ -435,7 +446,9 @@ export class StudioService {
       return loaded;
     }
     this.activeRoot = root;
-    this.revision = 0;
+    if (options?.preserveRevision !== true) {
+      this.revision = 0;
+    }
     return { ok: true, value: layersPayload(loaded.value.layers, root) };
   }
 
@@ -506,31 +519,50 @@ export class StudioService {
    * 某个键」静默吞掉，宁可让界面发整个对象。
    */
   async save(input: SaveInput): Promise<ServiceResult<SaveValue>> {
-    const root = this.activeRoot;
-    if (root === null) {
-      return preconditionFailure('not-a-project');
+    const previous = this.saveQueue;
+    let releaseQueue: (() => void) | undefined;
+    this.saveQueue = new Promise<void>((resolveQueue) => {
+      releaseQueue = resolveQueue;
+    });
+    await previous;
+    try {
+      const root = this.activeRoot;
+      if (root === null) {
+        return preconditionFailure('not-a-project');
+      }
+      while (this.activeBuildPromise !== null) {
+        await this.activeBuildPromise;
+      }
+      const document = await readProjectDocument(root);
+      this.inProcessSaveDepth += 1;
+      let outcome: Awaited<ReturnType<typeof withWriteLock<ServiceResult<SaveValue>>>>;
+      try {
+        outcome = await withWriteLock(
+          root,
+          { appVersion: this.options.appVersion },
+          {
+            waitSeconds: 0,
+            ...(document.ok && document.value.kind === 'v2'
+              ? { purpose: 'block-project' as const }
+              : {}),
+          },
+          async () => this.applyPatch(root, input),
+        );
+      } finally {
+        this.inProcessSaveDepth -= 1;
+      }
+      if (!outcome.ok) {
+        return failureOf(outcome.failure);
+      }
+      // 锁的返回值里还包着一层业务结果：锁内失败（schema/env）也是信封的一部分。
+      const inner = outcome.value;
+      if (!inner.ok) {
+        return inner;
+      }
+      return { ok: true, value: inner.value };
+    } finally {
+      releaseQueue?.();
     }
-    const document = await readProjectDocument(root);
-    const outcome = await withWriteLock(
-      root,
-      { appVersion: this.options.appVersion },
-      {
-        waitSeconds: 0,
-        ...(document.ok && document.value.kind === 'v2'
-          ? { purpose: 'block-project' as const }
-          : {}),
-      },
-      async () => this.applyPatch(root, input),
-    );
-    if (!outcome.ok) {
-      return failureOf(outcome.failure);
-    }
-    // 锁的返回值里还包着一层业务结果：锁内失败（schema/env）也是信封的一部分。
-    const inner = outcome.value;
-    if (!inner.ok) {
-      return inner;
-    }
-    return { ok: true, value: inner.value };
   }
 
   /** —— POST /api/check：同一份判定（`runCheck`），值形状同 CLI 信封的 `value` —— */
@@ -627,24 +659,41 @@ export class StudioService {
     if (this.rollbackInFlight) {
       return failureOf({ errorKind: 'locked', lock: null, lockReadable: false });
     }
+    let resolveBuild: (() => void) | undefined;
+    const buildDone = new Promise<void>((resolve) => {
+      resolveBuild = resolve;
+    });
+    const previousBuildPromise = this.activeBuildPromise;
+    this.activeBuildPromise = buildDone;
     const accepted = this.options.runner.submit(taskId, total, 'build', async () => {
-      const outcome = await runBuild(this.commandContext(), {
-        global: { root, waitSeconds: 0, noCommit: true, quiet: true },
-        build: { locales: [], preview: true, allowPartial },
-      });
-      const value = outcome.value;
-      if (isBuildValue(value)) {
-        return {
-          ok: true,
-          buildId: value.buildId,
-          locales: value.locales,
-          artifacts: value.artifacts.map((artifact) => artifact.dir),
-        };
+      try {
+        const outcome = await runBuild(this.commandContext(), {
+          global: { root, waitSeconds: 0, noCommit: true, quiet: true },
+          build: { locales: [], preview: true, allowPartial },
+        });
+        const value = outcome.value;
+        if (isBuildValue(value)) {
+          return {
+            ok: true,
+            buildId: value.buildId,
+            locales: value.locales,
+            artifacts: value.artifacts.map((artifact) => artifact.dir),
+          };
+        }
+        return { ok: false, errorKind: outcome.failure?.errorKind ?? 'internal' };
+      } finally {
+        if (this.activeBuildPromise === buildDone) {
+          this.activeBuildPromise = null;
+        }
+        resolveBuild?.();
       }
-      return { ok: false, errorKind: outcome.failure?.errorKind ?? 'internal' };
     });
     // 队列忙：不排队、不抢占（G2-12 的口径），让调用方稍后重试。
     if (!accepted) {
+      if (this.activeBuildPromise === buildDone) {
+        this.activeBuildPromise = previousBuildPromise;
+      }
+      resolveBuild?.();
       return failureOf({ errorKind: 'locked', lock: null, lockReadable: false });
     }
     return { ok: true, value: { taskId } };
@@ -739,10 +788,22 @@ export class StudioService {
     return { cwd: process.cwd(), deps: this.deps, json: true };
   }
 
+  isOwnTransientSaveLock(lock: { readonly pid: number; readonly mode?: string } | null): boolean {
+    return (
+      lock !== null &&
+      this.inProcessSaveDepth > 0 &&
+      lock.pid === process.pid &&
+      (lock.mode ?? 'process') === 'process'
+    );
+  }
+
   /** 锁快照只读：读不出来就是 `null`，不伪造 pid/host（ADR-0019 / D-098）。 */
   private async lockSnapshot(root: string): Promise<unknown> {
     const read = await readLockInfo(root);
     if (!read.ok || read.value === null) {
+      return null;
+    }
+    if (this.isOwnTransientSaveLock(read.value)) {
       return null;
     }
     return toLockSnapshot(read.value);
@@ -905,6 +966,9 @@ export class StudioService {
                     ...entry,
                     label: cleanedLabel,
                   };
+                  if (typeof normalizedEntry['url'] === 'string') {
+                    normalizedEntry['url'] = normalizedEntry['url'].trim();
+                  }
                   if (normalizedEntry['icon'] === undefined || normalizedEntry['icon'] === 'none') {
                     delete normalizedEntry['icon'];
                   }
@@ -1193,6 +1257,27 @@ export class StudioService {
             : { productionStyleFamilyRoots: this.deps.productionStyleFamilyRoots }),
         });
         if (!validation.ok) return failureOf(validation.failure);
+      }
+    }
+    if (kind === 'work' && 'kind' in parsed.data && parsed.data.kind === 'single') {
+      const nextAssetId = parsed.data.assetId;
+      const workFiles = await readdir(dir).catch(() => []);
+      for (const name of workFiles) {
+        if (!name.endsWith('.md') || name === `${id}.md`) {
+          continue;
+        }
+        const otherText = await readFile(join(dir, name), 'utf8').catch(() => null);
+        if (otherText === null) continue;
+        const otherFront = readFrontMatter(otherText);
+        if (
+          typeof otherFront === 'object' &&
+          otherFront !== null &&
+          !Array.isArray(otherFront) &&
+          (otherFront as Record<string, unknown>)['kind'] === 'single' &&
+          (otherFront as Record<string, unknown>)['assetId'] === nextAssetId
+        ) {
+          return preconditionFailure('invalid-state', relativePath);
+        }
       }
     }
     await writeTextAtomic(file, writeFrontMatter(parsed.data, body));
@@ -1484,14 +1569,9 @@ export class StudioService {
     const rotationChanged = 'rotation' in patch && nextRotation !== prevRotation;
 
     if (rotationChanged) {
-      const absOriginal = resolve(root, nextAsset.originalPath);
-      const relOriginal = relative(resolve(root), absOriginal);
-      const safeOriginal =
-        relOriginal !== '' && !relOriginal.startsWith('..') && !isAbsolute(relOriginal)
-          ? absOriginal
-          : null;
-      if (safeOriginal !== null) {
-        const refreshedAmbient = await extractAmbientColors(safeOriginal, {
+      const resolvedOriginal = await resolveSafeOriginalPath(root, nextAsset.originalPath);
+      if (resolvedOriginal.ok) {
+        const refreshedAmbient = await extractAmbientColors(resolvedOriginal.realPath, {
           rotation: nextRotation,
         }).catch(() => undefined);
         if (refreshedAmbient !== undefined) {
@@ -1516,8 +1596,38 @@ export class StudioService {
       }
     }
 
+    const previousAssetsText = await readFile(file, 'utf8').catch(() => null);
     list[index] = nextAsset;
     await writeTextAtomic(file, canonicalJson(list));
+    if (existsSync(join(root, '.git'))) {
+      const tempDir = join(root, '.txn', 'studio-asset-save');
+      try {
+        await gitCommitPathsIsolated(root, {
+          message: formatCommitMessage({
+            command: 'save-asset',
+            summary: `保存素材元数据（${nextAsset.id}）`,
+            details: { assetId: nextAsset.id },
+          }),
+          paths: [relativePath],
+          indexFile: join(tempDir, 'git-index'),
+        });
+      } catch (error) {
+        if (
+          error instanceof GitIsolatedCommitError &&
+          (error.reason === 'unborn-head' || error.reason === 'no-repository')
+        ) {
+          // 空仓库（尚无首个提交）或无效 .git 占位跳过历史提交，不阻断首次保存
+        } else {
+          const headUpdated = error instanceof GitIsolatedCommitError ? error.headUpdated : false;
+          if (!headUpdated && previousAssetsText !== null) {
+            await writeTextAtomic(file, previousAssetsText).catch(() => undefined);
+          }
+          return ioFailure(error);
+        }
+      } finally {
+        await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    }
     return this.recordSaved([relativePath]);
   }
 
@@ -2194,8 +2304,31 @@ function syncSceneNotesWithLocalized(options: {
   const { sourceLocale, existing, patch, merged } = options;
   if ('sceneNotesLocalized' in patch) {
     const raw = patch['sceneNotesLocalized'];
+    const existingLocalized = isPlainRecord(existing['sceneNotesLocalized'])
+      ? existing['sceneNotesLocalized']
+      : null;
     if (raw === null || raw === undefined) {
       delete merged['sceneNotesLocalized'];
+      if (!('sceneNotes' in patch) && existingLocalized !== null) {
+        const nextNotes: Record<string, string> = {};
+        if (isPlainRecord(existing['sceneNotes'])) {
+          for (const [assetId, val] of Object.entries(existing['sceneNotes'])) {
+            if (typeof val === 'string') {
+              nextNotes[assetId] = val;
+            }
+          }
+        }
+        for (const [assetId, prevLocMap] of Object.entries(existingLocalized)) {
+          if (
+            isPlainRecord(prevLocMap) &&
+            typeof prevLocMap[sourceLocale] === 'string' &&
+            prevLocMap[sourceLocale].trim() !== ''
+          ) {
+            delete nextNotes[assetId];
+          }
+        }
+        merged['sceneNotes'] = nextNotes;
+      }
       return;
     }
     if (!isPlainRecord(raw)) {
@@ -2235,10 +2368,27 @@ function syncSceneNotesWithLocalized(options: {
           }
         }
       }
-      for (const [assetId, locMap] of Object.entries(cleanedAll)) {
-        const sourceVal = locMap[sourceLocale];
+      for (const [assetId, locMap] of Object.entries(raw)) {
+        if (!isPlainRecord(locMap) || !(sourceLocale in locMap)) {
+          continue;
+        }
+        const sourceVal = cleanedAll[assetId]?.[sourceLocale];
         if (sourceVal !== undefined && sourceVal !== '') {
           nextNotes[assetId] = sourceVal;
+        } else {
+          delete nextNotes[assetId];
+        }
+      }
+      if (existingLocalized !== null) {
+        for (const [assetId, prevLocMap] of Object.entries(existingLocalized)) {
+          if (
+            isPlainRecord(prevLocMap) &&
+            typeof prevLocMap[sourceLocale] === 'string' &&
+            prevLocMap[sourceLocale].trim() !== '' &&
+            cleanedAll[assetId]?.[sourceLocale] === undefined
+          ) {
+            delete nextNotes[assetId];
+          }
         }
       }
       merged['sceneNotes'] = nextNotes;

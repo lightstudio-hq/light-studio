@@ -61,7 +61,6 @@ export function localizeFonts(css: string, options: LocalizeFontsOptions): Resul
   }
 
   const usages = new Map<string, FontUsage>();
-  const assets = new Set<string>();
   const missingEvidence = new Set<string>();
 
   root.walkAtRules('font-face', (fontFace) => {
@@ -77,7 +76,6 @@ export function localizeFonts(css: string, options: LocalizeFontsOptions): Resul
       if (property === 'unicode-range') unicodeRanges = [declaration.value.trim()];
     });
     if (family === undefined) return;
-    for (const source of sources) assets.add(source);
     const existing = usages.get(family);
     usages.set(family, {
       family,
@@ -139,6 +137,7 @@ export function localizeFonts(css: string, options: LocalizeFontsOptions): Resul
     value: {
       css,
       fonts: [...usages.values()],
+      // 声明的字体 src URL 保留在 fonts[].sources；assets 在完成本地化与核验前保持空数组（ADR-0080）。
       assets: [],
       fontStatus: usages.size === 0 ? 'localized' : 'unknown',
       missingEvidence: [...missingEvidence],

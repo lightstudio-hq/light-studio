@@ -243,6 +243,8 @@ export type { ConfirmDialogProps } from './confirm-dialog.js';
 export { ConfirmDialog } from './confirm-dialog.js';
 export type { SideDialogProps } from './side-dialog.js';
 export { SideDialog } from './side-dialog.js';
+export type { EscapeHandler, EscapeLayerPriority } from './escape-stack.js';
+export { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from './escape-stack.js';
 export type { TooltipProps, TooltipProviderProps } from './tooltip.js';
 export { Tooltip, TooltipProvider } from './tooltip.js';
 // 行为基元转发（D-007：行为基元来自 Base UI；本包持有 @base-ui/react 依赖）：

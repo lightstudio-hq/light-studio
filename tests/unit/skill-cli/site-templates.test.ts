@@ -276,10 +276,16 @@ it('keeps topic membership and published links consistent through lock, bad refe
   const frontmatter = readFrontMatter(await readFile(workPath, 'utf8')) as Record<string, unknown>;
   await writeFile(workPath, writeFrontMatter({ ...frontmatter, withdrawn: true }, ''));
   expect(
-    await assignTopic(root, { ...selection, mode: 'works', ids: [workId] }, studioDeps),
+    await assignTopic(root, { ...selection, mode: 'works', ids: [missingId] }, studioDeps),
   ).toMatchObject({
     ok: false,
     precondition: { reason: 'not-found' },
+  });
+  expect(
+    await assignTopic(root, { ...selection, mode: 'works', ids: [workId] }, studioDeps),
+  ).toMatchObject({
+    ok: true,
+    value: { workIds: [workId] },
   });
   expect(await publish(), out.at(-1) ?? err.at(-1)).toBe(0);
   expect(await readFile(street, 'utf8')).not.toContain('Topic sample');

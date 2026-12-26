@@ -15,7 +15,7 @@
  */
 
 import { readdir, readFile, realpath, rm, stat } from 'node:fs/promises';
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { extname, join, relative, resolve, sep } from 'node:path';
 import type { Dirent } from 'node:fs';
 
 import {
@@ -25,6 +25,7 @@ import {
   type ParamItem,
 } from '@psb/core-schema';
 import {
+  MediaError,
   createWorkerPool,
   extractAmbientColors,
   extractImageExif,
@@ -46,6 +47,7 @@ import {
   originalsDirPath,
   publicDirPath,
   readProjectDocument,
+  resolveSafeOriginalPath,
   writeTextAtomic,
 } from '@psb/project-io';
 import {
@@ -150,6 +152,23 @@ const FORMAT_MIME: Readonly<Record<ImageMeta['format'], Asset['mime']>> = {
   raf: 'image/x-fuji-raf',
   orf: 'image/x-olympus-orf',
   rw2: 'image/x-panasonic-rw2',
+};
+
+/** 允许落盘的规范扩展名（首项为伪造扩展名纠偏后的标准扩展名，同时保留合法别名）。 */
+const FORMAT_ALLOWED_EXTENSIONS: Readonly<Record<ImageMeta['format'], readonly string[]>> = {
+  jpeg: ['.jpg', '.jpeg'],
+  png: ['.png'],
+  webp: ['.webp'],
+  tiff: ['.tiff', '.tif'],
+  heic: ['.heic', '.heif'],
+  dng: ['.dng'],
+  cr2: ['.cr2'],
+  cr3: ['.cr3'],
+  nef: ['.nef'],
+  arw: ['.arw'],
+  raf: ['.raf'],
+  orf: ['.orf'],
+  rw2: ['.rw2'],
 };
 
 /** 扫描目录：默认只看直接子文件；`recursive: true` 时安全递归子目录（跳过符号链接与循环）。 */
@@ -274,13 +293,19 @@ async function verifyIndexedOriginal(
   root: string,
   asset: Asset,
 ): Promise<ImportResult<never> | null> {
-  const absolute = join(root, ...asset.originalPath.split('/'));
+  const resolved = await resolveSafeOriginalPath(root, asset.originalPath);
+  if (!resolved.ok) {
+    if (resolved.reason === 'unreadable') {
+      return ioFailure(new Error(resolved.detail ?? 'original unreadable'));
+    }
+    return preconditionFailure('invalid-state', asset.originalPath);
+  }
   try {
-    const info = await stat(absolute);
+    const info = await stat(resolved.realPath);
     if (!info.isFile() || info.size !== asset.bytes) {
       return preconditionFailure('invalid-state', asset.originalPath);
     }
-    if ((await sha256File(absolute)) !== asset.sha256) {
+    if ((await sha256File(resolved.realPath)) !== asset.sha256) {
       return preconditionFailure('invalid-state', asset.originalPath);
     }
     return null;
@@ -469,11 +494,15 @@ async function applyInsideLock(
       continue;
     }
 
-    const originalRel = toPosix(relative(root, join(originalsDir, `${sha256}${extension}`)));
+    const allowedExtensions = FORMAT_ALLOWED_EXTENSIONS[meta.format];
+    const storedExtension = allowedExtensions.includes(extension)
+      ? extension
+      : (allowedExtensions[0] ?? extension);
+    const originalRel = toPosix(relative(root, join(originalsDir, `${sha256}${storedExtension}`)));
     const copyOutcome = await ensureOriginal({
       originalsDir,
       sha256,
-      extension,
+      extension: storedExtension,
       sourcePath: absPath,
       relPath: originalRel,
     });
@@ -487,8 +516,14 @@ async function applyInsideLock(
     // 口径：用户等的是「条目进列表、缩略图可显示」）；完整派生档由路由层锁外后台
     // 补全（completePublicVariants）——补齐前构建可开站（只带低档），补齐后下次构建
     // 自然齐全，最终档位与 D-094 原语义一致。
-    const extractedExif = await extractImageExif(copyOutcome.value.path);
-    const ambientColors = await extractAmbientColors(copyOutcome.value.path).catch(() => undefined);
+    // 只读一次已校验落盘的副本字节，供 EXIF、氛围色与派生图共享（保留 TOCTOU 安全边界）。
+    const copiedBytes = await readFile(copyOutcome.value.path);
+    const extractedExif = await extractImageExif(copyOutcome.value.path, {
+      sourceBuffer: copiedBytes,
+    });
+    const ambientColors = await extractAmbientColors(copyOutcome.value.path, {
+      sourceBuffer: copiedBytes,
+    }).catch(() => undefined);
     const asset: Asset = {
       id: deps.newId(),
       sha256,
@@ -513,12 +548,25 @@ async function applyInsideLock(
     } catch {
       protection = undefined;
     }
-    const variantsOutcome = await writePublicVariants(root, absPath, sha256, meta, protection);
+    const variantsOutcome = await writePublicVariants(
+      root,
+      copyOutcome.value.path,
+      sha256,
+      meta,
+      protection,
+      copiedBytes,
+    );
     if (!variantsOutcome.ok) {
-      return variantsOutcome;
+      if (copyOutcome.value.created && variantsOutcome.removeOrphanOriginal) {
+        await rm(copyOutcome.value.path, { force: true }).catch(() => undefined);
+      }
+      return variantsOutcome.failure;
     }
     const parsed = AssetSchema.safeParse(asset);
     if (!parsed.success) {
+      if (copyOutcome.value.created) {
+        await rm(copyOutcome.value.path, { force: true }).catch(() => undefined);
+      }
       return schemaFailure(assetsRel, parsed.error);
     }
     assets.push(parsed.data);
@@ -653,28 +701,14 @@ async function rescanExifInsideLock(
     }
 
     scanned += 1;
-    const absOriginal = resolve(root, ...asset.originalPath.split('/'));
-    const relOriginal = relative(root, absOriginal);
-    if (relOriginal === '' || relOriginal.startsWith('..') || isAbsolute(relOriginal)) {
+    const resolvedOriginal = await resolveSafeOriginalPath(root, asset.originalPath);
+    if (!resolvedOriginal.ok) {
       failed += 1;
       nextAssets.push(asset);
       continue;
     }
 
-    let originalExists: boolean;
-    try {
-      const info = await stat(absOriginal);
-      originalExists = info.isFile();
-    } catch {
-      originalExists = false;
-    }
-    if (!originalExists) {
-      failed += 1;
-      nextAssets.push(asset);
-      continue;
-    }
-
-    const extracted = await extractImageExif(absOriginal);
+    const extracted = await extractImageExif(resolvedOriginal.realPath);
     const manualParams = asset.params.filter((item) => item.source === 'manual');
     const manualKeys = new Set(manualParams.map((item) => item.key));
     const newExifParams: ParamItem[] = extracted.params
@@ -998,7 +1032,11 @@ async function writePublicVariants(
   sha256: string,
   meta: ImageMeta,
   protection?: VariantProtectionConfig,
-): Promise<{ readonly ok: true } | StudioFailure> {
+  sourceBuffer?: Buffer,
+): Promise<
+  | { readonly ok: true }
+  | { readonly ok: false; readonly failure: StudioFailure; readonly removeOrphanOriginal: boolean }
+> {
   try {
     await renderVariants(
       {
@@ -1007,13 +1045,17 @@ async function writePublicVariants(
         outDir: join(publicDirPath(root), sha256),
         naming: 'public',
         ...(protection === undefined ? {} : { protection }),
+        ...(sourceBuffer === undefined ? {} : { sourceBuffer }),
       },
       thumbnailPlan(planVariants(meta)),
       DERIVE_POOL,
     );
     return { ok: true };
   } catch (error) {
-    return ioFailure(error);
+    const removeOrphanOriginal =
+      error instanceof MediaError &&
+      (error.code === 'MEDIA_DECODE_FAILED' || error.code === 'MEDIA_UNSUPPORTED_FORMAT');
+    return { ok: false, failure: ioFailure(error), removeOrphanOriginal };
   }
 }
 
@@ -1048,8 +1090,14 @@ export async function completePublicVariants(
 
   for (const entry of imported) {
     try {
-      const absPath = join(root, entry.originalPath);
-      const meta = await readImageMeta(absPath);
+      const resolvedOriginal = await resolveSafeOriginalPath(root, entry.originalPath);
+      if (!resolvedOriginal.ok) {
+        failed += 1;
+        continue;
+      }
+      const realAssetPath = resolvedOriginal.realPath;
+      const originalBytes = await readFile(realAssetPath);
+      const meta = await readImageMeta(realAssetPath, { sourceBuffer: originalBytes });
       let protection: VariantProtectionConfig | undefined;
       let rotation: Asset['rotation'];
       if (doc !== null && doc.ok && content !== null) {
@@ -1072,10 +1120,11 @@ export async function completePublicVariants(
       });
       await renderVariants(
         {
-          absPath,
+          absPath: realAssetPath,
           sha256: entry.sha256,
           outDir: join(publicDirPath(root), entry.sha256),
           naming: 'public',
+          sourceBuffer: originalBytes,
           ...(protection === undefined ? {} : { protection }),
           ...(rotation === undefined || rotation === 0 ? {} : { rotation }),
         },
