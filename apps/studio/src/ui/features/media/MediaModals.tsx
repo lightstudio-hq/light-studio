@@ -1,7 +1,17 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { CheckIcon, ChevronLeftIcon, ChevronRightIcon, CloseIcon, PhotoIcon } from '@psb/ui-kit';
+import {
+  CheckIcon,
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  ESCAPE_LAYER_PRIORITY,
+  PhotoIcon,
+  Switch,
+  formatDimensions,
+  useEscapeLayer,
+} from '@psb/ui-kit';
 
 import {
   formatLocaleList,
@@ -15,11 +25,20 @@ import { countGraphemes, TITLE_LIMIT } from '../../app/title.js';
 import type { AssetImageWidth } from '../../data/client.js';
 import { ImageStoreContext } from '../../data/image-context.js';
 import type { AssetSummaryView, SaveAssetPatch } from '../../data/types.js';
+import { useRestoreOpenerFocus } from '../../hooks/use-dialog-focus.js';
 import { fileNameOf } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
-import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
+import {
+  usePreloadAssetImages,
+  useRetainedAssetImageUrl,
+  useSafeAssetImageUrl,
+} from '../library/use-safe-image.js';
 import { CullingToolbar, type CullingPatch } from './CullingControls.js';
-import { matchCullingShortcut, useAutoAdvancePreference } from './culling-model.js';
+import {
+  isTextInputTarget,
+  matchCullingShortcut,
+  useAutoAdvancePreference,
+} from './culling-model.js';
 import { PhotoRotationBar } from './MediaAdjustmentControls.js';
 
 interface MediaModalsExtraCopy {
@@ -179,17 +198,59 @@ export function MediaNativeLightbox(props: {
   const copy = u3Copy(lang);
   const extra = pickText(MODAL_EXTRA_TABLES, lang);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const pointerDownInsideRef = useRef(false);
   const [autoAdvance, setAutoAdvance] = useAutoAdvancePreference();
-  const current = props.entries[props.index] ?? props.entries[0];
+  const totalEntries = props.entries.length;
+  const safeIndex = totalEntries > 0 ? Math.min(Math.max(props.index, 0), totalEntries - 1) : -1;
+  const current = safeIndex >= 0 ? props.entries[safeIndex] : undefined;
   const currentAsset = current?.asset;
+  const isActive = current !== undefined && currentAsset !== undefined;
   const isVideo = currentAsset?.mime.startsWith('video/') ?? false;
-  const imageUrl = useSafeAssetImageUrl(
+  const prevAsset =
+    totalEntries > 1 && safeIndex >= 0
+      ? props.entries[(safeIndex - 1 + totalEntries) % totalEntries]?.asset
+      : undefined;
+  const nextAsset =
+    totalEntries > 1 && safeIndex >= 0
+      ? props.entries[(safeIndex + 1) % totalEntries]?.asset
+      : undefined;
+  const imageUrl = useRetainedAssetImageUrl(
     currentAsset === undefined || isVideo ? null : currentAsset.id,
     1440,
   );
+  usePreloadAssetImages(
+    [
+      prevAsset !== undefined && !prevAsset.mime.startsWith('video/') ? prevAsset.id : null,
+      nextAsset !== undefined && !nextAsset.mime.startsWith('video/') ? nextAsset.id : null,
+    ],
+    1440,
+  );
+  useRestoreOpenerFocus(isActive);
+  useEscapeLayer(isActive, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
+
+  useEffect(() => {
+    if (!isActive || typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, [isActive]);
 
   // 注意：绝不在 cleanup 调用 el.close()，防止 Electron 开发态 StrictMode 二次挂载时异步 close 事件把刚打开的灯箱关掉
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
     const el = dialogRef.current;
     if (el === null) {
       return;
@@ -204,19 +265,16 @@ export function MediaNativeLightbox(props: {
     if (typeof document !== 'undefined' && !el.contains(document.activeElement)) {
       el.focus();
     }
-  }, []);
+  }, [isActive]);
 
-  if (current === undefined || currentAsset === undefined) {
+  if (!isActive || current === undefined || currentAsset === undefined) {
     return null;
   }
 
-  const total = props.entries.length;
+  const total = totalEntries;
   const label = current.title || currentAsset.title || fileNameOf(currentAsset.path);
-  const dimLabel =
-    currentAsset.width > 0 && currentAsset.height > 0
-      ? `${currentAsset.width}×${currentAsset.height}`
-      : '';
-  const infoText = [label, dimLabel, `${props.index + 1} / ${total}`]
+  const dimLabel = formatDimensions(currentAsset.width, currentAsset.height);
+  const infoText = [label, dimLabel, `${safeIndex + 1} / ${total}`]
     .filter((item) => item.length > 0)
     .join(' · ');
 
@@ -226,20 +284,28 @@ export function MediaNativeLightbox(props: {
     }
     props.onUpdateCulling(currentAsset.id, patch);
     if (autoAdvance && total > 1) {
-      props.onChangeIndex((props.index + 1) % total);
+      props.onChangeIndex((safeIndex + 1) % total);
     }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const typing = isTextInputTarget(event.target);
+    const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       props.onClose();
-    } else if (event.key === 'ArrowLeft' && total > 1) {
+    } else if (!typing && !hasModifier && event.key === 'ArrowLeft' && total > 1) {
       event.preventDefault();
-      props.onChangeIndex((props.index - 1 + total) % total);
-    } else if (event.key === 'ArrowRight' && total > 1) {
+      props.onChangeIndex((safeIndex - 1 + total) % total);
+    } else if (!typing && !hasModifier && event.key === 'ArrowRight' && total > 1) {
       event.preventDefault();
-      props.onChangeIndex((props.index + 1) % total);
+      props.onChangeIndex((safeIndex + 1) % total);
     } else if (props.onUpdateCulling !== undefined) {
       const patch = matchCullingShortcut(event);
       if (patch !== null) {
@@ -249,8 +315,17 @@ export function MediaNativeLightbox(props: {
     }
   };
 
+  const handleStagePointerDown = (event: {
+    readonly target: EventTarget | null;
+    readonly currentTarget: EventTarget | null;
+  }): void => {
+    pointerDownInsideRef.current = event.target !== event.currentTarget;
+  };
+
   const handleStageClick = (event: MouseEvent<HTMLDivElement>): void => {
-    if (event.target === event.currentTarget) {
+    const startedInside = pointerDownInsideRef.current;
+    pointerDownInsideRef.current = false;
+    if (!startedInside && event.target === event.currentTarget) {
       props.onClose();
     }
   };
@@ -288,19 +363,27 @@ export function MediaNativeLightbox(props: {
           <CloseIcon size={16} />
         </button>
       </div>
-      <div className="lb-stage" onClick={handleStageClick}>
+      <div
+        className="lb-stage"
+        onClick={handleStageClick}
+        onMouseDown={handleStagePointerDown}
+        onPointerCancel={() => {
+          pointerDownInsideRef.current = false;
+        }}
+        onPointerDown={handleStagePointerDown}
+      >
         {total > 1 ? (
           <button
             aria-label={extra.previousPhoto}
             className="icon-btn lb-arrow lb-prev"
-            onClick={() => props.onChangeIndex((props.index - 1 + total) % total)}
+            onClick={() => props.onChangeIndex((safeIndex - 1 + total) % total)}
             type="button"
           >
             <ChevronLeftIcon size={20} />
           </button>
         ) : null}
         {imageUrl !== null ? (
-          <img alt={label} src={imageUrl} />
+          <img alt={label} draggable={false} src={imageUrl} />
         ) : (
           <div className="lb-fallback">
             <span>{isVideo ? extra.videoFile : label}</span>
@@ -310,7 +393,7 @@ export function MediaNativeLightbox(props: {
           <button
             aria-label={extra.nextPhoto}
             className="icon-btn lb-arrow lb-next"
-            onClick={() => props.onChangeIndex((props.index + 1) % total)}
+            onClick={() => props.onChangeIndex((safeIndex + 1) % total)}
             type="button"
           >
             <ChevronRightIcon size={20} />
@@ -371,6 +454,11 @@ export function CreateSeriesModal(props: {
   const readOnly = props.readOnly === true;
   const titleGraphemes = countGraphemes(props.titleDraft);
   const titleOverLimit = titleGraphemes > TITLE_LIMIT;
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!props.busy, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -488,17 +576,15 @@ export function CreateSeriesModal(props: {
         </div>
 
         {props.singleWorkCount > 0 ? (
-          <label className="media-modal-check">
-            <input
+          <div className="media-modal-check">
+            <Switch
               checked={props.keepSingles}
+              dataPsb="create-series-keep-singles"
               disabled={readOnly || props.busy}
-              onChange={(event) => props.onKeepSinglesChange(event.target.checked)}
-              type="checkbox"
+              label={`${copy.media.createSeriesKeepSinglesLabel}${extra.countParens(props.singleWorkCount)}`}
+              onCheckedChange={props.onKeepSinglesChange}
             />
-            <span>
-              {`${copy.media.createSeriesKeepSinglesLabel}${extra.countParens(props.singleWorkCount)}`}
-            </span>
-          </label>
+          </div>
         ) : null}
       </div>
       <div className="media-modal-foot">
@@ -535,6 +621,11 @@ export function SwapSinglePhotoModal(props: {
   const extra = pickText(MODAL_EXTRA_TABLES, lang);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const readOnly = props.readOnly === true;
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!props.busy, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -626,6 +717,11 @@ export function DeleteWorkConfirmModal(props: {
   const extra = pickText(MODAL_EXTRA_TABLES, lang);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const readOnly = props.readOnly === true;
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!props.busy, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;

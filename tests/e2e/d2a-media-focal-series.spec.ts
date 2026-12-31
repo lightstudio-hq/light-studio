@@ -451,7 +451,7 @@ test.describe('D2-A 实机全链路验收：无损 90° 旋转、焦点准星三
     await expect(lightbox).toBeVisible();
     await expect(page.locator('[data-psb="lightbox-rotation-bar"]')).toBeVisible();
     await expect(page.locator('[data-psb="lightbox-rotation-badge"]')).toHaveText('90°');
-    await expect(page.locator('[data-psb="lightbox-info"]')).toContainText('600×800');
+    await expect(page.locator('[data-psb="lightbox-info"]')).toContainText('600 × 800');
     await expect
       .poll(async () =>
         lightbox

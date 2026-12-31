@@ -5,6 +5,7 @@ import {
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
+  CopyIcon,
   FolderIcon,
   HistoryRestoreIcon,
   LayersIcon,
@@ -12,9 +13,13 @@ import {
   PlusIcon,
   SeriesIcon,
   SwapIcon,
+  Switch,
+  Tooltip,
   TrashIcon,
   ZoomInIcon,
+  formatDimensions,
   useFluidTabIndicator,
+  useScrollEdgeFade,
 } from '@psb/ui-kit';
 
 import {
@@ -34,7 +39,14 @@ import type {
   CollectionSummaryView,
   SaveAssetPatch,
 } from '../../data/types.js';
-import { buildExifRows, fileNameOf, pickLocalizedText } from '../library/library-filter.js';
+import {
+  buildExifRows,
+  dedupeExifExtraParams,
+  fileNameOf,
+  formatExifTimestamp,
+  formatMiddleEllipsis,
+  pickLocalizedText,
+} from '../library/library-filter.js';
 import type { ExifDisplayFieldKey } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
 import { moveMember } from '../series-editor/series-editor-model.js';
@@ -178,6 +190,8 @@ interface InspectorText {
   readonly rawTitlePlaceholder: string;
   readonly leaveConfirm: string;
   readonly overLimitOtherLocales: string;
+  readonly copyFilenameAria: string;
+  readonly copiedFilenameAria: string;
 }
 
 const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
@@ -202,7 +216,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     seriesStripAria: '组内照片预览',
     seriesMemberCardTitle: '第 {index}/{total} 张 · {name}',
     noSceneNote: '暂无组内单张附注，点下方「编辑此张」可补充说明或调整顺序',
-    editThisPhoto: '编辑此张 →',
+    editThisPhoto: '编辑此张',
     seriesPill: '组照 · {count} 张',
     singleWorkPill: '单图作品',
     editSeriesAndPhotos: '编辑组照与单张内容',
@@ -225,7 +239,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     hideSingleDesc: '开启后在展示站中暂时隐藏',
     undoEdits: '撤销修改',
     saveBtn: '保存',
-    detailEditorLink: '精编详情 →',
+    detailEditorLink: '精编详情',
     usedInPages: '被页面引用',
     moreActions: '更多操作',
     membersLabel: '成员数',
@@ -247,6 +261,8 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     rawTitlePlaceholder: '填写这张照片的标题…',
     leaveConfirm: '右侧面板还有未保存的更改，确定离开当前页面？',
     overLimitOtherLocales: '以下语言的标题超出 20 字上限：{locales}',
+    copyFilenameAria: '复制原图文件名',
+    copiedFilenameAria: '已复制文件名',
   },
   'zh-TW': {
     exifDetailsSummary: '檔案資訊',
@@ -269,7 +285,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     seriesStripAria: '組內照片預覽',
     seriesMemberCardTitle: '第 {index}/{total} 張 · {name}',
     noSceneNote: '暫無組內單張附註，點下方「編輯此張」可補充說明或調整順序',
-    editThisPhoto: '編輯此張 →',
+    editThisPhoto: '編輯此張',
     seriesPill: '組照 · {count} 張',
     singleWorkPill: '單圖作品',
     editSeriesAndPhotos: '編輯組照與單張內容',
@@ -292,7 +308,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     hideSingleDesc: '開啟後在展示站中暫時隱藏',
     undoEdits: '復原修改',
     saveBtn: '儲存',
-    detailEditorLink: '精編詳情 →',
+    detailEditorLink: '精編詳情',
     usedInPages: '被頁面引用',
     moreActions: '更多操作',
     membersLabel: '成員數',
@@ -314,6 +330,8 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     rawTitlePlaceholder: '填寫這張照片的標題…',
     leaveConfirm: '右側面板還有未儲存的變更，確定離開目前頁面？',
     overLimitOtherLocales: '以下語言的標題超出 20 字上限：{locales}',
+    copyFilenameAria: '複製原圖檔名',
+    copiedFilenameAria: '已複製檔名',
   },
   en: {
     exifDetailsSummary: 'File info',
@@ -337,7 +355,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     seriesStripAria: 'Series photos',
     seriesMemberCardTitle: 'Photo {index}/{total} · {name}',
     noSceneNote: 'No scene note yet. Click "Edit this photo" to write a caption or reorder.',
-    editThisPhoto: 'Edit this photo →',
+    editThisPhoto: 'Edit this photo',
     seriesPill: 'Series · {count}',
     singleWorkPill: 'Single work',
     editSeriesAndPhotos: 'Edit series & photos',
@@ -360,7 +378,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     hideSingleDesc: 'Temporarily hide this work on published site',
     undoEdits: 'Undo',
     saveBtn: 'Save',
-    detailEditorLink: 'Detail editor →',
+    detailEditorLink: 'Detail editor',
     usedInPages: 'Used in pages',
     moreActions: 'More actions',
     membersLabel: 'Members',
@@ -382,6 +400,8 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     rawTitlePlaceholder: 'Enter a title for this photo…',
     leaveConfirm: 'You have unsaved edits in the inspector. Leave this page anyway?',
     overLimitOtherLocales: 'Title exceeds 20 characters in: {locales}',
+    copyFilenameAria: 'Copy filename',
+    copiedFilenameAria: 'Filename copied',
   },
   ja: {
     exifDetailsSummary: 'ファイル情報',
@@ -406,7 +426,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     seriesMemberCardTitle: '{index}/{total} 枚目 · {name}',
     noSceneNote:
       'この写真のメモはまだありません。下の「この写真を編集」から説明の追加や並び替えができます',
-    editThisPhoto: 'この写真を編集 →',
+    editThisPhoto: 'この写真を編集',
     seriesPill: '組写真 · {count} 枚',
     singleWorkPill: '単写真作品',
     editSeriesAndPhotos: '組写真と各写真を編集',
@@ -429,7 +449,7 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     hideSingleDesc: 'オンにすると公開サイトでこの作品を一時非表示にします',
     undoEdits: '変更を元に戻す',
     saveBtn: '保存',
-    detailEditorLink: '詳細編集 →',
+    detailEditorLink: '詳細編集',
     usedInPages: '参照されているページ',
     moreActions: 'その他の操作',
     membersLabel: 'メンバー数',
@@ -451,6 +471,8 @@ const INSPECTOR_TEXT: Readonly<Record<Locale, InspectorText>> = {
     rawTitlePlaceholder: 'この写真のタイトルを入力…',
     leaveConfirm: '右パネルに未保存の変更があります。このページを離れますか？',
     overLimitOtherLocales: '次の言語のタイトルが 20 文字を超えています：{locales}',
+    copyFilenameAria: 'ファイル名をコピー',
+    copiedFilenameAria: 'コピーしました',
   },
 };
 
@@ -470,6 +492,40 @@ function cleanLocalizedMap(
   return out;
 }
 
+function areLocalizedMapsEqual(
+  a: Readonly<Record<string, string>>,
+  b: Readonly<Record<string, string>>,
+): boolean {
+  const cleanA = cleanLocalizedMap(a);
+  const cleanB = cleanLocalizedMap(b);
+  const keysA = Object.keys(cleanA);
+  const keysB = Object.keys(cleanB);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  return keysA.every((key) => cleanA[key] === cleanB[key]);
+}
+
+function areCustomFieldsEqual(
+  a: readonly WorkCustomFieldItem[],
+  b: readonly WorkCustomFieldItem[],
+): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    const left = a[i];
+    const right = b[i];
+    if (left === undefined || right === undefined) {
+      return false;
+    }
+    if (left.key !== right.key || left.label !== right.label || left.value !== right.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function friendlyFormatLabel(mime: string): string {
   const normalized = mime.trim().toLowerCase();
   if (normalized === 'image/jpeg' || normalized === 'image/jpg') return 'JPEG';
@@ -486,11 +542,60 @@ function friendlyFormatLabel(mime: string): string {
   return mime;
 }
 
-function renderExifDetails(
-  asset: AssetSummaryView | null,
-  detail: AssetDetailPayload | null,
-  lang: Locale,
-): ReactElement | null {
+function copyTextViaExecCommand(text: string): boolean {
+  if (typeof document === 'undefined' || document.body === null) {
+    return false;
+  }
+  const previousActive =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const textarea = document.createElement('textarea');
+  textarea.value = text;
+  textarea.setAttribute('readonly', '');
+  textarea.style.position = 'fixed';
+  textarea.style.top = '-9999px';
+  textarea.style.left = '-9999px';
+  textarea.style.opacity = '0';
+  document.body.appendChild(textarea);
+  let copied: boolean;
+  try {
+    textarea.focus({ preventScroll: true });
+    textarea.select();
+    textarea.setSelectionRange(0, text.length);
+    copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+  } catch {
+    copied = false;
+  } finally {
+    document.body.removeChild(textarea);
+    if (previousActive !== null && previousActive.isConnected) {
+      try {
+        previousActive.focus({ preventScroll: true });
+      } catch {
+        // 忽略还原焦点异常
+      }
+    }
+  }
+  return copied;
+}
+
+function ExifDetailsSection(props: {
+  readonly asset: AssetSummaryView | null;
+  readonly detail: AssetDetailPayload | null;
+  readonly lang: Locale;
+}): ReactElement | null {
+  const [copiedFile, setCopiedFile] = useState(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      if (copyTimerRef.current !== null) {
+        clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const { asset, detail, lang } = props;
   if (asset === null && detail === null) {
     return null;
   }
@@ -508,12 +613,54 @@ function renderExifDetails(
     shutter: messages.library.exifShutter,
     iso: messages.library.exifIso,
   };
-  const params =
+  const rawParams =
     asset?.params !== undefined && asset.params.length > 0 ? asset.params : (detail?.params ?? []);
+  // 当标准 7 项 EXIF 已输出时，仅去除与已展示 7 项重复的条目，保留非标准 EXIF 与手动补充/覆写项
+  const extraParams = dedupeExifExtraParams(rawParams, rows, '—');
   const filePath = asset?.path ?? detail?.path ?? '';
+  const baseFileName = filePath.length > 0 ? fileNameOf(filePath) : '';
+  const displayFileName = formatMiddleEllipsis(baseFileName, 24);
   const width = asset?.width ?? detail?.width ?? 0;
   const height = asset?.height ?? detail?.height ?? 0;
   const mime = asset?.mime ?? detail?.mime ?? '';
+
+  const markCopied = (): void => {
+    if (!aliveRef.current) {
+      return;
+    }
+    setCopiedFile(true);
+    if (copyTimerRef.current !== null) {
+      clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = setTimeout(() => {
+      if (aliveRef.current) {
+        setCopiedFile(false);
+      }
+    }, 1600);
+  };
+
+  const handleCopyFilename = (): void => {
+    if (baseFileName.length === 0) {
+      return;
+    }
+    const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+    if (clipboard !== undefined && typeof clipboard.writeText === 'function') {
+      void clipboard.writeText(baseFileName).then(
+        () => {
+          markCopied();
+        },
+        () => {
+          if (copyTextViaExecCommand(baseFileName)) {
+            markCopied();
+          }
+        },
+      );
+      return;
+    }
+    if (copyTextViaExecCommand(baseFileName)) {
+      markCopied();
+    }
+  };
 
   return (
     <details className="insp-details" data-psb="mi-exif-details">
@@ -522,15 +669,27 @@ function renderExifDetails(
         {filePath.length > 0 ? (
           <div className="meta-row">
             <span className="meta-k">{text.sourceFile}</span>
-            <span className="meta-v" title={filePath}>
-              {fileNameOf(filePath)}
+            <span className="meta-v meta-v--file" title={filePath}>
+              <span className="meta-v-file-name num">{displayFileName}</span>
+              <Tooltip content={copiedFile ? text.copiedFilenameAria : text.copyFilenameAria}>
+                <button
+                  aria-label={copiedFile ? text.copiedFilenameAria : text.copyFilenameAria}
+                  className="meta-copy-btn"
+                  data-copied={copiedFile ? 'true' : undefined}
+                  data-psb="mi-copy-filename"
+                  onClick={handleCopyFilename}
+                  type="button"
+                >
+                  {copiedFile ? <CheckIcon size={12} /> : <CopyIcon size={12} />}
+                </button>
+              </Tooltip>
             </span>
           </div>
         ) : null}
         {width > 0 && height > 0 ? (
           <div className="meta-row">
             <span className="meta-k">{text.resolution}</span>
-            <span className="meta-v num">{`${width}×${height}`}</span>
+            <span className="meta-v num">{formatDimensions(width, height)}</span>
           </div>
         ) : null}
         {mime.length > 0 ? (
@@ -552,10 +711,12 @@ function renderExifDetails(
             </div>
           ))
         )}
-        {params.map((p) => (
-          <div className="meta-row" key={p.key}>
+        {extraParams.map((p) => (
+          <div className="meta-row" key={`${p.source}:${p.key}`}>
             <span className="meta-k">{p.label}</span>
-            <span className="meta-v">{p.value}</span>
+            <span className="meta-v num">
+              {p.key === 'capturedAt' ? formatExifTimestamp(p.value) : p.value}
+            </span>
           </div>
         ))}
       </div>
@@ -631,6 +792,12 @@ function RawAssetInspector(props: {
     layoutKey: `${lang}:${siteLocales.join(',')}`,
     disabled: siteLocales.length <= 1,
   });
+  const rawLocaleFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: rawLocaleFluid.containerRef,
+    layoutKey: `${lang}:${siteLocales.join(',')}`,
+    disabled: siteLocales.length <= 1,
+  });
 
   const baseTitle = asset.title ?? '';
   const baseTitleLoc = readLocalizedMap(props.assetDetail?.titleLocalized ?? asset.titleLocalized);
@@ -643,6 +810,7 @@ function RawAssetInspector(props: {
   const [captionLocDraft, setCaptionLocDraft] = useState<Record<string, string> | null>(null);
   const [savingMeta, setSavingMeta] = useState(false);
   const rawAliveRef = useRef(true);
+  const savingMetaRef = useRef(false);
   useEffect(() => {
     rawAliveRef.current = true;
     return () => {
@@ -668,10 +836,10 @@ function RawAssetInspector(props: {
     pickLocalizedText(baseCaptionLoc, props.sourceLocale);
 
   const metaDirty =
-    titleDraft !== null ||
-    titleLocDraft !== null ||
-    locationLocDraft !== null ||
-    captionLocDraft !== null;
+    effectivePrimaryTitle !== baseTitle ||
+    !areLocalizedMapsEqual(effectiveTitleLoc, baseTitleLoc) ||
+    !areLocalizedMapsEqual(effectiveLocationLoc, baseLocationLoc) ||
+    !areLocalizedMapsEqual(effectiveCaptionLoc, baseCaptionLoc);
 
   const { onDirtyChange: notifyRawDirtyChange } = props;
   useEffect(() => {
@@ -703,8 +871,7 @@ function RawAssetInspector(props: {
   }, [metaDirty, text.leaveConfirm]);
 
   const fileLabel = asset.title || fileNameOf(asset.path);
-  const dimText =
-    asset.width > 0 && asset.height > 0 ? `${asset.width}×${asset.height}` : text.unknownDim;
+  const dimText = formatDimensions(asset.width, asset.height) || text.unknownDim;
   const aspectLabel =
     props.item.aspect === 'land'
       ? text.aspectLand
@@ -714,15 +881,17 @@ function RawAssetInspector(props: {
 
   const handleMetaSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (props.readOnly || savingMeta) {
+    if (props.readOnly || savingMeta || savingMetaRef.current) {
       return;
     }
     const snapTitleDraft = titleDraft;
     const snapTitleLocDraft = titleLocDraft;
     const snapLocationLocDraft = locationLocDraft;
     const snapCaptionLocDraft = captionLocDraft;
+    savingMetaRef.current = true;
     setSavingMeta(true);
-    if (props.onSaveAssetPatch !== undefined) {
+    const saveAssetPatch = props.onSaveAssetPatch;
+    if (saveAssetPatch !== undefined) {
       const cleanedTitleLoc = cleanLocalizedMap(effectiveTitleLoc);
       const cleanedLocMap = cleanLocalizedMap(effectiveLocationLoc);
       const cleanedCapMap = cleanLocalizedMap(effectiveCaptionLoc);
@@ -756,18 +925,27 @@ function RawAssetInspector(props: {
       if (snapCaptionLocDraft !== null) {
         patch.text = cleanedCapMap;
       }
-      void Promise.resolve(props.onSaveAssetPatch(asset.id, patch)).then((res) => {
-        if (!rawAliveRef.current) {
-          return;
+      void (async () => {
+        try {
+          const res = await saveAssetPatch(asset.id, patch);
+          if (!rawAliveRef.current) {
+            return;
+          }
+          if (res !== false) {
+            setTitleDraft((prev) => (prev === snapTitleDraft ? null : prev));
+            setTitleLocDraft((prev) => (prev === snapTitleLocDraft ? null : prev));
+            setLocationLocDraft((prev) => (prev === snapLocationLocDraft ? null : prev));
+            setCaptionLocDraft((prev) => (prev === snapCaptionLocDraft ? null : prev));
+          }
+        } catch {
+          // 忽略异常，finally 复位保存态。
+        } finally {
+          savingMetaRef.current = false;
+          if (rawAliveRef.current) {
+            setSavingMeta(false);
+          }
         }
-        setSavingMeta(false);
-        if (res !== false) {
-          setTitleDraft((prev) => (prev === snapTitleDraft ? null : prev));
-          setTitleLocDraft((prev) => (prev === snapTitleLocDraft ? null : prev));
-          setLocationLocDraft((prev) => (prev === snapLocationLocDraft ? null : prev));
-          setCaptionLocDraft((prev) => (prev === snapCaptionLocDraft ? null : prev));
-        }
-      });
+      })();
       return;
     }
     void props
@@ -776,11 +954,17 @@ function RawAssetInspector(props: {
         if (!rawAliveRef.current) {
           return;
         }
-        setSavingMeta(false);
         if (ok) {
           // Fallback onSaveAssetMeta only persists source-locale location/caption; keep title drafts intact.
           setLocationLocDraft((prev) => (prev === snapLocationLocDraft ? null : prev));
           setCaptionLocDraft((prev) => (prev === snapCaptionLocDraft ? null : prev));
+        }
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        savingMetaRef.current = false;
+        if (rawAliveRef.current) {
+          setSavingMeta(false);
         }
       });
   };
@@ -792,7 +976,7 @@ function RawAssetInspector(props: {
           <MediaThumbImage
             alt={fileLabel}
             assetId={asset.id}
-            iconSize={26}
+            iconSize={24}
             mime={asset.mime}
             objectPosition={focalPointToObjectPosition(
               asset.focalPoint ?? props.assetDetail?.focalPoint,
@@ -800,27 +984,29 @@ function RawAssetInspector(props: {
             width={960}
           />
           <div className="stage-corner-bar" style={{ top: '8px', right: '8px' }}>
-            <button
-              aria-label={text.viewLargePhoto}
-              className="icon-btn icon-btn-sm"
-              data-psb="media-open-lightbox"
-              onClick={() => props.onOpenLightbox([asset], 0)}
-              title={text.viewLargePhoto}
-              type="button"
-            >
-              <ZoomInIcon size={14} />
-            </button>
-            {props.canRevealInFolder ? (
+            <Tooltip content={text.viewLargePhoto}>
               <button
-                aria-label={messages.library.revealInFolder}
+                aria-label={text.viewLargePhoto}
                 className="icon-btn icon-btn-sm"
-                data-psb="media-reveal-asset"
-                onClick={() => props.onRevealAsset(asset.path)}
-                title={messages.library.revealInFolder}
+                data-psb="media-open-lightbox"
+                onClick={() => props.onOpenLightbox([asset], 0)}
                 type="button"
               >
-                <FolderIcon size={14} />
+                <ZoomInIcon size={14} />
               </button>
+            </Tooltip>
+            {props.canRevealInFolder ? (
+              <Tooltip content={messages.library.revealInFolder}>
+                <button
+                  aria-label={messages.library.revealInFolder}
+                  className="icon-btn icon-btn-sm"
+                  data-psb="media-reveal-asset"
+                  onClick={() => props.onRevealAsset(asset.path)}
+                  type="button"
+                >
+                  <FolderIcon size={14} />
+                </button>
+              </Tooltip>
             ) : null}
           </div>
         </div>
@@ -916,7 +1102,11 @@ function RawAssetInspector(props: {
       <form className="insp-group" onSubmit={handleMetaSubmit}>
         {siteLocales.length > 1 ? (
           <div className="psb-locale-bar" data-psb="mi-raw-locale-bar" style={{ marginBottom: 10 }}>
-            <div {...rawLocaleFluid.railProps} className="psb-locale-pills" role="tablist">
+            <div
+              {...rawLocaleFluid.railProps}
+              className={`psb-locale-pills ${rawLocaleFade.className}`}
+              role="tablist"
+            >
               {rawLocaleFluid.indicator}
               {siteLocales.map((loc) => {
                 const isSrc = loc === props.sourceLocale;
@@ -1035,7 +1225,7 @@ function RawAssetInspector(props: {
         </button>
       </form>
 
-      {renderExifDetails(asset, props.assetDetail, lang)}
+      <ExifDetailsSection asset={asset} detail={props.assetDetail} lang={lang} />
     </aside>
   );
 }
@@ -1090,6 +1280,12 @@ function WorkQuickInspector(props: {
     mode: 'ink-drop',
     activeKey: effectiveActiveLocale,
     activeSelector: '[aria-selected="true"]',
+    layoutKey: `${lang}:${siteLocales.join(',')}`,
+    disabled: siteLocales.length <= 1,
+  });
+  const workLocaleFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: workLocaleFluid.containerRef,
     layoutKey: `${lang}:${siteLocales.join(',')}`,
     disabled: siteLocales.length <= 1,
   });
@@ -1159,11 +1355,11 @@ function WorkQuickInspector(props: {
   }
   const titleOverLimit = activeTitleOverLimit || overLimitLocales.length > 0;
   const dirty =
-    titleDraft !== null ||
-    titleLocDraft !== null ||
-    storyLocDraft !== null ||
-    withdrawnDraft !== null ||
-    customFieldsDraft !== null;
+    effectiveTitle !== baselineTitle ||
+    !areLocalizedMapsEqual(effectiveTitleLoc, baseTitleLocalized) ||
+    !areLocalizedMapsEqual(effectiveStoryLoc, baselineTextMap) ||
+    effectiveWithdrawn !== baselineWithdrawn ||
+    (!isSeries && !areCustomFieldsEqual(effectiveCustomFields, baselineCustomFields));
 
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const commitSaveRef = useRef<() => Promise<void>>(() => Promise.resolve());
@@ -1186,6 +1382,7 @@ function WorkQuickInspector(props: {
     flush: () => undefined,
   });
   const aliveRef = useRef(true);
+  const savingRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -1242,7 +1439,7 @@ function WorkQuickInspector(props: {
   const workMetaReady = props.workMeta !== null && !props.workMetaLoading;
 
   const commitSave = async (overrides?: { readonly withdrawn?: boolean }): Promise<void> => {
-    if (props.readOnly || saving || titleOverLimit || !workMetaReady) {
+    if (props.readOnly || saving || savingRef.current || titleOverLimit || !workMetaReady) {
       return;
     }
     const snapTitleDraft = titleDraft;
@@ -1251,12 +1448,22 @@ function WorkQuickInspector(props: {
     const snapWithdrawnDraft = withdrawnDraft;
     const snapCustomFieldsDraft = customFieldsDraft;
     const patch = buildPatchFromCurrent(overrides);
+    savingRef.current = true;
     setSaving(true);
-    const ok = await props.onSaveWorkMeta(work.id, patch);
+    let ok: boolean;
+    try {
+      ok = await props.onSaveWorkMeta(work.id, patch);
+    } catch {
+      ok = false;
+    } finally {
+      savingRef.current = false;
+      if (aliveRef.current) {
+        setSaving(false);
+      }
+    }
     if (!aliveRef.current) {
       return;
     }
-    setSaving(false);
     if (ok) {
       setTitleDraft((prev) => (prev === snapTitleDraft ? null : prev));
       setTitleLocDraft((prev) => (prev === snapTitleLocDraft ? null : prev));
@@ -1352,9 +1559,7 @@ function WorkQuickInspector(props: {
   const previewAsset =
     previewAssetId !== null ? (props.assetById.get(previewAssetId) ?? null) : null;
   const dimText =
-    previewAsset !== null && previewAsset.width > 0 && previewAsset.height > 0
-      ? `${previewAsset.width}×${previewAsset.height}`
-      : '';
+    previewAsset !== null ? formatDimensions(previewAsset.width, previewAsset.height) : '';
 
   const seriesMemberAssets = memberIds
     .map((mid) => props.assetById.get(mid))
@@ -1443,9 +1648,14 @@ function WorkQuickInspector(props: {
       return;
     }
     setSavingMemberAction(true);
-    void props.onSaveWorkMeta(work.id, { coverAssetId: nextCoverId }).finally(() => {
-      setSavingMemberAction(false);
-    });
+    void props
+      .onSaveWorkMeta(work.id, { coverAssetId: nextCoverId })
+      .catch(() => undefined)
+      .finally(() => {
+        if (aliveRef.current) {
+          setSavingMemberAction(false);
+        }
+      });
   };
 
   const handleSaveMemberNote = (): void => {
@@ -1585,48 +1795,51 @@ function WorkQuickInspector(props: {
           <MediaThumbImage
             alt={effectiveTitle}
             assetId={previewAssetId}
-            iconSize={26}
+            iconSize={24}
             mime={previewAsset?.mime}
             objectPosition={focalPointToObjectPosition(previewAsset?.focalPoint)}
             width={960}
           />
           <div className="stage-corner-bar" style={{ top: '8px', right: '8px' }}>
             {!isSeries ? (
-              <button
-                aria-label={text.swapPhoto}
-                className="icon-btn icon-btn-sm"
-                data-psb="mi-swap-photo-btn"
-                disabled={props.readOnly || props.busyAction}
-                onClick={() => props.onOpenSwapPhoto(work.id, singleAssetId)}
-                title={text.swapPhoto}
-                type="button"
-              >
-                <SwapIcon size={14} />
-              </button>
+              <Tooltip content={text.swapPhoto}>
+                <button
+                  aria-label={text.swapPhoto}
+                  className="icon-btn icon-btn-sm"
+                  data-psb="mi-swap-photo-btn"
+                  disabled={props.readOnly || props.busyAction}
+                  onClick={() => props.onOpenSwapPhoto(work.id, singleAssetId)}
+                  type="button"
+                >
+                  <SwapIcon size={14} />
+                </button>
+              </Tooltip>
             ) : null}
             {previewAsset !== null ? (
-              <button
-                aria-label={text.viewLargePhoto}
-                className="icon-btn icon-btn-sm"
-                data-psb="media-open-lightbox"
-                onClick={openCurrentLightbox}
-                title={text.viewLargePhoto}
-                type="button"
-              >
-                <ZoomInIcon size={14} />
-              </button>
+              <Tooltip content={text.viewLargePhoto}>
+                <button
+                  aria-label={text.viewLargePhoto}
+                  className="icon-btn icon-btn-sm"
+                  data-psb="media-open-lightbox"
+                  onClick={openCurrentLightbox}
+                  type="button"
+                >
+                  <ZoomInIcon size={14} />
+                </button>
+              </Tooltip>
             ) : null}
             {props.canRevealInFolder && previewAsset !== null ? (
-              <button
-                aria-label={messages.library.revealInFolder}
-                className="icon-btn icon-btn-sm"
-                data-psb="media-reveal-asset"
-                onClick={() => props.onRevealAsset(previewAsset.path)}
-                title={messages.library.revealInFolder}
-                type="button"
-              >
-                <FolderIcon size={14} />
-              </button>
+              <Tooltip content={messages.library.revealInFolder}>
+                <button
+                  aria-label={messages.library.revealInFolder}
+                  className="icon-btn icon-btn-sm"
+                  data-psb="media-reveal-asset"
+                  onClick={() => props.onRevealAsset(previewAsset.path)}
+                  type="button"
+                >
+                  <FolderIcon size={14} />
+                </button>
+              </Tooltip>
             ) : null}
           </div>
         </div>
@@ -1719,19 +1932,16 @@ function WorkQuickInspector(props: {
                       }
                     }}
                     onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
-                      if (props.readOnly) {
+                      if (props.readOnly || !event.altKey || event.ctrlKey || event.metaKey) {
                         return;
                       }
-                      if (event.altKey && (event.key === 'ArrowLeft' || event.key === 'ArrowUp')) {
+                      if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
                         event.preventDefault();
                         const next = moveMember(memberIds, mid, 'up');
                         if (next !== memberIds) {
                           commitSeriesMembersOrder(next);
                         }
-                      } else if (
-                        event.altKey &&
-                        (event.key === 'ArrowRight' || event.key === 'ArrowDown')
-                      ) {
+                      } else if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
                         event.preventDefault();
                         const next = moveMember(memberIds, mid, 'down');
                         if (next !== memberIds) {
@@ -1767,32 +1977,34 @@ function WorkQuickInspector(props: {
                   })}
                 </div>
                 <div className="psb-adj-bar-group">
-                  <button
-                    aria-label={text.moveMemberEarlier}
-                    className="psb-adj-btn psb-adj-btn--compact"
-                    data-psb="mi-series-move-prev"
-                    disabled={props.readOnly || savingMemberAction || activeSeriesIndex <= 0}
-                    onClick={() => handleMoveActiveMember('up')}
-                    title={text.moveMemberEarlier}
-                    type="button"
-                  >
-                    <ChevronLeftIcon size={14} />
-                  </button>
-                  <button
-                    aria-label={text.moveMemberLater}
-                    className="psb-adj-btn psb-adj-btn--compact"
-                    data-psb="mi-series-move-next"
-                    disabled={
-                      props.readOnly ||
-                      savingMemberAction ||
-                      activeSeriesIndex >= memberIds.length - 1
-                    }
-                    onClick={() => handleMoveActiveMember('down')}
-                    title={text.moveMemberLater}
-                    type="button"
-                  >
-                    <ChevronRightIcon size={14} />
-                  </button>
+                  <Tooltip content={text.moveMemberEarlier}>
+                    <button
+                      aria-label={text.moveMemberEarlier}
+                      className="psb-adj-btn psb-adj-btn--compact"
+                      data-psb="mi-series-move-prev"
+                      disabled={props.readOnly || savingMemberAction || activeSeriesIndex <= 0}
+                      onClick={() => handleMoveActiveMember('up')}
+                      type="button"
+                    >
+                      <ChevronLeftIcon size={14} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip content={text.moveMemberLater}>
+                    <button
+                      aria-label={text.moveMemberLater}
+                      className="psb-adj-btn psb-adj-btn--compact"
+                      data-psb="mi-series-move-next"
+                      disabled={
+                        props.readOnly ||
+                        savingMemberAction ||
+                        activeSeriesIndex >= memberIds.length - 1
+                      }
+                      onClick={() => handleMoveActiveMember('down')}
+                      type="button"
+                    >
+                      <ChevronRightIcon size={14} />
+                    </button>
+                  </Tooltip>
                 </div>
               </div>
 
@@ -1963,7 +2175,11 @@ function WorkQuickInspector(props: {
             data-psb="mi-work-locale-bar"
             style={{ marginBottom: 10 }}
           >
-            <div {...workLocaleFluid.railProps} className="psb-locale-pills" role="tablist">
+            <div
+              {...workLocaleFluid.railProps}
+              className={`psb-locale-pills ${workLocaleFade.className}`}
+              role="tablist"
+            >
               {workLocaleFluid.indicator}
               {siteLocales.map((loc) => {
                 const isSrc = loc === props.sourceLocale;
@@ -2202,11 +2418,17 @@ function WorkQuickInspector(props: {
                       setColBusyId(col.id);
                       void props
                         .onToggleWorkCollection(work.id, col.id, !picked)
-                        .finally(() => setColBusyId(null));
+                        .catch(() => undefined)
+                        .finally(() => {
+                          if (aliveRef.current) {
+                            setColBusyId(null);
+                          }
+                        });
                     }}
+                    title={label}
                     type="button"
                   >
-                    {label}
+                    <span className="mi-col-chip-text">{label}</span>
                   </button>
                 );
               })}
@@ -2215,28 +2437,21 @@ function WorkQuickInspector(props: {
         </div>
 
         <div className="insp-row">
-          <label className="ui-switch-row">
-            <span className="ui-switch-copy">
-              <span className="ui-switch-title">{text.hideFromSiteTitle}</span>
-            </span>
-            <span className="ui-switch">
-              <input
-                checked={effectiveWithdrawn}
-                className="ui-switch-input"
-                data-psb="mi-withdrawn-switch"
-                disabled={props.readOnly || !workMetaReady || saving}
-                onChange={(event) => {
-                  if (!workMetaReady) return;
-                  const next = event.target.checked;
-                  setWithdrawnDraft(next);
-                  setSavedNotice('idle');
-                  void commitSave({ withdrawn: next });
-                }}
-                type="checkbox"
-              />
-              <span className="ui-switch-track" />
-            </span>
-          </label>
+          <div className="mi-visibility-row">
+            <span>{text.hideFromSiteTitle}</span>
+            <Switch
+              ariaLabel={text.hideFromSiteTitle}
+              checked={effectiveWithdrawn}
+              dataPsb="mi-withdrawn-switch"
+              disabled={props.readOnly || !workMetaReady || saving}
+              onCheckedChange={(next) => {
+                if (!workMetaReady) return;
+                setWithdrawnDraft(next);
+                setSavedNotice('idle');
+                void commitSave({ withdrawn: next });
+              }}
+            />
+          </div>
         </div>
 
         <div className="mi-autosave-bar">
@@ -2245,7 +2460,8 @@ function WorkQuickInspector(props: {
             data-dirty={String(dirty)}
             data-state={saving ? 'saving' : savedNotice}
           >
-            {statusLabel}
+            {!saving && !dirty && savedNotice !== 'error' ? <CheckIcon size={12} /> : null}
+            <span>{statusLabel}</span>
           </span>
           <div className="mi-autosave-actions">
             {dirty ? (
@@ -2271,11 +2487,12 @@ function WorkQuickInspector(props: {
               </>
             ) : !isSeries ? (
               <a
-                className="btn btn-sm"
+                className="btn btn-sm btn-with-icon"
                 data-psb="mi-open-detail-link"
                 href={workEditorHash(work.id)}
               >
-                {text.detailEditorLink}
+                <span>{text.detailEditorLink}</span>
+                <ChevronRightIcon size={14} />
               </a>
             ) : null}
           </div>
@@ -2291,7 +2508,7 @@ function WorkQuickInspector(props: {
         </div>
       ) : null}
 
-      {!isSeries ? renderExifDetails(previewAsset, null, lang) : null}
+      {!isSeries ? <ExifDetailsSection asset={previewAsset} detail={null} lang={lang} /> : null}
 
       {isSeries ? (
         <details className="insp-details">
@@ -2357,12 +2574,15 @@ export function MediaInspectorPane(props: MediaInspectorPaneProps): ReactElement
       return;
     }
     let alive = true;
-    void client.state().then((res) => {
-      if (!alive || !res.ok) {
-        return;
-      }
-      setLoadedLocales(res.value.project.site.locales ?? [props.sourceLocale]);
-    });
+    void client
+      .state()
+      .then((res) => {
+        if (!alive || !res.ok) {
+          return;
+        }
+        setLoadedLocales(res.value.project.site.locales ?? [props.sourceLocale]);
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };

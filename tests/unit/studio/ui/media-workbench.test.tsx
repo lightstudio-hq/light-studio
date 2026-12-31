@@ -115,6 +115,10 @@ describe('MediaHostPage 四切页统一工作台（1:1 原型）', () => {
     expect(allHtml).toContain('冬日组曲');
     expect(allHtml).toContain('未入作品的原图');
     expect(allHtml).toContain('data-psb="media-inspector"');
+    expect(allHtml).toContain('data-psb="mi-withdrawn-switch"');
+    expect(allHtml).toContain('role="switch"');
+    expect(allHtml).not.toContain('ui-switch-track');
+    expect(allHtml).toContain('1600 × 1000');
     expect(allHtml).not.toContain('exif.location');
 
     const rawHtml = renderWithImages(
@@ -132,13 +136,31 @@ describe('MediaHostPage 四切页统一工作台（1:1 原型）', () => {
     expect(rawHtml).toContain('data-psb="library-rescan-exif"');
     expect(rawHtml).toContain('data-psb="media-import-link"');
     expect(rawHtml).toMatch(/aria-selected="true"[^>]*data-psb="media-tab-raw"/u);
-    expect(rawHtml).toMatch(/disabled=""[^>]*data-psb="media-filter-status"/u);
+    expect(rawHtml).toMatch(
+      /<[^>]*disabled=""[^>]*data-psb="media-filter-status"|<[^>]*data-psb="media-filter-status"[^>]*disabled=""/u,
+    );
     expect(rawHtml).toContain('data-psb="media-grid"');
     expect(rawHtml).toContain('未入作品的原图');
     expect(rawHtml).not.toContain('aria-label="港湾晨光"');
     expect(rawHtml).not.toContain('aria-label="冬日组曲"');
     expect(rawHtml).toContain('data-psb="media-inspector"');
     expect(rawHtml).not.toContain('exif.location');
+
+    const emptyHtml = renderWithImages(
+      createElement(MediaHostPage, {
+        activeTab: 'all',
+        assets: [],
+        client,
+        onImported: () => undefined,
+        onOpenWork: () => undefined,
+        onTabChange: () => undefined,
+        totalWorks: 0,
+        works: [],
+      }),
+    );
+    expect(emptyHtml).toContain('data-empty="true"');
+    expect(emptyHtml).not.toContain('data-psb="media-search"');
+    expect(emptyHtml).not.toContain('data-psb="media-inspector"');
   });
 
   it('buildUnifiedMediaItems 与 filterUnifiedMediaItems 按分类/状态/画幅/搜索精准过滤', () => {
@@ -288,5 +310,45 @@ describe('WorkEditor & SeriesEditor U3 增强与只读保护', () => {
     );
     expect(seriesHtml).toContain('data-psb="series-readonly-banner"');
     expect(seriesHtml).toContain('网站公开状态');
+    expect(seriesHtml).toContain('<h1 class="ed-tb-title">冬夜</h1>');
+  });
+
+  it('MediaHostPage 右栏 EXIF 去重：不重复打印标准 7 项，同时保留扩展 EXIF 与手动补充参数', () => {
+    const client = createClientFixture();
+    const assetWithExtraParams: AssetSummaryView = {
+      ...ASSETS[0]!,
+      exif: {
+        capturedAt: '2026-05-01T08:15:00Z',
+        camera: 'Sony A7C II',
+        lens: null,
+        focalLength: '40mm',
+        aperture: 'f/2.5',
+        shutter: '1/250s',
+        iso: 200,
+        location: null,
+        readOk: true,
+      },
+      params: [
+        { key: 'camera', label: '相机', value: 'Sony A7C II', source: 'exif' },
+        { key: 'meteringMode', label: '测光模式', value: '多重测光', source: 'exif' },
+        { key: 'lens', label: '镜头', value: 'FE 40mm F2.5 G', source: 'manual' },
+      ],
+    };
+    const html = renderWithImages(
+      createElement(MediaHostPage, {
+        activeTab: 'all',
+        assets: [assetWithExtraParams],
+        client,
+        onImported: () => undefined,
+        onOpenWork: () => undefined,
+        onTabChange: () => undefined,
+        totalWorks: 1,
+        works: [WORKS[0]!],
+      }),
+    );
+    expect(html.match(/Sony A7C II/gu)).toHaveLength(1);
+    expect(html).toContain('测光模式');
+    expect(html).toContain('多重测光');
+    expect(html).toContain('FE 40mm F2.5 G');
   });
 });

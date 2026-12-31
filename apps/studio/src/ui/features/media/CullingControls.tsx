@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import { CheckIcon, CircleIcon, CloseIcon, StarIcon } from '@psb/ui-kit';
+import { CheckIcon, CircleIcon, CloseIcon, StarIcon, Switch } from '@psb/ui-kit';
 import { messages, useUiLanguage } from '../../app/messages.js';
 import type { AssetPickFlagView, AssetRatingView } from '../../data/types.js';
 import type { CullingPatch } from './culling-model.js';
@@ -29,7 +29,7 @@ export function CullingCornerBadges(props: {
           data-psb="cull-badge-rating"
           title={messages.culling.ratingStars.replace('{n}', String(rating))}
         >
-          <StarIcon filled size={10} />
+          <StarIcon filled size={12} />
           <span>{rating}</span>
         </span>
       ) : null}
@@ -150,14 +150,15 @@ export function CullingToolbar(props: {
       </div>
 
       {props.onAutoAdvanceChange !== undefined ? (
-        <label className="psb-cull-toggle" data-psb={`${prefix}-auto-advance`}>
-          <input
+        <div className="psb-cull-toggle" data-psb={`${prefix}-auto-advance`}>
+          <Switch
             checked={props.autoAdvance === true}
-            onChange={(event) => props.onAutoAdvanceChange?.(event.target.checked)}
-            type="checkbox"
+            dataPsb={`${prefix}-auto-advance-switch`}
+            disabled={props.disabled === true}
+            label={messages.culling.autoAdvance}
+            onCheckedChange={(checked) => props.onAutoAdvanceChange?.(checked)}
           />
-          <span>{messages.culling.autoAdvance}</span>
-        </label>
+        </div>
       ) : null}
     </div>
   );

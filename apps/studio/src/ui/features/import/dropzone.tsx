@@ -42,6 +42,7 @@ export function DropZone(props: DropZoneProps): ReactElement | null {
   const { runtimeMode } = useRuntimeContext();
   const [state, setState] = useState<DropState>({ phase: 'idle' });
   const aliveRef = useRef(true);
+  const busyRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -54,14 +55,16 @@ export function DropZone(props: DropZoneProps): ReactElement | null {
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       const bridge = window.psbDesktop;
-      if (bridge === undefined) {
+      if (bridge === undefined || busyRef.current) {
         return;
       }
+      busyRef.current = true;
       setState({ phase: 'busy' });
       let paths: string[];
       try {
         paths = Array.from(event.dataTransfer.files, (file) => bridge.getPathForFile(file));
       } catch {
+        busyRef.current = false;
         setState({ phase: 'failed', reason: 'bridge' });
         return;
       }
@@ -83,6 +86,9 @@ export function DropZone(props: DropZoneProps): ReactElement | null {
             return;
           }
           setState({ phase: 'failed', reason: 'bridge' });
+        })
+        .finally(() => {
+          busyRef.current = false;
         });
     },
     [props],

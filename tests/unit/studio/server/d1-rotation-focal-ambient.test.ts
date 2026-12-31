@@ -1,4 +1,4 @@
-import { cp, readdir, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -508,6 +508,50 @@ describe('D1 Studio server rotation, focalPoint, ambientColors, defaultLightbox 
     } finally {
       await stopServer(server, root);
       await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('rolls back content/assets.json and cleans up .txn/studio-asset-save-* when git commit fails', async () => {
+    const { server, root } = await startServerOnTypical('d1-asset-patch-rollback');
+    let refLockPath: string | null = null;
+    try {
+      await writeProjectV2(root, makeV2Project());
+      initGitRepo(root);
+      expect((await api(server, 'POST', '/api/open', { body: { root } })).json()).toMatchObject({
+        ok: true,
+      });
+
+      const assetsFile = join(root, 'content', 'assets.json');
+      const beforeText = await readFile(assetsFile, 'utf8');
+
+      // 锁定当前分支 ref，稳定制造 gitCommitPathsIsolated 失败（headUpdated=false）。
+      const headRefLine = (await readFile(join(root, '.git', 'HEAD'), 'utf8')).trim();
+      expect(headRefLine.startsWith('ref: ')).toBe(true);
+      const refRel = headRefLine.slice('ref: '.length);
+      refLockPath = join(root, '.git', `${refRel}.lock`);
+      await mkdir(join(root, '.git', 'refs', 'heads'), { recursive: true });
+      await writeFile(refLockPath, 'locked-for-test', 'utf8');
+
+      const failed = await api(server, 'POST', '/api/save', {
+        body: {
+          kind: 'asset',
+          id: MEMBER_A,
+          patch: { focalPoint: { x: 0.25, y: 0.75 } },
+        },
+      });
+      const failedJson = failed.json() as { ok: boolean; errorKind?: string };
+      expect(failedJson.ok).toBe(false);
+      expect(failedJson.errorKind).toBe('env');
+
+      // 写盘必须已回滚，且 .txn 下不得残留临时目录。
+      expect(await readFile(assetsFile, 'utf8')).toBe(beforeText);
+      const txnEntries = await readdir(join(root, '.txn')).catch(() => []);
+      expect(txnEntries.filter((entry) => entry.startsWith('studio-asset-save-'))).toEqual([]);
+    } finally {
+      if (refLockPath !== null) {
+        await rm(refLockPath, { force: true }).catch(() => undefined);
+      }
+      await stopServer(server, root);
     }
   });
 });

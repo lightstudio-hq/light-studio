@@ -13,11 +13,14 @@ import {
   ChevronRightIcon,
   CloseIcon,
   CollectionIcon,
+  ESCAPE_LAYER_PRIORITY,
   PhotoIcon,
   PlusIcon,
   SearchIcon,
   Select,
   TrashIcon,
+  useEscapeLayer,
+  useTablistKeyboard,
 } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage } from '../app/messages.js';
@@ -37,6 +40,7 @@ import { fileNameOf, pickLocalizedText } from '../features/library/library-filte
 import { u3Copy } from '../features/library/u3-copy.js';
 import { explainStudioFailure, useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { useSafeAssetImageUrl } from '../features/library/use-safe-image.js';
+import { useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
 import { focalPointToObjectPosition } from '../features/media/media-adjustments-model.js';
 import {
   collectPageReferencedWorks,
@@ -232,6 +236,7 @@ export function WorksPage(props: WorksPageProps): ReactElement {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const loadSeqRef = useRef(0);
   const aliveRef = useRef(true);
+  const busyRef = useRef(false);
   const worksRef = useRef(props.works);
   useEffect(() => {
     worksRef.current = props.works;
@@ -252,7 +257,9 @@ export function WorksPage(props: WorksPageProps): ReactElement {
       seq: number,
     ): Promise<void> => {
       if (typeof client.getPageContent === 'function' && loadedPages.length > 0) {
-        const pageContents = await Promise.all(loadedPages.map((p) => client.getPageContent(p.id)));
+        const pageContents = await Promise.all(
+          loadedPages.map((p) => client.getPageContent(p.id).catch(() => null)),
+        );
         if (!aliveRef.current || seq !== loadSeqRef.current) {
           return;
         }
@@ -261,7 +268,7 @@ export function WorksPage(props: WorksPageProps): ReactElement {
         );
         const counts: Record<string, number> = {};
         for (const res of pageContents) {
-          if (!res.ok) {
+          if (res === null || !res.ok) {
             continue;
           }
           const refWorkIds = collectPageReferencedWorks(res.value.frontmatter, colWorkSetMap);
@@ -274,7 +281,9 @@ export function WorksPage(props: WorksPageProps): ReactElement {
         setPageRefCounts({});
       }
       if (typeof client.getWorkContent === 'function' && loadedWorks.length > 0) {
-        const workContents = await Promise.all(loadedWorks.map((w) => client.getWorkContent(w.id)));
+        const workContents = await Promise.all(
+          loadedWorks.map((w) => client.getWorkContent(w.id).catch(() => null)),
+        );
         if (!aliveRef.current || seq !== loadSeqRef.current) {
           return;
         }
@@ -283,7 +292,7 @@ export function WorksPage(props: WorksPageProps): ReactElement {
         const hidden: Record<string, boolean> = {};
         workContents.forEach((res, idx) => {
           const work = loadedWorks[idx];
-          if (!res.ok || work === undefined) {
+          if (res === null || !res.ok || work === undefined) {
             return;
           }
           const fm = res.value.frontmatter;
@@ -322,42 +331,9 @@ export function WorksPage(props: WorksPageProps): ReactElement {
 
   const refreshData = useCallback(async (): Promise<void> => {
     const seq = ++loadSeqRef.current;
-    const [libRes, stateRes] = await Promise.all([client.library(), client.state()]);
-    if (!aliveRef.current || seq !== loadSeqRef.current) {
-      return;
-    }
-    if (libRes.ok) {
-      const seriesCounts: Record<string, number> = {};
-      libRes.value.series.forEach((entry) => {
-        seriesCounts[entry.id] = entry.memberCount;
-      });
-      const usageByAssetId: Record<string, AssetUsageView> = {};
-      libRes.value.assets.forEach((entry) => {
-        usageByAssetId[entry.id] = entry.usage;
-      });
-      setIndex({ seriesCounts, usageByAssetId });
-    }
-    if (stateRes.ok) {
-      const nextCols = stateRes.value.collections ?? [];
-      const nextPages = stateRes.value.pages ?? [];
-      const nextWorks = stateRes.value.works ?? worksRef.current;
-      setCollections(nextCols);
-      setPages(nextPages);
-      await loadPageUsageAndMeta(
-        nextPages,
-        nextCols,
-        stateRes.value.project.site.sourceLocale,
-        nextWorks,
-        seq,
-      );
-    }
-  }, [client, loadPageUsageAndMeta]);
-
-  useEffect(() => {
-    let cancelled = false;
-    const seq = ++loadSeqRef.current;
-    void Promise.all([client.library(), client.state()]).then(async ([libRes, stateRes]) => {
-      if (cancelled || !aliveRef.current || seq !== loadSeqRef.current) {
+    try {
+      const [libRes, stateRes] = await Promise.all([client.library(), client.state()]);
+      if (!aliveRef.current || seq !== loadSeqRef.current) {
         return;
       }
       if (libRes.ok) {
@@ -385,11 +361,18 @@ export function WorksPage(props: WorksPageProps): ReactElement {
           seq,
         );
       }
-    });
+    } catch {
+      // 网络或接口异常时保持现有视图状态，避免未捕获异常。
+    }
+  }, [client, loadPageUsageAndMeta]);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.resolve().then(() => (active ? refreshData() : undefined));
     return () => {
-      cancelled = true;
+      active = false;
     };
-  }, [client, loadPageUsageAndMeta, props.works]);
+  }, [refreshData, props.works]);
 
   const effectiveFocusWorkId = focusWorkId ?? localFocusWorkId;
 
@@ -440,32 +423,46 @@ export function WorksPage(props: WorksPageProps): ReactElement {
   }, [collections]);
 
   const handleAssignCollection = async (workId: string, collectionId: string): Promise<void> => {
-    if (readOnly || busy) {
+    if (readOnly || busy || busyRef.current) {
       return;
     }
     const col = collections.find((item) => item.id === collectionId);
     if (col === undefined) {
       return;
     }
+    busyRef.current = true;
     setBusy(true);
-    const nextIds = col.workIds.includes(workId) ? col.workIds : [...col.workIds, workId];
-    const res = await client.saveCollection(collectionId, { workIds: nextIds });
-    setBusy(false);
-    if (!res.ok) {
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
-      return;
+    try {
+      const nextIds = col.workIds.includes(workId) ? col.workIds : [...col.workIds, workId];
+      const res = await client.saveCollection(collectionId, { workIds: nextIds });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        return;
+      }
+      setCollectionModalWorkId(null);
+      setNotice({
+        tone: 'ok',
+        text: interpolate(extraText.addedToCollection, { name: col.name }),
+      });
+      await refreshData();
+      onChanged?.();
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: explainStudioFailure({ ok: false, errorKind: 'env' }) });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    setCollectionModalWorkId(null);
-    setNotice({
-      tone: 'ok',
-      text: interpolate(extraText.addedToCollection, { name: col.name }),
-    });
-    await refreshData();
-    onChanged?.();
   };
 
   const handleConfirmDeleteWork = async (): Promise<void> => {
-    if (readOnly || deleteWorkId === null || busy) {
+    if (readOnly || deleteWorkId === null || busy || busyRef.current) {
       return;
     }
     const deletingId = deleteWorkId;
@@ -473,59 +470,97 @@ export function WorksPage(props: WorksPageProps): ReactElement {
       props.works.map((w) => w.id),
       deletingId,
     );
+    busyRef.current = true;
     setBusy(true);
-    const res = await client.deleteWork(deletingId);
-    setBusy(false);
-    if (!res.ok) {
-      if (res.errorKind === 'precondition' && res.paths !== undefined && res.paths.length > 0) {
-        setDeleteBlockedPaths(res.paths);
+    try {
+      const res = await client.deleteWork(deletingId);
+      if (!aliveRef.current) {
         return;
       }
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
+      if (!res.ok) {
+        if (res.errorKind === 'precondition' && res.paths !== undefined && res.paths.length > 0) {
+          setDeleteBlockedPaths(res.paths);
+          return;
+        }
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        setDeleteWorkId(null);
+        setDeleteBlockedPaths([]);
+        return;
+      }
       setDeleteWorkId(null);
       setDeleteBlockedPaths([]);
-      return;
+      setLocalFocusWorkId(neighborId ?? '');
+      setNotice({ tone: 'ok', text: extraText.workTrashed });
+      await refreshData();
+      onChanged?.();
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: explainStudioFailure({ ok: false, errorKind: 'env' }) });
+        setDeleteWorkId(null);
+        setDeleteBlockedPaths([]);
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    setDeleteWorkId(null);
-    setDeleteBlockedPaths([]);
-    setLocalFocusWorkId(neighborId ?? '');
-    setNotice({ tone: 'ok', text: extraText.workTrashed });
-    await refreshData();
-    onChanged?.();
   };
 
   const handleCreateSeries = async (title: string, memberIds: readonly string[]): Promise<void> => {
     const trimmed = title.trim();
-    if (readOnly || busy || memberIds.length === 0 || countGraphemes(trimmed) > TITLE_LIMIT) {
+    if (
+      readOnly ||
+      busy ||
+      busyRef.current ||
+      memberIds.length === 0 ||
+      countGraphemes(trimmed) > TITLE_LIMIT
+    ) {
       return;
     }
+    busyRef.current = true;
     setBusy(true);
-    const created = await client.createWork({
-      kind: 'series',
-      members: memberIds,
-      coverAssetId: memberIds[0] ?? null,
-    });
-    if (!created.ok) {
-      setBusy(false);
-      setNotice({ tone: 'error', text: explainStudioFailure(created) });
-      return;
-    }
-    let titleError: string | null = null;
-    if (trimmed.length > 0) {
-      const saveRes = await client.saveWork(created.value.id, { title: trimmed });
-      if (!saveRes.ok) {
-        titleError = explainStudioFailure(saveRes);
+    try {
+      const created = await client.createWork({
+        kind: 'series',
+        members: memberIds,
+        coverAssetId: memberIds[0] ?? null,
+      });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!created.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(created) });
+        return;
+      }
+      let titleError: string | null = null;
+      if (trimmed.length > 0) {
+        const saveRes = await client.saveWork(created.value.id, { title: trimmed });
+        if (!saveRes.ok) {
+          titleError = explainStudioFailure(saveRes);
+        }
+      }
+      if (!aliveRef.current) {
+        return;
+      }
+      setCreateSeriesOpen(false);
+      await refreshData();
+      onChanged?.();
+      if (titleError !== null) {
+        setNotice({ tone: 'error', text: titleError });
+        return;
+      }
+      onOpenWork?.(created.value.id);
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: explainStudioFailure({ ok: false, errorKind: 'env' }) });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
       }
     }
-    setBusy(false);
-    setCreateSeriesOpen(false);
-    await refreshData();
-    onChanged?.();
-    if (titleError !== null) {
-      setNotice({ tone: 'error', text: titleError });
-      return;
-    }
-    onOpenWork?.(created.value.id);
   };
 
   return (
@@ -632,6 +667,8 @@ export function WorksView(props: WorksViewProps): ReactElement {
   const extra = pickText(WORKS_EXTRA_TEXT, lang);
   const copy = u3Copy(lang);
   const readOnly = props.readOnly ?? false;
+  const hostTabsRef = useRef<HTMLDivElement>(null);
+  useTablistKeyboard(hostTabsRef);
   const assetById = useMemo(
     () => new Map(props.assets.map((asset) => [asset.id, asset])),
     [props.assets],
@@ -673,7 +710,12 @@ export function WorksView(props: WorksViewProps): ReactElement {
     <div className="media-browse-pane" data-psb="media-page">
       <div className="media-sub-toolbar sub-toolbar">
         <div className="tb-cluster">
-          <div className="media-seg-tabs" data-psb="media-host-tabs" role="tablist">
+          <div
+            className="media-seg-tabs"
+            data-psb="media-host-tabs"
+            ref={hostTabsRef}
+            role="tablist"
+          >
             <button
               aria-selected="true"
               className="media-seg-btn"
@@ -759,7 +801,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
         <div className="tb-cluster">
           {props.onOpenCreateSeries !== undefined ? (
             <button
-              className="btn btn-primary btn-sm"
+              className={props.works.length === 0 ? 'btn btn-sm' : 'btn btn-primary btn-sm'}
               data-psb="works-new-series"
               disabled={readOnly || props.assets.length === 0}
               onClick={props.onOpenCreateSeries}
@@ -770,7 +812,7 @@ export function WorksView(props: WorksViewProps): ReactElement {
             </button>
           ) : (
             <a
-              className="btn btn-primary btn-sm"
+              className={props.works.length === 0 ? 'btn btn-sm' : 'btn btn-primary btn-sm'}
               data-psb="works-go-library"
               href={mediaRouteHash('library')}
             >
@@ -1031,6 +1073,11 @@ function WorksCreateSeriesModal(props: {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleGraphemes = countGraphemes(title);
   const titleOverLimit = titleGraphemes > TITLE_LIMIT;
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!props.busy, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -1172,6 +1219,11 @@ function WorksCollectionPickerModal(props: {
   const readOnly = props.readOnly === true;
   const [selectedId, setSelectedId] = useState(props.collections[0]?.id ?? '');
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!props.busy, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -1255,6 +1307,11 @@ function WorksDeleteModal(props: {
   const extra = pickText(WORKS_EXTRA_TEXT, lang);
   const readOnly = props.readOnly === true;
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!props.busy, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;

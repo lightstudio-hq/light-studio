@@ -10,15 +10,24 @@ import type { ChangeEvent, DragEvent, KeyboardEvent, MouseEvent, ReactElement } 
 import { createPortal } from 'react-dom';
 import {
   ApertureIcon,
+  ArrowDownIcon,
   ArrowLeftIcon,
+  ArrowUpIcon,
   CheckIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  ESCAPE_LAYER_PRIORITY,
+  GripIcon,
   PhotoIcon,
   PlusIcon,
+  Switch,
+  Tooltip,
   TrashIcon,
   ZoomInIcon,
+  useEscapeLayer,
+  useScrollEdgeFade,
+  useTablistKeyboard,
 } from '@psb/ui-kit';
 
 import {
@@ -42,12 +51,18 @@ import type {
   Localized,
   SaveAssetPatch,
 } from '../../data/types.js';
+import { useRestoreOpenerFocus } from '../../hooks/use-dialog-focus.js';
 import { buildExifRows, fileNameOf, pickLocalizedText } from '../library/library-filter.js';
 import type { ExifDisplayFieldKey } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
 import { explainStudioFailure } from '../library/use-readonly-lock.js';
-import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
+import {
+  usePreloadAssetImages,
+  useRetainedAssetImageUrl,
+  useSafeAssetImageUrl,
+} from '../library/use-safe-image.js';
 import { localeDisplayName } from '../../components/site-locales-model.js';
+import { isTextInputTarget } from '../media/culling-model.js';
 import { PhotoRotationBar } from '../media/MediaAdjustmentControls.js';
 import {
   focalPointToObjectPosition,
@@ -155,6 +170,8 @@ interface SeriesExtraText {
   readonly lightboxPrev: string;
   readonly lightboxNext: string;
   readonly coverBadge: string;
+  readonly coverAutoTip: string;
+  readonly coverPinnedTip: string;
   readonly setCover: string;
   readonly moveEarlier: string;
   readonly moveLater: string;
@@ -197,6 +214,8 @@ const EXTRA: Readonly<Record<Locale, SeriesExtraText>> = {
     lightboxPrev: '上一张',
     lightboxNext: '下一张',
     coverBadge: '封面',
+    coverAutoTip: '当前封面自动跟随第 1 张；点选下方任意成员的「设为封面」即可改为固定封面',
+    coverPinnedTip: '已固定指定封面；点此可恢复自动跟随第 1 张',
     setCover: '设为封面',
     moveEarlier: '前移',
     moveLater: '后移',
@@ -230,6 +249,8 @@ const EXTRA: Readonly<Record<Locale, SeriesExtraText>> = {
     lightboxPrev: '上一張',
     lightboxNext: '下一張',
     coverBadge: '封面',
+    coverAutoTip: '目前封面自動跟隨第 1 張；點選下方任意成員的「設為封面」即可改為固定封面',
+    coverPinnedTip: '已固定指定封面；點此可恢復自動跟隨第 1 張',
     setCover: '設為封面',
     moveEarlier: '前移',
     moveLater: '後移',
@@ -263,6 +284,8 @@ const EXTRA: Readonly<Record<Locale, SeriesExtraText>> = {
     lightboxPrev: 'Previous',
     lightboxNext: 'Next',
     coverBadge: 'Cover',
+    coverAutoTip: 'Cover follows the 1st photo automatically; pick any photo below to pin a cover',
+    coverPinnedTip: 'Cover is pinned; click to follow the 1st photo automatically',
     setCover: 'Set cover',
     moveEarlier: 'Move earlier',
     moveLater: 'Move later',
@@ -296,6 +319,8 @@ const EXTRA: Readonly<Record<Locale, SeriesExtraText>> = {
     lightboxPrev: '前へ',
     lightboxNext: '次へ',
     coverBadge: 'カバー',
+    coverAutoTip: '現在は1枚目に自動追従中。下の写真で「カバーに設定」すると固定できます',
+    coverPinnedTip: 'カバーを固定中。クリックで1枚目自動追従に戻します',
     setCover: 'カバーに設定',
     moveEarlier: '前へ移動',
     moveLater: '後ろへ移動',
@@ -592,11 +617,11 @@ export function SeriesEditorView(props: SeriesEditorViewProps): ReactElement {
             <ArrowLeftIcon size={14} />
             <span>{copy.editors.backToMedia}</span>
           </a>
-          <span className="ed-tb-title">
+          <h1 className="ed-tb-title">
             {ready !== null
               ? ready.draft.title.trim() || copy.common.untitledWork
               : msg.series.loading}
-          </span>
+          </h1>
           <span className="ed-kind-badge">
             {ready !== null
               ? interpolate(msg.works.seriesCount, { count: ready.draft.members.length })
@@ -836,6 +861,14 @@ function ReadySeriesBody(props: {
   const { draft } = props.state;
   const { copy, extra, msg } = props;
   const formDisabled = props.readOnly || props.state.saving;
+  const localeTabsRef = useRef<HTMLDivElement>(null);
+  useTablistKeyboard(localeTabsRef, { disabled: props.locales.length <= 1 });
+  const localeFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: localeTabsRef,
+    layoutKey: `${props.lang}:${props.locales.join(',')}`,
+    disabled: props.locales.length <= 1,
+  });
   const [draggedMemberId, setDraggedMemberId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{
     readonly targetId: string;
@@ -937,6 +970,7 @@ function ReadySeriesBody(props: {
               data-psb="series-cover-follows-first"
               disabled={props.readOnly || draft.coverAssetId === null}
               onClick={props.onCoverFollowsFirst}
+              title={draft.coverAssetId === null ? extra.coverAutoTip : extra.coverPinnedTip}
               type="button"
             >
               {msg.series.coverFollowsFirst}
@@ -957,7 +991,7 @@ function ReadySeriesBody(props: {
             ) : null}
             {props.addableCount > 0 ? (
               <button
-                className="btn btn-primary btn-sm"
+                className="btn btn-sm"
                 data-psb="series-add-members"
                 disabled={props.readOnly}
                 onClick={props.onOpenAddPicker}
@@ -1066,6 +1100,28 @@ function ReadySeriesBody(props: {
                     setDropHint(null);
                     applyDropReorder(sourceId, memberId, pos);
                   }}
+                  onKeyDown={(event) => {
+                    if (
+                      props.readOnly ||
+                      !event.altKey ||
+                      event.ctrlKey ||
+                      event.metaKey ||
+                      isTextInputTarget(event.target)
+                    ) {
+                      return;
+                    }
+                    if (event.key === 'ArrowUp') {
+                      event.preventDefault();
+                      if (index > 0) {
+                        props.onMoveMember(memberId, 'up');
+                      }
+                    } else if (event.key === 'ArrowDown') {
+                      event.preventDefault();
+                      if (index < draft.members.length - 1) {
+                        props.onMoveMember(memberId, 'down');
+                      }
+                    }
+                  }}
                 >
                   <div className="ed-series-thumb">
                     <button
@@ -1081,7 +1137,10 @@ function ReadySeriesBody(props: {
                         title={label}
                       />
                     </button>
-                    <span className="ed-series-order">{`#${index + 1}`}</span>
+                    <span className="ed-series-order">
+                      {canDrag ? <GripIcon size={12} /> : null}
+                      <span>{`#${index + 1}`}</span>
+                    </span>
                     {isCover ? (
                       <span className="ed-series-cover-badge">{extra.coverBadge}</span>
                     ) : null}
@@ -1126,34 +1185,40 @@ function ReadySeriesBody(props: {
 
                   <div className="ed-series-controls">
                     <div className="tb-cluster">
-                      <button
-                        aria-label={extra.moveEarlier}
-                        className="btn btn-sm"
-                        disabled={props.readOnly || index === 0}
-                        onClick={() => props.onMoveMember(memberId, 'up')}
-                        type="button"
-                      >
-                        <ChevronLeftIcon size={14} />
-                      </button>
-                      <button
-                        aria-label={extra.moveLater}
-                        className="btn btn-sm"
-                        disabled={props.readOnly || index === draft.members.length - 1}
-                        onClick={() => props.onMoveMember(memberId, 'down')}
-                        type="button"
-                      >
-                        <ChevronRightIcon size={14} />
-                      </button>
+                      <Tooltip content={extra.moveEarlier}>
+                        <button
+                          aria-label={extra.moveEarlier}
+                          className="btn btn-sm"
+                          disabled={props.readOnly || index === 0}
+                          onClick={() => props.onMoveMember(memberId, 'up')}
+                          type="button"
+                        >
+                          <ArrowUpIcon size={14} />
+                        </button>
+                      </Tooltip>
+                      <Tooltip content={extra.moveLater}>
+                        <button
+                          aria-label={extra.moveLater}
+                          className="btn btn-sm"
+                          disabled={props.readOnly || index === draft.members.length - 1}
+                          onClick={() => props.onMoveMember(memberId, 'down')}
+                          type="button"
+                        >
+                          <ArrowDownIcon size={14} />
+                        </button>
+                      </Tooltip>
                     </div>
                     <div className="tb-cluster">
-                      <button
-                        aria-label={extra.zoomThumbAria}
-                        className="icon-btn icon-btn-sm"
-                        onClick={() => props.onOpenLightbox(index)}
-                        type="button"
-                      >
-                        <ZoomInIcon size={14} />
-                      </button>
+                      <Tooltip content={extra.zoomThumbAria}>
+                        <button
+                          aria-label={extra.zoomThumbAria}
+                          className="icon-btn icon-btn-sm"
+                          onClick={() => props.onOpenLightbox(index)}
+                          type="button"
+                        >
+                          <ZoomInIcon size={14} />
+                        </button>
+                      </Tooltip>
                       <button
                         className="btn btn-sm"
                         disabled={props.readOnly || isExplicitCover}
@@ -1188,7 +1253,11 @@ function ReadySeriesBody(props: {
       <aside className="ed-inspector">
         {props.locales.length > 1 && props.onLocaleChange !== undefined ? (
           <div className="psb-locale-bar" data-psb="series-locale-bar">
-            <div className="psb-locale-pills" role="tablist">
+            <div
+              className={`psb-locale-pills ${localeFade.className}`}
+              ref={localeTabsRef}
+              role="tablist"
+            >
               {props.locales.map((loc) => {
                 const isSource = loc === props.sourceLocale;
                 const filledTitle = isSource
@@ -1276,18 +1345,16 @@ function ReadySeriesBody(props: {
           ) : null}
 
           {props.onWithdrawnChange !== undefined ? (
-            <label className="ed-field-label" style={{ cursor: 'pointer' }}>
+            <div className="ed-field-label ed-visibility-row">
               <span>{copy.editors.visibilitySection}</span>
-              <input
+              <Switch
+                ariaLabel={copy.editors.visibilitySection}
                 checked={!(draft.withdrawn ?? false)}
-                data-psb="series-visible-switch"
+                dataPsb="series-visible-switch"
                 disabled={formDisabled}
-                onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                  props.onWithdrawnChange?.(!event.target.checked)
-                }
-                type="checkbox"
+                onCheckedChange={(checked) => props.onWithdrawnChange?.(!checked)}
               />
-            </label>
+            </div>
           ) : null}
         </div>
 
@@ -1375,15 +1442,17 @@ function ReadySeriesBody(props: {
                   placeholder={copy.editors.customFieldValue}
                   value={field.value}
                 />
-                <button
-                  aria-label={copy.editors.customFieldRemove}
-                  className="icon-btn icon-btn-sm"
-                  disabled={formDisabled}
-                  onClick={() => removeCustomField(idx)}
-                  type="button"
-                >
-                  <TrashIcon size={14} />
-                </button>
+                <Tooltip content={copy.editors.customFieldRemove}>
+                  <button
+                    aria-label={copy.editors.customFieldRemove}
+                    className="icon-btn icon-btn-sm"
+                    disabled={formDisabled}
+                    onClick={() => removeCustomField(idx)}
+                    type="button"
+                  >
+                    <TrashIcon size={14} />
+                  </button>
+                </Tooltip>
               </div>
             ))}
           </div>
@@ -1422,7 +1491,10 @@ function ReadySeriesBody(props: {
             ) : null}
             {draft.members.length > 0 ? (
               <details className="ed-details" data-psb="series-file-info">
-                <summary>{copy.editors.cameraDetailsToggle}</summary>
+                <summary>
+                  <ChevronRightIcon aria-hidden="true" className="psb-details-chevron" size={14} />
+                  <span>{copy.editors.cameraDetailsToggle}</span>
+                </summary>
                 <dl className="ed-exif-kv" style={{ marginTop: 8 }}>
                   {draft.members.map((memberId, index) => {
                     const info = props.assetById.get(memberId);
@@ -1534,11 +1606,30 @@ function SeriesNativeLightbox(props: {
   readonly onNext: () => void;
 }): ReactElement | null {
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const memberId = props.members[props.index];
+  const pointerDownInsideRef = useRef(false);
+  const totalMembers = props.members.length;
+  const safeIndex = totalMembers > 0 ? Math.min(Math.max(props.index, 0), totalMembers - 1) : -1;
+  const memberId = safeIndex >= 0 ? props.members[safeIndex] : undefined;
+  const isActive = memberId !== undefined;
+  const prevMemberId =
+    totalMembers > 1 && safeIndex >= 0
+      ? props.members[(safeIndex - 1 + totalMembers) % totalMembers]
+      : undefined;
+  const nextMemberId =
+    totalMembers > 1 && safeIndex >= 0 ? props.members[(safeIndex + 1) % totalMembers] : undefined;
   const info = memberId !== undefined ? props.assetById.get(memberId) : undefined;
-  const imageUrl = useSafeAssetImageUrl(memberId ?? null, 1440);
+  const imageUrl = useRetainedAssetImageUrl(memberId ?? null, 1440);
+  usePreloadAssetImages([prevMemberId ?? null, nextMemberId ?? null], 1440);
+  useRestoreOpenerFocus(isActive);
+  useEscapeLayer(isActive, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
     const el = dialogRef.current;
     if (el !== null && !el.open && typeof el.showModal === 'function') {
       try {
@@ -1547,13 +1638,37 @@ function SeriesNativeLightbox(props: {
         el.setAttribute('open', '');
       }
     }
-  }, []);
+    if (el !== null && typeof document !== 'undefined' && !el.contains(document.activeElement)) {
+      el.focus();
+    }
+  }, [isActive]);
 
-  if (memberId === undefined) {
+  useEffect(() => {
+    if (!isActive || typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, [isActive]);
+
+  if (!isActive || memberId === undefined) {
     return null;
   }
 
   const label = info?.title || (info?.path ? fileNameOf(info.path) : memberId);
+  const handleStagePointerDown = (event: {
+    readonly target: EventTarget | null;
+    readonly currentTarget: EventTarget | null;
+  }): void => {
+    pointerDownInsideRef.current = event.target !== event.currentTarget;
+  };
 
   return (
     <dialog
@@ -1565,13 +1680,21 @@ function SeriesNativeLightbox(props: {
         props.onClose();
       }}
       onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        const typing = isTextInputTarget(event.target);
+        const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
         if (event.key === 'Escape') {
           event.preventDefault();
+          event.stopPropagation();
           props.onClose();
-        } else if (event.key === 'ArrowLeft' && props.members.length > 1) {
+        } else if (!typing && !hasModifier && event.key === 'ArrowLeft' && totalMembers > 1) {
           event.preventDefault();
           props.onPrev();
-        } else if (event.key === 'ArrowRight' && props.members.length > 1) {
+        } else if (!typing && !hasModifier && event.key === 'ArrowRight' && totalMembers > 1) {
           event.preventDefault();
           props.onNext();
         }
@@ -1580,7 +1703,7 @@ function SeriesNativeLightbox(props: {
       tabIndex={-1}
     >
       <div className="lb-bar">
-        <span className="num lb-info">{`${label} · ${props.index + 1} / ${props.members.length}`}</span>
+        <span className="num lb-info">{`${label} · ${safeIndex + 1} / ${totalMembers}`}</span>
         <button
           aria-label={props.extra.lightboxClose}
           className="lb-close-btn"
@@ -1593,10 +1716,17 @@ function SeriesNativeLightbox(props: {
       <div
         className="lb-stage"
         onClick={(event: MouseEvent<HTMLDivElement>) => {
-          if (event.target === event.currentTarget) {
+          const startedInside = pointerDownInsideRef.current;
+          pointerDownInsideRef.current = false;
+          if (!startedInside && event.target === event.currentTarget) {
             props.onClose();
           }
         }}
+        onMouseDown={handleStagePointerDown}
+        onPointerCancel={() => {
+          pointerDownInsideRef.current = false;
+        }}
+        onPointerDown={handleStagePointerDown}
       >
         {props.members.length > 1 ? (
           <button
@@ -1609,7 +1739,7 @@ function SeriesNativeLightbox(props: {
           </button>
         ) : null}
         {imageUrl !== null ? (
-          <img alt={label} src={imageUrl} />
+          <img alt={label} draggable={false} src={imageUrl} />
         ) : (
           <PhotoIcon size={36} weight="duotone" />
         )}
@@ -1638,6 +1768,11 @@ function AddMembersDialog(props: {
   readonly onConfirm: () => void;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(true, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -1725,6 +1860,12 @@ function DissolveModal(props: {
 }): ReactElement {
   const { msg } = props;
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const running = props.dissolve.phase === 'running';
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!running, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onCancel();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -1736,8 +1877,6 @@ function DissolveModal(props: {
       }
     }
   }, []);
-
-  const running = props.dissolve.phase === 'running';
 
   return (
     <dialog
@@ -1809,6 +1948,11 @@ function SeriesLeaveDialog(props: {
   readonly readOnly?: boolean;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(true, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onStay();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;

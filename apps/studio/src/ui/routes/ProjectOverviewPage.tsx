@@ -12,10 +12,14 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CloseIcon,
+  ESCAPE_LAYER_PRIORITY,
   ImportIcon,
   PanelRightIcon,
   PhotoIcon,
   PlayIcon,
+  formatDateTime,
+  formatDimensions,
+  useEscapeLayer,
 } from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
@@ -27,7 +31,12 @@ import type {
   TimelineCommitView,
   WorkSummaryView,
 } from '../data/types.js';
-import { useSafeAssetImageUrl } from '../features/library/use-safe-image.js';
+import {
+  usePreloadAssetImages,
+  useRetainedAssetImageUrl,
+  useSafeAssetImageUrl,
+} from '../features/library/use-safe-image.js';
+import { isTextInputTarget } from '../features/media/culling-model.js';
 import { useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
 import { formatCommitSummary } from './project-overview-model.js';
 
@@ -227,7 +236,32 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
   const { project, counts } = props;
   const copy = getOverviewCopy(lang);
   const [changelogCollapsed, setChangelogCollapsed] = useState(false);
+  const [isNarrowOverview, setIsNarrowOverview] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia('(max-width: 1199.98px)');
+    const syncViewport = (narrow: boolean): void => {
+      setIsNarrowOverview(narrow);
+      setChangelogCollapsed(narrow);
+    };
+    syncViewport(mediaQuery.matches);
+    const onChange = (event: MediaQueryListEvent): void => {
+      syncViewport(event.matches);
+    };
+    mediaQuery.addEventListener('change', onChange);
+    return () => {
+      mediaQuery.removeEventListener('change', onChange);
+    };
+  }, []);
+
+  useEscapeLayer(isNarrowOverview && !changelogCollapsed, ESCAPE_LAYER_PRIORITY.drawer, () => {
+    setChangelogCollapsed(true);
+    return true;
+  });
 
   const assets = props.assets ?? [];
   const recentAssets = assets.slice(0, RECENT_LIMIT);
@@ -272,6 +306,7 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
           <OverviewLightbox
             assets={recentAssets}
             index={activeLightboxIndex}
+            lang={lang}
             onClose={handleCloseLightbox}
             onNext={handleNextLightbox}
             onPrev={handlePrevLightbox}
@@ -311,13 +346,14 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
               aria-controls="overview-right-pane"
               aria-expanded={!changelogCollapsed}
               aria-label={changelogCollapsed ? copy.toggleRightExpand : copy.toggleRightCollapse}
-              className="pane-fold-btn"
+              className="pane-fold-btn overview-changelog-toggle"
               data-psb="overview-toggle-changelog"
               onClick={() => setChangelogCollapsed((prev) => !prev)}
               title={changelogCollapsed ? copy.toggleRightExpand : copy.toggleRightCollapse}
               type="button"
             >
               <PanelRightIcon size={16} />
+              <span className="overview-changelog-toggle-label">{copy.changelogHeading}</span>
             </button>
           </div>
         </div>
@@ -343,15 +379,17 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
 
         <div className="section-bar">
           <h2 className="section-name">{copy.recentHeading}</h2>
-          <a
-            aria-label={copy.recentViewAllAria}
-            className="overview-viewall-link"
-            data-psb="overview-viewall"
-            href="#/media?tab=library"
-          >
-            <span>{copy.recentViewAll}</span>
-            <ChevronRightIcon size={14} />
-          </a>
+          {recentAssets.length > 0 || counts.assets > 0 ? (
+            <a
+              aria-label={copy.recentViewAllAria}
+              className="overview-viewall-link"
+              data-psb="overview-viewall"
+              href="#/media?tab=library"
+            >
+              <span>{copy.recentViewAll}</span>
+              <ChevronRightIcon size={14} />
+            </a>
+          ) : null}
         </div>
 
         {recentAssets.length === 0 ? (
@@ -371,12 +409,22 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
               <ContactSheetTile
                 asset={asset}
                 key={asset.id}
+                lang={lang}
                 onOpen={() => setLightboxIndex(index)}
               />
             ))}
           </div>
         )}
       </div>
+
+      {isNarrowOverview && !changelogCollapsed ? (
+        <div
+          aria-hidden="true"
+          className="overview-drawer-backdrop"
+          data-psb="overview-changelog-backdrop"
+          onClick={() => setChangelogCollapsed(true)}
+        />
+      ) : null}
 
       <aside
         aria-hidden={changelogCollapsed}
@@ -385,8 +433,24 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
         data-psb="overview-changelog-pane"
         id="overview-right-pane"
       >
-        <h2 className="section-name">{copy.changelogHeading}</h2>
-        <TimelineSection fallbackSummary={copy.unknownCommitSummary} timeline={props.timeline} />
+        <div className="overview-right-head">
+          <h2 className="section-name">{copy.changelogHeading}</h2>
+          <button
+            aria-label={copy.toggleRightCollapse}
+            className="icon-btn icon-btn-sm overview-right-close"
+            data-psb="overview-close-changelog"
+            onClick={() => setChangelogCollapsed(true)}
+            title={copy.toggleRightCollapse}
+            type="button"
+          >
+            <CloseIcon size={16} />
+          </button>
+        </div>
+        <TimelineSection
+          fallbackSummary={copy.unknownCommitSummary}
+          lang={lang}
+          timeline={props.timeline}
+        />
       </aside>
 
       {lightboxNode}
@@ -396,9 +460,10 @@ export function ProjectOverviewPage(props: ProjectOverviewPageProps): ReactEleme
 
 function ContactSheetTile(props: {
   readonly asset: AssetSummaryView;
+  readonly lang: Locale;
   readonly onOpen: () => void;
 }): ReactElement {
-  const copy = getOverviewCopy();
+  const copy = getOverviewCopy(props.lang);
   const isVideo = props.asset.mime.startsWith('video/');
   const url = useSafeAssetImageUrl(isVideo ? null : props.asset.id, 480);
   const title = photoTitle(props.asset, copy.untitledPhoto);
@@ -438,23 +503,47 @@ function ContactSheetTile(props: {
 function OverviewLightbox(props: {
   readonly assets: readonly AssetSummaryView[];
   readonly index: number;
+  readonly lang: Locale;
   readonly onClose: () => void;
   readonly onPrev: () => void;
   readonly onNext: () => void;
 }): ReactElement | null {
-  const { assets, index, onClose, onPrev, onNext } = props;
-  const copy = getOverviewCopy();
+  const { assets, index, lang, onClose, onPrev, onNext } = props;
+  const copy = getOverviewCopy(lang);
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const current = assets[index];
+  const pointerDownInsideRef = useRef(false);
+  const safeIndex = assets.length > 0 ? Math.min(Math.max(index, 0), assets.length - 1) : -1;
+  const current = safeIndex >= 0 ? assets[safeIndex] : undefined;
+  const isActive = current !== undefined;
   const isVideo = current?.mime.startsWith('video/') ?? false;
-  const imageUrl = useSafeAssetImageUrl(
+  const prevAsset =
+    assets.length > 1 && safeIndex >= 0
+      ? assets[(safeIndex - 1 + assets.length) % assets.length]
+      : undefined;
+  const nextAsset =
+    assets.length > 1 && safeIndex >= 0 ? assets[(safeIndex + 1) % assets.length] : undefined;
+  const imageUrl = useRetainedAssetImageUrl(
     current !== undefined && !isVideo ? current.id : null,
     1440,
   );
+  usePreloadAssetImages(
+    [
+      prevAsset !== undefined && !prevAsset.mime.startsWith('video/') ? prevAsset.id : null,
+      nextAsset !== undefined && !nextAsset.mime.startsWith('video/') ? nextAsset.id : null,
+    ],
+    1440,
+  );
 
-  useRestoreOpenerFocus(true);
+  useRestoreOpenerFocus(isActive);
+  useEscapeLayer(isActive, ESCAPE_LAYER_PRIORITY.modal, () => {
+    onClose();
+    return true;
+  });
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
     const dialog = dialogRef.current;
     if (dialog === null) {
       return;
@@ -473,34 +562,66 @@ function OverviewLightbox(props: {
     if (typeof document !== 'undefined' && !dialog.contains(document.activeElement)) {
       dialog.focus();
     }
-  }, []);
+  }, [isActive]);
 
-  if (current === undefined) {
+  useEffect(() => {
+    if (!isActive || typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, [isActive]);
+
+  if (!isActive || current === undefined) {
     return null;
   }
 
   const title = photoTitle(current, copy.untitledPhoto);
-  const dimText =
-    current.width > 0 && current.height > 0 ? `${current.width}×${current.height}` : null;
-  const infoParts = [title, dimText, `${index + 1} / ${assets.length}`].filter(
+  const dimFormatted = formatDimensions(current.width, current.height);
+  const dimText = dimFormatted.length > 0 ? dimFormatted : null;
+  const infoParts = [title, dimText, `${safeIndex + 1} / ${assets.length}`].filter(
     (part): part is string => part !== null,
   );
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const typing = isTextInputTarget(event.target);
+    const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       onClose();
-    } else if (event.key === 'ArrowLeft' && assets.length > 1) {
+    } else if (!typing && !hasModifier && event.key === 'ArrowLeft' && assets.length > 1) {
       event.preventDefault();
       onPrev();
-    } else if (event.key === 'ArrowRight' && assets.length > 1) {
+    } else if (!typing && !hasModifier && event.key === 'ArrowRight' && assets.length > 1) {
       event.preventDefault();
       onNext();
     }
   };
 
+  const handleStagePointerDown = (event: {
+    readonly target: EventTarget | null;
+    readonly currentTarget: EventTarget | null;
+  }): void => {
+    pointerDownInsideRef.current = event.target !== event.currentTarget;
+  };
+
   const handleStageClick = (event: MouseEvent<HTMLDivElement>): void => {
-    if (event.target === event.currentTarget) {
+    const startedInside = pointerDownInsideRef.current;
+    pointerDownInsideRef.current = false;
+    if (!startedInside && event.target === event.currentTarget) {
       onClose();
     }
   };
@@ -538,7 +659,15 @@ function OverviewLightbox(props: {
           <CloseIcon size={18} />
         </button>
       </div>
-      <div className="lb-stage" onClick={handleStageClick}>
+      <div
+        className="lb-stage"
+        onClick={handleStageClick}
+        onMouseDown={handleStagePointerDown}
+        onPointerCancel={() => {
+          pointerDownInsideRef.current = false;
+        }}
+        onPointerDown={handleStagePointerDown}
+      >
         {assets.length > 1 ? (
           <button
             aria-label={copy.lightboxPrev}
@@ -556,7 +685,7 @@ function OverviewLightbox(props: {
         ) : imageUrl === null ? (
           <p className="lb-fallback">{copy.lightboxNoPreview}</p>
         ) : (
-          <img alt={title} data-psb="lightbox-image" src={imageUrl} />
+          <img alt={title} data-psb="lightbox-image" draggable={false} src={imageUrl} />
         )}
         {assets.length > 1 ? (
           <button
@@ -579,8 +708,9 @@ function OverviewLightbox(props: {
 function TimelineSection(props: {
   readonly timeline?: TimelineBlock | undefined;
   readonly fallbackSummary: string;
+  readonly lang: Locale;
 }): ReactElement {
-  const copy = getOverviewCopy();
+  const copy = getOverviewCopy(props.lang);
   const timeline = props.timeline;
   if (timeline === undefined || timeline.status === 'loading') {
     return <p className="overview-timeline-state">{copy.changelogLoading}</p>;
@@ -615,8 +745,7 @@ function TimelineSection(props: {
   );
 }
 
-/** ISO 作者时间 → `YYYY-MM-DD HH:mm`；解析不动就原样展示。 */
+/** ISO 作者时间 → 本地 `YYYY-MM-DD HH:mm`（委派 `@psb/ui-kit` `formatDateTime`）；解析不动就原样展示。 */
 function formatCommitDate(iso: string): string {
-  const compact = `${iso.slice(0, 10)} ${iso.slice(11, 16)}`.trim();
-  return compact.length === 16 ? compact : iso;
+  return formatDateTime(iso) || iso;
 }

@@ -10,6 +10,8 @@
  *   与 Base UI `Menu.Portal`，SSR 静态渲染不提前输出关闭态 `<dialog>`，这里同步校验树/主区按钮、
  *   禁用边界、失败提示条（`role="alert"`）、只读锁定（`readOnly`）以及 `TopicAssignmentPanel`。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src/ui/testing.js';
@@ -23,6 +25,7 @@ import {
   canReparentTo,
   defaultSelectedCollectionId,
   descendantIds,
+  reorderWorkInList,
   reparentOptions,
   swapSiblings,
   treeRows,
@@ -356,7 +359,7 @@ describe('视图（选中详情 / 作品网格 / 未归类 / 只读与失败提�
     expect(mountain).toContain('data-psb="collection-add-works"');
     expect(mountain).toContain('<span>添加作品</span>');
     expect(mountain).toContain('data-psb="collection-manage-btn"');
-    expect(mountain).toContain('class="col-subchips-bar"');
+    expect(mountain).toContain('col-subchips-bar');
     expect(mountain).toContain('全部汇总');
     expect(mountain).toContain('data-psb="collection-works-grid"');
     expect(mountain).toContain('data-psb="collection-work-item"');
@@ -408,7 +411,8 @@ describe('视图（选中详情 / 作品网格 / 未归类 / 只读与失败提�
     expect(html).toContain('data-psb="collection-unassigned-card"');
     expect(html).toContain('未归类作品一');
     expect(html).toContain('data-psb="collection-quick-assign"');
-    expect(html).toContain('role="combobox"');
+    expect(tagsWithHook(html, 'collection-quick-assign')[0]).toContain('role="combobox"');
+    expect(html).toContain('归入合集…');
     expect(isDisabled(html, 'collection-quick-assign')).toBe(false);
 
     const roHtml = renderView({ ...props, readOnly: true });
@@ -640,5 +644,55 @@ describe('CollectionsPage 默认首项选中与缩略图网格加入合集', () 
       tagsWithHook(roHtml, 'collection-assignment-card').every((tag) => tag.includes('disabled')),
     ).toBe(true);
     expect(isDisabled(roHtml, 'collection-assign-submit')).toBe(true);
+  });
+
+  it('reorderWorkInList：正确处理前插/后插，并拦截越界与无变化放置', () => {
+    const base = [WORK_1, WORK_2, WORK_3] as const;
+    expect(reorderWorkInList(base, WORK_3, WORK_1, 'before')).toEqual([WORK_3, WORK_1, WORK_2]);
+    expect(reorderWorkInList(base, WORK_1, WORK_2, 'after')).toEqual([WORK_2, WORK_1, WORK_3]);
+    expect(reorderWorkInList(base, WORK_1, WORK_2, 'before')).toBeNull();
+    expect(reorderWorkInList(base, WORK_2, WORK_1, 'after')).toBeNull();
+    expect(reorderWorkInList(base, WORK_1, WORK_1, 'before')).toBeNull();
+    expect(reorderWorkInList(base, 'missing', WORK_1, 'before')).toBeNull();
+    expect(reorderWorkInList([], WORK_1, WORK_2, 'before')).toBeNull();
+  });
+
+  it('CollectionsView 全页仅输出单个 h1 主标题，不出现重复弹窗 h1', () => {
+    const html = renderView(baseProps(selectedOverrides()));
+    expect(html.match(/<h1\b/gu)).toHaveLength(1);
+    expect(html).toContain('<h1 class="col-title">山野合集</h1>');
+  });
+
+  it('NativeModalDialog 使用 useDialogFocus 闭环 Tab 焦点且保留不透明弹窗与 LightningCSS 兼容顺序', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '../../../../');
+    const viewSrc = fs.readFileSync(
+      path.join(repoRoot, 'apps/studio/src/ui/features/collections/CollectionsView.tsx'),
+      'utf8',
+    );
+    expect(viewSrc).toContain('useDialogFocus(dialogRef, props.open)');
+    expect(viewSrc).toContain('useEscapeLayer(props.open, ESCAPE_LAYER_PRIORITY.modal');
+
+    const pr3CssFiles = [
+      'apps/studio/src/ui/styles/collections.css',
+      'apps/studio/src/ui/styles/culling-protection.css',
+      'apps/studio/src/ui/styles/import.css',
+      'apps/studio/src/ui/styles/library.css',
+      'apps/studio/src/ui/styles/overview.css',
+      'apps/studio/src/ui/styles/works.css',
+    ];
+    for (const rel of pr3CssFiles) {
+      const css = fs.readFileSync(path.join(repoRoot, rel), 'utf8');
+      expect(css, `${rel} must declare -webkit-backdrop-filter before backdrop-filter`).not.toMatch(
+        /(?<![a-z-])backdrop-filter\s*:[^;{}]+;\s*-webkit-backdrop-filter\s*:/u,
+      );
+    }
+
+    const cssSrc = fs.readFileSync(
+      path.join(repoRoot, 'apps/studio/src/ui/styles/collections.css'),
+      'utf8',
+    );
+    expect(cssSrc).toContain('dialog.modal-dialog.col-modal-dialog');
+    expect(cssSrc).toContain('backdrop-filter: none');
+    expect(cssSrc).toContain('var(--psb-surface-popover,');
   });
 });

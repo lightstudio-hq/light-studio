@@ -100,7 +100,16 @@ export function clientPointToFocalPoint(
     readonly height: number;
   },
 ): AssetFocalPointView | null {
-  if (rect.width <= 0 || rect.height <= 0) {
+  if (
+    !Number.isFinite(clientX) ||
+    !Number.isFinite(clientY) ||
+    !Number.isFinite(rect.left) ||
+    !Number.isFinite(rect.top) ||
+    !Number.isFinite(rect.width) ||
+    !Number.isFinite(rect.height) ||
+    rect.width <= 0 ||
+    rect.height <= 0
+  ) {
     return null;
   }
   const rawX = (clientX - rect.left) / rect.width;
@@ -193,4 +202,248 @@ export function reorderMembersByDrop(
     return members;
   }
   return next;
+}
+
+export type AssetPatchField = 'rating' | 'pickFlag' | 'rotation' | 'focalPoint';
+
+export type AssetPatchFieldSeq = Partial<Record<AssetPatchField, number>>;
+
+export interface AssetPatchSaveResult {
+  readonly ok: boolean;
+  readonly errorKind?: string;
+}
+
+export interface AssetPatchSaveQueueOptions<TResult extends AssetPatchSaveResult> {
+  readonly saveAsset: (assetId: string, patch: SaveAssetPatch) => Promise<TResult>;
+  readonly focalCoalesceMs?: number;
+  readonly maxLockedRetries?: number;
+  readonly retryBaseDelayMs?: number;
+  readonly isAlive: () => boolean;
+  readonly onBatchCommitted?: (info: {
+    readonly assetId: string;
+    readonly patch: SaveAssetPatch;
+    readonly reqFields: AssetPatchFieldSeq;
+    readonly hasMoreRotationQueued: boolean;
+    readonly alive: boolean;
+  }) => void;
+  readonly onBatchFailed?: (info: {
+    readonly assetId: string;
+    readonly reqFields: AssetPatchFieldSeq;
+    readonly result: TResult | null;
+    readonly alive: boolean;
+  }) => void;
+  readonly onQueueDrained?: (info: {
+    readonly assetId: string;
+    readonly committedFields: AssetPatchFieldSeq;
+    readonly needsRefresh: boolean;
+    readonly alive: boolean;
+  }) => Promise<void> | void;
+}
+
+export interface AssetPatchSaveQueue {
+  readonly enqueue: (
+    assetId: string,
+    patch: SaveAssetPatch,
+    reqFields: AssetPatchFieldSeq,
+  ) => Promise<boolean>;
+  readonly flushAllOnUnmount: () => Promise<void>;
+  readonly hasPendingOrInFlight: () => boolean;
+}
+
+interface PendingAssetBatch {
+  patch: SaveAssetPatch;
+  reqFields: AssetPatchFieldSeq;
+  resolvers: Array<(ok: boolean) => void>;
+}
+
+/** 仅包含 `focalPoint` 单键时视为纯焦点微调补丁（允许 120ms 微合并，避免阻塞旋转或元数据保存）。 */
+export function isPureFocalPointPatch(patch: SaveAssetPatch): boolean {
+  const definedKeys = (Object.entries(patch) as Array<[string, unknown]>)
+    .filter(([, value]) => value !== undefined)
+    .map(([key]) => key);
+  return definedKeys.length === 1 && definedKeys[0] === 'focalPoint';
+}
+
+/**
+ * 按单张素材串行合并补丁的保存队列：
+ * - 纯 `focalPoint` 补丁短暂缓冲 120ms，便于连续键盘微调或紧随其后的旋转合并为单次落盘；
+ * - 其余补丁（旋转 / 评级 / 旗标 / 元数据）立即 0ms 刷出；
+ * - 遇到瞬时 `.lock` 竞争（`errorKind === 'locked'`）按线性退避重试最多 2 次；
+ * - 组件卸载调用 `flushAllOnUnmount()` 时绝不与在途请求并发冲突：若已有在途请求则由在途循环
+ *   顺序接管后续补丁；若仅在缓冲计时器内则立即启动顺序刷出，且全程遵守 `isAlive()` 不回写卸载组件状态。
+ */
+export function createAssetPatchSaveQueue<TResult extends AssetPatchSaveResult>(
+  options: AssetPatchSaveQueueOptions<TResult>,
+): AssetPatchSaveQueue {
+  const focalCoalesceMs = options.focalCoalesceMs ?? 120;
+  const maxLockedRetries = options.maxLockedRetries ?? 2;
+  const retryBaseDelayMs = options.retryBaseDelayMs ?? 150;
+  const inFlight = new Map<string, Promise<void>>();
+  const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const pendingMap = new Map<string, PendingAssetBatch>();
+
+  const drain = (assetId: string): Promise<void> => {
+    const existing = inFlight.get(assetId);
+    if (existing !== undefined) {
+      return existing;
+    }
+
+    const run = (async (): Promise<void> => {
+      let committedFields: AssetPatchFieldSeq = {};
+      let needsRefresh = false;
+      const succeededResolvers: Array<(ok: boolean) => void> = [];
+
+      try {
+        while (true) {
+          const batch = pendingMap.get(assetId);
+          if (batch === undefined) {
+            break;
+          }
+          pendingMap.delete(assetId);
+          try {
+            let res = await options.saveAsset(assetId, batch.patch);
+            for (
+              let retry = 0;
+              !res.ok && res.errorKind === 'locked' && retry < maxLockedRetries;
+              retry += 1
+            ) {
+              const delayMs = retryBaseDelayMs * (retry + 1);
+              if (delayMs > 0) {
+                await new Promise((resolveDelay) => setTimeout(resolveDelay, delayMs));
+              }
+              res = await options.saveAsset(assetId, batch.patch);
+            }
+            if (!res.ok) {
+              options.onBatchFailed?.({
+                assetId,
+                reqFields: batch.reqFields,
+                result: res,
+                alive: options.isAlive(),
+              });
+              for (const resolve of batch.resolvers) {
+                resolve(false);
+              }
+              continue;
+            }
+            needsRefresh = true;
+            committedFields = { ...committedFields, ...batch.reqFields };
+            const nextQueued = pendingMap.get(assetId);
+            const hasMoreRotationQueued =
+              nextQueued !== undefined && 'rotation' in nextQueued.patch;
+            options.onBatchCommitted?.({
+              assetId,
+              patch: batch.patch,
+              reqFields: batch.reqFields,
+              hasMoreRotationQueued,
+              alive: options.isAlive(),
+            });
+            succeededResolvers.push(...batch.resolvers);
+          } catch {
+            options.onBatchFailed?.({
+              assetId,
+              reqFields: batch.reqFields,
+              result: null,
+              alive: options.isAlive(),
+            });
+            for (const resolve of batch.resolvers) {
+              resolve(false);
+            }
+          }
+        }
+      } finally {
+        inFlight.delete(assetId);
+      }
+
+      try {
+        await options.onQueueDrained?.({
+          assetId,
+          committedFields,
+          needsRefresh,
+          alive: options.isAlive(),
+        });
+      } catch {
+        // 刷新失败不应阻断已提交补丁的 promise 收敛。
+      }
+      for (const resolve of succeededResolvers) {
+        resolve(true);
+      }
+    })();
+
+    inFlight.set(assetId, run);
+    return run;
+  };
+
+  const enqueue = async (
+    assetId: string,
+    patch: SaveAssetPatch,
+    reqFields: AssetPatchFieldSeq,
+  ): Promise<boolean> => {
+    const queuedPromise = new Promise<boolean>((resolve) => {
+      const pending = pendingMap.get(assetId);
+      if (pending === undefined) {
+        pendingMap.set(assetId, {
+          patch: { ...patch },
+          reqFields: { ...reqFields },
+          resolvers: [resolve],
+        });
+      } else {
+        pending.patch = { ...pending.patch, ...patch };
+        pending.reqFields = { ...pending.reqFields, ...reqFields };
+        pending.resolvers.push(resolve);
+      }
+    });
+
+    const existingTimer = timers.get(assetId);
+    if (existingTimer !== undefined) {
+      clearTimeout(existingTimer);
+      timers.delete(assetId);
+    }
+
+    if (inFlight.has(assetId)) {
+      return queuedPromise;
+    }
+
+    const mergedPatch = pendingMap.get(assetId)?.patch ?? patch;
+    if (
+      isPureFocalPointPatch(mergedPatch) &&
+      focalCoalesceMs > 0 &&
+      typeof setTimeout === 'function'
+    ) {
+      const timer = setTimeout(() => {
+        timers.delete(assetId);
+        void drain(assetId);
+      }, focalCoalesceMs);
+      timers.set(assetId, timer);
+      return queuedPromise;
+    }
+
+    await drain(assetId);
+    return queuedPromise;
+  };
+
+  const flushAllOnUnmount = async (): Promise<void> => {
+    for (const timer of timers.values()) {
+      clearTimeout(timer);
+    }
+    timers.clear();
+    if (inFlight.size > 0) {
+      await Promise.all([...inFlight.values()]);
+    }
+    while (pendingMap.size > 0) {
+      const nextId = pendingMap.keys().next().value;
+      if (nextId === undefined) {
+        break;
+      }
+      await drain(nextId);
+    }
+  };
+
+  const hasPendingOrInFlight = (): boolean =>
+    timers.size > 0 || pendingMap.size > 0 || inFlight.size > 0;
+
+  return {
+    enqueue,
+    flushAllOnUnmount,
+    hasPendingOrInFlight,
+  };
 }

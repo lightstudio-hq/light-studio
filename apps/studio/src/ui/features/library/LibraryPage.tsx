@@ -15,6 +15,7 @@ import {
   ChevronRightIcon,
   CloseIcon,
   CollectionIcon,
+  ESCAPE_LAYER_PRIORITY,
   FolderIcon,
   ImportIcon,
   PhotoIcon,
@@ -24,6 +25,9 @@ import {
   Select,
   TrashIcon,
   ZoomInIcon,
+  formatDimensions,
+  useEscapeLayer,
+  useTablistKeyboard,
 } from '@psb/ui-kit';
 
 import {
@@ -49,8 +53,10 @@ import type {
   SavePayload,
   WorkSummaryView,
 } from '../../data/types.js';
+import { useRestoreOpenerFocus } from '../../hooks/use-dialog-focus.js';
 import {
   buildExifRows,
+  dedupeExifExtraParams,
   fileNameOf,
   filterAssets,
   isUsed,
@@ -65,9 +71,17 @@ import type {
 import '../../styles/culling-protection.css';
 import { u3Copy } from './u3-copy.js';
 import { CullingToolbar, type CullingPatch } from '../media/CullingControls.js';
-import { matchCullingShortcut, useAutoAdvancePreference } from '../media/culling-model.js';
+import {
+  isTextInputTarget,
+  matchCullingShortcut,
+  useAutoAdvancePreference,
+} from '../media/culling-model.js';
 import { useReadOnlyLock } from './use-readonly-lock.js';
-import { useSafeAssetImageUrl } from './use-safe-image.js';
+import {
+  usePreloadAssetImages,
+  useRetainedAssetImageUrl,
+  useSafeAssetImageUrl,
+} from './use-safe-image.js';
 
 export type LibraryDetailState =
   | Readonly<{ phase: 'idle' }>
@@ -367,6 +381,10 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
   const detailSeqRef = useRef(0);
   const cullingSeqRef = useRef<Map<string, number>>(new Map());
   const nextCullingSeqRef = useRef(0);
+  const creatingRef = useRef(false);
+  const creatingSingleRef = useRef(false);
+  const rescanBusyRef = useRef(false);
+  const assigningRef = useRef(false);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -383,33 +401,9 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
   }, [props]);
 
   const refreshProjections = useCallback(async (): Promise<void> => {
-    const [libRes, stateRes] = await Promise.all([client.library(), client.state()]);
-    if (libRes.ok) {
-      const nextUsage: Record<string, AssetUsageView> = {};
-      const nextAssets: Record<string, AssetSummaryView> = {};
-      for (const entry of libRes.value.assets) {
-        nextUsage[entry.id] = entry.usage;
-        nextAssets[entry.id] = entry;
-      }
-      setUsageById(nextUsage);
-      setLibraryAssetsById(nextAssets);
-      setLibraryLoaded(true);
-    }
-    if (stateRes.ok) {
-      const nextStateAssets: Record<string, AssetSummaryView> = {};
-      for (const asset of stateRes.value.assets ?? []) {
-        nextStateAssets[asset.id] = asset;
-      }
-      setStateAssetsById(nextStateAssets);
-      setFetchedCollections(stateRes.value.collections ?? []);
-      setSourceLocale(stateRes.value.project.site.sourceLocale);
-    }
-  }, [client]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void Promise.all([client.library(), client.state()]).then(([libRes, stateRes]) => {
-      if (cancelled) {
+    try {
+      const [libRes, stateRes] = await Promise.all([client.library(), client.state()]);
+      if (!aliveRef.current) {
         return;
       }
       if (libRes.ok) {
@@ -421,6 +415,7 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
         }
         setUsageById(nextUsage);
         setLibraryAssetsById(nextAssets);
+        setLibraryLoaded(true);
       }
       if (stateRes.ok) {
         const nextStateAssets: Record<string, AssetSummaryView> = {};
@@ -431,7 +426,40 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
         setFetchedCollections(stateRes.value.collections ?? []);
         setSourceLocale(stateRes.value.project.site.sourceLocale);
       }
-    });
+    } catch {
+      // 网络抖动时保留现有缓存视图，避免未捕获异常。
+    }
+  }, [client]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([client.library(), client.state()])
+      .then(([libRes, stateRes]) => {
+        if (cancelled) {
+          return;
+        }
+        if (libRes.ok) {
+          const nextUsage: Record<string, AssetUsageView> = {};
+          const nextAssets: Record<string, AssetSummaryView> = {};
+          for (const entry of libRes.value.assets) {
+            nextUsage[entry.id] = entry.usage;
+            nextAssets[entry.id] = entry;
+          }
+          setUsageById(nextUsage);
+          setLibraryAssetsById(nextAssets);
+          setLibraryLoaded(true);
+        }
+        if (stateRes.ok) {
+          const nextStateAssets: Record<string, AssetSummaryView> = {};
+          for (const asset of stateRes.value.assets ?? []) {
+            nextStateAssets[asset.id] = asset;
+          }
+          setStateAssetsById(nextStateAssets);
+          setFetchedCollections(stateRes.value.collections ?? []);
+          setSourceLocale(stateRes.value.project.site.sourceLocale);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       cancelled = true;
     };
@@ -445,6 +473,17 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
     [libraryAssetsById, props.assets, stateAssetsById],
   );
 
+  const validAssetIdSet = useMemo(
+    () => new Set(mergedAssets.map((item) => item.id)),
+    [mergedAssets],
+  );
+  const validSelectedIds = useMemo(
+    () => selectedIds.filter((id) => validAssetIdSet.has(id)),
+    [selectedIds, validAssetIdSet],
+  );
+  const validCoverAssetId =
+    coverAssetId !== null && validAssetIdSet.has(coverAssetId) ? coverAssetId : null;
+
   const filtered = useMemo(
     () => filterAssets(mergedAssets, query, kind, exifFilter, usageFilter, usageById),
     [exifFilter, kind, mergedAssets, query, usageById, usageFilter],
@@ -454,19 +493,31 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
     (id: string): void => {
       const seq = ++detailSeqRef.current;
       setDetail({ phase: 'loading', assetId: id });
-      void client.assetDetail(id).then((result) => {
-        if (!aliveRef.current || seq !== detailSeqRef.current) {
-          return;
-        }
-        setDetail((current) => {
-          if (current.phase === 'idle') {
-            return current;
+      void client
+        .assetDetail(id)
+        .then((result) => {
+          if (!aliveRef.current || seq !== detailSeqRef.current) {
+            return;
           }
-          return result.ok
-            ? { phase: 'ready', assetId: id, detail: result.value }
-            : { phase: 'failed', errorKind: result.errorKind };
+          setDetail((current) => {
+            if (current.phase === 'idle') {
+              return current;
+            }
+            return result.ok
+              ? { phase: 'ready', assetId: id, detail: result.value }
+              : { phase: 'failed', errorKind: result.errorKind };
+          });
+        })
+        .catch(() => {
+          if (!aliveRef.current || seq !== detailSeqRef.current) {
+            return;
+          }
+          setDetail((current) =>
+            current.phase === 'loading' && current.assetId === id
+              ? { phase: 'failed', errorKind: 'env' }
+              : current,
+          );
         });
-      });
     },
     [client],
   );
@@ -500,43 +551,68 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
   }, []);
 
   const createSeries = useCallback((): void => {
-    if (readOnly || selectedIds.length === 0 || creating) {
+    if (readOnly || validSelectedIds.length === 0 || creating || creatingRef.current) {
       return;
     }
+    creatingRef.current = true;
     setCreating(true);
     setCreateError(null);
     const input =
-      coverAssetId !== null && selectedIds.includes(coverAssetId)
-        ? { kind: 'series' as const, members: selectedIds, coverAssetId }
-        : { kind: 'series' as const, members: selectedIds };
-    void client.createWork(input).then(async (result) => {
-      setCreating(false);
-      if (!result.ok) {
-        setCreateError(result.errorKind);
-        return;
-      }
-      setSelectedIds([]);
-      setCoverAssetId(null);
-      notifyParentChanged();
-      await refreshProjections();
-      props.onOpenWork?.(result.value.id);
-    });
+      validCoverAssetId !== null && validSelectedIds.includes(validCoverAssetId)
+        ? { kind: 'series' as const, members: validSelectedIds, coverAssetId: validCoverAssetId }
+        : { kind: 'series' as const, members: validSelectedIds };
+    void client
+      .createWork(input)
+      .then(async (result) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setCreateError(result.errorKind);
+          return;
+        }
+        setSelectedIds([]);
+        setCoverAssetId(null);
+        notifyParentChanged();
+        await refreshProjections();
+        if (aliveRef.current) {
+          props.onOpenWork?.(result.value.id);
+        }
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setCreateError('env');
+        }
+      })
+      .finally(() => {
+        creatingRef.current = false;
+        if (aliveRef.current) {
+          setCreating(false);
+        }
+      });
   }, [
     client,
-    coverAssetId,
     creating,
     notifyParentChanged,
     props,
     readOnly,
     refreshProjections,
-    selectedIds,
+    validCoverAssetId,
+    validSelectedIds,
   ]);
 
   const createSingleForIds = useCallback(
     async (assetIds: readonly string[]): Promise<boolean> => {
-      if (readOnly || !libraryLoaded || assetIds.length === 0 || creatingSingle) {
+      if (
+        readOnly ||
+        !libraryLoaded ||
+        assetIds.length === 0 ||
+        creatingSingle ||
+        creatingSingleRef.current
+      ) {
         return false;
       }
+      creatingSingleRef.current = true;
       setCreatingSingle(true);
       setCreateError(null);
       let createdAny = false;
@@ -549,6 +625,9 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
             continue;
           }
           const created = await client.createWork({ kind: 'single', assetId });
+          if (!aliveRef.current) {
+            return false;
+          }
           if (!created.ok) {
             setCreateError(created.errorKind);
             if (createdAny) {
@@ -562,11 +641,17 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
         }
         notifyParentChanged();
         await refreshProjections();
-        if (assetIds.length === 1 && lastCreatedId !== null) {
+        if (aliveRef.current && assetIds.length === 1 && lastCreatedId !== null) {
           props.onOpenWork?.(lastCreatedId);
         }
         return true;
+      } catch {
+        if (aliveRef.current) {
+          setCreateError('env');
+        }
+        return false;
       } finally {
+        creatingSingleRef.current = false;
         if (aliveRef.current) {
           setCreatingSingle(false);
         }
@@ -586,15 +671,15 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
 
   const createSingle = useCallback(
     (targetAssetId?: string): void => {
-      const ids = targetAssetId !== undefined ? [targetAssetId] : selectedIds;
+      const ids = targetAssetId !== undefined ? [targetAssetId] : validSelectedIds;
       void createSingleForIds(ids).then((ok) => {
-        if (ok && targetAssetId === undefined) {
+        if (ok && aliveRef.current && targetAssetId === undefined) {
           setSelectedIds([]);
           setCoverAssetId(null);
         }
       });
     },
-    [createSingleForIds, selectedIds],
+    [createSingleForIds, validSelectedIds],
   );
 
   const createSingleAsset = useCallback(
@@ -605,43 +690,67 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
   );
 
   const rescanExif = useCallback((): void => {
-    if (readOnly || rescanState.phase === 'running') {
+    if (readOnly || rescanState.phase === 'running' || rescanBusyRef.current) {
       return;
     }
+    rescanBusyRef.current = true;
     setRescanState({ phase: 'running' });
-    void client.rescanAssetsExif().then(async (result) => {
-      if (result.ok) {
-        setRescanState({ phase: 'done', result: result.value });
-        notifyParentChanged();
-        await refreshProjections();
-      } else {
-        setRescanState({ phase: 'failed', errorKind: result.errorKind });
-      }
-    });
+    void client
+      .rescanAssetsExif()
+      .then(async (result) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (result.ok) {
+          setRescanState({ phase: 'done', result: result.value });
+          notifyParentChanged();
+          await refreshProjections();
+        } else {
+          setRescanState({ phase: 'failed', errorKind: result.errorKind });
+        }
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setRescanState({ phase: 'failed', errorKind: 'env' });
+        }
+      })
+      .finally(() => {
+        rescanBusyRef.current = false;
+      });
   }, [client, notifyParentChanged, readOnly, refreshProjections, rescanState.phase]);
 
   const assignToCollection = useCallback(
     async (collectionId: string): Promise<void> => {
-      if (readOnly || !libraryLoaded || selectedIds.length === 0 || assigning) {
+      if (
+        readOnly ||
+        !libraryLoaded ||
+        validSelectedIds.length === 0 ||
+        assigning ||
+        assigningRef.current
+      ) {
         return;
       }
       const target = collections.find((item) => item.id === collectionId);
       if (target === undefined) {
         return;
       }
+      assigningRef.current = true;
       setAssigning(true);
       setAssignError(null);
       setAssignMessage(null);
       let createdAny = false;
       try {
         const workIds: string[] = [];
-        for (const assetId of selectedIds) {
+        for (const assetId of validSelectedIds) {
           const existingId = usageById[assetId]?.singleWorkId ?? null;
           if (existingId !== null) {
             workIds.push(existingId);
             continue;
           }
           const created = await client.createWork({ kind: 'single', assetId });
+          if (!aliveRef.current) {
+            return;
+          }
           if (!created.ok) {
             setAssignError(created.errorKind);
             if (createdAny) {
@@ -660,6 +769,9 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
           }
         }
         const saved = await client.saveCollection(target.id, { workIds: merged });
+        if (!aliveRef.current) {
+          return;
+        }
         if (!saved.ok) {
           setAssignError(saved.errorKind);
           if (createdAny) {
@@ -679,7 +791,12 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
         );
         notifyParentChanged();
         await refreshProjections();
+      } catch {
+        if (aliveRef.current) {
+          setAssignError('env');
+        }
       } finally {
+        assigningRef.current = false;
         if (aliveRef.current) {
           setAssigning(false);
         }
@@ -693,8 +810,8 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
       notifyParentChanged,
       readOnly,
       refreshProjections,
-      selectedIds,
       usageById,
+      validSelectedIds,
     ],
   );
 
@@ -733,19 +850,23 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
       } else {
         delete nextLocation[sourceLocale];
       }
-      const result = await client.saveAsset(assetId, {
-        text: nextText,
-        locationName: nextLocation,
-      });
-      if (result.ok) {
-        notifyParentChanged();
-        await refreshProjections();
-        const refreshed = await client.assetDetail(assetId);
-        if (refreshed.ok) {
-          setDetail({ phase: 'ready', assetId, detail: refreshed.value });
+      try {
+        const result = await client.saveAsset(assetId, {
+          text: nextText,
+          locationName: nextLocation,
+        });
+        if (result.ok && aliveRef.current) {
+          notifyParentChanged();
+          await refreshProjections();
+          const refreshed = await client.assetDetail(assetId).catch(() => null);
+          if (aliveRef.current && refreshed !== null && refreshed.ok) {
+            setDetail({ phase: 'ready', assetId, detail: refreshed.value });
+          }
         }
+        return result;
+      } catch {
+        return { ok: false, errorKind: 'env' };
       }
-      return result;
     },
     [client, mergedAssets, notifyParentChanged, readOnly, refreshProjections, sourceLocale],
   );
@@ -817,7 +938,7 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
       assigningCollection={assigning}
       collectionPickerOpen={pickerOpen}
       collections={collections}
-      coverAssetId={coverAssetId}
+      coverAssetId={validCoverAssetId}
       createError={createError}
       creating={creating}
       creatingSingle={creatingSingle}
@@ -868,7 +989,7 @@ export function LibraryPage(props: LibraryPageProps): ReactElement {
       query={query}
       readOnly={readOnly}
       rescanState={rescanState}
-      selectedIds={selectedIds}
+      selectedIds={validSelectedIds}
       sourceLocale={sourceLocale}
       usageById={usageById}
       usageFilter={usageFilter}
@@ -931,8 +1052,11 @@ export interface LibraryViewProps {
 
 export function LibraryView(props: LibraryViewProps): ReactElement {
   const [batchMode, setBatchMode] = useState(false);
+  const [inspectorDirty, setInspectorDirty] = useState(false);
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [chosenCollectionId, setChosenCollectionId] = useState('');
+  const hostTabsRef = useRef<HTMLDivElement>(null);
+  useTablistKeyboard(hostTabsRef);
   const lang = useUiLanguage();
   const extra = pickText(EXTRA_TEXT, lang);
   const copy = u3Copy(lang);
@@ -1044,7 +1168,12 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
     <div className="media-browse-pane" data-psb="media-page">
       <div className="media-sub-toolbar sub-toolbar">
         <div className="tb-cluster">
-          <div className="media-seg-tabs" data-psb="media-host-tabs" role="tablist">
+          <div
+            className="media-seg-tabs"
+            data-psb="media-host-tabs"
+            ref={hostTabsRef}
+            role="tablist"
+          >
             {props.onNavigateToWorks !== undefined ? (
               <button
                 aria-selected="false"
@@ -1184,7 +1313,14 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                 <span>{batchMode ? extra.batchExit : extra.batchCreateSeries}</span>
               </button>
               <a
-                className="btn btn-primary btn-sm"
+                className={
+                  props.assets.length === 0 ||
+                  batchMode ||
+                  props.selectedIds.length > 0 ||
+                  inspectorDirty
+                    ? 'btn btn-sm'
+                    : 'btn btn-primary btn-sm'
+                }
                 data-psb="library-import-link"
                 href={routeToHash('import')}
               >
@@ -1342,7 +1478,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
                           className="media-card-corner"
                           style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
                         >
-                          <PlayIcon filled size={10} />
+                          <PlayIcon filled size={12} />
                           <span>{extra.videoBadge}</span>
                         </span>
                       ) : null}
@@ -1451,6 +1587,7 @@ export function LibraryView(props: LibraryViewProps): ReactElement {
             key={`${detailAssetId ?? props.detail.phase}-${props.sourceLocale ?? 'zh-CN'}`}
             onClose={props.onCloseDetail}
             onCoverChange={props.onCoverChange}
+            onDirtyChange={setInspectorDirty}
             onOpenLightbox={() => {
               if (activeDetailAsset !== undefined) {
                 const idx = props.filtered.findIndex((item) => item.id === activeDetailAsset.id);
@@ -1492,7 +1629,7 @@ function ContactThumb(props: {
     return (
       <span className="media-card-placeholder" data-image="video">
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-          <PlayIcon filled size={10} />
+          <PlayIcon filled size={12} />
           <span>{extra.videoBadge}</span>
         </span>
       </span>
@@ -1539,6 +1676,7 @@ function LibraryInspectorPane(props: {
   readonly onClose: () => void;
   readonly onOpenLightbox: () => void;
   readonly onCoverChange: (id: string | null) => void;
+  readonly onDirtyChange?: ((dirty: boolean) => void) | undefined;
   readonly onReveal?: ((assetPath: string) => void) | undefined;
   readonly onDeleteAsset?: ((assetId: string) => void) | undefined;
   readonly onSaveAssetMeta?:
@@ -1561,8 +1699,25 @@ function LibraryInspectorPane(props: {
   const [captionDraftOverride, setCaptionDraftOverride] = useState<string | null>(null);
   const locationDraft = locationDraftOverride ?? serverLocation;
   const captionDraft = captionDraftOverride ?? serverCaption;
+  const metaDirty = locationDraft !== serverLocation || captionDraft !== serverCaption;
+  const onDetailDirtyChange = props.onDirtyChange;
+  useEffect(() => {
+    onDetailDirtyChange?.(metaDirty);
+    return () => {
+      onDetailDirtyChange?.(false);
+    };
+  }, [metaDirty, onDetailDirtyChange]);
   const [savingMeta, setSavingMeta] = useState(false);
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const detailAliveRef = useRef(true);
+  const savingMetaRef = useRef(false);
+
+  useEffect(() => {
+    detailAliveRef.current = true;
+    return () => {
+      detailAliveRef.current = false;
+    };
+  }, []);
   const previewAssetId =
     props.detail.phase === 'ready'
       ? props.detail.detail.id
@@ -1614,10 +1769,13 @@ function LibraryInspectorPane(props: {
   const effectiveExif = props.asset?.exif ?? info.exif;
   const hasExif = effectiveExif !== undefined && effectiveExif !== null && effectiveExif.readOk;
   const exifRows = hasExif ? buildExifRows(effectiveExif, '—') : [];
-  const assetParams =
+  const rawAssetParams =
     props.asset?.params !== undefined && props.asset.params.length > 0
       ? props.asset.params
       : (info.params ?? props.asset?.params ?? []);
+  const assetParams = hasExif
+    ? dedupeExifExtraParams(rawAssetParams, exifRows, '—')
+    : rawAssetParams;
   const exifLabels: Readonly<Record<ExifDisplayFieldKey, string>> = {
     capturedAt: messages.library.exifCapturedAt,
     camera: messages.library.exifCamera,
@@ -1631,20 +1789,39 @@ function LibraryInspectorPane(props: {
 
   const handleMetaSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (props.readOnly || savingMeta || props.onSaveAssetMeta === undefined) {
+    if (
+      props.readOnly ||
+      savingMeta ||
+      savingMetaRef.current ||
+      props.onSaveAssetMeta === undefined
+    ) {
       return;
     }
+    savingMetaRef.current = true;
     setSavingMeta(true);
     setSaveMessage(null);
     void props
       .onSaveAssetMeta(info.id, { locationNameText: locationDraft, captionText: captionDraft })
       .then((res) => {
-        setSavingMeta(false);
+        if (!detailAliveRef.current) {
+          return;
+        }
         if (res.ok) {
           setLocationDraftOverride(null);
           setCaptionDraftOverride(null);
         }
         setSaveMessage(res.ok ? copy.common.saved : errorKindLabels[res.errorKind]);
+      })
+      .catch(() => {
+        if (detailAliveRef.current) {
+          setSaveMessage(errorKindLabels.env);
+        }
+      })
+      .finally(() => {
+        savingMetaRef.current = false;
+        if (detailAliveRef.current) {
+          setSavingMeta(false);
+        }
       });
   };
 
@@ -1749,7 +1926,7 @@ function LibraryInspectorPane(props: {
         <span className="media-detail-label">{copy.media.techSummaryLabel}</span>
         <dl className="media-detail-kv">
           <dt>{messages.library.detailLabels.dimensions}</dt>
-          <dd>{info.width > 0 && info.height > 0 ? `${info.width}×${info.height}` : '—'}</dd>
+          <dd>{formatDimensions(info.width, info.height) || '—'}</dd>
           {exifRows.length === 0 ? (
             <div style={{ display: 'contents' }}>
               <dt>EXIF</dt>
@@ -1813,11 +1990,7 @@ function LibraryInspectorPane(props: {
         {props.onSaveAssetMeta !== undefined ? (
           <div className="media-detail-actions">
             <button
-              className={
-                locationDraftOverride !== null || captionDraftOverride !== null
-                  ? 'btn btn-primary btn-sm'
-                  : 'btn btn-sm'
-              }
+              className={metaDirty ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
               disabled={props.readOnly || savingMeta}
               type="submit"
             >
@@ -1854,18 +2027,43 @@ function LibraryNativeLightbox(props: {
   readonly onUpdateCulling?: ((assetId: string, patch: CullingPatch) => void) | undefined;
 }): ReactElement | null {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const pointerDownInsideRef = useRef(false);
   const lang = useUiLanguage();
   const extra = pickText(EXTRA_TEXT, lang);
   const copy = u3Copy(lang);
   const [autoAdvance, setAutoAdvance] = useAutoAdvancePreference();
-  const current = props.assets[props.index];
+  const totalAssets = props.assets.length;
+  const safeIndex = totalAssets > 0 ? Math.min(Math.max(props.index, 0), totalAssets - 1) : -1;
+  const current = safeIndex >= 0 ? props.assets[safeIndex] : undefined;
+  const isActive = current !== undefined;
   const isVideo = current?.mime.startsWith('video/') ?? false;
-  const imageUrl = useSafeAssetImageUrl(
+  const prevAsset =
+    totalAssets > 1 && safeIndex >= 0
+      ? props.assets[(safeIndex - 1 + totalAssets) % totalAssets]
+      : undefined;
+  const nextAsset =
+    totalAssets > 1 && safeIndex >= 0 ? props.assets[(safeIndex + 1) % totalAssets] : undefined;
+  const imageUrl = useRetainedAssetImageUrl(
     current !== undefined && !isVideo ? current.id : null,
     1440,
   );
+  usePreloadAssetImages(
+    [
+      prevAsset !== undefined && !prevAsset.mime.startsWith('video/') ? prevAsset.id : null,
+      nextAsset !== undefined && !nextAsset.mime.startsWith('video/') ? nextAsset.id : null,
+    ],
+    1440,
+  );
+  useRestoreOpenerFocus(isActive);
+  useEscapeLayer(isActive, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
+    if (!isActive) {
+      return;
+    }
     const dialog = dialogRef.current;
     if (dialog === null) {
       return;
@@ -1884,9 +2082,24 @@ function LibraryNativeLightbox(props: {
     if (typeof document !== 'undefined' && !dialog.contains(document.activeElement)) {
       dialog.focus();
     }
-  }, []);
+  }, [isActive]);
 
-  if (current === undefined) {
+  useEffect(() => {
+    if (!isActive || typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, [isActive]);
+
+  if (!isActive || current === undefined) {
     return null;
   }
 
@@ -1896,9 +2109,9 @@ function LibraryNativeLightbox(props: {
   const unused = usage === undefined || !isUsed(usage);
   const selected = props.selectedIds.has(current.id);
   const exifRows = buildExifRows(current.exif, '—');
-  const dimText =
-    current.width > 0 && current.height > 0 ? `${current.width}×${current.height}` : null;
-  const headerInfo = [title, dimText, `${props.index + 1} / ${props.assets.length}`]
+  const dimFormatted = formatDimensions(current.width, current.height);
+  const dimText = dimFormatted.length > 0 ? dimFormatted : null;
+  const headerInfo = [title, dimText, `${safeIndex + 1} / ${totalAssets}`]
     .filter((item): item is string => item !== null)
     .join(' · ');
 
@@ -1907,19 +2120,27 @@ function LibraryNativeLightbox(props: {
       return;
     }
     props.onUpdateCulling(current.id, patch);
-    if (autoAdvance && props.assets.length > 1) {
+    if (autoAdvance && totalAssets > 1) {
       props.onNext();
     }
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const typing = isTextInputTarget(event.target);
+    const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
     if (event.key === 'Escape') {
       event.preventDefault();
+      event.stopPropagation();
       props.onClose();
-    } else if (event.key === 'ArrowLeft' && props.assets.length > 1) {
+    } else if (!typing && !hasModifier && event.key === 'ArrowLeft' && totalAssets > 1) {
       event.preventDefault();
       props.onPrev();
-    } else if (event.key === 'ArrowRight' && props.assets.length > 1) {
+    } else if (!typing && !hasModifier && event.key === 'ArrowRight' && totalAssets > 1) {
       event.preventDefault();
       props.onNext();
     } else if (props.onUpdateCulling !== undefined) {
@@ -1931,8 +2152,17 @@ function LibraryNativeLightbox(props: {
     }
   };
 
+  const handleStagePointerDown = (event: {
+    readonly target: EventTarget | null;
+    readonly currentTarget: EventTarget | null;
+  }): void => {
+    pointerDownInsideRef.current = event.target !== event.currentTarget;
+  };
+
   const handleStageClick = (event: MouseEvent<HTMLDivElement>): void => {
-    if (event.target === event.currentTarget) {
+    const startedInside = pointerDownInsideRef.current;
+    pointerDownInsideRef.current = false;
+    if (!startedInside && event.target === event.currentTarget) {
       props.onClose();
     }
   };
@@ -1971,7 +2201,15 @@ function LibraryNativeLightbox(props: {
         </button>
       </div>
 
-      <div className="lb-stage" onClick={handleStageClick}>
+      <div
+        className="lb-stage"
+        onClick={handleStageClick}
+        onMouseDown={handleStagePointerDown}
+        onPointerCancel={() => {
+          pointerDownInsideRef.current = false;
+        }}
+        onPointerDown={handleStagePointerDown}
+      >
         {props.assets.length > 1 ? (
           <button
             aria-label={extra.lightboxPrev}
@@ -1987,14 +2225,14 @@ function LibraryNativeLightbox(props: {
         {isVideo ? (
           <p className="lb-fallback">
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <PlayIcon filled size={10} />
+              <PlayIcon filled size={12} />
               <span>{extra.videoBadge}</span>
             </span>
           </p>
         ) : imageUrl === null ? (
           <p className="lb-fallback">{extra.previewUnavailable}</p>
         ) : (
-          <img alt={title} data-psb="lightbox-image" src={imageUrl} />
+          <img alt={title} data-psb="lightbox-image" draggable={false} src={imageUrl} />
         )}
         {props.assets.length > 1 ? (
           <button
@@ -2102,6 +2340,11 @@ function CollectionPickerDialog(props: {
   const copy = u3Copy(lang);
   const readOnly = props.readOnly === true;
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(!props.assigning, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;

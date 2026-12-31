@@ -15,30 +15,36 @@
   gap: 4px;
 }
 
-/* 纯开放图标+文字操作控件（克制 6px 圆角，零静默灰胶囊） */
-.psb-adj-btn,
-:root[data-theme='light'] .psb-adj-btn {
+/* 图标+文字操作控件（克制 6px 圆角 + 轻细轮廓底色，消除漂浮纯文字按钮感） */
+.psb-adj-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 32px;
-  height: 32px;
-  padding: 0 8px;
+  min-width: 28px;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 9px;
   border-radius: var(--psb-radius-sm, 6px);
-  border: 0;
-  background: var(--psb-action-bg, transparent);
+  border: 1px solid var(--psb-btn-outline-border, rgb(255 255 255 / 12%));
+  background: var(--psb-btn-outline-bg, rgb(255 255 255 / 4.5%));
   color: var(--psb-text, var(--text));
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--psb-text-sm, 14px);
   font-weight: var(--psb-weight-medium, 500);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
   box-shadow: none;
-  transition-property: background-color, color, box-shadow;
+  transition-property: background-color, border-color, color;
   transition-duration: var(--psb-motion-fast, 160ms);
   transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+:root[data-theme='light'] .psb-adj-btn {
+  border-color: var(--psb-btn-outline-border, rgb(15 23 42 / 13%));
+  background: var(--psb-btn-outline-bg, rgb(15 23 42 / 2.5%));
+  color: var(--psb-text, var(--text));
 }
 
 .psb-adj-btn svg {
@@ -47,12 +53,14 @@
 
 @media (hover: hover) and (pointer: fine) {
   .psb-adj-btn:hover:not(:disabled) {
-    background: var(--psb-action-hover-bg, rgb(255 255 255 / 7%));
+    background: var(--psb-btn-outline-hover-bg, rgb(255 255 255 / 9%));
+    border-color: var(--psb-btn-outline-hover-border, rgb(255 255 255 / 20%));
     color: var(--psb-text, var(--text));
   }
 
   :root[data-theme='light'] .psb-adj-btn:hover:not(:disabled) {
-    background: var(--psb-action-hover-bg, rgb(15 23 42 / 5.5%));
+    background: var(--psb-btn-outline-hover-bg, rgb(15 23 42 / 6%));
+    border-color: var(--psb-btn-outline-hover-border, rgb(15 23 42 / 22%));
     color: var(--psb-text, #111827);
   }
 }
@@ -68,8 +76,8 @@
 }
 
 .psb-adj-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-adj-btn:disabled {
@@ -79,14 +87,15 @@
 
 .psb-adj-btn--accent:not(:disabled),
 :root[data-theme='light'] .psb-adj-btn--accent:not(:disabled) {
-  border: 0;
-  background: var(--psb-action-bg, transparent);
+  border-color: color-mix(in srgb, var(--psb-accent, var(--accent)) 36%, transparent);
+  background: var(--psb-accent-dim, var(--gold-dim));
   color: var(--psb-accent, var(--accent));
 }
 
 @media (hover: hover) and (pointer: fine) {
   .psb-adj-btn--accent:hover:not(:disabled),
   :root[data-theme='light'] .psb-adj-btn--accent:hover:not(:disabled) {
+    border-color: var(--psb-accent, var(--accent));
     background: var(--psb-accent-dim, var(--gold-dim));
     color: var(--psb-accent-hover, var(--accent-hover));
   }
@@ -94,10 +103,11 @@
 
 .psb-adj-btn--compact,
 :root[data-theme='light'] .psb-adj-btn--compact {
-  min-height: 30px;
-  height: 30px;
+  min-width: 28px;
+  min-height: 28px;
+  height: 28px;
   padding: 0 8px;
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-sm, 14px);
   gap: 4px;
 }
 
@@ -110,16 +120,16 @@
   border: 0;
   background: transparent;
   color: var(--psb-accent, var(--accent));
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   font-weight: var(--psb-weight-semibold, 600);
   font-variant-numeric: tabular-nums;
 }
 
-/* 看片暗房灯箱内的无胶囊透明旋转控件 */
+/* 看片暗房灯箱内的透明细框旋转控件 */
 .psb-adj-bar[data-surface='darkroom'] .psb-adj-btn,
 :root[data-theme='light'] .psb-adj-bar[data-surface='darkroom'] .psb-adj-btn {
-  border: 0;
-  background: transparent;
+  border-color: rgb(255 255 255 / 16%);
+  background: rgb(255 255 255 / 6%);
   color: var(--psb-lb-text, #f1f5f9);
 }
 
@@ -128,6 +138,7 @@
   :root[data-theme='light']
     .psb-adj-bar[data-surface='darkroom']
     .psb-adj-btn:hover:not(:disabled) {
+    border-color: rgb(255 255 255 / 26%);
     background: rgb(255 255 255 / 14%);
     color: #ffffff;
   }
@@ -137,7 +148,8 @@
 :root[data-theme='light']
   .psb-adj-bar[data-surface='darkroom']
   .psb-adj-btn--accent:not(:disabled) {
-  background: transparent;
+  border-color: rgb(147 197 253 / 36%);
+  background: rgb(92 156 255 / 14%);
   color: #93c5fd;
 }
 
@@ -210,7 +222,7 @@
 }
 
 .psb-focal-title {
-  font-size: 13px;
+  font-size: var(--psb-text-sm, 14px);
   font-weight: var(--psb-weight-semibold, 600);
   color: var(--psb-text, var(--text));
 }
@@ -226,7 +238,7 @@
   border: 0;
   background: transparent;
   color: var(--psb-text-muted, var(--text-muted));
-  font-size: 12.5px;
+  font-size: var(--psb-text-xs, 12px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -350,10 +362,9 @@
   transform: translate(-50%, -50%);
   border-radius: var(--psb-radius-pill, 9999px);
   border: 2px solid #ffffff;
-  box-shadow:
-    0 0 0 1.5px rgb(15 17 22 / 88%),
-    0 2px 8px rgb(0 0 0 / 55%);
-  background: rgb(92 156 255 / 26%);
+  outline: 1.5px solid rgb(15 17 22 / 88%);
+  background: transparent;
+  box-shadow: none;
   pointer-events: none;
 }
 
@@ -362,7 +373,8 @@
   content: '';
   position: absolute;
   background: #ffffff;
-  box-shadow: 0 0 2px rgb(0 0 0 / 90%);
+  outline: 1px solid rgb(15 17 22 / 78%);
+  box-shadow: none;
 }
 
 .psb-focal-reticle::before {
@@ -385,12 +397,13 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 5px;
-  height: 5px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--psb-radius-pill, 9999px);
   transform: translate(-50%, -50%);
-  background: var(--psb-accent, #5c9cff);
-  box-shadow: 0 0 0 1px rgb(15 17 22 / 90%);
+  background: #ffffff;
+  border: 1.5px solid rgb(15 17 22 / 90%);
+  box-shadow: none;
 }
 
 /* 3 个典型裁切画框并排实时小预览（拆掉外层套盒，在 900px 屏高内完整露出） */
@@ -479,6 +492,7 @@
 .mi-series-strip--scrollable {
   max-height: 220px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 4px 0;
 }
 
@@ -524,7 +538,8 @@
   width: 3px;
   border-radius: var(--psb-radius-pill, 9999px);
   background: var(--psb-accent, var(--accent));
-  box-shadow: 0 0 0 1px rgb(15 17 22 / 75%);
+  outline: 1px solid rgb(15 17 22 / 75%);
+  box-shadow: none;
   z-index: 6;
   pointer-events: none;
 }
@@ -541,7 +556,7 @@
 
 .ed-series-member {
   position: relative;
-  transition-property: border-color, opacity, background-color, box-shadow;
+  transition-property: border-color, opacity, background-color;
   transition-duration: var(--psb-motion-fast, 160ms);
   transition-timing-function: var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }

@@ -58,6 +58,12 @@ function render(component: React.ReactElement): string {
   return renderToStaticMarkup(component);
 }
 
+function expectedLocalDateTime(iso: string): string {
+  const date = new Date(iso);
+  const pad2 = (value: number): string => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+}
+
 /** 页面里的叶子组件按需取图；SSR 不跑 effect，注入一个空 store 即可。 */
 function renderWithImages(component: React.ReactElement): string {
   const store = createImageStore({
@@ -236,7 +242,8 @@ describe('ProjectOverviewPage', () => {
     expect(html).toContain('data-psb="overview-timeline"');
     expect(html).toContain('保存「潮汐之间」的封面');
     expect(html).toContain('导入 12 张照片');
-    expect(html).toContain('2026-10-18 21:30');
+    expect(html).toContain(expectedLocalDateTime('2026-10-18T21:30:00+08:00'));
+    expect(html).not.toContain('2026-10-18T21:30:00+08:00');
     expect(html).toContain('林晚');
     expect(html).not.toContain('a1b2c3d');
     expect(html).not.toContain('psb import');

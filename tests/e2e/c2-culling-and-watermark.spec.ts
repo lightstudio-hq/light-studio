@@ -578,6 +578,27 @@ test.describe('C2 实机全链路验收：极速看片选片、多维筛选、�
     });
     expect(linkContextAllowed).toBe(true);
 
+    // 等待后台预览构建任务释放 .lock 后再收尾，防止 afterAll 清理夹具目录时与未结束的构建/读请求撞出 ENOENT
+    const sessionToken = readToken();
+    await expect
+      .poll(
+        async () => {
+          const stateRes = await page.request.get('/api/state', {
+            headers: { 'x-psb-token': sessionToken },
+          });
+          if (!stateRes.ok()) {
+            return false;
+          }
+          const payload = (await stateRes.json()) as {
+            ok?: boolean;
+            value?: { lock?: unknown };
+          };
+          return payload.ok === true && payload.value?.lock === null;
+        },
+        { timeout: 15_000 },
+      )
+      .toBe(true);
+
     // 原片 SHA-256 逐字节完好、导出静态站全链路零 404/零控制台错误、全局零脚本异常
     const originalsAfter = sha256OriginalsSnapshot(PROJECT_DIR);
     expect([...originalsAfter.entries()]).toEqual([...originalsBefore.entries()]);

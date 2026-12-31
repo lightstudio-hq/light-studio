@@ -252,6 +252,40 @@ export function moveWorkInList(
   return next;
 }
 
+/**
+ * 拖拽重排合集内作品：将 `fromId` 放到 `toId` 的前侧（`before`）或后侧（`after`）。
+ * 越界、非法或最终顺序未变化时返回 `null`，避免触发冗余保存请求。
+ */
+export function reorderWorkInList(
+  workIds: readonly string[],
+  fromId: string,
+  toId: string,
+  side: 'before' | 'after',
+): readonly string[] | null {
+  if (fromId.length === 0 || toId.length === 0 || fromId === toId) {
+    return null;
+  }
+  const fromIdx = workIds.indexOf(fromId);
+  const toIdx = workIds.indexOf(toId);
+  if (fromIdx < 0 || toIdx < 0) {
+    return null;
+  }
+  const next = workIds.filter((id) => id !== fromId);
+  const targetIdx = next.indexOf(toId);
+  if (targetIdx < 0) {
+    return null;
+  }
+  const insertIdx = Math.min(
+    next.length,
+    Math.max(0, side === 'after' ? targetIdx + 1 : targetIdx),
+  );
+  next.splice(insertIdx, 0, fromId);
+  if (next.length === workIds.length && next.every((id, idx) => id === workIds[idx])) {
+    return null;
+  }
+  return next;
+}
+
 export interface PendingExpandRequest {
   readonly seq: number;
   readonly parentId: string;

@@ -8,9 +8,16 @@
 import { useEffect, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from '@psb/ui-kit';
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  CloseIcon,
+  ESCAPE_LAYER_PRIORITY,
+  useEscapeLayer,
+} from '@psb/ui-kit';
 
 import { useSafeAssetImageUrl, useSafeImportThumbUrl } from '../library/use-safe-image.js';
+import { isTextInputTarget } from '../media/culling-model.js';
 import { useRestoreOpenerFocus } from '../../hooks/use-dialog-focus.js';
 
 export interface ImportLightboxItem {
@@ -73,6 +80,8 @@ function ImportLightboxDialog(props: {
 }): ReactElement {
   const { current, index, total, onIndexChange, onClose, labels } = props;
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownInsideRef = useRef(false);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const needAssetPreview =
     (current.previewUrl === null || current.previewUrl === undefined) &&
@@ -101,6 +110,25 @@ function ImportLightboxDialog(props: {
       : leasedFallbackThumb);
 
   useRestoreOpenerFocus(true);
+  useEscapeLayer(true, ESCAPE_LAYER_PRIORITY.modal, () => {
+    onClose();
+    return true;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, []);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -113,6 +141,9 @@ function ImportLightboxDialog(props: {
       } catch {
         dialog.setAttribute('open', '');
       }
+    }
+    if (typeof document !== 'undefined' && !dialog.contains(document.activeElement)) {
+      dialog.focus();
     }
   }, []);
 
@@ -129,20 +160,40 @@ function ImportLightboxDialog(props: {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDialogElement>): void => {
-    if (event.key === 'ArrowLeft') {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const typing = isTextInputTarget(event.target);
+    const hasModifier = event.ctrlKey || event.metaKey || event.altKey;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    } else if (!typing && !hasModifier && event.key === 'ArrowLeft') {
       event.preventDefault();
       stepPrev();
-    } else if (event.key === 'ArrowRight') {
+    } else if (!typing && !hasModifier && event.key === 'ArrowRight') {
       event.preventDefault();
       stepNext();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      onClose();
     }
   };
 
-  const handleBackdropClick = (event: MouseEvent<HTMLDialogElement>): void => {
-    if (event.target === dialogRef.current) {
+  const isBackdropSurface = (target: EventTarget | null): boolean =>
+    target === dialogRef.current || target === stageRef.current;
+
+  const handleBackdropPointerDown = (event: { readonly target: EventTarget | null }): void => {
+    pointerDownInsideRef.current = !isBackdropSurface(event.target);
+  };
+
+  const handleBackdropClick = (event: MouseEvent<HTMLElement>): void => {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    const startedInside = pointerDownInsideRef.current;
+    pointerDownInsideRef.current = false;
+    if (!startedInside && isBackdropSurface(event.target)) {
       onClose();
     }
   };
@@ -160,8 +211,19 @@ function ImportLightboxDialog(props: {
         onClose();
       }}
       onClick={handleBackdropClick}
+      onClose={(event) => {
+        if (!event.currentTarget.open) {
+          onClose();
+        }
+      }}
       onKeyDown={handleKeyDown}
+      onMouseDown={handleBackdropPointerDown}
+      onPointerCancel={() => {
+        pointerDownInsideRef.current = false;
+      }}
+      onPointerDown={handleBackdropPointerDown}
       ref={dialogRef}
+      tabIndex={-1}
     >
       <div className="lb-bar">
         <span className="num imp-lb-info" id="lb-info">
@@ -179,7 +241,7 @@ function ImportLightboxDialog(props: {
           <CloseIcon size={18} />
         </button>
       </div>
-      <div className="lb-stage">
+      <div className="lb-stage" onClick={handleBackdropClick} ref={stageRef}>
         {total > 1 ? (
           <button
             aria-label={labels.prevAria}

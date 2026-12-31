@@ -122,6 +122,8 @@ describe('作品列表：双下拉筛选与作品卡片列表', () => {
     expect(html).toContain('href="#/media?tab=library"');
     expect(html).not.toContain('href="#/import"');
     expect(html).not.toContain('psb-workbench-table');
+    // V2-06：空态时顶栏入口自动降级，页面内严格只保留 1 个主按钮
+    expect(html.match(/\bbtn-primary\b/g)).toHaveLength(1);
   });
 
   it('WorksView 切换 zh-CN/zh-TW/en/ja 四语渲染无英文回落', () => {

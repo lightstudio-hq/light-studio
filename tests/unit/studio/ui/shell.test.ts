@@ -102,12 +102,23 @@ describe('StudioApp 壳结构', () => {
 });
 
 describe('MediaHostPage 宿主页签', () => {
-  it('默认全部分类展示统一工作台，切换 library 页签对应未展出原图', () => {
+  it('默认全部分类展示统一工作台，切换 library 页签对应未展出原图；零素材时收敛空态', () => {
+    const sampleAssets = [
+      {
+        id: '01JD8Q2W3X4Y5Z6A7B8C9DA001',
+        path: 'assets/originals/a1.jpg',
+        mime: 'image/jpeg',
+        width: 1600,
+        height: 1000,
+        sha256: 'a'.repeat(64),
+        title: '港湾晨光',
+      },
+    ] as const;
     const baseProps = {
       client: createClientFixture(),
       works: [],
       totalWorks: 0,
-      assets: [],
+      assets: sampleAssets,
       onOpenWork: () => undefined,
       onImported: () => undefined,
       onTabChange: () => undefined,
@@ -140,14 +151,28 @@ describe('MediaHostPage 宿主页签', () => {
     expect(libraryHtml).toMatch(/aria-selected="true"[^>]*data-psb="media-tab-raw"/u);
     expect(libraryHtml).toContain('data-psb="library-rescan-exif"');
     expect(libraryHtml).toContain('data-psb="media-import-link"');
-    expect(libraryHtml).toMatch(/disabled=""[^>]*data-psb="media-filter-status"/u);
+    expect(libraryHtml).toMatch(
+      /<[^>]*disabled=""[^>]*data-psb="media-filter-status"|<[^>]*data-psb="media-filter-status"[^>]*disabled=""/u,
+    );
 
     const rawHtml = renderToStaticMarkup(
       withImageStore(createElement(MediaHostPage, { ...baseProps, activeTab: 'raw' })),
     );
     expect(rawHtml).toContain('data-media-kind="raw"');
     expect(rawHtml).toMatch(/aria-selected="true"[^>]*data-psb="media-tab-raw"/u);
-    expect(rawHtml).toMatch(/disabled=""[^>]*data-psb="media-filter-status"/u);
+    expect(rawHtml).toMatch(
+      /<[^>]*disabled=""[^>]*data-psb="media-filter-status"|<[^>]*data-psb="media-filter-status"[^>]*disabled=""/u,
+    );
+
+    // D-14：零素材空库时隐藏无意义的筛选栏与右侧空检查器，保留单一主引导
+    const emptyHtml = renderToStaticMarkup(
+      withImageStore(
+        createElement(MediaHostPage, { ...baseProps, assets: [], activeTab: 'works' }),
+      ),
+    );
+    expect(emptyHtml).toContain('data-empty="true"');
+    expect(emptyHtml).not.toContain('data-psb="media-filter-status"');
+    expect(emptyHtml).not.toContain('data-psb="media-inspector"');
   });
 });
 

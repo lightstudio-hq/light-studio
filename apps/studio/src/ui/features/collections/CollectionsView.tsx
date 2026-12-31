@@ -6,7 +6,7 @@
  * - 严格保持 SSR 安全（Portal 仅在浏览器挂接 `document.body`）与 `.lock` 只读保护。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent, KeyboardEvent, ReactElement, ReactNode } from 'react';
+import type { ChangeEvent, DragEvent, KeyboardEvent, ReactElement, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowDownIcon,
@@ -17,6 +17,7 @@ import {
   ChevronRightIcon,
   CloseIcon,
   CollectionIcon,
+  ESCAPE_LAYER_PRIORITY,
   EditIcon,
   LayersIcon,
   Menu,
@@ -25,6 +26,9 @@ import {
   PlusIcon,
   Select,
   TrashIcon,
+  useEscapeLayer,
+  useScrollEdgeFade,
+  useTablistKeyboard,
 } from '@psb/ui-kit';
 
 import {
@@ -45,14 +49,17 @@ import type {
   Localized,
   WorkSummaryView,
 } from '../../data/types.js';
+import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 import { u3Copy } from '../library/u3-copy.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
+import { isTextInputTarget } from '../media/culling-model.js';
 import { focalPointToObjectPosition } from '../media/media-adjustments-model.js';
 import {
   descendantIds,
   filterVisibleTreeRows,
   flushPendingExpand,
   queuePendingExpand,
+  reorderWorkInList,
   resolveReparentExpandTarget,
   workLabel,
 } from './collections-model.js';
@@ -270,7 +277,7 @@ const COLLECTIONS_EXTRA_TEXT: Readonly<Record<Locale, CollectionsExtraText>> = {
     deleteMenu: '删除合集…',
     filterBySubAria: '按子合集筛选',
     allSubFilter: '全部汇总',
-    manageSubAction: '进入「{name}」管理 →',
+    manageSubAction: '进入「{name}」管理',
     newSubBtn: '新建子合集',
     createBtn: '创建',
     renameDialogTitle: '重命名合集',
@@ -335,7 +342,7 @@ const COLLECTIONS_EXTRA_TEXT: Readonly<Record<Locale, CollectionsExtraText>> = {
     deleteMenu: '刪除合集…',
     filterBySubAria: '依子合集篩選',
     allSubFilter: '全部彙總',
-    manageSubAction: '進入「{name}」管理 →',
+    manageSubAction: '進入「{name}」管理',
     newSubBtn: '新增子合集',
     createBtn: '建立',
     renameDialogTitle: '重新命名合集',
@@ -401,7 +408,7 @@ const COLLECTIONS_EXTRA_TEXT: Readonly<Record<Locale, CollectionsExtraText>> = {
     deleteMenu: 'Delete collection…',
     filterBySubAria: 'Filter by sub-collection',
     allSubFilter: 'All works',
-    manageSubAction: 'Manage "{name}" →',
+    manageSubAction: 'Manage "{name}"',
     newSubBtn: 'New sub-collection',
     createBtn: 'Create',
     renameDialogTitle: 'Rename collection',
@@ -467,7 +474,7 @@ const COLLECTIONS_EXTRA_TEXT: Readonly<Record<Locale, CollectionsExtraText>> = {
     deleteMenu: 'コレクションを削除…',
     filterBySubAria: '子コレクションで絞り込む',
     allSubFilter: 'すべて',
-    manageSubAction: '「{name}」を管理 →',
+    manageSubAction: '「{name}」を管理',
     newSubBtn: '新規子コレクション',
     createBtn: '作成',
     renameDialogTitle: 'コレクション名を変更',
@@ -512,6 +519,8 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
   const extra = pickText(COLLECTIONS_EXTRA_TEXT, lang);
   const rootRef = useRef<HTMLDivElement>(null);
   const treeListRef = useRef<HTMLDivElement>(null);
+  const renameLocaleTabsRef = useRef<HTMLDivElement>(null);
+  const subchipsBarRef = useRef<HTMLDivElement>(null);
   const readOnly = props.readOnly === true;
 
   const [localCollapsed, setLocalCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -528,11 +537,21 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
   const siteLocales =
     props.locales !== undefined && props.locales.length > 0 ? props.locales : [sourceLocale];
   const [pickerTargetColId, setPickerTargetColId] = useState<string | null>(null);
-  const [dragWorkId, setDragWorkId] = useState<string | null>(null);
-  const [dropHint, setDropHint] = useState<{
-    readonly workId: string;
-    readonly side: 'before' | 'after';
-  } | null>(null);
+
+  useTablistKeyboard(renameLocaleTabsRef, {
+    disabled: !renameModalOpen || siteLocales.length <= 1,
+  });
+  const renameLocaleFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: renameLocaleTabsRef,
+    layoutKey: `${String(renameModalOpen)}:${siteLocales.join(',')}`,
+    disabled: !renameModalOpen || siteLocales.length <= 1,
+  });
+  const { className: subchipsFadeClass } = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: subchipsBarRef,
+    layoutKey: `${props.selected?.id ?? ''}:${subFilter}:${props.rows.length}`,
+  });
 
   const [pendingExpand, setPendingExpand] = useState<PendingExpandRequest | null>(null);
   const expandParentIfCollapsedRef = useRef<(parentId: string) => void>(() => undefined);
@@ -951,25 +970,13 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
     toId: string,
     side: 'before' | 'after',
   ): void => {
-    if (
-      readOnly ||
-      props.opSaving ||
-      fromId === toId ||
-      props.onUpdateCollectionWorks === undefined
-    ) {
+    if (readOnly || props.opSaving || props.onUpdateCollectionWorks === undefined) {
       return;
     }
-    const fromIdx = currentWorkIds.indexOf(fromId);
-    const toIdx = currentWorkIds.indexOf(toId);
-    if (fromIdx < 0 || toIdx < 0) {
+    const next = reorderWorkInList(currentWorkIds, fromId, toId, side);
+    if (next === null) {
       return;
     }
-    const next = currentWorkIds.filter((id) => id !== fromId);
-    let insertIdx = next.indexOf(toId);
-    if (side === 'after') {
-      insertIdx += 1;
-    }
-    next.splice(insertIdx, 0, fromId);
     void props.onUpdateCollectionWorks(colId, next);
   };
 
@@ -978,27 +985,6 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
     targetColName: string,
     workIds: readonly string[],
   ): ReactElement => {
-    if (workIds.length === 0) {
-      return (
-        <div className="col-empty-box empty-state" data-psb="collection-works-empty">
-          <span>{interpolate(extra.emptyColWithName, { name: targetColName })}</span>
-          {readOnly ? null : (
-            <button
-              className="btn btn-primary btn-with-icon"
-              data-psb="collection-empty-add"
-              disabled={props.opSaving}
-              id="col-empty-add"
-              onClick={openAddWorksPicker}
-              type="button"
-            >
-              <PlusIcon size={14} />
-              <span>{extra.addWorksBtn}</span>
-            </button>
-          )}
-        </div>
-      );
-    }
-
     const canMutateTarget =
       !readOnly &&
       !props.opSaving &&
@@ -1011,177 +997,31 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
         props.onUpdateCollectionWorks !== undefined);
 
     return (
-      <div className="col-works-grid" data-psb="collection-works-grid">
-        {workIds.map((workId, idx) => {
-          const summary = workSummaryMap.get(workId);
-          const title = (summary?.title ?? nameOf(workId)).trim() || copy.common.untitledWork;
-          const otherCols = (collectionsOfWorkMap.get(workId) ?? []).filter(
-            (c) => c.id !== targetColId,
-          );
-          const kindLabel =
-            summary?.kind === 'series' ? copy.media.kindSeries : copy.media.kindSingle;
-          const subMeta = [
-            kindLabel,
-            otherCols.length > 0
-              ? interpolate(extra.alsoInCols, {
-                  names: formatLocaleList(
-                    otherCols.map((c) => c.name),
-                    lang,
-                  ),
-                })
-              : '',
-          ]
-            .filter((part) => part.length > 0)
-            .join(' · ');
-
-          const isDropTarget = dropHint?.workId === workId;
-
-          return (
-            <div
-              className="col-work-card"
-              data-dragging={dragWorkId === workId ? 'true' : undefined}
-              data-drop-side={isDropTarget ? dropHint.side : undefined}
-              data-psb="collection-work-item"
-              data-work-id={workId}
-              draggable={!readOnly && props.onUpdateCollectionWorks !== undefined}
-              key={workId}
-              onDragEnd={() => {
-                setDragWorkId(null);
-                setDropHint(null);
-              }}
-              onDragLeave={(event) => {
-                if (
-                  !event.currentTarget.contains(event.relatedTarget as Node | null) &&
-                  dropHint?.workId === workId
-                ) {
-                  setDropHint(null);
-                }
-              }}
-              onDragOver={(event) => {
-                if (
-                  dragWorkId === null ||
-                  dragWorkId === workId ||
-                  props.onUpdateCollectionWorks === undefined
-                ) {
-                  return;
-                }
-                event.preventDefault();
-                const rect = event.currentTarget.getBoundingClientRect();
-                const side = event.clientX < rect.left + rect.width / 2 ? 'before' : 'after';
-                setDropHint({ workId, side });
-              }}
-              onDragStart={(event) => {
-                if (readOnly || props.onUpdateCollectionWorks === undefined) {
-                  return;
-                }
-                setDragWorkId(workId);
-                if (event.dataTransfer !== null) {
-                  event.dataTransfer.effectAllowed = 'move';
-                  event.dataTransfer.setData('text/plain', workId);
-                }
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                const fromId = dragWorkId ?? event.dataTransfer?.getData('text/plain') ?? '';
-                const side = dropHint?.workId === workId ? dropHint.side : 'before';
-                setDragWorkId(null);
-                setDropHint(null);
-                if (fromId !== '' && fromId !== workId) {
-                  handleReorderDrop(targetColId, workIds, fromId, workId, side);
-                }
-              }}
-            >
-              <div className="col-work-stage">
-                <a
-                  aria-label={interpolate(extra.openWorkAria, { title })}
-                  className="col-work-stage-link"
-                  href={workEditorHash(workId)}
-                >
-                  {(() => {
-                    const resolved = resolveThumbAsset(summary?.coverAssetId ?? null);
-                    return (
-                      <WorkThumb
-                        assetId={resolved.id}
-                        focalPoint={resolved.asset?.focalPoint}
-                        mime={resolved.asset?.mime}
-                        title={title}
-                      />
-                    );
-                  })()}
-                </a>
-                <div
-                  aria-label={interpolate(extra.workActionsAria, { title })}
-                  className="col-card-actions"
-                  role="toolbar"
-                >
-                  {canReorderTarget ? (
-                    <>
-                      <button
-                        aria-label={`${copy.collections.moveWorkLeft} ${title}`}
-                        className="icon-btn icon-btn-sm"
-                        disabled={idx === 0 || props.opSaving}
-                        onClick={() => handleMoveForTarget(targetColId, workIds, workId, 'left')}
-                        title={copy.collections.moveWorkLeft}
-                        type="button"
-                      >
-                        <ChevronLeftIcon size={14} />
-                      </button>
-                      <button
-                        aria-label={`${copy.collections.moveWorkRight} ${title}`}
-                        className="icon-btn icon-btn-sm"
-                        disabled={idx === workIds.length - 1 || props.opSaving}
-                        onClick={() => handleMoveForTarget(targetColId, workIds, workId, 'right')}
-                        title={copy.collections.moveWorkRight}
-                        type="button"
-                      >
-                        <ChevronRightIcon size={14} />
-                      </button>
-                    </>
-                  ) : null}
-                  <a
-                    aria-label={interpolate(extra.editWorkAria, { title })}
-                    className="icon-btn icon-btn-sm"
-                    href={workEditorHash(workId)}
-                    title={extra.editWorkTitle}
-                  >
-                    <EditIcon size={14} />
-                  </a>
-                  {canMutateTarget ? (
-                    <button
-                      aria-label={interpolate(extra.removeWorkFromColAria, {
-                        col: targetColName,
-                        title,
-                      })}
-                      className="icon-btn icon-btn-sm icon-btn-danger"
-                      data-psb="collection-work-remove"
-                      disabled={props.opSaving}
-                      onClick={() => handleRemoveForTarget(targetColId, workIds, workId)}
-                      title={extra.removeWorkTitle}
-                      type="button"
-                    >
-                      <CloseIcon size={14} />
-                    </button>
-                  ) : null}
-                </div>
-              </div>
-              <a className="col-work-foot col-work-foot-link" href={workEditorHash(workId)}>
-                <div style={{ minWidth: 0 }}>
-                  <div className="col-work-name">
-                    <span className="col-order-num num">{String(idx + 1).padStart(2, '0')}</span>
-                    <span>{title}</span>
-                    {summary?.withdrawn === true ? (
-                      <span className="col-mini-tag" data-psb="collection-work-withdrawn">
-                        {extra.withdrawnTag}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="col-work-sub">{subMeta}</div>
-                </div>
-              </a>
-            </div>
-          );
-        })}
-      </div>
+      <EditableCollectionGrid
+        canDrag={!readOnly && props.onUpdateCollectionWorks !== undefined}
+        canMutateTarget={canMutateTarget}
+        canReorderTarget={canReorderTarget}
+        collectionsOfWorkMap={collectionsOfWorkMap}
+        copy={copy}
+        extra={extra}
+        lang={lang}
+        nameOf={nameOf}
+        onMoveWork={(workId, direction) =>
+          handleMoveForTarget(targetColId, workIds, workId, direction)
+        }
+        onOpenAddWorksPicker={openAddWorksPicker}
+        onRemoveWork={(workId) => handleRemoveForTarget(targetColId, workIds, workId)}
+        onReorderDrop={(fromId, toId, side) =>
+          handleReorderDrop(targetColId, workIds, fromId, toId, side)
+        }
+        opSaving={props.opSaving}
+        readOnly={readOnly}
+        resolveThumbAsset={resolveThumbAsset}
+        targetColId={targetColId}
+        targetColName={targetColName}
+        workIds={workIds}
+        workSummaryMap={workSummaryMap}
+      />
     );
   };
 
@@ -1790,7 +1630,12 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             </header>
 
             {directChildren.length > 0 ? (
-              <div aria-label={extra.filterBySubAria} className="col-subchips-bar" role="group">
+              <div
+                aria-label={extra.filterBySubAria}
+                className={`col-subchips-bar ${subchipsFadeClass}`}
+                ref={subchipsBarRef}
+                role="group"
+              >
                 <button
                   aria-pressed={effectiveSubFilter === 'all'}
                   className="col-chip"
@@ -1814,14 +1659,15 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
                 ))}
                 {activeSubCol !== null ? (
                   <button
-                    className="btn btn-sm col-chip-action"
+                    className="btn btn-sm btn-with-icon col-chip-action"
                     onClick={() => {
                       setSubFilter('all');
                       props.onSelect(activeSubCol.id);
                     }}
                     type="button"
                   >
-                    {interpolate(extra.manageSubAction, { name: activeSubCol.name })}
+                    <span>{interpolate(extra.manageSubAction, { name: activeSubCol.name })}</span>
+                    <ChevronRightIcon size={14} />
                   </button>
                 ) : null}
                 <button
@@ -1860,9 +1706,9 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
         open={createModalOpen}
       >
         <div className="col-modal-head">
-          <h1 className="col-modal-title" id="nc-modal-title">
+          <h2 className="col-modal-title" id="nc-modal-title">
             {copy.collections.newDialogTitle}
-          </h1>
+          </h2>
           <button
             aria-label={copy.common.close}
             className="icon-btn icon-btn-sm"
@@ -1872,7 +1718,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             title={copy.common.close}
             type="button"
           >
-            <CloseIcon size={14} />
+            <CloseIcon size={16} />
           </button>
         </div>
         <div className="col-modal-body">
@@ -1993,9 +1839,9 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
         open={renameModalOpen && selected !== null}
       >
         <div className="col-modal-head">
-          <h1 className="col-modal-title" id="rc-modal-title">
+          <h2 className="col-modal-title" id="rc-modal-title">
             {extra.renameDialogTitle}
-          </h1>
+          </h2>
           <button
             aria-label={copy.common.close}
             className="icon-btn icon-btn-sm"
@@ -2004,13 +1850,17 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             title={copy.common.close}
             type="button"
           >
-            <CloseIcon size={14} />
+            <CloseIcon size={16} />
           </button>
         </div>
         <div className="col-modal-body">
           {siteLocales.length > 1 && props.onRenameLocalizedDraftChange !== undefined ? (
             <div className="psb-locale-bar" data-psb="collection-rename-locale-bar">
-              <div className="psb-locale-pills" role="tablist">
+              <div
+                className={`psb-locale-pills ${renameLocaleFade.className}`}
+                ref={renameLocaleTabsRef}
+                role="tablist"
+              >
                 {siteLocales.map((loc) => {
                   const isSource = loc === sourceLocale;
                   const val = isSource
@@ -2148,9 +1998,9 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
         open={reparentModalOpen && selected !== null}
       >
         <div className="col-modal-head">
-          <h1 className="col-modal-title" id="rp-modal-title">
+          <h2 className="col-modal-title" id="rp-modal-title">
             {extra.reparentDialogTitle}
-          </h1>
+          </h2>
           <button
             aria-label={copy.common.close}
             className="icon-btn icon-btn-sm"
@@ -2159,7 +2009,7 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
             title={copy.common.close}
             type="button"
           >
-            <CloseIcon size={14} />
+            <CloseIcon size={16} />
           </button>
         </div>
         <div className="col-modal-body">
@@ -2248,6 +2098,272 @@ export function CollectionsView(props: CollectionsViewProps): ReactElement {
           selected={selected}
         />
       ) : null}
+    </div>
+  );
+}
+
+function EditableCollectionGrid(props: {
+  readonly targetColId: string;
+  readonly targetColName: string;
+  readonly workIds: readonly string[];
+  readonly readOnly: boolean;
+  readonly opSaving: boolean;
+  readonly canDrag: boolean;
+  readonly canMutateTarget: boolean;
+  readonly canReorderTarget: boolean;
+  readonly lang: Locale;
+  readonly copy: ReturnType<typeof u3Copy>;
+  readonly extra: CollectionsExtraText;
+  readonly workSummaryMap: ReadonlyMap<string, WorkSummaryView>;
+  readonly collectionsOfWorkMap: ReadonlyMap<
+    string,
+    readonly { readonly id: string; readonly name: string }[]
+  >;
+  readonly resolveThumbAsset: (assetId: string | null | undefined) => {
+    readonly id: string | null;
+    readonly asset: AssetSummaryView | undefined;
+  };
+  readonly nameOf: (id: string) => string;
+  readonly onOpenAddWorksPicker: () => void;
+  readonly onMoveWork: (workId: string, direction: 'left' | 'right') => void;
+  readonly onRemoveWork: (workId: string) => void;
+  readonly onReorderDrop: (fromId: string, toId: string, side: 'before' | 'after') => void;
+}): ReactElement {
+  const [dragWorkId, setDragWorkId] = useState<string | null>(null);
+  const dragWorkIdRef = useRef<string | null>(null);
+  const [dropHint, setDropHint] = useState<{
+    readonly workId: string;
+    readonly side: 'before' | 'after';
+  } | null>(null);
+
+  if (props.workIds.length === 0) {
+    return (
+      <div className="col-empty-box empty-state" data-psb="collection-works-empty">
+        <span>{interpolate(props.extra.emptyColWithName, { name: props.targetColName })}</span>
+        {props.readOnly ? null : (
+          <button
+            className="btn btn-primary btn-with-icon"
+            data-psb="collection-empty-add"
+            disabled={props.opSaving}
+            id="col-empty-add"
+            onClick={props.onOpenAddWorksPicker}
+            type="button"
+          >
+            <PlusIcon size={14} />
+            <span>{props.extra.addWorksBtn}</span>
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="col-works-grid" data-psb="collection-works-grid">
+      {props.workIds.map((workId, idx) => {
+        const summary = props.workSummaryMap.get(workId);
+        const title =
+          (summary?.title ?? props.nameOf(workId)).trim() || props.copy.common.untitledWork;
+        const otherCols = (props.collectionsOfWorkMap.get(workId) ?? []).filter(
+          (c) => c.id !== props.targetColId,
+        );
+        const kindLabel =
+          summary?.kind === 'series' ? props.copy.media.kindSeries : props.copy.media.kindSingle;
+        const subMeta = [
+          kindLabel,
+          otherCols.length > 0
+            ? interpolate(props.extra.alsoInCols, {
+                names: formatLocaleList(
+                  otherCols.map((c) => c.name),
+                  props.lang,
+                ),
+              })
+            : '',
+        ]
+          .filter((part) => part.length > 0)
+          .join(' · ');
+
+        const isDropTarget = dropHint?.workId === workId;
+        const resolved = props.resolveThumbAsset(summary?.coverAssetId ?? null);
+
+        return (
+          <div
+            className="col-work-card"
+            data-dragging={dragWorkId === workId ? 'true' : undefined}
+            data-drop-side={isDropTarget ? dropHint.side : undefined}
+            data-psb="collection-work-item"
+            data-work-id={workId}
+            draggable={props.canDrag}
+            key={workId}
+            onDragEnd={() => {
+              dragWorkIdRef.current = null;
+              setDragWorkId(null);
+              setDropHint(null);
+            }}
+            onDragLeave={(event: DragEvent<HTMLDivElement>) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                setDropHint((prev) => (prev?.workId === workId ? null : prev));
+              }
+            }}
+            onDragOver={(event: DragEvent<HTMLDivElement>) => {
+              const activeDragId = dragWorkIdRef.current ?? dragWorkId;
+              if (!props.canDrag || activeDragId === null || activeDragId === workId) {
+                return;
+              }
+              event.preventDefault();
+              if (event.dataTransfer !== null) {
+                event.dataTransfer.dropEffect = 'move';
+              }
+              const rect = event.currentTarget.getBoundingClientRect();
+              const side: 'before' | 'after' =
+                rect.width > 0
+                  ? event.clientX < rect.left + rect.width / 2
+                    ? 'before'
+                    : 'after'
+                  : props.workIds.indexOf(activeDragId) > idx
+                    ? 'before'
+                    : 'after';
+              setDropHint((prev) =>
+                prev?.workId === workId && prev.side === side ? prev : { workId, side },
+              );
+            }}
+            onDragStart={(event: DragEvent<HTMLDivElement>) => {
+              if (!props.canDrag) {
+                event.preventDefault();
+                return;
+              }
+              dragWorkIdRef.current = workId;
+              setDragWorkId(workId);
+              if (event.dataTransfer !== null) {
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('text/plain', workId);
+              }
+            }}
+            onDrop={(event: DragEvent<HTMLDivElement>) => {
+              event.preventDefault();
+              const fromId =
+                dragWorkIdRef.current ??
+                dragWorkId ??
+                event.dataTransfer?.getData('text/plain') ??
+                '';
+              const rect = event.currentTarget.getBoundingClientRect();
+              const fallbackSide: 'before' | 'after' =
+                rect.width > 0 && event.clientX >= rect.left + rect.width / 2 ? 'after' : 'before';
+              const side = dropHint?.workId === workId ? dropHint.side : fallbackSide;
+              dragWorkIdRef.current = null;
+              setDragWorkId(null);
+              setDropHint(null);
+              if (fromId !== '' && fromId !== workId) {
+                props.onReorderDrop(fromId, workId, side);
+              }
+            }}
+            onKeyDown={(event) => {
+              if (
+                !props.canReorderTarget ||
+                !event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                isTextInputTarget(event.target)
+              ) {
+                return;
+              }
+              if (event.key === 'ArrowLeft') {
+                event.preventDefault();
+                if (idx > 0) {
+                  props.onMoveWork(workId, 'left');
+                }
+              } else if (event.key === 'ArrowRight') {
+                event.preventDefault();
+                if (idx < props.workIds.length - 1) {
+                  props.onMoveWork(workId, 'right');
+                }
+              }
+            }}
+          >
+            <div className="col-work-stage">
+              <a
+                aria-label={interpolate(props.extra.openWorkAria, { title })}
+                className="col-work-stage-link"
+                href={workEditorHash(workId)}
+              >
+                <WorkThumb
+                  assetId={resolved.id}
+                  focalPoint={resolved.asset?.focalPoint}
+                  mime={resolved.asset?.mime}
+                  title={title}
+                />
+              </a>
+              <div
+                aria-label={interpolate(props.extra.workActionsAria, { title })}
+                className="col-card-actions"
+                role="toolbar"
+              >
+                {props.canReorderTarget ? (
+                  <>
+                    <button
+                      aria-label={`${props.copy.collections.moveWorkLeft} ${title}`}
+                      className="icon-btn icon-btn-sm"
+                      disabled={idx === 0 || props.opSaving}
+                      onClick={() => props.onMoveWork(workId, 'left')}
+                      title={props.copy.collections.moveWorkLeft}
+                      type="button"
+                    >
+                      <ChevronLeftIcon size={14} />
+                    </button>
+                    <button
+                      aria-label={`${props.copy.collections.moveWorkRight} ${title}`}
+                      className="icon-btn icon-btn-sm"
+                      disabled={idx === props.workIds.length - 1 || props.opSaving}
+                      onClick={() => props.onMoveWork(workId, 'right')}
+                      title={props.copy.collections.moveWorkRight}
+                      type="button"
+                    >
+                      <ChevronRightIcon size={14} />
+                    </button>
+                  </>
+                ) : null}
+                <a
+                  aria-label={interpolate(props.extra.editWorkAria, { title })}
+                  className="icon-btn icon-btn-sm"
+                  href={workEditorHash(workId)}
+                  title={props.extra.editWorkTitle}
+                >
+                  <EditIcon size={14} />
+                </a>
+                {props.canMutateTarget ? (
+                  <button
+                    aria-label={interpolate(props.extra.removeWorkFromColAria, {
+                      col: props.targetColName,
+                      title,
+                    })}
+                    className="icon-btn icon-btn-sm icon-btn-danger"
+                    data-psb="collection-work-remove"
+                    disabled={props.opSaving}
+                    onClick={() => props.onRemoveWork(workId)}
+                    title={props.extra.removeWorkTitle}
+                    type="button"
+                  >
+                    <CloseIcon size={14} />
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            <a className="col-work-foot col-work-foot-link" href={workEditorHash(workId)}>
+              <div style={{ minWidth: 0 }}>
+                <div className="col-work-name">
+                  <span className="col-order-num num">{String(idx + 1).padStart(2, '0')}</span>
+                  <span>{title}</span>
+                  {summary?.withdrawn === true ? (
+                    <span className="col-mini-tag" data-psb="collection-work-withdrawn">
+                      {props.extra.withdrawnTag}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="col-work-sub">{subMeta}</div>
+              </div>
+            </a>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -2442,6 +2558,15 @@ function WorkMultiPickerDialog(props: {
   );
   const [saving, setSaving] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const visibleWorks = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -2505,7 +2630,7 @@ function WorkMultiPickerDialog(props: {
   };
 
   const handleConfirm = async (): Promise<void> => {
-    if (props.readOnly || saving) {
+    if (props.readOnly || saving || savingRef.current) {
       return;
     }
     const validIds = new Set(props.works.map((w) => w.id));
@@ -2525,10 +2650,23 @@ function WorkMultiPickerDialog(props: {
       return;
     }
 
+    savingRef.current = true;
     setSaving(true);
     setErrorText(null);
-    const outcome = await props.onConfirm(nextWorkIds);
-    setSaving(false);
+    let outcome: CollectionWorksUpdateResult;
+    try {
+      outcome = await props.onConfirm(nextWorkIds);
+    } catch {
+      outcome = { ok: false };
+    } finally {
+      savingRef.current = false;
+      if (aliveRef.current) {
+        setSaving(false);
+      }
+    }
+    if (!aliveRef.current) {
+      return;
+    }
     if (typeof outcome === 'boolean') {
       if (outcome) {
         props.onClose();
@@ -2562,9 +2700,9 @@ function WorkMultiPickerDialog(props: {
       open
     >
       <div className="col-modal-head">
-        <strong id="picker-title" style={{ fontSize: '12px' }}>
+        <h2 className="col-modal-title" id="picker-title">
           {interpolate(extra.pickerDialogTitle, { name: props.targetCollection.name })}
-        </strong>
+        </h2>
         <button
           aria-label={copy.common.close}
           className="icon-btn icon-btn-sm"
@@ -2574,7 +2712,7 @@ function WorkMultiPickerDialog(props: {
           title={copy.common.close}
           type="button"
         >
-          <CloseIcon size={14} />
+          <CloseIcon size={16} />
         </button>
       </div>
 
@@ -2840,9 +2978,9 @@ function DeleteCollectionDialog(props: {
       open
     >
       <div className="col-modal-head">
-        <h1 className="col-modal-title" id="del-col-title">
+        <h2 className="col-modal-title" id="del-col-title">
           {text.delete}
-        </h1>
+        </h2>
         <button
           aria-label={copy.common.close}
           className="icon-btn icon-btn-sm"
@@ -2852,7 +2990,7 @@ function DeleteCollectionDialog(props: {
           title={copy.common.close}
           type="button"
         >
-          <CloseIcon size={14} />
+          <CloseIcon size={16} />
         </button>
       </div>
 
@@ -2909,6 +3047,7 @@ function DeleteCollectionDialog(props: {
                 </label>
                 <Select
                   className="del-col-target-select"
+                  dataPsb="collection-delete-reparent-target"
                   disabled={props.readOnly || running || strategyKind !== 'reparent'}
                   label={extra.deleteReparentTargetAria}
                   onValueChange={setTargetParentId}
@@ -2980,25 +3119,16 @@ function NativeModalDialog(props: {
   readonly children: ReactNode;
 }): ReactElement | null {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const pointerDownInsideRef = useRef(false);
 
   useEffect(() => {
     if (!props.open || typeof document === 'undefined') {
       return;
     }
     const element = dialogRef.current;
-    if (element === null) {
-      return;
-    }
     const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (!element.open && typeof element.showModal === 'function') {
-      try {
-        element.showModal();
-      } catch {
-        // 测试环境若未完全实现 showModal，保持挂载降级
-      }
-    }
     return () => {
-      if (element.open && typeof element.close === 'function') {
+      if (element !== null && element.open && typeof element.close === 'function') {
         try {
           element.close();
         } catch {
@@ -3011,14 +3141,60 @@ function NativeModalDialog(props: {
     };
   }, [props.open]);
 
+  useDialogFocus(dialogRef, props.open);
+  useEscapeLayer(props.open, ESCAPE_LAYER_PRIORITY.modal, () => {
+    if (props.dismissible) {
+      props.onClose();
+    }
+    return true;
+  });
+
+  useEffect(() => {
+    if (!props.open || typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, [props.open]);
+
   if (!props.open || typeof document === 'undefined') {
     return null;
   }
 
+  const handleBackdropPointerDown = (event: {
+    readonly target: EventTarget | null;
+    readonly currentTarget: EventTarget | null;
+  }): void => {
+    pointerDownInsideRef.current = event.target !== event.currentTarget;
+  };
+
   return createPortal(
-    <div className="psb-dialog-portal">
+    <div
+      className="psb-dialog-portal col-modal-backdrop"
+      onClick={(event) => {
+        const startedInside = pointerDownInsideRef.current;
+        pointerDownInsideRef.current = false;
+        if (!props.dismissible || startedInside || event.target !== event.currentTarget) {
+          return;
+        }
+        props.onClose();
+      }}
+      onMouseDown={handleBackdropPointerDown}
+      onPointerCancel={() => {
+        pointerDownInsideRef.current = false;
+      }}
+      onPointerDown={handleBackdropPointerDown}
+    >
       <dialog
         aria-labelledby={props.labelledBy}
+        aria-modal="true"
         className={
           props.className === undefined
             ? 'modal-dialog col-modal-dialog'
@@ -3032,24 +3208,15 @@ function NativeModalDialog(props: {
             props.onClose();
           }
         }}
-        onClick={(event) => {
-          if (!props.dismissible || event.target !== event.currentTarget) {
-            return;
-          }
-          if (event.clientX === 0 && event.clientY === 0) {
-            return;
-          }
-          const rect = event.currentTarget.getBoundingClientRect();
-          const outside =
-            event.clientX < rect.left ||
-            event.clientX > rect.right ||
-            event.clientY < rect.top ||
-            event.clientY > rect.bottom;
-          if (outside) {
-            props.onClose();
+        onKeyDown={(event) => {
+          if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+            event.preventDefault();
+            event.stopPropagation();
           }
         }}
+        open
         ref={dialogRef}
+        tabIndex={-1}
       >
         {props.children}
       </dialog>

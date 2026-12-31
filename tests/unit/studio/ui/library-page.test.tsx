@@ -22,11 +22,15 @@ import type {
 } from '../../../../apps/studio/src/ui/features/library/LibraryPage.js';
 import {
   buildExifRows,
+  dedupeExifExtraParams,
   filterAssets,
+  formatExifTimestamp,
+  formatMiddleEllipsis,
   hasExifData,
   isUsed,
   pickLocalizedText,
 } from '../../../../apps/studio/src/ui/features/library/library-filter.js';
+import { decodeImageUrl } from '../../../../apps/studio/src/ui/features/library/use-safe-image.js';
 import { interpolate, zhCNMessages } from '../../../../apps/studio/src/ui/app/messages.js';
 import { createClientFixture } from './client-fixture.js';
 import { ImageStoreContext } from '../../../../apps/studio/src/ui/data/image-context.js';
@@ -146,8 +150,9 @@ describe('LibraryView 三态', () => {
     expect(html).not.toContain(`data-psb="library-card"`);
     expect(html).not.toContain(`data-psb="library-detail"`);
     expect(html).toContain(`data-has-inspector="false"`);
-    // 空库时素材库分段计数为 0
+    // 空库时素材库分段计数为 0，且仅空态 CTA 为唯一主按钮（V2-06）
     expect(html).toContain('<span class="media-seg-cnt">0</span>');
+    expect(html.match(/\bbtn-primary\b/g)).toHaveLength(1);
   });
 
   it('有图：分段工具栏、双下拉、卡片网格与被引用标记齐全', () => {
@@ -230,10 +235,13 @@ describe('filterAssets 过滤规则（纯函数）', () => {
     ]);
   });
 
-  it('buildExifRows：缺省或 readOk=false 回落「未知」，且绝不输出 GPS 经纬度', () => {
+  it('buildExifRows：缺省或 readOk=false 回落「未知」，格式化拍摄时间，且绝不输出 GPS 经纬度', () => {
     const valid = buildExifRows(ALLEY.exif, '未知');
-    expect(valid).toEqual([
-      { key: 'capturedAt', value: '2026-05-01T10:30:00Z' },
+    const capturedRow = valid.find((row) => row.key === 'capturedAt');
+    expect(capturedRow?.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/u);
+    expect(capturedRow?.value).not.toContain('T');
+    expect(capturedRow?.value).not.toContain('Z');
+    expect(valid.slice(1)).toEqual([
       { key: 'camera', value: 'Leica M11' },
       { key: 'lens', value: 'Summilux 35mm' },
       { key: 'focalLength', value: '35mm' },
@@ -241,6 +249,15 @@ describe('filterAssets 过滤规则（纯函数）', () => {
       { key: 'shutter', value: '1/250s' },
       { key: 'iso', value: '160' },
     ]);
+    expect(formatExifTimestamp('2026:05:01 09:08:07')).toBe('2026-05-01 09:08:07');
+    expect(formatExifTimestamp('')).toBe('');
+    expect(
+      formatMiddleEllipsis(
+        'aa71f0f1e6e4a2d8c3b0a9f8e7d6c5b4a39281706f5e4d3c2b1a0987654321fe.png',
+        24,
+      ),
+    ).toBe('aa71f0f1e6e4a2d…21fe.png');
+    expect(formatMiddleEllipsis('short.jpg', 24)).toBe('short.jpg');
     const serialized = JSON.stringify(valid);
     expect(serialized).not.toContain('31.2304');
     expect(serialized).not.toContain('121.4737');
@@ -289,7 +306,7 @@ describe('LibraryView 详情卡', () => {
     const html = renderView(baseProps({ detail }));
     expect(html).toContain(`data-psb="library-detail"`);
     expect(html).toContain(`data-has-inspector="true"`);
-    expect(html).toContain('1200×800');
+    expect(html).toContain('1200 × 800');
     expect(html).toContain('media-usage-list');
     expect(html).toContain('巷口');
     expect(html).toContain('潮汐之间');
@@ -467,5 +484,224 @@ describe('LibraryPage 容器（client fixture）', () => {
       createElement(LibraryPage, { client: createClientFixture(), assets: [], works: [] }),
     );
     expect(empty).toContain(TEXT.emptyTitle);
+  });
+});
+
+describe('PR3 回归：decodeImageUrl 竞态/损坏图兜底与 EXIF 参数去重', () => {
+  it('decodeImageUrl：加载成功返回 true，损坏返回 false，cancel 清理句柄并忽略滞后 onload', async () => {
+    const origImage = globalThis.Image;
+    const created: Array<{
+      src: string;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+
+    class MockImage {
+      src = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        created.push(this);
+      }
+    }
+
+    Object.defineProperty(globalThis, 'Image', {
+      configurable: true,
+      writable: true,
+      value: MockImage,
+    });
+    try {
+      const okTask = decodeImageUrl('blob:photo-ok');
+      const okImg = created[0]!;
+      expect(okImg.src).toBe('blob:photo-ok');
+      okImg.onload?.();
+      expect(await okTask.promise).toBe(true);
+      expect(okImg.onload).toBeNull();
+      expect(okImg.onerror).toBeNull();
+
+      const brokenTask = decodeImageUrl('blob:photo-broken');
+      const brokenImg = created[1]!;
+      brokenImg.onerror?.();
+      expect(await brokenTask.promise).toBe(false);
+      expect(brokenImg.onload).toBeNull();
+      expect(brokenImg.onerror).toBeNull();
+
+      const staleTask = decodeImageUrl('blob:photo-stale');
+      const staleImg = created[2]!;
+      staleTask.cancel();
+      expect(staleImg.src).toBe('');
+      expect(staleImg.onload).toBeNull();
+      staleImg.onload?.();
+      expect(await staleTask.promise).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'Image', {
+        configurable: true,
+        writable: true,
+        value: origImage,
+      });
+    }
+  });
+
+  it('dedupeExifExtraParams：去除标准 7 项重复 EXIF，同时保留扩展 EXIF 与手动补充/覆写参数', () => {
+    const rows = buildExifRows(
+      {
+        capturedAt: '2026-05-01T08:15:00Z',
+        camera: 'Leica M11',
+        lens: null,
+        focalLength: '35mm',
+        aperture: 'f/2.0',
+        shutter: '1/250s',
+        iso: 160,
+        location: null,
+        readOk: true,
+      },
+      '—',
+    );
+    const extra = dedupeExifExtraParams(
+      [
+        { key: 'camera', label: '相机', value: 'Leica M11', source: 'exif' },
+        { key: 'iso', label: 'ISO', value: '160', source: 'exif' },
+        { key: 'whiteBalance', label: '白平衡', value: '日光', source: 'exif' },
+        { key: 'camera', label: '相机', value: 'Leica M11', source: 'manual' },
+        { key: 'lens', label: '镜头', value: 'Summilux 35mm', source: 'manual' },
+        { key: 'focalLength', label: '焦距', value: '35mm (等效)', source: 'manual' },
+        { key: 'film', label: '胶片', value: 'Kodak Portra', source: 'manual' },
+      ],
+      rows,
+      '—',
+    );
+    expect(extra.map((item) => `${item.source}:${item.key}:${item.value}`)).toEqual([
+      'exif:whiteBalance:日光',
+      'manual:lens:Summilux 35mm',
+      'manual:focalLength:35mm (等效)',
+      'manual:film:Kodak Portra',
+    ]);
+  });
+
+  it('PR3 R2 回归：decodeImageUrl 具备 img.decode() 时等待像素解码完成而非 onload 提前放行', async () => {
+    const origImage = globalThis.Image;
+    const pending: Array<{
+      readonly resolve: () => void;
+      readonly reject: (reason?: unknown) => void;
+    }> = [];
+    const created: Array<{
+      src: string;
+      onload: (() => void) | null;
+      onerror: (() => void) | null;
+    }> = [];
+
+    class DecodeMockImage {
+      src = '';
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor() {
+        created.push(this);
+      }
+      decode(): Promise<void> {
+        return new Promise<void>((resolve, reject) => {
+          pending.push({ resolve, reject });
+        });
+      }
+    }
+
+    Object.defineProperty(globalThis, 'Image', {
+      configurable: true,
+      writable: true,
+      value: DecodeMockImage,
+    });
+    try {
+      const task1 = decodeImageUrl('blob:decode-ok');
+      expect(created[0]?.onload).toBeNull();
+      let settled = false;
+      void task1.promise.then(() => {
+        settled = true;
+      });
+      await Promise.resolve();
+      expect(settled).toBe(false);
+      pending[0]?.resolve();
+      expect(await task1.promise).toBe(true);
+
+      const task2 = decodeImageUrl('blob:decode-fail');
+      pending[1]?.reject(new Error('corrupt'));
+      expect(await task2.promise).toBe(false);
+
+      const task3 = decodeImageUrl('blob:decode-cancel');
+      task3.cancel();
+      pending[2]?.resolve();
+      expect(await task3.promise).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'Image', {
+        configurable: true,
+        writable: true,
+        value: origImage,
+      });
+    }
+  });
+
+  it('PR3 R2 回归：dedupeExifExtraParams 忽略大小写、单位空格变体及空白重复项，并同步应用到 LibraryInspectorPane', () => {
+    const rows = buildExifRows(
+      {
+        capturedAt: '2026-05-01T08:15:00Z',
+        camera: 'Leica M11',
+        lens: 'Summilux 35mm',
+        focalLength: '35mm',
+        aperture: 'f/2.0',
+        shutter: '1/250s',
+        iso: 160,
+        location: null,
+        readOk: true,
+      },
+      '—',
+    );
+    const deduped = dedupeExifExtraParams(
+      [
+        { key: 'camera', label: '相机', value: 'leica  m11', source: 'manual' },
+        { key: 'aperture', label: '光圈', value: 'F/2', source: 'manual' },
+        { key: 'focalLength', label: '焦距', value: '35 MM', source: 'manual' },
+        { key: 'iso', label: 'ISO', value: 'ISO 160', source: 'manual' },
+        { key: 'shutter', label: '快门', value: '1/250 sec', source: 'manual' },
+        { key: 'lens', label: '镜头', value: '   ', source: 'manual' },
+        { key: 'aperture', label: '光圈', value: 'f/2.8', source: 'manual' },
+        { key: 'film', label: '胶片', value: 'Portra 400', source: 'manual' },
+      ],
+      rows,
+      '—',
+    );
+    expect(deduped.map((item) => `${item.key}:${item.value}`)).toEqual([
+      'aperture:f/2.8',
+      'film:Portra 400',
+    ]);
+
+    const duplicateParams: NonNullable<AssetSummaryView['params']> = [
+      { key: 'camera', label: '相机', value: 'LEICA M11', source: 'manual' },
+      { key: 'iso', label: 'ISO', value: 'ISO 160', source: 'manual' },
+      { key: 'film', label: '胶片', value: 'Kodak Portra', source: 'manual' },
+    ];
+    const detail: LibraryDetailState = {
+      phase: 'ready',
+      assetId: ALLEY.id,
+      detail: {
+        id: ALLEY.id,
+        path: ALLEY.path,
+        mime: ALLEY.mime,
+        width: ALLEY.width,
+        height: ALLEY.height,
+        sha256: ALLEY.sha256,
+        ...(ALLEY.exif === undefined ? {} : { exif: ALLEY.exif }),
+        params: duplicateParams,
+        usage: { singleWorkId: null, seriesWorkIds: [] },
+      },
+    };
+    const html = renderView(
+      baseProps({
+        assets: [{ ...ALLEY, params: duplicateParams }],
+        filtered: [{ ...ALLEY, params: duplicateParams }],
+        detail,
+      }),
+    );
+    const paramsSlice = html.slice(html.indexOf('data-psb="library-params-list"'));
+    expect(paramsSlice).toContain('Kodak Portra');
+    expect(paramsSlice).not.toContain('LEICA M11');
+    expect(paramsSlice).not.toContain('ISO 160');
   });
 });

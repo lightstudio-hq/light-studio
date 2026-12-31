@@ -227,7 +227,10 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
   const canvasRef = useRef<HTMLDivElement>(null);
   const draggingPointerIdRef = useRef<number | null>(null);
   const suppressClickRef = useRef(false);
+  const rafIdRef = useRef<number | null>(null);
+  const pendingCoordsRef = useRef<Readonly<{ x: number; y: number }> | null>(null);
   const aliveRef = useRef(true);
+  const commitSeqRef = useRef(0);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -242,32 +245,28 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
     readonly forKey: string;
     readonly value: AssetFocalPointView;
   } | null>(null);
+  const [prevPropKey, setPrevPropKey] = useState(propKey);
+  if (prevPropKey !== propKey) {
+    setPrevPropKey(propKey);
+    if (optimistic !== null) {
+      setOptimistic(null);
+    }
+  }
 
   const activeFocal =
     optimistic !== null && optimistic.forKey === propKey ? optimistic.value : propFocal;
+  const latestFocalRef = useRef<AssetFocalPointView>(activeFocal);
+  const latestCommitRef = useRef<(next: AssetFocalPointView) => void>(() => {});
   const isCenter = isCenterFocalPoint(activeFocal);
   const formatted = formatFocalPercent(activeFocal);
   const objectPosition = focalPointToObjectPosition(activeFocal);
 
-  const commitFocal = (next: AssetFocalPointView): void => {
-    const entry = { forKey: propKey, value: next };
-    setOptimistic(entry);
-    const result = props.onCommitFocalPoint(isCenterFocalPoint(next) ? null : next);
-    if (result === false) {
-      setOptimistic((prev) => (prev === entry ? null : prev));
-    } else if (result !== undefined && typeof (result as Promise<unknown>).then === 'function') {
-      void (result as Promise<boolean | void>)
-        .then((ok) => {
-          if (aliveRef.current && ok === false) {
-            setOptimistic((prev) => (prev === entry ? null : prev));
-          }
-        })
-        .catch(() => {
-          if (aliveRef.current) {
-            setOptimistic((prev) => (prev === entry ? null : prev));
-          }
-        });
+  const cancelPendingRaf = (): void => {
+    if (rafIdRef.current !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafIdRef.current);
     }
+    rafIdRef.current = null;
+    pendingCoordsRef.current = null;
   };
 
   const resolveFromClientPoint = (clientX: number, clientY: number): AssetFocalPointView | null => {
@@ -278,6 +277,110 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
     return clientPointToFocalPoint(clientX, clientY, el.getBoundingClientRect());
   };
 
+  const flushPendingFocal = (): AssetFocalPointView => {
+    const pending = pendingCoordsRef.current;
+    cancelPendingRaf();
+    if (pending !== null) {
+      const resolved = resolveFromClientPoint(pending.x, pending.y);
+      if (resolved !== null) {
+        latestFocalRef.current = resolved;
+        return resolved;
+      }
+    }
+    return latestFocalRef.current;
+  };
+
+  const commitFocal = (next: AssetFocalPointView): void => {
+    const seq = ++commitSeqRef.current;
+    latestFocalRef.current = next;
+    const entry = { forKey: propKey, value: next };
+    setOptimistic(entry);
+    const clearIfCurrent = (): void => {
+      if (aliveRef.current && commitSeqRef.current === seq) {
+        setOptimistic((prev) => (prev === entry ? null : prev));
+      }
+    };
+    try {
+      const result = props.onCommitFocalPoint(isCenterFocalPoint(next) ? null : next);
+      if (result === false) {
+        clearIfCurrent();
+      } else if (
+        result !== undefined &&
+        typeof (result as PromiseLike<boolean | void>).then === 'function'
+      ) {
+        void Promise.resolve(result).then(
+          (ok) => {
+            if (aliveRef.current && ok === false) {
+              clearIfCurrent();
+            }
+          },
+          () => {
+            clearIfCurrent();
+          },
+        );
+      }
+    } catch {
+      clearIfCurrent();
+    }
+  };
+
+  useEffect(() => {
+    latestFocalRef.current = activeFocal;
+    latestCommitRef.current = commitFocal;
+  });
+
+  const suppressClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearSuppressClickTimer = (): void => {
+    if (suppressClickTimerRef.current !== null) {
+      clearTimeout(suppressClickTimerRef.current);
+      suppressClickTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    commitSeqRef.current += 1;
+    draggingPointerIdRef.current = null;
+    suppressClickRef.current = false;
+    clearSuppressClickTimer();
+    cancelPendingRaf();
+  }, [props.assetId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleWindowBlur = (): void => {
+      if (draggingPointerIdRef.current === null) {
+        return;
+      }
+      draggingPointerIdRef.current = null;
+      suppressClickRef.current = false;
+      const pending = pendingCoordsRef.current;
+      cancelPendingRaf();
+      let finalFocal = latestFocalRef.current;
+      if (pending !== null && canvasRef.current !== null) {
+        const resolved = clientPointToFocalPoint(
+          pending.x,
+          pending.y,
+          canvasRef.current.getBoundingClientRect(),
+        );
+        if (resolved !== null) {
+          finalFocal = resolved;
+          latestFocalRef.current = resolved;
+        }
+      }
+      if (!disabled) {
+        latestCommitRef.current(finalFocal);
+      }
+    };
+    window.addEventListener('blur', handleWindowBlur);
+    return () => {
+      window.removeEventListener('blur', handleWindowBlur);
+      clearSuppressClickTimer();
+      cancelPendingRaf();
+    };
+  }, [disabled]);
+
   const handlePointerDown = (event: PointerEvent<HTMLDivElement>): void => {
     if (disabled || (event.pointerType === 'mouse' && event.button !== 0)) {
       return;
@@ -287,8 +390,10 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
       return;
     }
     event.preventDefault();
+    commitSeqRef.current += 1;
     draggingPointerIdRef.current = event.pointerId;
     suppressClickRef.current = true;
+    latestFocalRef.current = next;
     if (typeof event.currentTarget.setPointerCapture === 'function') {
       try {
         event.currentTarget.setPointerCapture(event.pointerId);
@@ -304,17 +409,53 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
     if (disabled || draggingPointerIdRef.current !== event.pointerId) {
       return;
     }
-    const next = resolveFromClientPoint(event.clientX, event.clientY);
-    if (next !== null) {
-      setOptimistic({ forKey: propKey, value: next });
+    if (event.pointerType === 'mouse' && event.buttons === 0) {
+      finishPointer(event, false);
+      return;
     }
+    pendingCoordsRef.current = { x: event.clientX, y: event.clientY };
+    if (typeof requestAnimationFrame !== 'function') {
+      const next = resolveFromClientPoint(event.clientX, event.clientY);
+      if (next !== null) {
+        latestFocalRef.current = next;
+        setOptimistic({ forKey: propKey, value: next });
+      }
+      return;
+    }
+    if (rafIdRef.current !== null) {
+      return;
+    }
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      const pending = pendingCoordsRef.current;
+      pendingCoordsRef.current = null;
+      if (pending === null || draggingPointerIdRef.current === null) {
+        return;
+      }
+      const next = resolveFromClientPoint(pending.x, pending.y);
+      if (next !== null) {
+        latestFocalRef.current = next;
+        setOptimistic({ forKey: propKey, value: next });
+      }
+    });
   };
 
-  const finishPointer = (event: PointerEvent<HTMLDivElement>): void => {
+  const finishPointer = (event: PointerEvent<HTMLDivElement>, useEventCoords: boolean): void => {
     if (draggingPointerIdRef.current !== event.pointerId) {
       return;
     }
     draggingPointerIdRef.current = null;
+    clearSuppressClickTimer();
+    if (!useEventCoords) {
+      suppressClickRef.current = false;
+    } else if (typeof setTimeout === 'function') {
+      // 若 pointerup 落在舞台外导致浏览器不派发 click，释放后异步复位避免吞掉下一次点击。
+      suppressClickTimerRef.current = setTimeout(() => {
+        suppressClickTimerRef.current = null;
+        suppressClickRef.current = false;
+      }, 0);
+    }
+    const flushed = flushPendingFocal();
     if (typeof event.currentTarget.releasePointerCapture === 'function') {
       try {
         event.currentTarget.releasePointerCapture(event.pointerId);
@@ -325,12 +466,15 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
     if (disabled) {
       return;
     }
-    const next = resolveFromClientPoint(event.clientX, event.clientY) ?? activeFocal;
+    const next = useEventCoords
+      ? (resolveFromClientPoint(event.clientX, event.clientY) ?? flushed)
+      : flushed;
     commitFocal(next);
   };
 
   const handleClick = (event: MouseEvent<HTMLDivElement>): void => {
     if (suppressClickRef.current) {
+      clearSuppressClickTimer();
       suppressClickRef.current = false;
       return;
     }
@@ -344,7 +488,7 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (disabled) {
+    if (disabled || event.ctrlKey || event.metaKey || event.altKey) {
       return;
     }
     const nudged = nudgeFocalPoint(activeFocal, event.key, event.shiftKey);
@@ -411,10 +555,11 @@ export function FocalPointEditor(props: FocalPointEditorProps): ReactElement {
             data-psb={`${prefix}-focal-stage`}
             onClick={handleClick}
             onKeyDown={handleKeyDown}
-            onPointerCancel={finishPointer}
+            onLostPointerCapture={(event) => finishPointer(event, false)}
+            onPointerCancel={(event) => finishPointer(event, false)}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
-            onPointerUp={finishPointer}
+            onPointerUp={(event) => finishPointer(event, true)}
             ref={canvasRef}
             role="group"
             style={imageUrl === null ? { aspectRatio: placeholderRatio } : undefined}

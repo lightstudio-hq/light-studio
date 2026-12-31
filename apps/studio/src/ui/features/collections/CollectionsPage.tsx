@@ -3,9 +3,15 @@
  * 自动探测 `.lock` 只读保护状态，支持新建/改名/调上级/排序/删除（含子合集提升、改挂或底向上递归解绑）、
  * 作品多选加入（`assignTopic` / `saveCollection`）、未归类作品直接归类与合集内顺序微调。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, ReactElement } from 'react';
-import { CheckIcon, PhotoIcon, SearchIcon } from '@psb/ui-kit';
+import {
+  CheckIcon,
+  PhotoIcon,
+  SearchIcon,
+  formatDimensions,
+  useTablistKeyboard,
+} from '@psb/ui-kit';
 
 import { interpolate, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { countGraphemes, TITLE_LIMIT } from '../../app/title.js';
@@ -151,21 +157,35 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
   const { locked: readOnly } = useReadOnlyLock(client, props.readOnly === true);
   const [loadedLocales, setLoadedLocales] = useState<readonly string[]>(['zh-CN']);
   const [loadedSourceLocale, setLoadedSourceLocale] = useState<string>('zh-CN');
+  const aliveRef = useRef(true);
+  const creatingRef = useRef(false);
+  const opSavingRef = useRef(false);
+  const deletingRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (props.locales !== undefined && props.sourceLocale !== undefined) {
       return;
     }
     let alive = true;
-    void client.state().then((res) => {
-      if (!alive || !res.ok) {
-        return;
-      }
-      const nextSource = res.value.project.site.sourceLocale;
-      const nextLocales = res.value.project.site.locales ?? [nextSource];
-      setLoadedSourceLocale(nextSource);
-      setLoadedLocales(nextLocales);
-    });
+    void client
+      .state()
+      .then((res) => {
+        if (!alive || !res.ok) {
+          return;
+        }
+        const nextSource = res.value.project.site.sourceLocale;
+        const nextLocales = res.value.project.site.locales ?? [nextSource];
+        setLoadedSourceLocale(nextSource);
+        setLoadedLocales(nextLocales);
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -351,24 +371,45 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
       return;
     }
     const name = createName.trim();
-    if (name.length === 0 || countGraphemes(name) > TITLE_LIMIT || creating) {
+    if (
+      name.length === 0 ||
+      countGraphemes(name) > TITLE_LIMIT ||
+      creating ||
+      creatingRef.current
+    ) {
       return;
     }
+    creatingRef.current = true;
     setCreating(true);
     setCreateError(null);
     const parentId = createParentId === '' ? null : createParentId;
-    void client.createCollection({ name, parentId }).then((result) => {
-      setCreating(false);
-      if (!result.ok) {
-        setCreateError(result.errorKind);
-        return;
-      }
-      setCreateName('');
-      setSelectedId(result.value.id);
-      setFocusRequest(result.value.id);
-      setOutcome(null);
-      onSaved?.();
-    });
+    void client
+      .createCollection({ name, parentId })
+      .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setCreateError(result.errorKind);
+          return;
+        }
+        setCreateName('');
+        setSelectedId(result.value.id);
+        setFocusRequest(result.value.id);
+        setOutcome(null);
+        onSaved?.();
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setCreateError('env');
+        }
+      })
+      .finally(() => {
+        creatingRef.current = false;
+        if (aliveRef.current) {
+          setCreating(false);
+        }
+      });
   };
 
   const handleRename = (): void => {
@@ -389,7 +430,8 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
       countGraphemes(name) > TITLE_LIMIT ||
       overLocalized ||
       (!nameChanged && !localizedChanged) ||
-      opSaving
+      opSaving ||
+      opSavingRef.current
     ) {
       return;
     }
@@ -402,22 +444,38 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
         patch['nameLocalized'] = cleanedLocalized;
       }
     }
+    opSavingRef.current = true;
     setOpSaving(true);
     setOutcome(null);
-    void client.saveCollection(selected.id, patch).then((result) => {
-      setOpSaving(false);
-      if (!result.ok) {
-        setOutcome({
-          kind: 'failed',
-          errorKind: result.errorKind,
-          detail: explainStudioFailure(result),
-        });
-        return;
-      }
-      setDraftOverride(null);
-      setOutcome({ kind: 'saved' });
-      onSaved?.();
-    });
+    void client
+      .saveCollection(selected.id, patch)
+      .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setOutcome({
+            kind: 'failed',
+            errorKind: result.errorKind,
+            detail: explainStudioFailure(result),
+          });
+          return;
+        }
+        setDraftOverride(null);
+        setOutcome({ kind: 'saved' });
+        onSaved?.();
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setOutcome({ kind: 'failed', errorKind: 'env' });
+        }
+      })
+      .finally(() => {
+        opSavingRef.current = false;
+        if (aliveRef.current) {
+          setOpSaving(false);
+        }
+      });
   };
 
   const handleReparent = (): void => {
@@ -425,117 +483,181 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
       return;
     }
     const nextParentId = reparentDraft === '' ? null : reparentDraft;
-    if (nextParentId === selected.parentId || opSaving) {
+    if (nextParentId === selected.parentId || opSaving || opSavingRef.current) {
       return;
     }
     if (!canReparentTo(collections, selected.id, nextParentId)) {
       setOutcome({ kind: 'failed', errorKind: 'precondition' });
       return;
     }
+    opSavingRef.current = true;
     setOpSaving(true);
     setOutcome(null);
-    void client.saveCollection(selected.id, { parentId: nextParentId }).then((result) => {
-      setOpSaving(false);
-      if (!result.ok) {
-        setOutcome({
-          kind: 'failed',
-          errorKind: result.errorKind,
-          detail: explainStudioFailure(result),
-        });
-        return;
-      }
-      setDraftOverride(null);
-      setOutcome({ kind: 'saved' });
-      onSaved?.();
-    });
+    void client
+      .saveCollection(selected.id, { parentId: nextParentId })
+      .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setOutcome({
+            kind: 'failed',
+            errorKind: result.errorKind,
+            detail: explainStudioFailure(result),
+          });
+          return;
+        }
+        setDraftOverride(null);
+        setOutcome({ kind: 'saved' });
+        onSaved?.();
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setOutcome({ kind: 'failed', errorKind: 'env' });
+        }
+      })
+      .finally(() => {
+        opSavingRef.current = false;
+        if (aliveRef.current) {
+          setOpSaving(false);
+        }
+      });
   };
 
   const handleMove = (id: string, direction: 'up' | 'down'): void => {
-    if (readOnly || opSaving) {
+    if (readOnly || opSaving || opSavingRef.current) {
       return;
     }
     const patches = swapSiblings(collections, id, direction);
     if (patches.length === 0) {
       return;
     }
+    opSavingRef.current = true;
     setOpSaving(true);
     setOutcome(null);
     void (async () => {
       let mutated = false;
-      for (const patch of patches) {
-        const res = await client.saveCollection(patch.id, { order: patch.order });
-        if (!res.ok) {
-          setOpSaving(false);
-          setOutcome({
-            kind: 'failed',
-            errorKind: res.errorKind,
-            detail: explainStudioFailure(res),
-          });
+      try {
+        for (const patch of patches) {
+          const res = await client.saveCollection(patch.id, { order: patch.order });
+          if (!aliveRef.current) {
+            return;
+          }
+          if (!res.ok) {
+            setOutcome({
+              kind: 'failed',
+              errorKind: res.errorKind,
+              detail: explainStudioFailure(res),
+            });
+            if (mutated) {
+              onSaved?.();
+            }
+            return;
+          }
+          mutated = true;
+        }
+        setOutcome({ kind: 'saved' });
+        onSaved?.();
+      } catch {
+        if (aliveRef.current) {
+          setOutcome({ kind: 'failed', errorKind: 'env' });
           if (mutated) {
             onSaved?.();
           }
-          return;
         }
-        mutated = true;
+      } finally {
+        opSavingRef.current = false;
+        if (aliveRef.current) {
+          setOpSaving(false);
+        }
       }
-      setOpSaving(false);
-      setOutcome({ kind: 'saved' });
-      onSaved?.();
     })();
   };
 
   const handleRemoveWork = (workId: string): void => {
-    if (readOnly || selected === null || opSaving) {
+    if (readOnly || selected === null || opSaving || opSavingRef.current) {
       return;
     }
     const nextWorkIds = removeWorkFromList(selected.workIds, workId);
+    opSavingRef.current = true;
     setOpSaving(true);
     setOutcome(null);
-    void client.saveCollection(selected.id, { workIds: nextWorkIds }).then((result) => {
-      setOpSaving(false);
-      if (!result.ok) {
-        setOutcome({
-          kind: 'failed',
-          errorKind: result.errorKind,
-          detail: explainStudioFailure(result),
-        });
-        return;
-      }
-      setOutcome({ kind: 'saved' });
-      onSaved?.();
-    });
+    void client
+      .saveCollection(selected.id, { workIds: nextWorkIds })
+      .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setOutcome({
+            kind: 'failed',
+            errorKind: result.errorKind,
+            detail: explainStudioFailure(result),
+          });
+          return;
+        }
+        setOutcome({ kind: 'saved' });
+        onSaved?.();
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setOutcome({ kind: 'failed', errorKind: 'env' });
+        }
+      })
+      .finally(() => {
+        opSavingRef.current = false;
+        if (aliveRef.current) {
+          setOpSaving(false);
+        }
+      });
   };
 
   const handleMoveWork = (workId: string, direction: 'left' | 'right'): void => {
-    if (readOnly || selected === null || opSaving) {
+    if (readOnly || selected === null || opSaving || opSavingRef.current) {
       return;
     }
     const nextWorkIds = moveWorkInList(selected.workIds, workId, direction);
     if (nextWorkIds === null) {
       return;
     }
+    opSavingRef.current = true;
     setOpSaving(true);
     setOutcome(null);
-    void client.saveCollection(selected.id, { workIds: nextWorkIds }).then((result) => {
-      setOpSaving(false);
-      if (!result.ok) {
-        setOutcome({
-          kind: 'failed',
-          errorKind: result.errorKind,
-          detail: explainStudioFailure(result),
-        });
-        return;
-      }
-      setOutcome({ kind: 'saved' });
-      onSaved?.();
-    });
+    void client
+      .saveCollection(selected.id, { workIds: nextWorkIds })
+      .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setOutcome({
+            kind: 'failed',
+            errorKind: result.errorKind,
+            detail: explainStudioFailure(result),
+          });
+          return;
+        }
+        setOutcome({ kind: 'saved' });
+        onSaved?.();
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setOutcome({ kind: 'failed', errorKind: 'env' });
+        }
+      })
+      .finally(() => {
+        opSavingRef.current = false;
+        if (aliveRef.current) {
+          setOpSaving(false);
+        }
+      });
   };
 
   const handleUpdateCollectionWorks = async (
     collectionId: string,
     nextWorkIds: readonly string[],
   ): Promise<CollectionWorksUpdateResult> => {
-    if (readOnly || opSaving) {
+    if (readOnly || opSaving || opSavingRef.current) {
       return { ok: false };
     }
     const target = collections.find((c) => c.id === collectionId);
@@ -551,22 +673,43 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
       target.workIds.length === nextWorkIds.length - added.length &&
       target.workIds.some((id, idx) => nextWorkIds[idx] !== id);
 
+    opSavingRef.current = true;
     setOpSaving(true);
     setOutcome(null);
+    try {
+      // 仅新增且保持原有顺序时直接走 assignTopic，确保站点地址映射同步补齐
+      if (added.length > 0 && !removedAny && !reordered) {
+        const assignRes = await client.assignTopic({
+          collectionId,
+          mode: 'works',
+          ids: added,
+        });
+        if (!aliveRef.current) {
+          return assignRes.ok ? { ok: true } : { ok: false };
+        }
+        if (!assignRes.ok) {
+          const detail = explainStudioFailure(assignRes);
+          setOutcome({
+            kind: 'failed',
+            errorKind: assignRes.errorKind,
+            detail,
+          });
+          return { ok: false, error: detail };
+        }
+        setOutcome({ kind: 'saved' });
+        onSaved?.();
+        return { ok: true };
+      }
 
-    // 仅新增且保持原有顺序时直接走 assignTopic，确保站点地址映射同步补齐
-    if (added.length > 0 && !removedAny && !reordered) {
-      const assignRes = await client.assignTopic({
-        collectionId,
-        mode: 'works',
-        ids: added,
-      });
-      setOpSaving(false);
-      if (!assignRes.ok) {
-        const detail = explainStudioFailure(assignRes);
+      const saveRes = await client.saveCollection(collectionId, { workIds: nextWorkIds });
+      if (!aliveRef.current) {
+        return saveRes.ok ? { ok: true } : { ok: false };
+      }
+      if (!saveRes.ok) {
+        const detail = explainStudioFailure(saveRes);
         setOutcome({
           kind: 'failed',
-          errorKind: assignRes.errorKind,
+          errorKind: saveRes.errorKind,
           detail,
         });
         return { ok: false, error: detail };
@@ -574,53 +717,69 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
       setOutcome({ kind: 'saved' });
       onSaved?.();
       return { ok: true };
+    } catch {
+      if (aliveRef.current) {
+        setOutcome({ kind: 'failed', errorKind: 'env' });
+      }
+      return { ok: false };
+    } finally {
+      opSavingRef.current = false;
+      if (aliveRef.current) {
+        setOpSaving(false);
+      }
     }
-
-    const saveRes = await client.saveCollection(collectionId, { workIds: nextWorkIds });
-    setOpSaving(false);
-    if (!saveRes.ok) {
-      const detail = explainStudioFailure(saveRes);
-      setOutcome({
-        kind: 'failed',
-        errorKind: saveRes.errorKind,
-        detail,
-      });
-      return { ok: false, error: detail };
-    }
-    setOutcome({ kind: 'saved' });
-    onSaved?.();
-    return { ok: true };
   };
 
   const handleQuickAssignWork = async (workId: string, collectionId: string): Promise<boolean> => {
-    if (readOnly || opSaving) {
+    if (readOnly || opSaving || opSavingRef.current) {
       return false;
     }
+    opSavingRef.current = true;
     setOpSaving(true);
     setOutcome(null);
-    const result = await client.assignTopic({
-      collectionId,
-      mode: 'works',
-      ids: [workId],
-    });
-    setOpSaving(false);
-    if (!result.ok) {
-      setOutcome({
-        kind: 'failed',
-        errorKind: result.errorKind,
-        detail: explainStudioFailure(result),
+    try {
+      const result = await client.assignTopic({
+        collectionId,
+        mode: 'works',
+        ids: [workId],
       });
+      if (!aliveRef.current) {
+        return result.ok;
+      }
+      if (!result.ok) {
+        setOutcome({
+          kind: 'failed',
+          errorKind: result.errorKind,
+          detail: explainStudioFailure(result),
+        });
+        return false;
+      }
+      setOutcome({ kind: 'saved' });
+      onSaved?.();
+      return true;
+    } catch {
+      if (aliveRef.current) {
+        setOutcome({ kind: 'failed', errorKind: 'env' });
+      }
       return false;
+    } finally {
+      opSavingRef.current = false;
+      if (aliveRef.current) {
+        setOpSaving(false);
+      }
     }
-    setOutcome({ kind: 'saved' });
-    onSaved?.();
-    return true;
   };
 
   const executeDeleteWithStrategy = async (strategy: CollectionDeleteStrategy): Promise<void> => {
-    if (readOnly || selected === null || currentDeleteState.phase === 'running') {
+    if (
+      readOnly ||
+      selected === null ||
+      currentDeleteState.phase === 'running' ||
+      deletingRef.current
+    ) {
       return;
     }
+    deletingRef.current = true;
     const targetId = selected.id;
     const siblingOrder = rows.map((row) => row.collection.id);
     const currentIndex = siblingOrder.indexOf(targetId);
@@ -636,142 +795,178 @@ export function CollectionsPage(props: CollectionsPageProps): ReactElement {
 
     setDeleteState({ collectionId: targetId, value: { phase: 'running' } });
 
-    // 删除前先检查页面引用（BUG-061）：读取失败时一律 fail-closed，绝不在跳过校验后先改动子合集。
-    let stateRes: Awaited<ReturnType<typeof client.state>>;
+    let mutatedAny = false;
     try {
-      stateRes = await client.state();
-    } catch {
-      setDeleteState({ collectionId: targetId, value: { phase: 'failed', errorKind: 'env' } });
-      return;
-    }
-    if (!stateRes.ok) {
+      // 删除前先检查页面引用（BUG-061）：读取失败时一律 fail-closed，绝不在跳过校验后先改动子合集。
+      let stateRes: Awaited<ReturnType<typeof client.state>>;
+      try {
+        stateRes = await client.state();
+      } catch {
+        if (aliveRef.current) {
+          setDeleteState({ collectionId: targetId, value: { phase: 'failed', errorKind: 'env' } });
+        }
+        return;
+      }
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!stateRes.ok) {
+        setDeleteState({
+          collectionId: targetId,
+          value: { phase: 'failed', errorKind: stateRes.errorKind },
+        });
+        return;
+      }
+      if ((stateRes.value.pages?.length ?? 0) > 0 && typeof client.getPageContent === 'function') {
+        const referencedPaths: string[] = [];
+        const hasCollectionRef = (value: unknown, ids: ReadonlySet<string>): boolean => {
+          if (typeof value !== 'object' || value === null) return false;
+          if (Array.isArray(value)) return value.some((item) => hasCollectionRef(item, ids));
+          const rec = value as Record<string, unknown>;
+          if (typeof rec['collectionId'] === 'string' && ids.has(rec['collectionId'])) {
+            return true;
+          }
+          return Object.values(rec).some((child) => hasCollectionRef(child, ids));
+        };
+        for (const page of stateRes.value.pages ?? []) {
+          let contentRes: Awaited<ReturnType<typeof client.getPageContent>>;
+          try {
+            contentRes = await client.getPageContent(page.id);
+          } catch {
+            if (aliveRef.current) {
+              setDeleteState({
+                collectionId: targetId,
+                value: { phase: 'failed', errorKind: 'env' },
+              });
+            }
+            return;
+          }
+          if (!aliveRef.current) {
+            return;
+          }
+          if (!contentRes.ok) {
+            setDeleteState({
+              collectionId: targetId,
+              value: { phase: 'failed', errorKind: contentRes.errorKind },
+            });
+            return;
+          }
+          if (hasCollectionRef(contentRes.value.frontmatter, removedSet)) {
+            referencedPaths.push(`content/pages/${page.id}.md`);
+          }
+        }
+        if (referencedPaths.length > 0) {
+          setDeleteState({
+            collectionId: targetId,
+            value: { phase: 'failed', errorKind: 'precondition', paths: referencedPaths },
+          });
+          return;
+        }
+      }
+
+      const directChildren = collections.filter((c) => c.parentId === targetId);
+
+      if (strategy.kind === 'promote' || strategy.kind === 'reparent') {
+        const nextParentId = strategy.kind === 'reparent' ? strategy.targetParentId : null;
+        if (nextParentId !== null && !canReparentTo(collections, targetId, nextParentId)) {
+          setDeleteState({
+            collectionId: targetId,
+            value: { phase: 'failed', errorKind: 'precondition' },
+          });
+          return;
+        }
+        for (const child of directChildren) {
+          const res = await client.saveCollection(child.id, { parentId: nextParentId });
+          if (!aliveRef.current) {
+            return;
+          }
+          if (!res.ok) {
+            if (mutatedAny) {
+              onSaved?.();
+            }
+            setDeleteState({
+              collectionId: targetId,
+              value: { phase: 'failed', errorKind: res.errorKind },
+            });
+            return;
+          }
+          mutatedAny = true;
+        }
+      }
+
+      if (strategy.kind === 'recursive') {
+        const postOrder = collectDeletePostOrder(collections, targetId);
+        for (const id of postOrder) {
+          const res = await client.deleteCollection(id);
+          if (!aliveRef.current) {
+            return;
+          }
+          if (!res.ok) {
+            if (mutatedAny) {
+              onSaved?.();
+            }
+            setDeleteState({
+              collectionId: targetId,
+              value: {
+                phase: 'failed',
+                errorKind: res.errorKind,
+                ...(res.children === undefined ? {} : { children: res.children }),
+                ...(res.paths === undefined ? {} : { paths: res.paths }),
+              },
+            });
+            return;
+          }
+          mutatedAny = true;
+        }
+        setDeleteState({ collectionId: nextId ?? '', value: { phase: 'idle' } });
+        setSelectedId(nextId ?? null);
+        setFocusRequest(
+          nextId === UNASSIGNED_COLLECTION_ID || nextId === null ? 'create-anchor' : nextId,
+        );
+        setOutcome(null);
+        onSaved?.();
+        return;
+      }
+
+      const result = await client.deleteCollection(targetId);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setDeleteState({ collectionId: nextId ?? '', value: { phase: 'idle' } });
+        setSelectedId(nextId ?? null);
+        setFocusRequest(
+          nextId === UNASSIGNED_COLLECTION_ID || nextId === null ? 'create-anchor' : nextId,
+        );
+        setOutcome(null);
+        onSaved?.();
+        return;
+      }
+      if (mutatedAny) {
+        onSaved?.();
+      }
       setDeleteState({
         collectionId: targetId,
-        value: { phase: 'failed', errorKind: stateRes.errorKind },
+        value: {
+          phase: 'failed',
+          errorKind: result.errorKind,
+          ...(result.children === undefined ? {} : { children: result.children }),
+          ...(result.paths === undefined ? {} : { paths: result.paths }),
+        },
       });
-      return;
-    }
-    if ((stateRes.value.pages?.length ?? 0) > 0 && typeof client.getPageContent === 'function') {
-      const referencedPaths: string[] = [];
-      const hasCollectionRef = (value: unknown, ids: ReadonlySet<string>): boolean => {
-        if (typeof value !== 'object' || value === null) return false;
-        if (Array.isArray(value)) return value.some((item) => hasCollectionRef(item, ids));
-        const rec = value as Record<string, unknown>;
-        if (typeof rec['collectionId'] === 'string' && ids.has(rec['collectionId'])) {
-          return true;
+    } catch {
+      if (aliveRef.current) {
+        if (mutatedAny) {
+          onSaved?.();
         }
-        return Object.values(rec).some((child) => hasCollectionRef(child, ids));
-      };
-      for (const page of stateRes.value.pages ?? []) {
-        let contentRes: Awaited<ReturnType<typeof client.getPageContent>>;
-        try {
-          contentRes = await client.getPageContent(page.id);
-        } catch {
-          setDeleteState({ collectionId: targetId, value: { phase: 'failed', errorKind: 'env' } });
-          return;
-        }
-        if (!contentRes.ok) {
-          setDeleteState({
-            collectionId: targetId,
-            value: { phase: 'failed', errorKind: contentRes.errorKind },
-          });
-          return;
-        }
-        if (hasCollectionRef(contentRes.value.frontmatter, removedSet)) {
-          referencedPaths.push(`content/pages/${page.id}.md`);
-        }
-      }
-      if (referencedPaths.length > 0) {
         setDeleteState({
           collectionId: targetId,
-          value: { phase: 'failed', errorKind: 'precondition', paths: referencedPaths },
+          value: { phase: 'failed', errorKind: 'env' },
         });
-        return;
       }
+    } finally {
+      deletingRef.current = false;
     }
-
-    const directChildren = collections.filter((c) => c.parentId === targetId);
-    let mutatedAny = false;
-
-    if (strategy.kind === 'promote' || strategy.kind === 'reparent') {
-      const nextParentId = strategy.kind === 'reparent' ? strategy.targetParentId : null;
-      if (nextParentId !== null && !canReparentTo(collections, targetId, nextParentId)) {
-        setDeleteState({
-          collectionId: targetId,
-          value: { phase: 'failed', errorKind: 'precondition' },
-        });
-        return;
-      }
-      for (const child of directChildren) {
-        const res = await client.saveCollection(child.id, { parentId: nextParentId });
-        if (!res.ok) {
-          if (mutatedAny) {
-            onSaved?.();
-          }
-          setDeleteState({
-            collectionId: targetId,
-            value: { phase: 'failed', errorKind: res.errorKind },
-          });
-          return;
-        }
-        mutatedAny = true;
-      }
-    }
-
-    if (strategy.kind === 'recursive') {
-      const postOrder = collectDeletePostOrder(collections, targetId);
-      for (const id of postOrder) {
-        const res = await client.deleteCollection(id);
-        if (!res.ok) {
-          if (mutatedAny) {
-            onSaved?.();
-          }
-          setDeleteState({
-            collectionId: targetId,
-            value: {
-              phase: 'failed',
-              errorKind: res.errorKind,
-              ...(res.children === undefined ? {} : { children: res.children }),
-              ...(res.paths === undefined ? {} : { paths: res.paths }),
-            },
-          });
-          return;
-        }
-        mutatedAny = true;
-      }
-      setDeleteState({ collectionId: nextId ?? '', value: { phase: 'idle' } });
-      setSelectedId(nextId ?? null);
-      setFocusRequest(
-        nextId === UNASSIGNED_COLLECTION_ID || nextId === null ? 'create-anchor' : nextId,
-      );
-      setOutcome(null);
-      onSaved?.();
-      return;
-    }
-
-    const result = await client.deleteCollection(targetId);
-    if (result.ok) {
-      setDeleteState({ collectionId: nextId ?? '', value: { phase: 'idle' } });
-      setSelectedId(nextId ?? null);
-      setFocusRequest(
-        nextId === UNASSIGNED_COLLECTION_ID || nextId === null ? 'create-anchor' : nextId,
-      );
-      setOutcome(null);
-      onSaved?.();
-      return;
-    }
-    if (mutatedAny) {
-      onSaved?.();
-    }
-    setDeleteState({
-      collectionId: targetId,
-      value: {
-        phase: 'failed',
-        errorKind: result.errorKind,
-        ...(result.children === undefined ? {} : { children: result.children }),
-        ...(result.paths === undefined ? {} : { paths: result.paths }),
-      },
-    });
   };
 
   return (
@@ -884,6 +1079,8 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
 
   const [mode, setMode] = useState<TopicMode>('works');
   const [query, setQuery] = useState('');
+  const sourceTabsRef = useRef<HTMLDivElement>(null);
+  useTablistKeyboard(sourceTabsRef);
   const stateKey = `${props.collectionId}:${mode}`;
   const [panelState, setPanelState] = useState<
     Readonly<{
@@ -894,6 +1091,15 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
     }>
   >({ key: stateKey, selectedIds: [], statusMsg: null, errorMsg: null });
   const [saving, setSaving] = useState(false);
+  const aliveRef = useRef(true);
+  const savingRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const selectedIds = panelState.key === stateKey ? panelState.selectedIds : [];
   const statusMsg = panelState.key === stateKey ? panelState.statusMsg : null;
@@ -962,7 +1168,7 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
         mime: asset.mime,
         focalPoint: asset.focalPoint,
         title: asset.title.trim().length > 0 ? asset.title : copy.common.untitledPhoto,
-        kindLabel: `${asset.width}×${asset.height}`,
+        kindLabel: formatDimensions(asset.width, asset.height),
         assigned: false,
       }));
   }, [
@@ -990,9 +1196,10 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
   };
 
   const handleAssign = (): void => {
-    if (readOnly || selectedIds.length === 0 || saving) {
+    if (readOnly || selectedIds.length === 0 || saving || savingRef.current) {
       return;
     }
+    savingRef.current = true;
     setSaving(true);
     setPanelState({ key: stateKey, selectedIds, statusMsg: null, errorMsg: null });
     void client
@@ -1002,7 +1209,9 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
         ids: selectedIds,
       })
       .then((result) => {
-        setSaving(false);
+        if (!aliveRef.current) {
+          return;
+        }
         if (!result.ok) {
           setPanelState({
             key: stateKey,
@@ -1019,12 +1228,28 @@ export function TopicAssignmentPanel(props: TopicAssignmentPanelProps): ReactEle
           errorMsg: null,
         });
         props.onSaved?.();
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setPanelState({
+            key: stateKey,
+            selectedIds,
+            statusMsg: null,
+            errorMsg: explainStudioFailure({ ok: false, errorKind: 'env' }),
+          });
+        }
+      })
+      .finally(() => {
+        savingRef.current = false;
+        if (aliveRef.current) {
+          setSaving(false);
+        }
       });
   };
 
   return (
     <div className="col-topic-panel">
-      <div className="picker-source-tabs" role="tablist">
+      <div className="picker-source-tabs" ref={sourceTabsRef} role="tablist">
         {(
           [
             { key: 'works', label: copy.collections.pickerTabWorks },

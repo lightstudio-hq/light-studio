@@ -10,6 +10,7 @@
  * §4.2 判定顺序，锁被他人持有 / 版本过新原样变成信封里的 `locked` / `version`。
  */
 
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { readFile, readdir, rm } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
@@ -2017,9 +2018,13 @@ export class StudioService {
     const previousAssetsText = await readFile(file, 'utf8').catch(() => null);
     list[index] = nextAsset;
     this.options.onFilesWritten([relativePath]);
-    await writeTextAtomic(file, canonicalJson(list));
+    try {
+      await writeTextAtomic(file, canonicalJson(list));
+    } catch (error) {
+      return ioFailure(error);
+    }
     if (existsSync(join(root, '.git'))) {
-      const tempDir = join(root, '.txn', 'studio-asset-save');
+      const tempDir = join(root, '.txn', `studio-asset-save-${randomUUID()}`);
       try {
         await gitCommitPathsIsolated(root, {
           message: formatCommitMessage({
@@ -2052,12 +2057,16 @@ export class StudioService {
             }).catch(() => undefined);
           }
           if (!headUpdated && previousAssetsText !== null) {
+            // gitCommitPathsIsolated 耗时可能超过 1.5s 自写窗口，回滚落盘前续期抑制避免误播 file.changed。
+            this.options.onFilesWritten([relativePath]);
             await writeTextAtomic(file, previousAssetsText).catch(() => undefined);
           }
           return ioFailure(error);
         }
       } finally {
-        await rm(tempDir, { recursive: true, force: true }).catch(() => undefined);
+        await rm(tempDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 50 }).catch(
+          () => undefined,
+        );
       }
     }
     return this.recordSaved([relativePath]);

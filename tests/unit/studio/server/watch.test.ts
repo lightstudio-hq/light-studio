@@ -147,12 +147,18 @@ describe('服务自己的写与产物/状态目录', () => {
     }
   });
 
-  it('dist / .studio / .lock 的改动不进事件', async () => {
+  it('dist / .studio / .txn / .preview / assets/public / .lock 的改动不进事件', async () => {
     const sse = await SseReader.open(server.url, server.token);
     try {
       await mkdir(join(root, 'dist'), { recursive: true });
+      await mkdir(join(root, '.txn', 'probe'), { recursive: true });
+      await mkdir(join(root, '.preview'), { recursive: true });
+      await mkdir(join(root, 'assets', 'public', 'probe'), { recursive: true });
       await writeFile(join(root, 'dist', 'probe.txt'), 'x', 'utf8');
       await writeFile(join(root, '.studio', 'probe.txt'), 'x', 'utf8');
+      await writeFile(join(root, '.txn', 'probe', 'git-index'), 'x', 'utf8');
+      await writeFile(join(root, '.preview', 'probe.txt'), 'x', 'utf8');
+      await writeFile(join(root, 'assets', 'public', 'probe', '480.webp'), 'x', 'utf8');
       await writeFile(join(root, '.lock'), 'x', 'utf8');
 
       await new Promise((resolveWait) => setTimeout(resolveWait, 1_500));
@@ -162,6 +168,9 @@ describe('服务自己的写与产物/状态目录', () => {
       await rm(join(root, '.lock'), { force: true });
       await rm(join(root, 'dist', 'probe.txt'), { force: true });
       await rm(join(root, '.studio', 'probe.txt'), { force: true });
+      await rm(join(root, '.txn', 'probe'), { recursive: true, force: true });
+      await rm(join(root, '.preview', 'probe.txt'), { force: true });
+      await rm(join(root, 'assets', 'public', 'probe'), { recursive: true, force: true });
     }
   });
 });
@@ -247,6 +256,80 @@ describe('自写抑制锚定事件到达时刻（负载拖晚防抖回调的根�
       vi.advanceTimersByTime(300);
       await settleWatcher(onChange);
       expect(onChange).toHaveBeenCalledWith('x.md');
+    } finally {
+      watcher.stop();
+      vi.useRealTimers();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('staging 临时文件过滤与路径规范化回归', () => {
+  it('忽略 staging 临时文件，但不误杀文件名或目录名含 .tmp. 的合法用户文件', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dir = await mkdtemp(join(tmpdir(), 'psb-watch-staging-'));
+    const onChange = vi.fn();
+    let clock = 2_000_000;
+    const watcher = new ProjectWatcher(onChange, () => clock);
+    try {
+      await mkdir(join(dir, 'content', 'works'), { recursive: true });
+      await mkdir(join(dir, 'content', 'notes.tmp.v1'), { recursive: true });
+      await writeFile(join(dir, 'content', 'assets.json.tmp.1234.ab12cd'), 'staging', 'utf8');
+      await writeFile(join(dir, 'content', 'works', 'draft.tmp'), 'staging', 'utf8');
+      await writeFile(join(dir, 'content', 'works', 'note.tmp.md'), 'user file', 'utf8');
+      await writeFile(join(dir, 'content', 'notes.tmp.v1', 'a.md'), 'user dir file', 'utf8');
+
+      watcher.start(dir);
+      const enqueue = (filename: string | null): void => {
+        (watcher as unknown as { enqueue(name: string | null): void }).enqueue(filename);
+      };
+
+      // staging 文件一律跳过
+      enqueue('content/assets.json.tmp.1234.ab12cd');
+      enqueue('content/works/draft.tmp');
+      // 合法用户文件与目录保留广播
+      enqueue('content\\works\\note.tmp.md');
+      enqueue('content/notes.tmp.v1/a.md');
+
+      clock += 300;
+      vi.advanceTimersByTime(300);
+      await settleWatcher(onChange);
+      // 等待两条合法事件均到达
+      const deadline = Date.now() + 2_000;
+      while (onChange.mock.calls.length < 2 && Date.now() < deadline) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+
+      const emitted = onChange.mock.calls.map((call) => String(call[0]));
+      expect(emitted).toContain('content/works/note.tmp.md');
+      expect(emitted).toContain('content/notes.tmp.v1/a.md');
+      expect(emitted).not.toContain('content/assets.json.tmp.1234.ab12cd');
+      expect(emitted).not.toContain('content/works/draft.tmp');
+    } finally {
+      watcher.stop();
+      vi.useRealTimers();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('suppress() 规范化 Windows 反斜杠与前导 ./ 路径，不会漏抑自写事件', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const dir = await mkdtemp(join(tmpdir(), 'psb-watch-norm-'));
+    const onChange = vi.fn();
+    let clock = 3_000_000;
+    const watcher = new ProjectWatcher(onChange, () => clock);
+    try {
+      await mkdir(join(dir, 'content'), { recursive: true });
+      await writeFile(join(dir, 'content', 'assets.json'), '[]', 'utf8');
+      watcher.start(dir);
+      watcher.suppress(['.\\content\\assets.json']);
+      (watcher as unknown as { enqueue(name: string | null): void }).enqueue(
+        'content\\assets.json',
+      );
+      clock += 300;
+      vi.advanceTimersByTime(300);
+      await settleWatcher(onChange, 500);
+      expect(onChange).not.toHaveBeenCalled();
     } finally {
       watcher.stop();
       vi.useRealTimers();

@@ -5,11 +5,22 @@
  * - 主工作区 `.media-workspace`：左 `.media-stage-col`（`.media-filter-bar` 搜索 + 状态/画幅双下拉 + 网格/列表切换 + 4 列/列表视区），右常驻轻量快速编辑栏 `.media-inspector`（选中即可就地改标题/说明/自定义文字栏/所属合集/暂不公开/换图/退回或解散）；
  * - 保留真实后端协议、`.lock` 只读保护、EXIF 补扫、桌面资源管理器定位与引用删除校验；严禁渲染 GPS 经纬度。
  */
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useContext,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ChangeEvent, FormEvent, KeyboardEvent, ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ApertureIcon,
+  Checkbox,
   CheckIcon,
   CircleIcon,
   CloseIcon,
@@ -21,9 +32,12 @@ import {
   ImportPhotoIcon,
   ListIcon,
   PanelRightIcon,
+  RefreshIcon,
   Select,
   SeriesIcon,
   StarIcon,
+  Switch,
+  Tooltip,
   TrashIcon,
   ZoomInIcon,
   useEscapeLayer,
@@ -61,7 +75,13 @@ import { u3Copy } from '../features/library/u3-copy.js';
 import { explainStudioFailure, useReadOnlyLock } from '../features/library/use-readonly-lock.js';
 import { CullingCornerBadges, type CullingPatch } from '../features/media/CullingControls.js';
 import { useDialogFocus, useRestoreOpenerFocus } from '../hooks/use-dialog-focus.js';
-import { focalPointToObjectPosition } from '../features/media/media-adjustments-model.js';
+import {
+  createAssetPatchSaveQueue,
+  focalPointToObjectPosition,
+  type AssetPatchField,
+  type AssetPatchFieldSeq,
+  type AssetPatchSaveQueue,
+} from '../features/media/media-adjustments-model.js';
 import { MediaInspectorPane } from '../features/media/MediaInspectorPane.js';
 import {
   CreateSeriesModal,
@@ -165,6 +185,9 @@ interface MediaHostText {
   readonly colCollectionRef: string;
   readonly colStatus: string;
   readonly colDateDim: string;
+  readonly colActions: string;
+  readonly loadFailedFallback: string;
+  readonly retryLoadBtn: string;
   readonly listKindSeries: string;
   readonly listKindSingle: string;
   readonly listKindRaw: string;
@@ -247,6 +270,9 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     colCollectionRef: '归属 / 引用',
     colStatus: '状态',
     colDateDim: '日期 / 尺寸',
+    colActions: '操作',
+    loadFailedFallback: '照片库加载失败，请重试。',
+    retryLoadBtn: '重试加载',
     listKindSeries: '组照 {count}张',
     listKindSingle: '单图',
     listKindRaw: '仅原片',
@@ -335,6 +361,9 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     colCollectionRef: '歸屬 / 引用',
     colStatus: '狀態',
     colDateDim: '日期 / 尺寸',
+    colActions: '操作',
+    loadFailedFallback: '照片庫載入失敗，請重試。',
+    retryLoadBtn: '重試載入',
     listKindSeries: '組照 {count}張',
     listKindSingle: '單圖',
     listKindRaw: '僅原圖',
@@ -394,7 +423,7 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     toggleInspectorAria: 'Toggle right inspector',
     listRegionAria: 'Photos and works list',
     searchAria: 'Search photos and works',
-    searchPlaceholder: 'Search title, story, or collection…',
+    searchPlaceholder: 'Search title, story, collection…',
     filtersToolbarAria: 'Filters and view',
     statusFilterAria: 'Filter by publish status',
     statusAll: 'All status',
@@ -423,6 +452,9 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     colCollectionRef: 'Collection / Ref',
     colStatus: 'Status',
     colDateDim: 'Date / Dim',
+    colActions: 'Actions',
+    loadFailedFallback: 'Could not load the photo library. Please try again.',
+    retryLoadBtn: 'Retry',
     listKindSeries: 'Series {count}',
     listKindSingle: 'Single',
     listKindRaw: 'Raw',
@@ -511,6 +543,9 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
     colCollectionRef: '所属 / 参照',
     colStatus: '状態',
     colDateDim: '日付 / サイズ',
+    colActions: '操作',
+    loadFailedFallback: 'ライブラリーの読み込みに失敗しました。再試行してください。',
+    retryLoadBtn: '再試行',
     listKindSeries: '組写真 {count}枚',
     listKindSingle: '単写真',
     listKindRaw: '原版のみ',
@@ -558,8 +593,323 @@ const MEDIA_HOST_TEXT: Readonly<Record<Locale, MediaHostText>> = {
   },
 };
 
+const MemoMediaInspectorPane = memo(MediaInspectorPane);
+
+interface MediaGridTileProps {
+  readonly item: UnifiedMediaItem;
+  readonly isActive: boolean;
+  readonly isChecked: boolean;
+  readonly text: MediaHostText;
+  readonly onSelect: (key: string, shiftKey: boolean) => void;
+  readonly onToggleCheck: (key: string, shiftKey: boolean) => void;
+  readonly onOpenDetail: (item: UnifiedMediaItem) => void;
+}
+
+const MediaGridTile = memo(function MediaGridTile(props: MediaGridTileProps): ReactElement {
+  const { item, isActive, isChecked, text, onSelect, onToggleCheck, onOpenDetail } = props;
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      onOpenDetail(item);
+    } else if (event.key === ' ') {
+      event.preventDefault();
+      onSelect(item.key, false);
+    }
+  };
+
+  return (
+    <div
+      aria-label={item.title}
+      className="media-tile"
+      data-active={String(isActive)}
+      data-checked={String(isChecked)}
+      data-key={item.key}
+      data-kind={item.itemType}
+      data-psb="media-tile"
+      data-rejected={String(item.pickFlag === 'rejected')}
+      onClick={(event) => onSelect(item.key, event.shiftKey)}
+      onDoubleClick={() => onOpenDetail(item)}
+      onKeyDown={handleKeyDown}
+      tabIndex={0}
+    >
+      <div className="media-tile-frame">
+        <MediaThumbImage
+          alt={item.title}
+          assetId={item.coverAssetId}
+          mime={item.asset?.mime}
+          objectPosition={focalPointToObjectPosition(item.asset?.focalPoint)}
+          width={480}
+        />
+        <button
+          aria-label={`${isChecked ? text.uncheckAction : text.checkAction} ${item.title}`}
+          aria-pressed={isChecked}
+          className="media-tile-check"
+          data-psb="media-tile-check"
+          onClick={(event) => {
+            event.stopPropagation();
+            onToggleCheck(item.key, event.shiftKey);
+          }}
+          type="button"
+        >
+          {isChecked ? <CheckIcon size={12} /> : null}
+        </button>
+        <CullingCornerBadges pickFlag={item.pickFlag} rating={item.rating} />
+        {item.itemType === 'series' || item.itemType === 'raw' || item.withdrawn ? (
+          <div className="media-tile-badges">
+            {item.itemType === 'series' ? (
+              <span className="media-badge">
+                <SeriesIcon size={12} />
+                <span>
+                  {interpolate(text.seriesBadgeCount, {
+                    count: item.seriesCount,
+                  })}
+                </span>
+              </span>
+            ) : item.itemType === 'raw' ? (
+              <span className="media-badge media-badge-raw">{text.badgeRaw}</span>
+            ) : null}
+            {item.withdrawn ? (
+              <span className="media-badge media-badge-warn">{text.badgeHidden}</span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+      <div className="media-tile-title" title={item.title}>
+        {item.title}
+      </div>
+      <div className="media-tile-sub">
+        <span className="media-tile-sub-left" title={item.subtitleLeft}>
+          {item.subtitleLeft}
+        </span>
+        <span className="media-tile-sub-right num" title={item.subtitleRight}>
+          {item.subtitleRight}
+        </span>
+      </div>
+    </div>
+  );
+});
+
+interface MediaListRowProps {
+  readonly item: UnifiedMediaItem;
+  readonly isActive: boolean;
+  readonly isChecked: boolean;
+  readonly text: MediaHostText;
+  readonly onSelect: (key: string, shiftKey: boolean) => void;
+  readonly onToggleCheck: (key: string, shiftKey: boolean) => void;
+  readonly onOpenListAction: (item: UnifiedMediaItem) => void;
+}
+
+const MediaListRow = memo(function MediaListRow(props: MediaListRowProps): ReactElement {
+  const { item, isActive, isChecked, text, onSelect, onToggleCheck, onOpenListAction } = props;
+  const checkShiftRef = useRef(false);
+  const isSeries = item.itemType === 'series';
+  const kindText = isSeries
+    ? interpolate(text.listKindSeries, { count: item.seriesCount })
+    : item.itemType === 'single'
+      ? text.listKindSingle
+      : text.listKindRaw;
+  const statusText =
+    item.itemType === 'raw'
+      ? text.listStatusUnexhibited
+      : item.withdrawn
+        ? text.listStatusHidden
+        : text.listStatusPublished;
+  const statusColor =
+    item.itemType === 'raw' ? 'var(--text-dim)' : item.withdrawn ? 'var(--warn)' : 'var(--gold)';
+
+  return (
+    <li
+      className="media-list-row"
+      data-active={String(isActive)}
+      data-key={item.key}
+      data-psb="media-list-row"
+      onClick={(event) => onSelect(item.key, event.shiftKey)}
+      onDoubleClick={() => onOpenListAction(item)}
+    >
+      <span
+        className="media-list-chk"
+        onClick={(event) => event.stopPropagation()}
+        onDoubleClick={(event) => event.stopPropagation()}
+        onMouseDownCapture={(event) => {
+          checkShiftRef.current = event.shiftKey;
+        }}
+        onPointerDownCapture={(event) => {
+          checkShiftRef.current = event.shiftKey;
+        }}
+      >
+        <Checkbox
+          ariaLabel={`${text.checkAction} ${item.title}`}
+          checked={isChecked}
+          dataPsb="media-list-check"
+          onCheckedChange={() => {
+            const shiftKey = checkShiftRef.current;
+            checkShiftRef.current = false;
+            onToggleCheck(item.key, shiftKey);
+          }}
+        />
+      </span>
+      <div className="work-list-thumb">
+        <MediaThumbImage
+          alt={item.title}
+          assetId={item.coverAssetId}
+          mime={item.asset?.mime}
+          objectPosition={focalPointToObjectPosition(item.asset?.focalPoint)}
+          width={480}
+        />
+      </div>
+      <div className="media-list-title" title={item.title}>
+        {item.title}
+      </div>
+      <div className="media-list-cell-muted num" title={kindText}>
+        {kindText}
+      </div>
+      <div className="media-list-cell-muted" title={item.subtitleLeft || undefined}>
+        {item.subtitleLeft || '—'}
+      </div>
+      <div className="media-list-cell-muted" style={{ color: statusColor }} title={statusText}>
+        {statusText}
+      </div>
+      <div className="media-list-cell-muted media-col-date num" title={item.subtitleRight}>
+        {item.subtitleRight}
+      </div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+        <Tooltip content={isSeries ? text.listActionEditSeries : text.listActionViewLarge}>
+          <button
+            aria-label={
+              isSeries
+                ? `${text.listActionEditSeries} ${item.title}`
+                : `${text.listActionPreview} ${item.title}`
+            }
+            className="icon-btn icon-btn-sm"
+            onClick={(event) => {
+              event.stopPropagation();
+              onOpenListAction(item);
+            }}
+            type="button"
+          >
+            {isSeries ? <EditIcon size={14} /> : <ZoomInIcon size={14} />}
+          </button>
+        </Tooltip>
+      </div>
+    </li>
+  );
+});
+
+interface MediaItemsViewportProps {
+  readonly allItemsCount: number;
+  readonly visibleItems: readonly UnifiedMediaItem[];
+  readonly activeKey: string | null;
+  readonly checkedKeySet: ReadonlySet<string>;
+  readonly selecting: boolean;
+  readonly hasVisibleFilters: boolean;
+  readonly viewMode: UnifiedMediaViewMode;
+  readonly text: MediaHostText;
+  readonly onResetFilters: () => void;
+  readonly onSelect: (key: string, shiftKey: boolean) => void;
+  readonly onToggleCheck: (key: string, shiftKey: boolean) => void;
+  readonly onOpenDetail: (item: UnifiedMediaItem) => void;
+  readonly onOpenListAction: (item: UnifiedMediaItem) => void;
+}
+
+const MediaItemsViewport = memo(function MediaItemsViewport(
+  props: MediaItemsViewportProps,
+): ReactElement {
+  const {
+    allItemsCount,
+    visibleItems,
+    activeKey,
+    checkedKeySet,
+    selecting,
+    hasVisibleFilters,
+    viewMode,
+    text,
+    onResetFilters,
+    onSelect,
+    onToggleCheck,
+    onOpenDetail,
+    onOpenListAction,
+  } = props;
+
+  if (allItemsCount === 0) {
+    return (
+      <div className="media-empty" data-psb="media-empty">
+        <div aria-hidden="true" className="psb-empty-state-icon">
+          <ImportPhotoIcon size={36} weight="duotone" />
+        </div>
+        <div>{text.emptyTitle}</div>
+        <a className="btn btn-primary" data-psb="empty-state-action" href={routeToHash('import')}>
+          {text.emptyAction}
+        </a>
+      </div>
+    );
+  }
+  if (visibleItems.length === 0) {
+    return (
+      <div className="media-empty" data-psb="media-no-match">
+        <div>{text.noMatchTitle}</div>
+        {hasVisibleFilters ? (
+          <button
+            className="btn"
+            data-psb="media-reset-filters"
+            onClick={onResetFilters}
+            type="button"
+          >
+            {text.resetFilters}
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+  if (viewMode === 'grid') {
+    return (
+      <div className="media-grid" data-psb="media-grid" data-selecting={String(selecting)}>
+        {visibleItems.map((item) => (
+          <MediaGridTile
+            isActive={activeKey === item.key}
+            isChecked={checkedKeySet.has(item.key)}
+            item={item}
+            key={item.key}
+            onOpenDetail={onOpenDetail}
+            onSelect={onSelect}
+            onToggleCheck={onToggleCheck}
+            text={text}
+          />
+        ))}
+      </div>
+    );
+  }
+  return (
+    <>
+      <div className="media-list-head">
+        <span />
+        <span>{text.colThumb}</span>
+        <span>{text.colName}</span>
+        <span>{text.colKind}</span>
+        <span>{text.colCollectionRef}</span>
+        <span>{text.colStatus}</span>
+        <span className="media-col-date">{text.colDateDim}</span>
+        <span className="media-col-actions">{text.colActions}</span>
+      </div>
+      <ul className="media-list" data-psb="media-list">
+        {visibleItems.map((item) => (
+          <MediaListRow
+            isActive={activeKey === item.key}
+            isChecked={checkedKeySet.has(item.key)}
+            item={item}
+            key={item.key}
+            onOpenListAction={onOpenListAction}
+            onSelect={onSelect}
+            onToggleCheck={onToggleCheck}
+            text={text}
+          />
+        ))}
+      </ul>
+    </>
+  );
+});
+
 export function MediaHostPage(props: MediaHostPageProps): ReactElement {
-  const { client, focusWorkId, onFocused } = props;
+  const { client, focusWorkId, onFocused, onOpenWork, onTabChange } = props;
   const imageStore = useContext(ImageStoreContext);
   const { locked: readOnly } = useReadOnlyLock(
     client,
@@ -571,7 +921,32 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const text = pickText(MEDIA_HOST_TEXT, lang);
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const effectiveKind = normalizeActiveKind(props.activeTab);
+  const propKind = normalizeActiveKind(props.activeTab);
+  const [urgentKind, setUrgentKind] = useState<UnifiedMediaKind>(propKind);
+  const [contentKind, setContentKind] = useState<UnifiedMediaKind>(propKind);
+  const prevPropKindRef = useRef<UnifiedMediaKind>(propKind);
+
+  useEffect(() => {
+    if (propKind !== prevPropKindRef.current) {
+      prevPropKindRef.current = propKind;
+      setUrgentKind(propKind);
+      startTransition(() => {
+        setContentKind(propKind);
+      });
+    }
+  }, [propKind]);
+
+  const handleSelectKindTab = useCallback(
+    (nextKind: UnifiedMediaKind): void => {
+      setUrgentKind(nextKind);
+      prevPropKindRef.current = nextKind;
+      startTransition(() => {
+        setContentKind(nextKind);
+      });
+      onTabChange(nextKind);
+    },
+    [onTabChange],
+  );
 
   // 聚合状态（来自 /api/library, /api/state, 页面引用与作品元数据）
   const [libraryLoaded, setLibraryLoaded] = useState(false);
@@ -595,15 +970,20 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const [assetDetailById, setAssetDetailById] = useState<
     Readonly<Record<string, AssetDetailPayload>>
   >({});
+  const [libraryLoadError, setLibraryLoadError] = useState<string | null>(null);
+  const [retryingLoad, setRetryingLoad] = useState(false);
+  const retryBusyRef = useRef(false);
+  const needsInitialHydration =
+    typeof window !== 'undefined' && props.works.length > 0 && props.assets.length > 0;
+  const [initialHydrated, setInitialHydrated] = useState(!needsInitialHydration);
   const aliveRef = useRef(true);
   const refreshSeqRef = useRef(0);
   const workMetaByIdRef = useRef(workMetaById);
   const selectedKeyRef = useRef<string | null>(null);
   const inspectorDirtyRef = useRef(false);
-  const cullingFieldSeqRef = useRef<
-    Map<string, Partial<Record<'rating' | 'pickFlag' | 'rotation' | 'focalPoint', number>>>
-  >(new Map());
+  const cullingFieldSeqRef = useRef<Map<string, AssetPatchFieldSeq>>(new Map());
   const nextCullingSeqRef = useRef(0);
+  const assetPatchQueueRef = useRef<AssetPatchSaveQueue | null>(null);
   const worksRef = useRef(props.works);
   useEffect(() => {
     worksRef.current = props.works;
@@ -613,8 +993,11 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   }, [workMetaById]);
   useEffect(() => {
     aliveRef.current = true;
+    const fieldSeqMap = cullingFieldSeqRef.current;
     return () => {
       aliveRef.current = false;
+      fieldSeqMap.clear();
+      void assetPatchQueueRef.current?.flushAllOnUnmount();
     };
   }, []);
 
@@ -645,8 +1028,20 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const [minRatingFilter, setMinRatingFilter] = useState<UnifiedMinRatingFilter>(0);
   const [pickFlagFilter, setPickFlagFilter] = useState<UnifiedPickFlagFilter>('all');
   const [query, setQuery] = useState('');
-  const [viewMode, setViewMode] = useState<UnifiedMediaViewMode>('grid');
+  const [urgentViewMode, setUrgentViewMode] = useState<UnifiedMediaViewMode>('grid');
+  const [renderedViewMode, setRenderedViewMode] = useState<UnifiedMediaViewMode>('grid');
+  const handleSelectViewMode = useCallback((nextMode: UnifiedMediaViewMode): void => {
+    setUrgentViewMode(nextMode);
+    startTransition(() => {
+      setRenderedViewMode(nextMode);
+    });
+  }, []);
   const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
+  const [inspectorDirty, setInspectorDirty] = useState(false);
+  const handleInspectorDirtyChange = useCallback((dirty: boolean): void => {
+    inspectorDirtyRef.current = dirty;
+    setInspectorDirty(dirty);
+  }, []);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [checkedKeys, setCheckedKeys] = useState<readonly string[]>([]);
   const lastCheckedKeyRef = useRef<string | null>(null);
@@ -668,11 +1063,37 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const [rescanBusy, setRescanBusy] = useState(false);
   const [focusBusy, setFocusBusy] = useState(false);
   const [busyAction, setBusyAction] = useState(false);
+  const rescanBusyRef = useRef(false);
+  const focusBusyRef = useRef(false);
+  const busyActionRef = useRef(false);
+  const createSeriesBusyRef = useRef(false);
   const [notice, setNotice] = useState<NoticeBannerState | null>(null);
   const [batchMetaOpen, setBatchMetaOpen] = useState(false);
   const batchMetaDialogRef = useRef<HTMLDialogElement | null>(null);
+  const batchMetaPointerInsideRef = useRef(false);
   const trashModalRef = useRef<HTMLDivElement | null>(null);
+  const trashModalPointerInsideRef = useRef(false);
   useRestoreOpenerFocus(batchMetaOpen);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      batchMetaPointerInsideRef.current = false;
+      trashModalPointerInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, []);
+  useEscapeLayer(batchMetaOpen && !busyAction, ESCAPE_LAYER_PRIORITY.modal, () => {
+    setBatchMetaOpen(false);
+    return true;
+  });
   const [batchLocationDraft, setBatchLocationDraft] = useState('');
   const [batchCaptionDraft, setBatchCaptionDraft] = useState('');
   const [batchClearLocation, setBatchClearLocation] = useState(false);
@@ -730,6 +1151,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     if (trashTarget !== null && !trashTarget.deleting) {
       setTrashTarget(null);
     }
+    return true;
   });
 
   const canRevealInFolder =
@@ -740,83 +1162,92 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   const refreshData = useCallback(
     async (options?: { readonly skipPages?: boolean; readonly skipWorkMeta?: boolean }) => {
       const seq = ++refreshSeqRef.current;
-      setFailedWorkIds({});
-      const [libRes, stateRes] = await Promise.all([client.library(), client.state()]);
+      let libRes: Awaited<ReturnType<StudioClient['library']>>;
+      let stateRes: Awaited<ReturnType<StudioClient['state']>>;
+      try {
+        const libTask = client.library().then((res) => {
+          if (aliveRef.current && seq === refreshSeqRef.current && !res.ok) {
+            setLibraryLoadError(explainStudioFailure(res) || text.loadFailedFallback);
+          }
+          return res;
+        });
+        [libRes, stateRes] = await Promise.all([libTask, client.state()]);
+      } catch {
+        if (aliveRef.current && seq === refreshSeqRef.current) {
+          setLibraryLoadError(text.loadFailedFallback);
+          setInitialHydrated(true);
+        }
+        return;
+      }
       if (!aliveRef.current || seq !== refreshSeqRef.current) {
         return;
       }
+
+      let nextAssets: Record<string, AssetSummaryView> | null = null;
+      let nextUsage: Record<string, AssetUsageView> | null = null;
+      let nextSeries: Record<string, number> | null = null;
+      let nextLoadError: string | null = null;
       if (libRes.ok) {
-        const nextAssets: Record<string, AssetSummaryView> = {};
-        const nextUsage: Record<string, AssetUsageView> = {};
+        nextAssets = {};
+        nextUsage = {};
         for (const item of libRes.value.assets) {
           nextAssets[item.id] = item;
           nextUsage[item.id] = item.usage;
         }
-        const nextSeries: Record<string, number> = {};
+        nextSeries = {};
         for (const s of libRes.value.series) {
           nextSeries[s.id] = s.memberCount;
         }
-        setLibraryAssetsById(nextAssets);
-        setUsageByAssetId(nextUsage);
-        setSeriesCounts(nextSeries);
-        setLibraryLoaded(true);
+      } else {
+        nextLoadError = explainStudioFailure(libRes) || text.loadFailedFallback;
+        setLibraryLoadError(nextLoadError);
       }
 
-      let nextCols: readonly CollectionSummaryView[] = [];
+      let nextCols: readonly CollectionSummaryView[] | null = null;
       let nextPages: readonly PageSummaryView[] = [];
       let nextWorks: readonly WorkSummaryView[] = worksRef.current;
+      let nextSourceLocale: string | null = null;
+      let nextLoadedLocales: readonly string[] | null = null;
       if (stateRes.ok) {
         nextCols = stateRes.value.collections ?? [];
         nextPages = stateRes.value.pages ?? [];
         nextWorks = stateRes.value.works ?? worksRef.current;
-        setCollections(nextCols);
-        const nextSource = stateRes.value.project.site.sourceLocale;
-        setSourceLocale(nextSource);
-        setLoadedLocales(stateRes.value.project.site.locales ?? [nextSource]);
+        nextSourceLocale = stateRes.value.project.site.sourceLocale;
+        nextLoadedLocales = stateRes.value.project.site.locales ?? [nextSourceLocale];
+      } else if (nextLoadError === null) {
+        nextLoadError = explainStudioFailure(stateRes) || text.loadFailedFallback;
+        setLibraryLoadError(nextLoadError);
       }
 
       const liveWorkIds = new Set(nextWorks.map((w) => w.id));
-      setWorkMetaById((prev) => {
-        let pruned = false;
-        const next: Record<string, WorkMetaCacheEntry> = {};
-        for (const [id, entry] of Object.entries(prev)) {
-          if (liveWorkIds.has(id)) {
-            next[id] = entry;
-          } else {
-            pruned = true;
-          }
-        }
-        return pruned ? next : prev;
-      });
 
       const pageTask =
         options?.skipPages !== true &&
         typeof client.getPageContent === 'function' &&
         nextPages.length > 0
-          ? Promise.all(nextPages.map((p) => client.getPageContent(p.id))).then((pageContents) => {
-              if (!aliveRef.current || seq !== refreshSeqRef.current) {
-                return;
-              }
-              const colMap = new Map<string, readonly string[]>(
-                nextCols.map((c) => [c.id, c.workIds]),
-              );
-              const titleMap: Record<string, string[]> = {};
-              pageContents.forEach((res, idx) => {
-                const page = nextPages[idx];
-                if (!res.ok || page === undefined) {
-                  return;
-                }
-                for (const workId of collectPageReferencedWorks(res.value.frontmatter, colMap)) {
-                  const list = titleMap[workId] ?? [];
-                  if (!list.includes(page.title)) {
-                    list.push(page.title);
+          ? Promise.all(nextPages.map((p) => client.getPageContent(p.id).catch(() => null))).then(
+              (pageContents) => {
+                const colMap = new Map<string, readonly string[]>(
+                  (nextCols ?? []).map((c) => [c.id, c.workIds]),
+                );
+                const titleMap: Record<string, string[]> = {};
+                pageContents.forEach((res, idx) => {
+                  const page = nextPages[idx];
+                  if (res === null || !res.ok || page === undefined) {
+                    return;
                   }
-                  titleMap[workId] = list;
-                }
-              });
-              setPageTitleListByWork(titleMap);
-            })
-          : Promise.resolve();
+                  for (const workId of collectPageReferencedWorks(res.value.frontmatter, colMap)) {
+                    const list = titleMap[workId] ?? [];
+                    if (!list.includes(page.title)) {
+                      list.push(page.title);
+                    }
+                    titleMap[workId] = list;
+                  }
+                });
+                return titleMap;
+              },
+            )
+          : Promise.resolve<Record<string, string[]> | null>(null);
 
       const activeSelectedWorkId =
         selectedKeyRef.current !== null && selectedKeyRef.current.startsWith('work:')
@@ -840,30 +1271,97 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
 
       const workTask =
         workIdsToFetch.length > 0
-          ? Promise.all(workIdsToFetch.map((wid) => client.getWorkContent(wid))).then(
-              (workContents) => {
-                if (!aliveRef.current || seq !== refreshSeqRef.current) {
+          ? Promise.all(
+              workIdsToFetch.map((wid) => client.getWorkContent(wid).catch(() => null)),
+            ).then((workContents) => {
+              const metaMap: Record<string, WorkMetaCacheEntry> = {};
+              workContents.forEach((res, idx) => {
+                const wid = workIdsToFetch[idx];
+                if (res === null || !res.ok || wid === undefined) {
                   return;
                 }
-                const metaMap: Record<string, WorkMetaCacheEntry> = {};
-                workContents.forEach((res, idx) => {
-                  const wid = workIdsToFetch[idx];
-                  if (!res.ok || wid === undefined) {
-                    return;
-                  }
-                  metaMap[wid] = parseWorkContentToMeta(wid, res.value.frontmatter, res.value.body);
-                });
-                if (Object.keys(metaMap).length > 0) {
-                  setWorkMetaById((prev) => ({ ...prev, ...metaMap }));
-                }
-              },
-            )
-          : Promise.resolve();
+                metaMap[wid] = parseWorkContentToMeta(wid, res.value.frontmatter, res.value.body);
+              });
+              return metaMap;
+            })
+          : Promise.resolve<Record<string, WorkMetaCacheEntry> | null>(null);
 
-      await Promise.all([pageTask, workTask]);
+      const [resolvedPageTitles, resolvedWorkMeta] = await Promise.all([pageTask, workTask]);
+      if (!aliveRef.current || seq !== refreshSeqRef.current) {
+        return;
+      }
+
+      // 所有快照数据一次性合并提交，消除分步水合造成的计数 36→29→22 跳动
+      setLibraryLoadError(nextLoadError);
+      if (nextAssets !== null && nextUsage !== null && nextSeries !== null) {
+        setLibraryAssetsById(nextAssets);
+        setUsageByAssetId(nextUsage);
+        setSeriesCounts(nextSeries);
+        setLibraryLoaded(true);
+      }
+      if (nextCols !== null) {
+        setCollections(nextCols);
+      }
+      if (nextSourceLocale !== null) {
+        setSourceLocale(nextSourceLocale);
+      }
+      if (nextLoadedLocales !== null) {
+        setLoadedLocales(nextLoadedLocales);
+      }
+      if (resolvedPageTitles !== null) {
+        setPageTitleListByWork(resolvedPageTitles);
+      }
+      setWorkMetaById((prev) => {
+        let changed = false;
+        const next: Record<string, WorkMetaCacheEntry> = {};
+        for (const [wid, entry] of Object.entries(prev)) {
+          if (liveWorkIds.has(wid)) {
+            next[wid] = entry;
+          } else {
+            changed = true;
+          }
+        }
+        if (resolvedWorkMeta !== null && Object.keys(resolvedWorkMeta).length > 0) {
+          Object.assign(next, resolvedWorkMeta);
+          changed = true;
+        }
+        return changed ? next : prev;
+      });
+      if (resolvedWorkMeta !== null && Object.keys(resolvedWorkMeta).length > 0) {
+        setFailedWorkIds((prev) => {
+          let changed = false;
+          const next = { ...prev };
+          for (const wid of Object.keys(resolvedWorkMeta)) {
+            if (wid in next) {
+              delete next[wid];
+              changed = true;
+            }
+          }
+          return changed ? next : prev;
+        });
+      }
+      setInitialHydrated(true);
     },
-    [client],
+    [client, text.loadFailedFallback],
   );
+
+  const handleRetryLoad = useCallback(async (): Promise<void> => {
+    if (retryBusyRef.current) {
+      return;
+    }
+    retryBusyRef.current = true;
+    setRetryingLoad(true);
+    setFailedWorkIds({});
+    try {
+      await refreshData();
+      await Promise.resolve(props.onImported()).catch(() => undefined);
+    } finally {
+      retryBusyRef.current = false;
+      if (aliveRef.current) {
+        setRetryingLoad(false);
+      }
+    }
+  }, [props, refreshData]);
 
   const handleOpenRawTrash = async (assetId: string, title: string): Promise<void> => {
     if (readOnly) {
@@ -879,26 +1377,40 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       checkError: null,
       error: null,
     });
-    const refsRes = await safetyClient.getAssetReferences(assetId);
-    if (!refsRes.ok) {
+    try {
+      const refsRes = await safetyClient.getAssetReferences(assetId);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!refsRes.ok) {
+        setTrashTarget((prev) =>
+          prev === null || prev.assetId !== assetId
+            ? prev
+            : { ...prev, loading: false, refsLoaded: false, checkError: text.trashCheckError },
+        );
+        return;
+      }
+      setTrashTarget((prev) =>
+        prev === null || prev.assetId !== assetId
+          ? prev
+          : {
+              ...prev,
+              loading: false,
+              refsLoaded: true,
+              checkError: null,
+              references: refsRes.value.references,
+            },
+      );
+    } catch {
+      if (!aliveRef.current) {
+        return;
+      }
       setTrashTarget((prev) =>
         prev === null || prev.assetId !== assetId
           ? prev
           : { ...prev, loading: false, refsLoaded: false, checkError: text.trashCheckError },
       );
-      return;
     }
-    setTrashTarget((prev) =>
-      prev === null || prev.assetId !== assetId
-        ? prev
-        : {
-            ...prev,
-            loading: false,
-            refsLoaded: true,
-            checkError: null,
-            references: refsRes.value.references,
-          },
-    );
   };
 
   const handleConfirmRawTrash = async (): Promise<void> => {
@@ -913,27 +1425,52 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       return;
     }
     const targetId = trashTarget.assetId;
+    const targetKey = `asset:${targetId}`;
     setTrashTarget((prev) => (prev === null ? null : { ...prev, deleting: true, error: null }));
-    const result = await safetyClient.deleteAssetToTrash(targetId);
-    if (!result.ok) {
-      if (Array.isArray(result.references) && result.references.length > 0) {
+    try {
+      const result = await safetyClient.deleteAssetToTrash(targetId);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!result.ok) {
+        if (Array.isArray(result.references) && result.references.length > 0) {
+          setTrashTarget((prev) =>
+            prev === null
+              ? null
+              : { ...prev, deleting: false, references: result.references ?? [], error: null },
+          );
+          return;
+        }
         setTrashTarget((prev) =>
-          prev === null
-            ? null
-            : { ...prev, deleting: false, references: result.references ?? [], error: null },
+          prev === null ? null : { ...prev, deleting: false, error: explainStudioFailure(result) },
         );
         return;
       }
-      setTrashTarget((prev) =>
-        prev === null ? null : { ...prev, deleting: false, error: explainStudioFailure(result) },
-      );
-      return;
+      setTrashTarget(null);
+      setSelectedKey((prev) => (prev === targetKey ? null : prev));
+      setCheckedKeys((prev) => prev.filter((key) => key !== targetKey));
+      if (lastCheckedKeyRef.current === targetKey) {
+        lastCheckedKeyRef.current = null;
+      }
+      invalidateAssetDetails([targetId]);
+      setAssetCullingOverrides((prev) => {
+        if (!(targetId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[targetId];
+        return next;
+      });
+      setNotice({ tone: 'ok', text: text.trashDoneNotice });
+      void props.onImported();
+      await refreshData();
+    } catch {
+      if (aliveRef.current) {
+        setTrashTarget((prev) =>
+          prev === null ? null : { ...prev, deleting: false, error: text.trashErrorNotice },
+        );
+      }
     }
-    setTrashTarget(null);
-    setSelectedKey(null);
-    setNotice({ tone: 'ok', text: text.trashDoneNotice });
-    void props.onImported();
-    await refreshData();
   };
 
   useEffect(() => {
@@ -1100,17 +1637,31 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     [allItems],
   );
 
+  const deferredStatusFilter = useDeferredValue(statusFilter);
+  const deferredAspectFilter = useDeferredValue(aspectFilter);
+  const deferredMinRatingFilter = useDeferredValue(minRatingFilter);
+  const deferredPickFlagFilter = useDeferredValue(pickFlagFilter);
+  const deferredQuery = useDeferredValue(query);
+
   const visibleItems = useMemo(
     () =>
       filterUnifiedMediaItems(allItems, {
-        kind: effectiveKind,
-        status: statusFilter,
-        aspect: aspectFilter,
-        query,
-        minRating: minRatingFilter,
-        pickFlag: pickFlagFilter,
+        kind: contentKind,
+        status: deferredStatusFilter,
+        aspect: deferredAspectFilter,
+        query: deferredQuery,
+        minRating: deferredMinRatingFilter,
+        pickFlag: deferredPickFlagFilter,
       }),
-    [allItems, aspectFilter, effectiveKind, minRatingFilter, pickFlagFilter, query, statusFilter],
+    [
+      allItems,
+      contentKind,
+      deferredAspectFilter,
+      deferredMinRatingFilter,
+      deferredPickFlagFilter,
+      deferredQuery,
+      deferredStatusFilter,
+    ],
   );
 
   const activeItem: UnifiedMediaItem | null = useMemo(() => {
@@ -1154,6 +1705,14 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
         .map((entry) => entry.asset!),
     [visibleItems],
   );
+  const visibleItemsRef = useRef(visibleItems);
+  const visiblePhotoAssetsRef = useRef(visiblePhotoAssets);
+  useEffect(() => {
+    visibleItemsRef.current = visibleItems;
+  }, [visibleItems]);
+  useEffect(() => {
+    visiblePhotoAssetsRef.current = visiblePhotoAssets;
+  }, [visiblePhotoAssets]);
 
   // 选中项未加载明细时，按需补齐 Work / Asset 详情
   useEffect(() => {
@@ -1167,31 +1726,41 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       failedWorkIds[activeItem.work.id] !== true
     ) {
       const wid = activeItem.work.id;
-      void client.getWorkContent(wid).then((res) => {
-        if (!alive) {
-          return;
-        }
-        if (res.ok) {
-          setWorkMetaById((prev) => ({
-            ...prev,
-            [wid]: parseWorkContentToMeta(wid, res.value.frontmatter, res.value.body),
-          }));
-        } else {
-          setFailedWorkIds((prev) => ({ ...prev, [wid]: true }));
-        }
-      });
+      void client
+        .getWorkContent(wid)
+        .then((res) => {
+          if (!alive) {
+            return;
+          }
+          if (res.ok) {
+            setWorkMetaById((prev) => ({
+              ...prev,
+              [wid]: parseWorkContentToMeta(wid, res.value.frontmatter, res.value.body),
+            }));
+          } else {
+            setFailedWorkIds((prev) => ({ ...prev, [wid]: true }));
+          }
+        })
+        .catch(() => {
+          if (alive) {
+            setFailedWorkIds((prev) => ({ ...prev, [wid]: true }));
+          }
+        });
     } else if (
       activeItem.itemType === 'raw' &&
       activeItem.asset !== null &&
       assetDetailById[activeItem.asset.id] === undefined
     ) {
       const aid = activeItem.asset.id;
-      void client.assetDetail(aid).then((res) => {
-        if (!alive || !res.ok) {
-          return;
-        }
-        setAssetDetailById((prev) => ({ ...prev, [aid]: res.value }));
-      });
+      void client
+        .assetDetail(aid)
+        .then((res) => {
+          if (!alive || !res.ok) {
+            return;
+          }
+          setAssetDetailById((prev) => ({ ...prev, [aid]: res.value }));
+        })
+        .catch(() => undefined);
     }
     return () => {
       alive = false;
@@ -1210,6 +1779,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     () => checkedKeys.filter((k) => itemByKey.has(k)),
     [checkedKeys, itemByKey],
   );
+  const checkedKeySet = useMemo(() => new Set(validCheckedKeys), [validCheckedKeys]);
   const checkedItems = useMemo(
     () =>
       validCheckedKeys
@@ -1250,13 +1820,14 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     return ids;
   }, [checkedItems, workMetaById]);
 
-  const toggleCheckedKey = (key: string, shiftKey = false): void => {
+  const toggleCheckedKey = useCallback((key: string, shiftKey = false): void => {
     if (shiftKey && lastCheckedKeyRef.current !== null) {
-      const startIdx = visibleItems.findIndex((it) => it.key === lastCheckedKeyRef.current);
-      const endIdx = visibleItems.findIndex((it) => it.key === key);
+      const list = visibleItemsRef.current;
+      const startIdx = list.findIndex((it) => it.key === lastCheckedKeyRef.current);
+      const endIdx = list.findIndex((it) => it.key === key);
       if (startIdx >= 0 && endIdx >= 0) {
         const [from, to] = startIdx <= endIdx ? [startIdx, endIdx] : [endIdx, startIdx];
-        const rangeKeys = visibleItems.slice(from, to + 1).map((it) => it.key);
+        const rangeKeys = list.slice(from, to + 1).map((it) => it.key);
         setCheckedKeys((prev) => {
           const next = new Set(prev);
           for (const rk of rangeKeys) {
@@ -1272,7 +1843,17 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     setCheckedKeys((prev) =>
       prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key],
     );
-  };
+  }, []);
+
+  const handleSelectTile = useCallback(
+    (key: string, shiftKey: boolean): void => {
+      if (shiftKey) {
+        toggleCheckedKey(key, true);
+      }
+      selectTile(key);
+    },
+    [selectTile, toggleCheckedKey],
+  );
 
   const handleSelectAllFiltered = (): void => {
     const visibleKeys = visibleItems.map((it) => it.key);
@@ -1287,39 +1868,11 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     lastCheckedKeyRef.current = next[next.length - 1] ?? null;
   };
 
-  const handleSaveAssetPatch = async (assetId: string, patch: SaveAssetPatch): Promise<boolean> => {
-    if (readOnly) {
-      return false;
-    }
-    const rotationOverride: AssetRotationView | undefined =
-      patch.rotation === null
-        ? 0
-        : patch.rotation === 0 ||
-            patch.rotation === 90 ||
-            patch.rotation === 180 ||
-            patch.rotation === 270
-          ? patch.rotation
-          : undefined;
-    const reqFields: Partial<Record<'rating' | 'pickFlag' | 'rotation' | 'focalPoint', number>> =
-      {};
-    const seqMap = cullingFieldSeqRef.current.get(assetId) ?? {};
-    const recordField = (field: 'rating' | 'pickFlag' | 'rotation' | 'focalPoint'): void => {
-      const nextSeq = ++nextCullingSeqRef.current;
-      reqFields[field] = nextSeq;
-      seqMap[field] = nextSeq;
-    };
-    if (patch.rating !== undefined && patch.rating !== null) recordField('rating');
-    if (patch.pickFlag !== undefined && patch.pickFlag !== null) recordField('pickFlag');
-    if (rotationOverride !== undefined) recordField('rotation');
-    if ('focalPoint' in patch) recordField('focalPoint');
-    cullingFieldSeqRef.current.set(assetId, seqMap);
-
-    const clearMatchingOverrides = (): void => {
+  const clearAssetFieldOverrides = useCallback(
+    (assetId: string, targetFields: AssetPatchFieldSeq): void => {
       const currentMap = cullingFieldSeqRef.current.get(assetId);
-      const keysToClear: Array<'rating' | 'pickFlag' | 'rotation' | 'focalPoint'> = [];
-      for (const [k, s] of Object.entries(reqFields) as Array<
-        ['rating' | 'pickFlag' | 'rotation' | 'focalPoint', number]
-      >) {
+      const keysToClear: AssetPatchField[] = [];
+      for (const [k, s] of Object.entries(targetFields) as Array<[AssetPatchField, number]>) {
         if (currentMap?.[k] === s) {
           delete currentMap[k];
           keysToClear.push(k);
@@ -1348,7 +1901,98 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
         }
         return next;
       });
+    },
+    [],
+  );
+
+  const queueDepsRef = useRef({
+    client,
+    imageStore,
+    onImported: props.onImported,
+    refreshData,
+    invalidateAssetDetails,
+    loadFailedFallback: text.loadFailedFallback,
+  });
+  useEffect(() => {
+    queueDepsRef.current = {
+      client,
+      imageStore,
+      onImported: props.onImported,
+      refreshData,
+      invalidateAssetDetails,
+      loadFailedFallback: text.loadFailedFallback,
     };
+  });
+
+  const getAssetPatchQueue = useCallback((): AssetPatchSaveQueue => {
+    if (assetPatchQueueRef.current === null) {
+      assetPatchQueueRef.current = createAssetPatchSaveQueue({
+        saveAsset: (targetAssetId, targetPatch) =>
+          queueDepsRef.current.client.saveAsset(targetAssetId, targetPatch),
+        isAlive: () => aliveRef.current,
+        onBatchCommitted: ({ assetId: targetId, patch: committedPatch, hasMoreRotationQueued }) => {
+          if ('rotation' in committedPatch && !hasMoreRotationQueued) {
+            queueDepsRef.current.imageStore?.invalidateAsset?.(targetId);
+          }
+        },
+        onBatchFailed: ({ assetId: targetId, reqFields, result, alive }) => {
+          if (!alive) {
+            return;
+          }
+          clearAssetFieldOverrides(targetId, reqFields);
+          setNotice({
+            tone: 'error',
+            text:
+              result !== null && !result.ok
+                ? explainStudioFailure(result)
+                : queueDepsRef.current.loadFailedFallback,
+          });
+        },
+        onQueueDrained: async ({ assetId: targetId, committedFields, needsRefresh, alive }) => {
+          if (!needsRefresh) {
+            return;
+          }
+          if (!alive) {
+            void Promise.resolve(queueDepsRef.current.onImported()).catch(() => undefined);
+            return;
+          }
+          queueDepsRef.current.invalidateAssetDetails([targetId]);
+          await queueDepsRef.current.refreshData({ skipPages: true, skipWorkMeta: true });
+          if (aliveRef.current) {
+            clearAssetFieldOverrides(targetId, committedFields);
+          }
+          void Promise.resolve(queueDepsRef.current.onImported()).catch(() => undefined);
+        },
+      });
+    }
+    return assetPatchQueueRef.current;
+  }, [clearAssetFieldOverrides]);
+
+  const handleSaveAssetPatch = async (assetId: string, patch: SaveAssetPatch): Promise<boolean> => {
+    if (readOnly) {
+      return false;
+    }
+    const rotationOverride: AssetRotationView | undefined =
+      patch.rotation === null
+        ? 0
+        : patch.rotation === 0 ||
+            patch.rotation === 90 ||
+            patch.rotation === 180 ||
+            patch.rotation === 270
+          ? patch.rotation
+          : undefined;
+    const reqFields: AssetPatchFieldSeq = {};
+    const seqMap = cullingFieldSeqRef.current.get(assetId) ?? {};
+    const recordField = (field: AssetPatchField): void => {
+      const nextSeq = ++nextCullingSeqRef.current;
+      reqFields[field] = nextSeq;
+      seqMap[field] = nextSeq;
+    };
+    if (patch.rating !== undefined && patch.rating !== null) recordField('rating');
+    if (patch.pickFlag !== undefined && patch.pickFlag !== null) recordField('pickFlag');
+    if (rotationOverride !== undefined) recordField('rotation');
+    if ('focalPoint' in patch) recordField('focalPoint');
+    cullingFieldSeqRef.current.set(assetId, seqMap);
 
     setAssetCullingOverrides((prev) => ({
       ...prev,
@@ -1363,36 +2007,49 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       },
     }));
 
-    const res = await client.saveAsset(assetId, patch);
-    if (!res.ok) {
-      clearMatchingOverrides();
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
-      return false;
-    }
-
-    if ('rotation' in patch) {
-      imageStore?.invalidateAsset?.(assetId);
-    }
-    invalidateAssetDetails([assetId]);
-    await refreshData({ skipPages: true, skipWorkMeta: true });
-    clearMatchingOverrides();
-    void props.onImported();
-    return true;
+    return getAssetPatchQueue().enqueue(assetId, patch, reqFields);
   };
 
   const handleUpdateAssetCulling = (assetId: string, patch: CullingPatch): void => {
     void handleSaveAssetPatch(assetId, patch);
   };
 
-  const handleOpenLightbox = (entries: readonly AssetSummaryView[], startIndex: number): void => {
-    if (entries.length === 0) {
-      return;
-    }
-    setLightboxState({
-      entries: entries.map((asset) => ({ asset })),
-      index: Math.max(0, Math.min(startIndex, entries.length - 1)),
-    });
-  };
+  const handleOpenLightbox = useCallback(
+    (entries: readonly AssetSummaryView[], startIndex: number): void => {
+      if (entries.length === 0) {
+        return;
+      }
+      setLightboxState({
+        entries: entries.map((asset) => ({ asset })),
+        index: Math.max(0, Math.min(startIndex, entries.length - 1)),
+      });
+    },
+    [],
+  );
+
+  const handleOpenGridItemDetail = useCallback(
+    (item: UnifiedMediaItem): void => {
+      if (item.itemType === 'series' && item.work !== null) {
+        onOpenWork(item.work.id);
+      } else if (item.asset !== null) {
+        const photoAssets = visiblePhotoAssetsRef.current;
+        const idx = photoAssets.findIndex((a) => a.id === item.asset?.id);
+        handleOpenLightbox(photoAssets.length > 0 ? photoAssets : [item.asset], idx >= 0 ? idx : 0);
+      }
+    },
+    [handleOpenLightbox, onOpenWork],
+  );
+
+  const handleOpenListItemAction = useCallback(
+    (item: UnifiedMediaItem): void => {
+      if (item.itemType === 'series' && item.work !== null) {
+        onOpenWork(item.work.id);
+      } else if (item.asset !== null) {
+        handleOpenLightbox([item.asset], 0);
+      }
+    },
+    [handleOpenLightbox, onOpenWork],
+  );
 
   const handleRevealAsset = (relativePath: string): void => {
     if (!canRevealInFolder) {
@@ -1402,60 +2059,92 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   };
 
   const handleRescanExif = (): void => {
-    if (readOnly || rescanBusy || effectiveAssets.length === 0) {
+    if (readOnly || rescanBusy || rescanBusyRef.current || effectiveAssets.length === 0) {
       return;
     }
+    rescanBusyRef.current = true;
     setRescanBusy(true);
     setNotice(null);
-    void client.rescanAssetsExif().then(async (res) => {
-      setRescanBusy(false);
-      if (!res.ok) {
-        setNotice({ tone: 'error', text: explainStudioFailure(res) });
-        return;
-      }
-      setNotice({
-        tone: 'ok',
-        text: interpolate(messages.library.rescanExifDone, {
-          scanned: res.value.scanned,
-          updated: res.value.updated,
-          skipped: res.value.skipped,
-          failed: res.value.failed,
-        }),
+    void client
+      .rescanAssetsExif()
+      .then(async (res) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!res.ok) {
+          setNotice({ tone: 'error', text: explainStudioFailure(res) });
+          return;
+        }
+        setNotice({
+          tone: 'ok',
+          text: interpolate(messages.library.rescanExifDone, {
+            scanned: res.value.scanned,
+            updated: res.value.updated,
+            skipped: res.value.skipped,
+            failed: res.value.failed,
+          }),
+        });
+        invalidateAssetDetails();
+        await refreshData();
+        void props.onImported();
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setNotice({ tone: 'error', text: text.loadFailedFallback });
+        }
+      })
+      .finally(() => {
+        rescanBusyRef.current = false;
+        if (aliveRef.current) {
+          setRescanBusy(false);
+        }
       });
-      invalidateAssetDetails();
-      await refreshData();
-      void props.onImported();
-    });
   };
 
   const handleCreateSingle = async (assetId: string): Promise<void> => {
     if (readOnly || busyAction || !libraryLoaded) {
       return;
     }
+    if (busyActionRef.current) {
+      return;
+    }
     if (usageByAssetId[assetId]?.singleWorkId != null) {
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
     setNotice(null);
     try {
       const res = await client.createWork({ kind: 'single', assetId });
+      if (!aliveRef.current) {
+        return;
+      }
       if (!res.ok) {
         setNotice({ tone: 'error', text: explainStudioFailure(res) });
         return;
       }
-      if (effectiveKind === 'raw') {
-        props.onTabChange('all');
+      if (urgentKind === 'raw') {
+        handleSelectKindTab('all');
       }
       setNotice({
         tone: 'ok',
         text: text.createdSingleNotice,
       });
       await refreshData();
-      await props.onImported();
+      try {
+        await props.onImported();
+      } catch {
+        // 忽略外层刷新回调异常，确保按钮锁释放
+      }
       if (aliveRef.current) {
         setSelectedKey(`work:${res.value.id}`);
       }
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
     } finally {
+      busyActionRef.current = false;
       if (aliveRef.current) {
         setBusyAction(false);
       }
@@ -1483,18 +2172,28 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     } else {
       delete nextLocation[sourceLocale];
     }
-    const res = await client.saveAsset(assetId, {
-      text: nextText,
-      locationName: nextLocation,
-    });
-    if (!res.ok) {
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
+    try {
+      const res = await client.saveAsset(assetId, {
+        text: nextText,
+        locationName: nextLocation,
+      });
+      if (!aliveRef.current) {
+        return res.ok;
+      }
+      if (!res.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        return false;
+      }
+      invalidateAssetDetails([assetId]);
+      await refreshData();
+      void props.onImported();
+      return true;
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
       return false;
     }
-    invalidateAssetDetails([assetId]);
-    await refreshData();
-    void props.onImported();
-    return true;
   };
 
   const handleSaveWorkMeta = async (
@@ -1504,21 +2203,31 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     if (readOnly) {
       return false;
     }
-    const res = await client.saveWork(workId, patch);
-    if (!res.ok) {
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
+    try {
+      const res = await client.saveWork(workId, patch);
+      if (!aliveRef.current) {
+        return res.ok;
+      }
+      if (!res.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        return false;
+      }
+      const detail = await client.getWorkContent(workId).catch(() => null);
+      if (aliveRef.current && detail !== null && detail.ok) {
+        setWorkMetaById((prev) => ({
+          ...prev,
+          [workId]: parseWorkContentToMeta(workId, detail.value.frontmatter, detail.value.body),
+        }));
+      }
+      await refreshData();
+      void props.onImported();
+      return true;
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
       return false;
     }
-    const detail = await client.getWorkContent(workId);
-    if (detail.ok) {
-      setWorkMetaById((prev) => ({
-        ...prev,
-        [workId]: parseWorkContentToMeta(workId, detail.value.frontmatter, detail.value.body),
-      }));
-    }
-    await refreshData();
-    void props.onImported();
-    return true;
   };
 
   const handleToggleWorkCollection = async (
@@ -1538,13 +2247,22 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
         ? col.workIds
         : [...col.workIds, workId]
       : col.workIds.filter((id) => id !== workId);
-    const res = await client.saveCollection(collectionId, { workIds: nextIds });
-    if (!res.ok) {
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
-      return;
+    try {
+      const res = await client.saveCollection(collectionId, { workIds: nextIds });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        return;
+      }
+      await refreshData();
+      void props.onImported();
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
     }
-    await refreshData();
-    void props.onImported();
   };
 
   const resolveCheckedPhotoIds = async (): Promise<readonly string[]> => {
@@ -1556,11 +2274,13 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       .map((it) => it.work!.id);
     let extraMeta: Record<string, WorkMetaCacheEntry> = {};
     if (missingSeriesIds.length > 0 && typeof client.getWorkContent === 'function') {
-      const fetched = await Promise.all(missingSeriesIds.map((wid) => client.getWorkContent(wid)));
+      const fetched = await Promise.all(
+        missingSeriesIds.map((wid) => client.getWorkContent(wid).catch(() => null)),
+      );
       const next: Record<string, WorkMetaCacheEntry> = {};
       fetched.forEach((res, idx) => {
         const wid = missingSeriesIds[idx];
-        if (res.ok && wid !== undefined) {
+        if (res !== null && res.ok && wid !== undefined) {
           next[wid] = parseWorkContentToMeta(wid, res.value.frontmatter, res.value.body);
         }
       });
@@ -1626,126 +2346,184 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   }, [seriesMemberDraft, usageByAssetId]);
 
   const handleSubmitCreateSeries = async (): Promise<void> => {
-    if (readOnly || createSeriesBusy || seriesMemberDraft.length === 0) {
+    if (
+      readOnly ||
+      createSeriesBusy ||
+      createSeriesBusyRef.current ||
+      seriesMemberDraft.length === 0
+    ) {
       return;
     }
     const title = seriesTitleDraft.trim();
     if (countGraphemes(title) > 20) {
       return;
     }
+    createSeriesBusyRef.current = true;
     setCreateSeriesBusy(true);
     setNotice(null);
-    const created = await client.createWork({
-      kind: 'series',
-      members: seriesMemberDraft,
-      coverAssetId: seriesMemberDraft[0] ?? null,
-    });
-    if (!created.ok) {
-      setCreateSeriesBusy(false);
-      setNotice({ tone: 'error', text: explainStudioFailure(created) });
-      return;
-    }
-    const newSeriesId = created.value.id;
-    let titleError: string | null = null;
-    if (title.length > 0) {
-      const titleRes = await client.saveWork(newSeriesId, { title });
-      if (!titleRes.ok) {
-        titleError = explainStudioFailure(titleRes);
+    try {
+      const created = await client.createWork({
+        kind: 'series',
+        members: seriesMemberDraft,
+        coverAssetId: seriesMemberDraft[0] ?? null,
+      });
+      if (!aliveRef.current) {
+        return;
       }
-    }
-
-    let blocked = 0;
-    let collectionError: string | null = null;
-    if (!keepSinglesDraft && singleWorkIdsInSeriesDraft.length > 0) {
-      const removableIds = singleWorkIdsInSeriesDraft.filter(
-        (singleId) => (pageTitleListByWork[singleId]?.length ?? 0) === 0,
-      );
-      blocked += singleWorkIdsInSeriesDraft.length - removableIds.length;
-      const deletedIds = new Set<string>();
-      for (const singleId of removableIds) {
-        const delRes = await client.deleteWork(singleId);
-        if (delRes.ok) {
-          deletedIds.add(singleId);
-        } else {
-          blocked += 1;
+      if (!created.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(created) });
+        return;
+      }
+      const newSeriesId = created.value.id;
+      let titleError: string | null = null;
+      if (title.length > 0) {
+        const titleRes = await client.saveWork(newSeriesId, { title }).catch(() => null);
+        if (aliveRef.current && titleRes !== null && !titleRes.ok) {
+          titleError = explainStudioFailure(titleRes);
         }
       }
-      if (deletedIds.size > 0) {
-        for (const col of collections) {
-          if (!col.workIds.some((id) => deletedIds.has(id))) {
-            continue;
+
+      let blocked = 0;
+      let collectionError: string | null = null;
+      if (!keepSinglesDraft && singleWorkIdsInSeriesDraft.length > 0) {
+        const removableIds = singleWorkIdsInSeriesDraft.filter(
+          (singleId) => (pageTitleListByWork[singleId]?.length ?? 0) === 0,
+        );
+        blocked += singleWorkIdsInSeriesDraft.length - removableIds.length;
+        const deletedIds = new Set<string>();
+        for (const singleId of removableIds) {
+          const delRes = await client.deleteWork(singleId).catch(() => null);
+          if (delRes !== null && delRes.ok) {
+            deletedIds.add(singleId);
+          } else {
+            blocked += 1;
           }
-          const nextIds: string[] = [];
-          const seen = new Set<string>();
-          for (const id of col.workIds) {
-            const next = deletedIds.has(id) ? newSeriesId : id;
-            if (!seen.has(next)) {
-              seen.add(next);
-              nextIds.push(next);
+        }
+        if (deletedIds.size > 0) {
+          for (const col of collections) {
+            if (!col.workIds.some((id) => deletedIds.has(id))) {
+              continue;
+            }
+            const nextIds: string[] = [];
+            const seen = new Set<string>();
+            for (const id of col.workIds) {
+              const next = deletedIds.has(id) ? newSeriesId : id;
+              if (!seen.has(next)) {
+                seen.add(next);
+                nextIds.push(next);
+              }
+            }
+            try {
+              const colRes = await client.saveCollection(col.id, { workIds: nextIds });
+              if (aliveRef.current && !colRes.ok && collectionError === null) {
+                collectionError = explainStudioFailure(colRes);
+              }
+            } catch {
+              // 忽略单个合集更新异常，继续处理其余合集
             }
           }
-          const colRes = await client.saveCollection(col.id, { workIds: nextIds });
-          if (!colRes.ok && collectionError === null) {
-            collectionError = explainStudioFailure(colRes);
-          }
         }
       }
-    }
 
-    setCreateSeriesBusy(false);
-    setCreateSeriesOpen(false);
-    setCheckedKeys([]);
-    setSelectedKey(`work:${newSeriesId}`);
-    await refreshData();
-    await props.onImported();
-    if (blocked > 0) {
-      setNotice({
-        tone: 'error',
-        text: copy.media.createSeriesPartialRemoveWarn.replace('{count}', String(blocked)),
-      });
-    } else if (titleError !== null) {
-      setNotice({ tone: 'error', text: titleError });
-    } else if (collectionError !== null) {
-      setNotice({ tone: 'error', text: collectionError });
-    } else {
-      props.onOpenWork(newSeriesId);
+      if (!aliveRef.current) {
+        return;
+      }
+      setCreateSeriesOpen(false);
+      setCheckedKeys([]);
+      lastCheckedKeyRef.current = null;
+      setSelectedKey(`work:${newSeriesId}`);
+      await refreshData();
+      await Promise.resolve(props.onImported()).catch(() => undefined);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (blocked > 0) {
+        setNotice({
+          tone: 'error',
+          text: copy.media.createSeriesPartialRemoveWarn.replace('{count}', String(blocked)),
+        });
+      } else if (titleError !== null) {
+        setNotice({ tone: 'error', text: titleError });
+      } else if (collectionError !== null) {
+        setNotice({ tone: 'error', text: collectionError });
+      } else {
+        onOpenWork(newSeriesId);
+      }
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
+    } finally {
+      createSeriesBusyRef.current = false;
+      if (aliveRef.current) {
+        setCreateSeriesBusy(false);
+      }
     }
   };
 
   const handleConfirmDeleteWork = async (): Promise<void> => {
-    if (readOnly || deleteTarget === null || busyAction) {
+    if (readOnly || deleteTarget === null || busyAction || busyActionRef.current) {
       return;
     }
+    const targetWorkId = deleteTarget.workId;
+    const targetKey = `work:${targetWorkId}`;
+    const targetMode = deleteTarget.mode;
+    busyActionRef.current = true;
     setBusyAction(true);
-    const res = await client.deleteWork(deleteTarget.workId);
-    setBusyAction(false);
-    if (!res.ok) {
-      if (res.errorKind === 'precondition' && res.paths !== undefined && res.paths.length > 0) {
-        setDeleteBlockedPaths(res.paths);
+    try {
+      const res = await client.deleteWork(targetWorkId);
+      if (!aliveRef.current) {
         return;
       }
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
+      if (!res.ok) {
+        if (res.errorKind === 'precondition' && res.paths !== undefined && res.paths.length > 0) {
+          setDeleteBlockedPaths(res.paths);
+          return;
+        }
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        setDeleteTarget(null);
+        setDeleteBlockedPaths([]);
+        return;
+      }
+      const deletedMeta = workMetaById[targetWorkId];
+      const fallbackAssetKey =
+        targetMode === 'demote-single' && deletedMeta?.assetId
+          ? `asset:${deletedMeta.assetId}`
+          : null;
       setDeleteTarget(null);
       setDeleteBlockedPaths([]);
-      return;
+      setSelectedKey(fallbackAssetKey);
+      setCheckedKeys((prev) => prev.filter((key) => key !== targetKey));
+      if (lastCheckedKeyRef.current === targetKey) {
+        lastCheckedKeyRef.current = null;
+      }
+      setWorkMetaById((prev) => {
+        if (!(targetWorkId in prev)) {
+          return prev;
+        }
+        const next = { ...prev };
+        delete next[targetWorkId];
+        return next;
+      });
+      setNotice({
+        tone: 'ok',
+        text:
+          targetMode === 'demote-single' ? text.demotedSingleNotice : text.dissolvedSeriesNotice,
+      });
+      await refreshData();
+      void props.onImported();
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+        setDeleteTarget(null);
+        setDeleteBlockedPaths([]);
+      }
+    } finally {
+      busyActionRef.current = false;
+      if (aliveRef.current) {
+        setBusyAction(false);
+      }
     }
-    const deletedMeta = workMetaById[deleteTarget.workId];
-    const fallbackAssetKey =
-      deleteTarget.mode === 'demote-single' && deletedMeta?.assetId
-        ? `asset:${deletedMeta.assetId}`
-        : null;
-    setDeleteTarget(null);
-    setDeleteBlockedPaths([]);
-    setSelectedKey(fallbackAssetKey);
-    setNotice({
-      tone: 'ok',
-      text:
-        deleteTarget.mode === 'demote-single'
-          ? text.demotedSingleNotice
-          : text.dissolvedSeriesNotice,
-    });
-    await refreshData();
-    void props.onImported();
   };
 
   // 批量操作栏逻辑
@@ -1755,32 +2533,47 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     readonly locationName?: Readonly<Record<string, string>>;
     readonly text?: Readonly<Record<string, string>>;
   }): Promise<boolean> => {
-    if (readOnly || checkedPhotoIdsForSeries.length === 0 || busyAction) {
+    if (readOnly || checkedPhotoIdsForSeries.length === 0 || busyAction || busyActionRef.current) {
       return false;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
     setNotice(null);
-    const resolvedIds = await resolveCheckedPhotoIds();
-    const res = await client.batchUpdateAssets({
-      ids: resolvedIds,
-      ...patch,
-    });
-    setBusyAction(false);
-    if (!res.ok) {
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
+    try {
+      const resolvedIds = await resolveCheckedPhotoIds();
+      const res = await client.batchUpdateAssets({
+        ids: resolvedIds,
+        ...patch,
+      });
+      if (!aliveRef.current) {
+        return res.ok;
+      }
+      if (!res.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        return false;
+      }
+      setNotice({
+        tone: 'ok',
+        text: messages.culling.batchDoneSummary.replace(
+          '{count}',
+          String(res.value.updatedIds.length),
+        ),
+      });
+      invalidateAssetDetails(res.value.updatedIds.length > 0 ? res.value.updatedIds : resolvedIds);
+      await refreshData({ skipPages: true, skipWorkMeta: true });
+      void props.onImported();
+      return true;
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
       return false;
+    } finally {
+      busyActionRef.current = false;
+      if (aliveRef.current) {
+        setBusyAction(false);
+      }
     }
-    setNotice({
-      tone: 'ok',
-      text: messages.culling.batchDoneSummary.replace(
-        '{count}',
-        String(res.value.updatedIds.length),
-      ),
-    });
-    invalidateAssetDetails(res.value.updatedIds.length > 0 ? res.value.updatedIds : resolvedIds);
-    await refreshData({ skipPages: true, skipWorkMeta: true });
-    void props.onImported();
-    return true;
   };
 
   const handleSubmitBatchMeta = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
@@ -1802,7 +2595,7 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       ...(locPatch === undefined ? {} : { locationName: locPatch }),
       ...(textPatch === undefined ? {} : { text: textPatch }),
     });
-    if (ok) {
+    if (ok && aliveRef.current) {
       setBatchMetaOpen(false);
       setBatchLocationDraft('');
       setBatchCaptionDraft('');
@@ -1814,17 +2607,28 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
     const assetIds = checkedRawItems
       .map((it) => it.asset?.id)
       .filter((id): id is string => id !== undefined);
-    if (readOnly || !libraryLoaded || assetIds.length === 0 || busyAction) {
+    if (
+      readOnly ||
+      !libraryLoaded ||
+      assetIds.length === 0 ||
+      busyAction ||
+      busyActionRef.current
+    ) {
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
     try {
       const res = await client.batchCreateWorks({ mode: 'single', assetIds });
+      if (!aliveRef.current) {
+        return;
+      }
       if (!res.ok) {
         setNotice({ tone: 'error', text: explainStudioFailure(res) });
         return;
       }
       setCheckedKeys([]);
+      lastCheckedKeyRef.current = null;
       setNotice({
         tone: 'ok',
         text: messages.culling.batchWorksSummary
@@ -1832,8 +2636,13 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           .replace('{skipped}', String(res.value.skippedAssetIds.length)),
       });
       await refreshData();
-      await props.onImported();
+      await Promise.resolve(props.onImported()).catch(() => undefined);
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
     } finally {
+      busyActionRef.current = false;
       if (aliveRef.current) {
         setBusyAction(false);
       }
@@ -1841,143 +2650,273 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
   };
 
   const handleBatchRemoveCollection = async (collectionId: string): Promise<void> => {
-    if (readOnly || collectionId.length === 0 || checkedWorkItems.length === 0 || busyAction) {
+    if (
+      readOnly ||
+      collectionId.length === 0 ||
+      checkedWorkItems.length === 0 ||
+      busyAction ||
+      busyActionRef.current
+    ) {
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
-    const workIds = checkedWorkItems
-      .map((it) => it.work?.id)
-      .filter((id): id is string => id !== undefined);
-    const res = await client.removeFromCollection({ collectionId, workIds });
-    setBusyAction(false);
-    if (!res.ok) {
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
-      return;
+    try {
+      const workIds = checkedWorkItems
+        .map((it) => it.work?.id)
+        .filter((id): id is string => id !== undefined);
+      const res = await client.removeFromCollection({ collectionId, workIds });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        return;
+      }
+      setCheckedKeys([]);
+      lastCheckedKeyRef.current = null;
+      setNotice({
+        tone: 'ok',
+        text: messages.culling.batchRemovedSummary.replace(
+          '{count}',
+          String(res.value.removedIds.length),
+        ),
+      });
+      await refreshData();
+      void props.onImported();
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
+    } finally {
+      busyActionRef.current = false;
+      if (aliveRef.current) {
+        setBusyAction(false);
+      }
     }
-    setCheckedKeys([]);
-    setNotice({
-      tone: 'ok',
-      text: messages.culling.batchRemovedSummary.replace(
-        '{count}',
-        String(res.value.removedIds.length),
-      ),
-    });
-    await refreshData();
-    void props.onImported();
   };
 
   const handleBatchAssignCollection = async (collectionId: string): Promise<void> => {
-    if (readOnly || collectionId.length === 0 || checkedWorkItems.length === 0 || busyAction) {
+    if (
+      readOnly ||
+      collectionId.length === 0 ||
+      checkedWorkItems.length === 0 ||
+      busyAction ||
+      busyActionRef.current
+    ) {
       return;
     }
+    busyActionRef.current = true;
     setBusyAction(true);
-    const workIds = checkedWorkItems
-      .map((it) => it.work?.id)
-      .filter((id): id is string => id !== undefined);
-    const res = await client.assignTopic({ collectionId, mode: 'works', ids: workIds });
-    setBusyAction(false);
-    if (!res.ok) {
-      setNotice({ tone: 'error', text: explainStudioFailure(res) });
-      return;
+    try {
+      const workIds = checkedWorkItems
+        .map((it) => it.work?.id)
+        .filter((id): id is string => id !== undefined);
+      const res = await client.assignTopic({ collectionId, mode: 'works', ids: workIds });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setNotice({ tone: 'error', text: explainStudioFailure(res) });
+        return;
+      }
+      setCheckedKeys([]);
+      lastCheckedKeyRef.current = null;
+      setNotice({ tone: 'ok', text: copy.common.saved });
+      await refreshData();
+      void props.onImported();
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'error', text: text.loadFailedFallback });
+      }
+    } finally {
+      busyActionRef.current = false;
+      if (aliveRef.current) {
+        setBusyAction(false);
+      }
     }
-    setCheckedKeys([]);
-    setNotice({ tone: 'ok', text: copy.common.saved });
-    await refreshData();
-    void props.onImported();
   };
 
   const handleBatchToggleWithdrawn = async (): Promise<void> => {
-    if (readOnly || checkedWorkItems.length === 0 || busyAction) {
+    if (readOnly || checkedWorkItems.length === 0 || busyAction || busyActionRef.current) {
       return;
     }
     const nextWithdrawn = !checkedAllWithdrawn;
+    busyActionRef.current = true;
     setBusyAction(true);
     let succeededCount = 0;
     const failedKeys: string[] = [];
     let firstFailure: Parameters<typeof explainStudioFailure>[0] | null = null;
-    for (const it of checkedWorkItems) {
-      if (it.work === null) {
-        continue;
-      }
-      try {
-        const res = await client.saveWork(it.work.id, { withdrawn: nextWithdrawn });
-        if (res.ok) {
-          succeededCount += 1;
-        } else {
+    try {
+      for (const it of checkedWorkItems) {
+        if (it.work === null) {
+          continue;
+        }
+        try {
+          const res = await client.saveWork(it.work.id, { withdrawn: nextWithdrawn });
+          if (res.ok) {
+            succeededCount += 1;
+          } else {
+            failedKeys.push(it.key);
+            if (firstFailure === null) {
+              firstFailure = res;
+            }
+          }
+        } catch {
           failedKeys.push(it.key);
           if (firstFailure === null) {
-            firstFailure = res;
+            firstFailure = { ok: false, errorKind: 'env' };
           }
         }
-      } catch {
-        failedKeys.push(it.key);
-        if (firstFailure === null) {
-          firstFailure = { ok: false, errorKind: 'env' };
-        }
       }
-    }
-    setBusyAction(false);
-    setCheckedKeys(failedKeys);
-    if (firstFailure !== null && succeededCount > 0) {
-      setNotice({
-        tone: 'error',
-        text: interpolate(text.batchWithdrawnPartial, {
-          succeeded: succeededCount,
-          failed: failedKeys.length,
-          reason: explainStudioFailure(firstFailure),
-        }),
-      });
-    } else if (firstFailure !== null) {
-      setNotice({ tone: 'error', text: explainStudioFailure(firstFailure) });
-    } else if (succeededCount > 0) {
-      setNotice({
-        tone: 'ok',
-        text: interpolate(nextWithdrawn ? text.batchWithdrawnDone : text.batchPublishedDone, {
-          count: succeededCount,
-        }),
-      });
-    }
-    if (succeededCount > 0) {
-      await refreshData();
-      void props.onImported();
+      if (!aliveRef.current) {
+        return;
+      }
+      setCheckedKeys(failedKeys);
+      if (failedKeys.length === 0) {
+        lastCheckedKeyRef.current = null;
+      }
+      if (firstFailure !== null && succeededCount > 0) {
+        setNotice({
+          tone: 'error',
+          text: interpolate(text.batchWithdrawnPartial, {
+            succeeded: succeededCount,
+            failed: failedKeys.length,
+            reason: explainStudioFailure(firstFailure),
+          }),
+        });
+      } else if (firstFailure !== null) {
+        setNotice({ tone: 'error', text: explainStudioFailure(firstFailure) });
+      } else if (succeededCount > 0) {
+        setNotice({
+          tone: 'ok',
+          text: interpolate(nextWithdrawn ? text.batchWithdrawnDone : text.batchPublishedDone, {
+            count: succeededCount,
+          }),
+        });
+      }
+      if (succeededCount > 0) {
+        await refreshData();
+        void props.onImported();
+      }
+    } finally {
+      busyActionRef.current = false;
+      if (aliveRef.current) {
+        setBusyAction(false);
+      }
     }
   };
 
-  const resetFilters = (): void => {
-    props.onTabChange('all');
+  const resetFilters = useCallback((): void => {
+    setUrgentKind('all');
+    prevPropKindRef.current = 'all';
     setStatusFilter('all');
     setAspectFilter('all');
     setMinRatingFilter(0);
     setPickFlagFilter('all');
     setQuery('');
-  };
+    startTransition(() => {
+      setContentKind('all');
+    });
+    onTabChange('all');
+  }, [onTabChange]);
 
   const hasVisibleFilters =
-    effectiveKind !== 'all' ||
+    contentKind !== 'all' ||
     statusFilter !== 'all' ||
     aspectFilter !== 'all' ||
     minRatingFilter !== 0 ||
     pickFlagFilter !== 'all' ||
     query.trim().length > 0;
 
+  const isZeroDataEmpty = allItems.length === 0 && libraryLoadError === null;
+
   const kindTabsFluid = useFluidTabIndicator<HTMLDivElement>({
     mode: 'stretchy-pill',
-    activeKey: effectiveKind,
+    activeKey: urgentKind,
     activeSelector: '[aria-selected="true"]',
-    layoutKey: `${lang}:${allItems.length}:${singleCount}:${seriesCount}:${rawCount}`,
+    layoutKey: `${lang}:${String(initialHydrated)}:${allItems.length}:${singleCount}:${seriesCount}:${rawCount}`,
   });
 
   const viewModeFluid = useFluidTabIndicator<HTMLDivElement>({
     mode: 'ink-drop',
-    activeKey: viewMode,
+    activeKey: urgentViewMode,
     activeSelector: '[aria-pressed="true"]',
     layoutKey: lang,
   });
 
+  const inspectorActionsRef = useRef({
+    handleCreateSingle,
+    handleRevealAsset,
+    handleSaveAssetMeta,
+    handleSaveAssetPatch,
+    handleSaveWorkMeta,
+    handleToggleWorkCollection,
+    handleUpdateAssetCulling,
+  });
+  useEffect(() => {
+    inspectorActionsRef.current = {
+      handleCreateSingle,
+      handleRevealAsset,
+      handleSaveAssetMeta,
+      handleSaveAssetPatch,
+      handleSaveWorkMeta,
+      handleToggleWorkCollection,
+      handleUpdateAssetCulling,
+    };
+  });
+  const stableCreateSingle = useCallback(
+    (assetId: string) => inspectorActionsRef.current.handleCreateSingle(assetId),
+    [],
+  );
+  const stableOpenSwapPhoto = useCallback((workId: string, currentAssetId: string | null) => {
+    setSwapPhotoTarget({ workId, currentAssetId });
+  }, []);
+  const stableRequestDeleteWork = useCallback(
+    (workId: string, mode: 'demote-single' | 'dissolve-series', workTitle: string) => {
+      setDeleteBlockedPaths([]);
+      setDeleteTarget({ workId, mode, workTitle });
+    },
+    [],
+  );
+  const stableRevealAsset = useCallback(
+    (relativePath: string) => inspectorActionsRef.current.handleRevealAsset(relativePath),
+    [],
+  );
+  const stableSaveAssetMeta = useCallback(
+    (assetId: string, locationText: string, captionText: string) =>
+      inspectorActionsRef.current.handleSaveAssetMeta(assetId, locationText, captionText),
+    [],
+  );
+  const stableSaveAssetPatch = useCallback(
+    (assetId: string, patch: SaveAssetPatch) =>
+      inspectorActionsRef.current.handleSaveAssetPatch(assetId, patch),
+    [],
+  );
+  const stableSaveWorkMeta = useCallback(
+    (workId: string, patch: Readonly<Record<string, unknown>>) =>
+      inspectorActionsRef.current.handleSaveWorkMeta(workId, patch),
+    [],
+  );
+  const stableToggleWorkCollection = useCallback(
+    (workId: string, collectionId: string, member: boolean) =>
+      inspectorActionsRef.current.handleToggleWorkCollection(workId, collectionId, member),
+    [],
+  );
+  const stableUpdateCulling = useCallback(
+    (assetId: string, patch: CullingPatch) =>
+      inspectorActionsRef.current.handleUpdateAssetCulling(assetId, patch),
+    [],
+  );
+  const inspectorLocales = useMemo(
+    () => props.locales ?? loadedLocales,
+    [loadedLocales, props.locales],
+  );
+
   return (
     <div
       className="media-browse-pane"
-      data-media-kind={effectiveKind}
+      data-media-kind={urgentKind}
       data-psb="media-page"
       id="view-media"
       ref={rootRef}
@@ -2001,17 +2940,19 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             ] as const
           ).map((tab) => (
             <button
-              aria-selected={effectiveKind === tab.id}
+              aria-selected={urgentKind === tab.id}
               className="media-seg-btn"
               data-media-kind={tab.id}
               data-psb={`media-tab-${tab.id}`}
               key={tab.id}
-              onClick={() => props.onTabChange(tab.id)}
+              onClick={() => handleSelectKindTab(tab.id)}
               role="tab"
               type="button"
             >
               <span>{tab.label}</span>
-              <span className="media-seg-cnt num">{tab.count}</span>
+              <span aria-busy={!initialHydrated ? 'true' : undefined} className="media-seg-cnt num">
+                {initialHydrated ? tab.count : '—'}
+              </span>
             </button>
           ))}
         </div>
@@ -2034,10 +2975,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             data-psb="set-ai-focus"
             disabled={readOnly || activeItem === null || focusBusy}
             onClick={() => {
-              if (readOnly || activeItem === null || focusBusy) {
+              if (readOnly || activeItem === null || focusBusy || focusBusyRef.current) {
                 return;
               }
-              setFocusBusy(true);
               const payload =
                 activeItem.work !== null
                   ? {
@@ -2054,19 +2994,31 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                       }
                     : null;
               if (payload === null) {
-                setFocusBusy(false);
                 return;
               }
+              focusBusyRef.current = true;
+              setFocusBusy(true);
               void setCollabFocus(payload)
                 .then((res) => {
+                  if (!aliveRef.current) {
+                    return;
+                  }
                   if (res.ok) {
                     setNotice({ tone: 'ok', text: text.focusUpdated });
                   } else {
                     setNotice({ tone: 'error', text: explainStudioFailure(res) });
                   }
                 })
+                .catch(() => {
+                  if (aliveRef.current) {
+                    setNotice({ tone: 'error', text: text.loadFailedFallback });
+                  }
+                })
                 .finally(() => {
-                  setFocusBusy(false);
+                  focusBusyRef.current = false;
+                  if (aliveRef.current) {
+                    setFocusBusy(false);
+                  }
                 });
             }}
             type="button"
@@ -2088,7 +3040,9 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
 
           <a
             className={
-              validCheckedKeys.length > 0 || allItems.length === 0
+              validCheckedKeys.length > 0 ||
+              allItems.length === 0 ||
+              (inspectorDirty && !inspectorCollapsed)
                 ? 'btn btn-with-icon'
                 : 'btn btn-primary btn-with-icon'
             }
@@ -2099,23 +3053,47 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
             <span>{copy.media.importAction}</span>
           </a>
 
-          <button
-            aria-label={text.toggleInspectorAria}
-            aria-pressed={inspectorCollapsed}
-            className="pane-fold-btn"
-            data-psb="media-fold-inspector"
-            onClick={() => setInspectorCollapsed((prev) => !prev)}
-            title={text.toggleInspectorAria}
-            type="button"
-          >
-            <PanelRightIcon size={16} />
-          </button>
+          {!isZeroDataEmpty ? (
+            <Tooltip content={text.toggleInspectorAria}>
+              <button
+                aria-label={text.toggleInspectorAria}
+                aria-pressed={inspectorCollapsed}
+                className="pane-fold-btn"
+                data-psb="media-fold-inspector"
+                onClick={() => setInspectorCollapsed((prev) => !prev)}
+                type="button"
+              >
+                <PanelRightIcon size={16} />
+              </button>
+            </Tooltip>
+          ) : null}
         </div>
       </div>
 
       {readOnly ? (
         <div className="media-readonly-banner" data-psb="media-readonly-banner" role="status">
           <span>{copy.common.readonlyBanner}</span>
+        </div>
+      ) : null}
+
+      {libraryLoadError !== null ? (
+        <div
+          className="media-notice-banner"
+          data-psb="media-load-error"
+          data-tone="error"
+          role="alert"
+        >
+          <span>{libraryLoadError}</span>
+          <button
+            className="btn btn-sm btn-with-icon"
+            data-psb="media-load-retry"
+            disabled={retryingLoad}
+            onClick={() => void handleRetryLoad()}
+            type="button"
+          >
+            <RefreshIcon size={14} />
+            <span>{text.retryLoadBtn}</span>
+          </button>
         </div>
       ) : null}
 
@@ -2138,431 +3116,215 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
       ) : null}
 
       {/* 主体：左 筛选栏 + 网格/列表区，右 常驻快速编辑与属性栏 */}
-      <div className="media-workspace" data-right-collapsed={String(inspectorCollapsed)}>
+      <div
+        className="media-workspace"
+        data-empty={isZeroDataEmpty ? 'true' : undefined}
+        data-right-collapsed={String(inspectorCollapsed || isZeroDataEmpty)}
+      >
         <section aria-label={text.listRegionAria} className="media-stage-col">
-          {/* 第二行：搜索 + 状态/画幅双下拉 + 网格/列表视图切换 */}
-          <div className="media-filter-bar">
-            <input
-              aria-label={text.searchAria}
-              className="field-input media-search-input"
-              data-psb="media-search"
-              onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
-              placeholder={text.searchPlaceholder}
-              type="search"
-              value={query}
-            />
-
-            <div aria-label={text.filtersToolbarAria} className="tb-cluster" role="toolbar">
-              <Select
-                className="media-filter-select"
-                dataPsb="media-filter-status"
-                disabled={effectiveKind === 'raw'}
-                label={text.statusFilterAria}
-                onValueChange={(nextValue) => setStatusFilter(nextValue as UnifiedStatusFilter)}
-                options={[
-                  { value: 'all', label: text.statusAll },
-                  { value: 'public', label: text.statusPublic },
-                  { value: 'withdrawn', label: text.statusHidden },
-                ]}
-                size="sm"
-                value={statusFilter}
-                variant="pill"
+          {/* 第二行：搜索 + 状态/画幅双下拉 + 网格/列表视图切换（0 照片空态隐藏筛选条避免视觉噪音） */}
+          {!isZeroDataEmpty ? (
+            <div className="media-filter-bar">
+              <input
+                aria-label={text.searchAria}
+                className="field-input media-search-input"
+                data-psb="media-search"
+                onChange={(event: ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}
+                placeholder={text.searchPlaceholder}
+                type="search"
+                value={query}
               />
 
-              <Select
-                className="media-filter-select"
-                dataPsb="media-filter-aspect"
-                label={text.aspectFilterAria}
-                onValueChange={(nextValue) => setAspectFilter(nextValue as UnifiedAspectFilter)}
-                options={[
-                  { value: 'all', label: text.aspectAll },
-                  { value: 'land', label: text.aspectLand },
-                  { value: 'port', label: text.aspectPort },
-                  { value: 'square', label: text.aspectSquare },
-                ]}
-                size="sm"
-                value={aspectFilter}
-                variant="pill"
-              />
+              <div aria-label={text.filtersToolbarAria} className="tb-cluster" role="toolbar">
+                <Select
+                  className="media-filter-select"
+                  dataPsb="media-filter-status"
+                  disabled={urgentKind === 'raw'}
+                  label={text.statusFilterAria}
+                  onValueChange={(nextValue) => setStatusFilter(nextValue as UnifiedStatusFilter)}
+                  options={[
+                    { value: 'all', label: text.statusAll },
+                    { value: 'public', label: text.statusPublic },
+                    { value: 'withdrawn', label: text.statusHidden },
+                  ]}
+                  size="sm"
+                  value={statusFilter}
+                  variant="pill"
+                />
 
-              <Select
-                className="media-filter-select"
-                dataPsb="media-filter-rating"
-                label={messages.culling.ratingLabel}
-                onValueChange={(nextValue) =>
-                  setMinRatingFilter(Number(nextValue) as UnifiedMinRatingFilter)
-                }
-                options={[
-                  { value: '0', label: messages.culling.filterRatingAll },
-                  { value: '3', label: messages.culling.filterRating3Plus },
-                  { value: '4', label: messages.culling.filterRating4Plus },
-                  { value: '5', label: messages.culling.filterRating5 },
-                ]}
-                size="sm"
-                value={String(minRatingFilter)}
-                variant="pill"
-              />
+                <Select
+                  className="media-filter-select"
+                  dataPsb="media-filter-aspect"
+                  label={text.aspectFilterAria}
+                  onValueChange={(nextValue) => setAspectFilter(nextValue as UnifiedAspectFilter)}
+                  options={[
+                    { value: 'all', label: text.aspectAll },
+                    { value: 'land', label: text.aspectLand },
+                    { value: 'port', label: text.aspectPort },
+                    { value: 'square', label: text.aspectSquare },
+                  ]}
+                  size="sm"
+                  value={aspectFilter}
+                  variant="pill"
+                />
 
-              <Select
-                className="media-filter-select"
-                dataPsb="media-filter-flag"
-                label={messages.culling.pickLabel}
-                onValueChange={(nextValue) => setPickFlagFilter(nextValue as UnifiedPickFlagFilter)}
-                options={[
-                  { value: 'all', label: messages.culling.filterFlagAll },
-                  { value: 'picked', label: messages.culling.filterFlagPicked },
-                  { value: 'not-rejected', label: messages.culling.filterFlagNotRejected },
-                  { value: 'rejected', label: messages.culling.filterFlagRejected },
-                  { value: 'unflagged', label: messages.culling.filterFlagUnflagged },
-                ]}
-                size="sm"
-                value={pickFlagFilter}
-                variant="pill"
-              />
+                <Select
+                  className="media-filter-select"
+                  dataPsb="media-filter-rating"
+                  label={messages.culling.ratingLabel}
+                  onValueChange={(nextValue) =>
+                    setMinRatingFilter(Number(nextValue) as UnifiedMinRatingFilter)
+                  }
+                  options={[
+                    { value: '0', label: messages.culling.filterRatingAll },
+                    { value: '3', label: messages.culling.filterRating3Plus },
+                    { value: '4', label: messages.culling.filterRating4Plus },
+                    { value: '5', label: messages.culling.filterRating5 },
+                  ]}
+                  size="sm"
+                  value={String(minRatingFilter)}
+                  variant="pill"
+                />
 
-              <button
-                className="btn btn-sm"
-                data-psb="media-select-all"
-                disabled={visibleItems.length === 0}
-                onClick={handleSelectAllFiltered}
-                type="button"
-              >
-                {messages.culling.selectAllFiltered}
-              </button>
+                <Select
+                  className="media-filter-select"
+                  dataPsb="media-filter-flag"
+                  label={messages.culling.pickLabel}
+                  onValueChange={(nextValue) =>
+                    setPickFlagFilter(nextValue as UnifiedPickFlagFilter)
+                  }
+                  options={[
+                    { value: 'all', label: messages.culling.filterFlagAll },
+                    { value: 'picked', label: messages.culling.filterFlagPicked },
+                    { value: 'not-rejected', label: messages.culling.filterFlagNotRejected },
+                    { value: 'rejected', label: messages.culling.filterFlagRejected },
+                    { value: 'unflagged', label: messages.culling.filterFlagUnflagged },
+                  ]}
+                  size="sm"
+                  value={pickFlagFilter}
+                  variant="pill"
+                />
 
-              {validCheckedKeys.length > 0 ? (
                 <button
                   className="btn btn-sm"
-                  data-psb="media-invert-select"
-                  onClick={handleInvertSelection}
+                  data-psb="media-select-all"
+                  disabled={visibleItems.length === 0}
+                  onClick={handleSelectAllFiltered}
                   type="button"
                 >
-                  {messages.culling.invertSelection}
+                  {messages.culling.selectAllFiltered}
                 </button>
-              ) : null}
 
-              <div
-                {...viewModeFluid.railProps}
-                aria-label={text.viewModeAria}
-                className="icon-group"
-                role="group"
-              >
-                {viewModeFluid.indicator}
-                <button
-                  aria-label={text.viewGrid}
-                  aria-pressed={viewMode === 'grid'}
-                  className="icon-btn"
-                  data-media-view="grid"
-                  data-psb="media-view-grid"
-                  onClick={() => setViewMode('grid')}
-                  title={text.viewGrid}
-                  type="button"
-                >
-                  <GridIcon size={16} />
-                </button>
-                <button
-                  aria-label={text.viewList}
-                  aria-pressed={viewMode === 'list'}
-                  className="icon-btn"
-                  data-media-view="list"
-                  data-psb="media-view-list"
-                  onClick={() => setViewMode('list')}
-                  title={text.viewList}
-                  type="button"
-                >
-                  <ListIcon size={16} />
-                </button>
-              </div>
-            </div>
-          </div>
-
-          <div className="media-scroll">
-            {allItems.length === 0 ? (
-              <div className="media-empty" data-psb="media-empty">
-                <div aria-hidden="true" className="psb-empty-state-icon">
-                  <ImportPhotoIcon size={36} weight="duotone" />
-                </div>
-                <div>{text.emptyTitle}</div>
-                <a
-                  className="btn btn-primary"
-                  data-psb="empty-state-action"
-                  href={routeToHash('import')}
-                >
-                  {text.emptyAction}
-                </a>
-              </div>
-            ) : visibleItems.length === 0 ? (
-              <div className="media-empty" data-psb="media-no-match">
-                <div>{text.noMatchTitle}</div>
-                {hasVisibleFilters ? (
+                {validCheckedKeys.length > 0 ? (
                   <button
-                    className="btn"
-                    data-psb="media-reset-filters"
-                    onClick={resetFilters}
+                    className="btn btn-sm"
+                    data-psb="media-invert-select"
+                    onClick={handleInvertSelection}
                     type="button"
                   >
-                    {text.resetFilters}
+                    {messages.culling.invertSelection}
                   </button>
                 ) : null}
-              </div>
-            ) : viewMode === 'grid' ? (
-              <div
-                className="media-grid"
-                data-psb="media-grid"
-                data-selecting={String(validCheckedKeys.length > 0)}
-              >
-                {visibleItems.map((item) => {
-                  const isActive = activeItem?.key === item.key;
-                  const isChecked = validCheckedKeys.includes(item.key);
-                  const openItemDetail = (): void => {
-                    if (item.itemType === 'series' && item.work !== null) {
-                      props.onOpenWork(item.work.id);
-                    } else if (item.asset !== null) {
-                      const idx = visiblePhotoAssets.findIndex((a) => a.id === item.asset?.id);
-                      handleOpenLightbox(
-                        visiblePhotoAssets.length > 0 ? visiblePhotoAssets : [item.asset],
-                        idx >= 0 ? idx : 0,
-                      );
-                    }
-                  };
-                  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      openItemDetail();
-                    } else if (event.key === ' ') {
-                      event.preventDefault();
-                      selectTile(item.key);
-                    }
-                  };
-                  return (
-                    <div
-                      aria-label={item.title}
-                      className="media-tile"
-                      data-active={String(isActive)}
-                      data-checked={String(isChecked)}
-                      data-key={item.key}
-                      data-kind={item.itemType}
-                      data-psb="media-tile"
-                      data-rejected={String(item.pickFlag === 'rejected')}
-                      key={item.key}
-                      onClick={(event) => {
-                        if (event.shiftKey) {
-                          toggleCheckedKey(item.key, true);
-                        }
-                        selectTile(item.key);
-                      }}
-                      onDoubleClick={openItemDetail}
-                      onKeyDown={handleKeyDown}
-                      tabIndex={0}
+
+                <div
+                  {...viewModeFluid.railProps}
+                  aria-label={text.viewModeAria}
+                  className="icon-group"
+                  role="group"
+                >
+                  {viewModeFluid.indicator}
+                  <Tooltip content={text.viewGrid}>
+                    <button
+                      aria-label={text.viewGrid}
+                      aria-pressed={urgentViewMode === 'grid'}
+                      className="icon-btn"
+                      data-media-view="grid"
+                      data-psb="media-view-grid"
+                      onClick={() => handleSelectViewMode('grid')}
+                      type="button"
                     >
-                      <div className="media-tile-frame">
-                        <MediaThumbImage
-                          alt={item.title}
-                          assetId={item.coverAssetId}
-                          mime={item.asset?.mime}
-                          objectPosition={focalPointToObjectPosition(item.asset?.focalPoint)}
-                          width={480}
-                        />
-                        <button
-                          aria-label={`${isChecked ? text.uncheckAction : text.checkAction} ${item.title}`}
-                          aria-pressed={isChecked}
-                          className="media-tile-check"
-                          data-psb="media-tile-check"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            toggleCheckedKey(item.key, event.shiftKey);
-                          }}
-                          type="button"
-                        >
-                          {isChecked ? <CheckIcon size={12} /> : null}
-                        </button>
-                        <CullingCornerBadges pickFlag={item.pickFlag} rating={item.rating} />
-                        {item.itemType === 'series' || item.itemType === 'raw' || item.withdrawn ? (
-                          <div className="media-tile-badges">
-                            {item.itemType === 'series' ? (
-                              <span className="media-badge">
-                                <SeriesIcon size={12} />
-                                <span>
-                                  {interpolate(text.seriesBadgeCount, {
-                                    count: item.seriesCount,
-                                  })}
-                                </span>
-                              </span>
-                            ) : item.itemType === 'raw' ? (
-                              <span className="media-badge media-badge-raw">{text.badgeRaw}</span>
-                            ) : null}
-                            {item.withdrawn ? (
-                              <span className="media-badge media-badge-warn">
-                                {text.badgeHidden}
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-                      </div>
-                      <div className="media-tile-title" title={item.title}>
-                        {item.title}
-                      </div>
-                      <div className="media-tile-sub">
-                        <span className="media-tile-sub-left">{item.subtitleLeft}</span>
-                        <span className="media-tile-sub-right num">{item.subtitleRight}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            ) : (
-              <>
-                <div className="media-list-head">
-                  <span />
-                  <span>{text.colThumb}</span>
-                  <span>{text.colName}</span>
-                  <span>{text.colKind}</span>
-                  <span>{text.colCollectionRef}</span>
-                  <span>{text.colStatus}</span>
-                  <span className="media-col-date">{text.colDateDim}</span>
-                  <span />
+                      <GridIcon size={16} />
+                    </button>
+                  </Tooltip>
+                  <Tooltip content={text.viewList}>
+                    <button
+                      aria-label={text.viewList}
+                      aria-pressed={urgentViewMode === 'list'}
+                      className="icon-btn"
+                      data-media-view="list"
+                      data-psb="media-view-list"
+                      onClick={() => handleSelectViewMode('list')}
+                      type="button"
+                    >
+                      <ListIcon size={16} />
+                    </button>
+                  </Tooltip>
                 </div>
-                <ul className="media-list" data-psb="media-list">
-                  {visibleItems.map((item) => {
-                    const isActive = activeItem?.key === item.key;
-                    const isChecked = validCheckedKeys.includes(item.key);
-                    const isSeries = item.itemType === 'series';
-                    const kindText = isSeries
-                      ? interpolate(text.listKindSeries, { count: item.seriesCount })
-                      : item.itemType === 'single'
-                        ? text.listKindSingle
-                        : text.listKindRaw;
-                    const statusText =
-                      item.itemType === 'raw'
-                        ? text.listStatusUnexhibited
-                        : item.withdrawn
-                          ? text.listStatusHidden
-                          : text.listStatusPublished;
-                    const statusColor =
-                      item.itemType === 'raw'
-                        ? 'var(--text-dim)'
-                        : item.withdrawn
-                          ? 'var(--warn)'
-                          : 'var(--gold)';
-                    const openAction = (): void => {
-                      if (isSeries && item.work !== null) {
-                        props.onOpenWork(item.work.id);
-                      } else if (item.asset !== null) {
-                        handleOpenLightbox([item.asset], 0);
-                      }
-                    };
-                    return (
-                      <li
-                        className="media-list-row"
-                        data-active={String(isActive)}
-                        data-key={item.key}
-                        data-psb="media-list-row"
-                        key={item.key}
-                        onClick={() => selectTile(item.key)}
-                        onDoubleClick={openAction}
-                      >
-                        <input
-                          aria-label={`${text.checkAction} ${item.title}`}
-                          checked={isChecked}
-                          className="media-list-chk"
-                          onChange={() => toggleCheckedKey(item.key)}
-                          onClick={(event) => event.stopPropagation()}
-                          type="checkbox"
-                        />
-                        <div className="work-list-thumb">
-                          <MediaThumbImage
-                            alt={item.title}
-                            assetId={item.coverAssetId}
-                            mime={item.asset?.mime}
-                            objectPosition={focalPointToObjectPosition(item.asset?.focalPoint)}
-                            width={480}
-                          />
-                        </div>
-                        <div className="media-list-title" title={item.title}>
-                          {item.title}
-                        </div>
-                        <div className="media-list-cell-muted num">{kindText}</div>
-                        <div className="media-list-cell-muted">{item.subtitleLeft || '—'}</div>
-                        <div className="media-list-cell-muted" style={{ color: statusColor }}>
-                          {statusText}
-                        </div>
-                        <div className="media-list-cell-muted media-col-date num">
-                          {item.subtitleRight}
-                        </div>
-                        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                          <button
-                            aria-label={
-                              isSeries
-                                ? `${text.listActionEditSeries} ${item.title}`
-                                : `${text.listActionPreview} ${item.title}`
-                            }
-                            className="icon-btn icon-btn-sm"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              openAction();
-                            }}
-                            title={isSeries ? text.listActionEditSeries : text.listActionViewLarge}
-                            type="button"
-                          >
-                            {isSeries ? <EditIcon size={14} /> : <ZoomInIcon size={14} />}
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </>
-            )}
+              </div>
+            </div>
+          ) : null}
+
+          <div className="media-scroll">
+            <MediaItemsViewport
+              activeKey={activeItem?.key ?? null}
+              allItemsCount={allItems.length}
+              checkedKeySet={checkedKeySet}
+              hasVisibleFilters={hasVisibleFilters}
+              onOpenDetail={handleOpenGridItemDetail}
+              onOpenListAction={handleOpenListItemAction}
+              onResetFilters={resetFilters}
+              onSelect={handleSelectTile}
+              onToggleCheck={toggleCheckedKey}
+              selecting={validCheckedKeys.length > 0}
+              text={text}
+              viewMode={renderedViewMode}
+              visibleItems={visibleItems}
+            />
           </div>
         </section>
 
-        <MediaInspectorPane
-          assetById={assetById}
-          assetDetail={
-            activeItem?.itemType === 'raw' && activeItem.asset !== null
-              ? (assetDetailById[activeItem.asset.id] ?? null)
-              : null
-          }
-          busyAction={busyAction}
-          canRevealInFolder={canRevealInFolder}
-          collections={collections}
-          item={activeItem}
-          libraryLoaded={libraryLoaded}
-          onCreateSingle={handleCreateSingle}
-          onDirtyChange={(dirty) => {
-            inspectorDirtyRef.current = dirty;
-          }}
-          onOpenLightbox={handleOpenLightbox}
-          onOpenSwapPhoto={(workId, currentAssetId) =>
-            setSwapPhotoTarget({ workId, currentAssetId })
-          }
-          onOpenWorkEditor={props.onOpenWork}
-          onRequestDeleteWork={(workId, mode, workTitle) => {
-            setDeleteBlockedPaths([]);
-            setDeleteTarget({ workId, mode, workTitle });
-          }}
-          onRevealAsset={handleRevealAsset}
-          onSaveAssetMeta={handleSaveAssetMeta}
-          onSaveAssetPatch={handleSaveAssetPatch}
-          onSaveWorkMeta={handleSaveWorkMeta}
-          onToggleWorkCollection={handleToggleWorkCollection}
-          onUpdateCulling={handleUpdateAssetCulling}
-          locales={props.locales ?? loadedLocales}
-          pageTitleListByWork={pageTitleListByWork}
-          readOnly={readOnly}
-          sourceLocale={props.sourceLocale ?? sourceLocale}
-          workMeta={
-            activeItem?.work !== null && activeItem !== null
-              ? (workMetaById[activeItem.work.id] ?? null)
-              : null
-          }
-          workMetaLoading={
-            activeItem !== null &&
-            activeItem.work !== null &&
-            workMetaById[activeItem.work.id] === undefined &&
-            failedWorkIds[activeItem.work.id] !== true
-          }
-        />
+        {!isZeroDataEmpty ? (
+          <MemoMediaInspectorPane
+            assetById={assetById}
+            assetDetail={
+              activeItem?.itemType === 'raw' && activeItem.asset !== null
+                ? (assetDetailById[activeItem.asset.id] ?? null)
+                : null
+            }
+            busyAction={busyAction}
+            canRevealInFolder={canRevealInFolder}
+            collections={collections}
+            item={activeItem}
+            libraryLoaded={libraryLoaded}
+            onCreateSingle={stableCreateSingle}
+            onDirtyChange={handleInspectorDirtyChange}
+            onOpenLightbox={handleOpenLightbox}
+            onOpenSwapPhoto={stableOpenSwapPhoto}
+            onOpenWorkEditor={onOpenWork}
+            onRequestDeleteWork={stableRequestDeleteWork}
+            onRevealAsset={stableRevealAsset}
+            onSaveAssetMeta={stableSaveAssetMeta}
+            onSaveAssetPatch={stableSaveAssetPatch}
+            onSaveWorkMeta={stableSaveWorkMeta}
+            onToggleWorkCollection={stableToggleWorkCollection}
+            onUpdateCulling={stableUpdateCulling}
+            locales={inspectorLocales}
+            pageTitleListByWork={pageTitleListByWork}
+            readOnly={readOnly}
+            sourceLocale={props.sourceLocale ?? sourceLocale}
+            workMeta={
+              activeItem?.work !== null && activeItem !== null
+                ? (workMetaById[activeItem.work.id] ?? null)
+                : null
+            }
+            workMetaLoading={
+              activeItem !== null &&
+              activeItem.work !== null &&
+              workMetaById[activeItem.work.id] === undefined &&
+              failedWorkIds[activeItem.work.id] !== true
+            }
+          />
+        ) : null}
       </div>
 
       {activeItem?.itemType === 'raw' &&
@@ -2742,7 +3504,10 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           <button
             className="btn btn-sm"
             data-psb="batch-clear-check"
-            onClick={() => setCheckedKeys([])}
+            onClick={() => {
+              setCheckedKeys([]);
+              lastCheckedKeyRef.current = null;
+            }}
             type="button"
           >
             {copy.media.clearSelection}
@@ -2778,12 +3543,25 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
               data-psb="batch-meta-modal"
               onCancel={(event) => {
                 event.preventDefault();
-                setBatchMetaOpen(false);
-              }}
-              onClick={(event) => {
-                if (event.target === event.currentTarget) {
+                if (!busyAction) {
                   setBatchMetaOpen(false);
                 }
+              }}
+              onClick={(event) => {
+                const startedInside = batchMetaPointerInsideRef.current;
+                batchMetaPointerInsideRef.current = false;
+                if (!busyAction && !startedInside && event.target === event.currentTarget) {
+                  setBatchMetaOpen(false);
+                }
+              }}
+              onMouseDown={(event) => {
+                batchMetaPointerInsideRef.current = event.target !== event.currentTarget;
+              }}
+              onPointerCancel={() => {
+                batchMetaPointerInsideRef.current = false;
+              }}
+              onPointerDown={(event) => {
+                batchMetaPointerInsideRef.current = event.target !== event.currentTarget;
               }}
             >
               <div className="psb-batch-modal-card">
@@ -2808,15 +3586,15 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
                     type="text"
                     value={batchLocationDraft}
                   />
-                  <label className="psb-cull-toggle">
-                    <input
+                  <div className="psb-cull-toggle">
+                    <Switch
                       checked={batchClearLocation}
+                      dataPsb="batch-meta-clear-location"
                       disabled={readOnly || busyAction}
-                      onChange={(event) => setBatchClearLocation(event.target.checked)}
-                      type="checkbox"
+                      label={messages.culling.batchMetaClearLocation}
+                      onCheckedChange={setBatchClearLocation}
                     />
-                    <span>{messages.culling.batchMetaClearLocation}</span>
-                  </label>
+                  </div>
                   <label className="insp-label" htmlFor="batch-meta-caption">
                     {messages.culling.batchCaptionLabel}
                   </label>
@@ -2885,16 +3663,20 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           currentAssetId={swapPhotoTarget.currentAssetId}
           onClose={() => setSwapPhotoTarget(null)}
           onPick={(nextAssetId) => {
-            if (readOnly) {
+            if (readOnly || busyAction || busyActionRef.current) {
               return;
             }
+            busyActionRef.current = true;
             setBusyAction(true);
-            void handleSaveWorkMeta(swapPhotoTarget.workId, { assetId: nextAssetId }).finally(
-              () => {
-                setBusyAction(false);
-                setSwapPhotoTarget(null);
-              },
-            );
+            void handleSaveWorkMeta(swapPhotoTarget.workId, { assetId: nextAssetId })
+              .catch(() => undefined)
+              .finally(() => {
+                busyActionRef.current = false;
+                if (aliveRef.current) {
+                  setBusyAction(false);
+                  setSwapPhotoTarget(null);
+                }
+              });
           }}
           readOnly={readOnly}
         />
@@ -2923,9 +3705,20 @@ export function MediaHostPage(props: MediaHostPageProps): ReactElement {
           className="psb-safety-backdrop"
           data-psb="media-raw-trash-modal"
           onClick={(event) => {
-            if (event.target === event.currentTarget && !trashTarget.deleting) {
+            const startedInside = trashModalPointerInsideRef.current;
+            trashModalPointerInsideRef.current = false;
+            if (!startedInside && event.target === event.currentTarget && !trashTarget.deleting) {
               setTrashTarget(null);
             }
+          }}
+          onMouseDown={(event) => {
+            trashModalPointerInsideRef.current = event.target !== event.currentTarget;
+          }}
+          onPointerCancel={() => {
+            trashModalPointerInsideRef.current = false;
+          }}
+          onPointerDown={(event) => {
+            trashModalPointerInsideRef.current = event.target !== event.currentTarget;
           }}
           role="dialog"
         >

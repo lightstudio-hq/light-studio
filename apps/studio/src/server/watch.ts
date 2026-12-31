@@ -28,6 +28,7 @@ const IGNORED_ROOTS = [
   '.txn',
   '.trash',
   'exports',
+  '.preview',
   'assets/public',
   'node_modules',
 ] as const;
@@ -75,7 +76,10 @@ export class ProjectWatcher {
     this.pruneExpiredSelfWritten(currentNow);
     const expiry = currentNow + SELF_WRITE_WINDOW_MS;
     for (const rawPath of paths) {
-      const path = rawPath.split('\\').join('/').replace(/^\.\//u, '');
+      const path = normalizeRelativeWatchPath(rawPath);
+      if (path.length === 0) {
+        continue;
+      }
       this.selfWritten.set(path, expiry);
       let parent = dirname(path);
       while (parent.length > 0 && parent !== '.' && parent !== '/') {
@@ -117,7 +121,7 @@ export class ProjectWatcher {
     if (this.stopped || filename === null || filename.length === 0) {
       return;
     }
-    const relative = filename.split('\\').join('/').replace(/^\.\//u, '');
+    const relative = normalizeRelativeWatchPath(filename);
     if (isAuthWatchedPath(relative)) {
       this.onAuthChange?.();
     }
@@ -188,8 +192,22 @@ export class ProjectWatcher {
   }
 }
 
+function normalizeRelativeWatchPath(rawPath: string): string {
+  return rawPath.split('\\').join('/').replace(/^\.\//u, '');
+}
+
+/**
+ * 原子写中转文件判定（仅检查末段文件名，避免误伤路径中或正常用户文件里的 `.tmp.`）：
+ * - `<name>.tmp`（`writeTextAtomic` / `@psb/media` 派生写盘）；
+ * - `<name>.tmp.<pid>[.<hex>]` / `<name>.tmp.<uuid>`（`chunk-store` / `web-release` 等原子中转）。
+ */
+function isStagingTempFile(relative: string): boolean {
+  const base = basename(relative);
+  return base.endsWith('.tmp') || /\.tmp\.(?:\d+(?:\.[0-9a-f]+)?|[0-9a-f-]{8,})$/iu.test(base);
+}
+
 function isAuthWatchedPath(relative: string): boolean {
-  if (relative.endsWith('.tmp') || relative.includes('.tmp.')) {
+  if (isStagingTempFile(relative)) {
     return false;
   }
   return relative === '.studio/auth.json' || relative === '.studio/sessions.json';
@@ -200,7 +218,7 @@ function isAuthWatchedPath(relative: string): boolean {
  * 保留 `.lock` 与 `.studio/**` 在 `isIgnored` 中，确保 `watch.test.ts` 契约不受影响。
  */
 function isCollabWatchedPath(relative: string): boolean {
-  if (relative.endsWith('.tmp') || relative.includes('.tmp.')) {
+  if (isStagingTempFile(relative)) {
     return false;
   }
   return (
@@ -220,8 +238,7 @@ function isIgnored(relative: string): boolean {
   const base = basename(relative);
   if (
     IGNORED_FILES.has(relative) ||
-    relative.endsWith('.tmp') ||
-    base.includes('.tmp.') ||
+    isStagingTempFile(relative) ||
     (base.startsWith('.') && base.endsWith('.importing'))
   ) {
     return true;

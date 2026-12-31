@@ -5,7 +5,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { CheckIcon, CloseIcon, ImportIcon, PlusIcon } from '@psb/ui-kit';
 
-import { interpolate, pickText, type Locale } from '../../app/messages.js';
+import { interpolate, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { workEditorHash } from '../../app/router.js';
 import { u3Copy } from '../library/u3-copy.js';
 import type { PostImportMode, PostImportSummary } from './ImportPage.js';
@@ -109,8 +109,9 @@ export interface ImportBottomBarProps {
 }
 
 export function ImportBottomBar(props: ImportBottomBarProps): ReactElement {
-  const u3 = u3Copy();
-  const extraDefaults = pickText(DEFAULT_EXTRA_BAR_COPY);
+  const lang = useUiLanguage();
+  const u3 = u3Copy(lang);
+  const extraDefaults = pickText(DEFAULT_EXTRA_BAR_COPY, lang);
   const { phase, copy } = props;
 
   if (phase === 'running') {
@@ -330,8 +331,9 @@ function PostSummaryInline(props: {
   readonly summary: PostImportSummary;
   readonly copy: ImportBottomBarCopy;
 }): ReactElement | null {
-  const u3 = u3Copy();
-  const extraDefaults = pickText(DEFAULT_EXTRA_BAR_COPY);
+  const lang = useUiLanguage();
+  const u3 = u3Copy(lang);
+  const extraDefaults = pickText(DEFAULT_EXTRA_BAR_COPY, lang);
   const { summary, copy } = props;
   if (summary.mode === 'library-only') {
     return null;

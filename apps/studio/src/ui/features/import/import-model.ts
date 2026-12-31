@@ -1,3 +1,5 @@
+import { formatBytes as formatUiBytes } from '@psb/ui-kit';
+
 import {
   errorKindLabels,
   messages,
@@ -651,19 +653,9 @@ export function defaultSelection(candidates: readonly ImportCandidateView[]): re
     .map((candidate) => candidate.path);
 }
 
-/** 字节数 → `512 B` / `2.0 KB` / `2.3 MB`（一档一位小数）。 */
+/** 字节数 → 统一委派 `@psb/ui-kit` `formatBytes`（`512 B` / `2.0 KB` / `2.3 MB`）。 */
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024) {
-    return `${String(bytes)} B`;
-  }
-  const units = ['KB', 'MB', 'GB'] as const;
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(1)} ${units[unit] ?? 'GB'}`;
+  return formatUiBytes(bytes);
 }
 
 /** 取文件路径的父目录：兼容 Windows 盘符根（`D:\photo.jpg` -> `D:\`）与 POSIX 根（`/photo.jpg` -> `/`）。 */

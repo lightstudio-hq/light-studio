@@ -6,10 +6,15 @@
  * [data-ifilt] / .imp-grid / .imp-card / .imp-bottom-bar）、只读与错误态边界，并完整保留
  * validateUploadFile / UPLOAD_CHUNK_SIZE / uploadSingleFile / runPostImportWorks 等纯函数与上传逻辑校验。
  */
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src/ui/testing.js';
-import { errorKindLabels, messages } from '../../../../apps/studio/src/ui/app/messages.js';
+import {
+  errorKindLabels,
+  messages,
+  setUiLanguage,
+} from '../../../../apps/studio/src/ui/app/messages.js';
+import { ImportBottomBar } from '../../../../apps/studio/src/ui/features/import/ImportBottomBar.js';
 import { u3Copy } from '../../../../apps/studio/src/ui/features/library/u3-copy.js';
 import {
   ImportPage,
@@ -195,8 +200,8 @@ describe('ImportView（队列网格、筛选与底部操作栏）', () => {
     expect(html).toContain('class="imp-card"');
     expect(html).toContain('data-psb="import-queue-row"');
     expect(html).toContain('IMG_0001.png');
-    expect(html).toContain('8×8');
-    expect(html).toContain('12×6');
+    expect(html).toContain('8 × 8');
+    expect(html).toContain('12 × 6');
     expect(html).toContain('2.3 MB');
     expect(html).toContain('120 B');
     expect(html).toContain('data-state="fresh"');
@@ -354,6 +359,8 @@ describe('ImportPage（容器冒烟）', () => {
     expect(html).toContain(messages.import.directoryLabel);
     expect(html).toContain(messages.import.scan);
     expect(html).toContain(messages.import.directoryPlaceholder);
+    expect(html).toContain('data-psb="import-recursive-switch"');
+    expect(html).toContain('role="switch"');
   });
 
   it('server 模式隐藏本机目录路径、选择文件夹按钮与扫描文案，渲染上传空态舞台（选择照片 / 选择文件夹）', () => {
@@ -847,4 +854,67 @@ describe('自托管浏览器分片上传校验与队列工作区', () => {
     expect(uploadRadios.every((tag) => tag.includes('disabled=""'))).toBe(true);
     expect(uploadQueueHtml).toMatch(/data-psb="upload-start"[^>]*disabled=""/);
   });
+
+  it('ImportBottomBar 随当前界面语言输出英文组照标题占位与导入后摘要', () => {
+    setUiLanguage('en');
+    try {
+      const copy = {
+        modeLibraryOnly: 'Library only',
+        modeCreateSingles: 'Create singles',
+        modeCreateSeries: 'Create series',
+        modeGroupAria: 'After import',
+        startLabel: 'Import',
+        runningLabel: 'Importing…',
+        continueNextLabel: 'Import more',
+        goMediaLabel: 'Open Media',
+        goPreviewLabel: 'Preview',
+        retryFailedLabel: 'Retry failed',
+        clearDoneLabel: 'Clear completed',
+        openSeriesEditorLabel: 'Edit series',
+      };
+      const pickHtml = renderToStaticMarkup(
+        createElement(ImportBottomBar, {
+          phase: 'pick',
+          summaryContent: '2 selected',
+          postImportMode: 'create-series',
+          onPostImportModeChange: NOOP,
+          postSeriesTitle: '',
+          onPostSeriesTitleChange: NOOP,
+          ctaDisabled: false,
+          onStart: NOOP,
+          copy,
+        }),
+      );
+      expect(pickHtml).toContain('New series title');
+      expect(pickHtml).toContain('Optional title');
+      expect(pickHtml).not.toContain('组照标题');
+
+      const doneHtml = renderToStaticMarkup(
+        createElement(ImportBottomBar, {
+          phase: 'done',
+          summaryContent: '',
+          doneContent: 'Done',
+          postSummary: {
+            mode: 'create-singles',
+            createdSingles: 2,
+            createdSeriesId: null,
+            seriesTitle: '',
+            memberCount: 2,
+            failedCount: 0,
+          },
+          ctaDisabled: false,
+          onStart: NOOP,
+          copy,
+        }),
+      );
+      expect(doneHtml).toContain('2');
+      expect(doneHtml).not.toContain('单图作品');
+    } finally {
+      setUiLanguage('zh-CN');
+    }
+  });
+});
+
+afterEach(() => {
+  setUiLanguage('zh-CN');
 });

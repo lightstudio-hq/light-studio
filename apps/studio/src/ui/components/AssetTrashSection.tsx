@@ -16,6 +16,7 @@ import {
   RefreshIcon,
   TrashIcon,
   WorksIcon,
+  formatDateTime,
   useFluidTabIndicator,
 } from '@psb/ui-kit';
 
@@ -81,7 +82,7 @@ function buildSubtitle(copy: TrashCopy, item: TrashedItemView): string {
   } else if (item.kind === 'page' && item.references.navigationSlots.length > 0) {
     parts.push(copy.prevInNav);
   }
-  parts.push(item.deletedAt.slice(0, 16).replace('T', ' '));
+  parts.push(formatDateTime(item.deletedAt) || item.deletedAt);
   if (item.fileMissing) {
     parts.push(copy.fileMissing);
   }
@@ -120,6 +121,7 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
 
   const aliveRef = useRef(true);
   const loadSeqRef = useRef(0);
+  const busyRef = useRef(false);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -130,25 +132,8 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
   const loadTrash = useCallback(async (): Promise<void> => {
     const seq = ++loadSeqRef.current;
     setLoading(true);
-    const result = await client.listTrash();
-    if (!aliveRef.current || seq !== loadSeqRef.current) {
-      return;
-    }
-    setLoading(false);
-    if (!result.ok) {
-      setLoadError(true);
-      setNotice({ tone: 'err', text: copyRef.current.errorLoad });
-      return;
-    }
-    setLoadError(false);
-    setNotice((prev) => (prev?.tone === 'err' ? null : prev));
-    setItems(result.value.items);
-    setCounts(result.value.counts);
-  }, [client]);
-
-  useEffect(() => {
-    const seq = ++loadSeqRef.current;
-    void client.listTrash().then((result) => {
+    try {
+      const result = await client.listTrash();
       if (!aliveRef.current || seq !== loadSeqRef.current) {
         return;
       }
@@ -162,7 +147,43 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
       setNotice((prev) => (prev?.tone === 'err' ? null : prev));
       setItems(result.value.items);
       setCounts(result.value.counts);
-    });
+    } catch {
+      if (!aliveRef.current || seq !== loadSeqRef.current) {
+        return;
+      }
+      setLoading(false);
+      setLoadError(true);
+      setNotice({ tone: 'err', text: copyRef.current.errorLoad });
+    }
+  }, [client]);
+
+  useEffect(() => {
+    const seq = ++loadSeqRef.current;
+    void client
+      .listTrash()
+      .then((result) => {
+        if (!aliveRef.current || seq !== loadSeqRef.current) {
+          return;
+        }
+        setLoading(false);
+        if (!result.ok) {
+          setLoadError(true);
+          setNotice({ tone: 'err', text: copyRef.current.errorLoad });
+          return;
+        }
+        setLoadError(false);
+        setNotice((prev) => (prev?.tone === 'err' ? null : prev));
+        setItems(result.value.items);
+        setCounts(result.value.counts);
+      })
+      .catch(() => {
+        if (!aliveRef.current || seq !== loadSeqRef.current) {
+          return;
+        }
+        setLoading(false);
+        setLoadError(true);
+        setNotice({ tone: 'err', text: copyRef.current.errorLoad });
+      });
   }, [client, props.refreshKey]);
 
   const visibleItems = useMemo(
@@ -178,123 +199,148 @@ export function AssetTrashSection(props: AssetTrashSectionProps): ReactElement {
 
   const handleRestore = async (item: TrashedItemView): Promise<void> => {
     const rowKey = `${item.kind}:${item.id}`;
-    if (readOnly || busyKey !== null) {
+    if (readOnly || busyKey !== null || busyRef.current) {
       return;
     }
+    busyRef.current = true;
     setBusyKey(rowKey);
     setNotice(null);
 
-    if (item.kind === 'asset') {
-      const result = await client.restoreTrashedAsset(item.id);
+    try {
+      if (item.kind === 'asset') {
+        const result = await client.restoreTrashedAsset(item.id);
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setNotice({
+            tone: 'err',
+            text: resolveRestoreFailureText(result.errorKind, result.precondition?.reason),
+          });
+          return;
+        }
+        setPendingPurgeKey((prev) => (prev === rowKey ? null : prev));
+        setNotice({ tone: 'ok', text: copy.restoredAssetNotice });
+        props.onChanged?.();
+        await loadTrash();
+        return;
+      }
+
+      const result = await client.restoreTrashedContent(item.kind, item.id);
       if (!aliveRef.current) {
         return;
       }
-      setBusyKey(null);
       if (!result.ok) {
+        const reason = result.precondition?.reason;
+        if (reason === 'missing-asset') {
+          const missingCount = Math.max(1, result.missingAssetIds?.length ?? 1);
+          setNotice({
+            tone: 'err',
+            text: copy.errorMissingAsset(missingCount),
+            jumpToAssets: true,
+          });
+          return;
+        }
+        if (reason === 'home-protected') {
+          setNotice({ tone: 'err', text: copy.errorHomeProtected });
+          return;
+        }
+        if (reason === 'detail-preset-exists') {
+          setNotice({ tone: 'err', text: copy.errorDetailPresetExists });
+          return;
+        }
         setNotice({
           tone: 'err',
-          text: resolveRestoreFailureText(result.errorKind, result.precondition?.reason),
+          text: resolveRestoreFailureText(result.errorKind, reason, result.conflictingWorkId),
         });
         return;
       }
+
+      let okText =
+        item.kind === 'work'
+          ? copy.restoredWorkNotice
+          : item.kind === 'collection'
+            ? copy.restoredCollectionNotice
+            : copy.restoredPageNotice;
+      if (result.value.parentPromotedToRoot === true) {
+        okText += copy.promotedToRootSuffix;
+      }
+      if (result.value.hadNavigationSlots === true) {
+        okText += copy.navNotRestoredSuffix;
+      }
+      if (
+        result.value.adjustedAddresses !== undefined &&
+        Object.keys(result.value.adjustedAddresses).length > 0
+      ) {
+        okText += copy.addressAdjustedSuffix;
+      }
+      const skippedCols = result.value.skippedCollectionIds?.length ?? 0;
+      if (skippedCols > 0) {
+        okText += copy.skippedCollectionsSuffix(skippedCols);
+      }
+      const skippedWorks = result.value.skippedWorkIds?.length ?? 0;
+      if (skippedWorks > 0) {
+        okText += copy.skippedWorksSuffix(skippedWorks);
+      }
+
       setPendingPurgeKey((prev) => (prev === rowKey ? null : prev));
-      setNotice({ tone: 'ok', text: copy.restoredAssetNotice });
+      setNotice({ tone: 'ok', text: okText });
       props.onChanged?.();
       await loadTrash();
-      return;
-    }
-
-    const result = await client.restoreTrashedContent(item.kind, item.id);
-    if (!aliveRef.current) {
-      return;
-    }
-    setBusyKey(null);
-    if (!result.ok) {
-      const reason = result.precondition?.reason;
-      if (reason === 'missing-asset') {
-        const missingCount = Math.max(1, result.missingAssetIds?.length ?? 1);
-        setNotice({
-          tone: 'err',
-          text: copy.errorMissingAsset(missingCount),
-          jumpToAssets: true,
-        });
-        return;
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'err', text: copy.errorRestore });
       }
-      if (reason === 'home-protected') {
-        setNotice({ tone: 'err', text: copy.errorHomeProtected });
-        return;
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusyKey(null);
       }
-      if (reason === 'detail-preset-exists') {
-        setNotice({ tone: 'err', text: copy.errorDetailPresetExists });
-        return;
-      }
-      setNotice({
-        tone: 'err',
-        text: resolveRestoreFailureText(result.errorKind, reason, result.conflictingWorkId),
-      });
-      return;
     }
-
-    let okText =
-      item.kind === 'work'
-        ? copy.restoredWorkNotice
-        : item.kind === 'collection'
-          ? copy.restoredCollectionNotice
-          : copy.restoredPageNotice;
-    if (result.value.parentPromotedToRoot === true) {
-      okText += copy.promotedToRootSuffix;
-    }
-    if (result.value.hadNavigationSlots === true) {
-      okText += copy.navNotRestoredSuffix;
-    }
-    if (
-      result.value.adjustedAddresses !== undefined &&
-      Object.keys(result.value.adjustedAddresses).length > 0
-    ) {
-      okText += copy.addressAdjustedSuffix;
-    }
-    const skippedCols = result.value.skippedCollectionIds?.length ?? 0;
-    if (skippedCols > 0) {
-      okText += copy.skippedCollectionsSuffix(skippedCols);
-    }
-    const skippedWorks = result.value.skippedWorkIds?.length ?? 0;
-    if (skippedWorks > 0) {
-      okText += copy.skippedWorksSuffix(skippedWorks);
-    }
-
-    setPendingPurgeKey((prev) => (prev === rowKey ? null : prev));
-    setNotice({ tone: 'ok', text: okText });
-    props.onChanged?.();
-    await loadTrash();
   };
 
   const handlePurge = async (item: TrashedItemView): Promise<void> => {
     const rowKey = `${item.kind}:${item.id}`;
-    if (readOnly || busyKey !== null) {
+    if (readOnly || busyKey !== null || busyRef.current) {
       return;
     }
+    busyRef.current = true;
     setBusyKey(rowKey);
     setNotice(null);
 
-    const result =
-      item.kind === 'asset'
-        ? await client.purgeTrashedAsset(item.id)
-        : await client.purgeTrashedContent(item.kind, item.id);
-    if (!aliveRef.current) {
-      return;
+    try {
+      const result =
+        item.kind === 'asset'
+          ? await client.purgeTrashedAsset(item.id)
+          : await client.purgeTrashedContent(item.kind, item.id);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!result.ok) {
+        setNotice({
+          tone: 'err',
+          text: resolveTrashPurgeFailureMessage(
+            lang,
+            result.errorKind,
+            result.precondition?.reason,
+          ),
+        });
+        return;
+      }
+      setPendingPurgeKey(null);
+      setNotice({ tone: 'ok', text: copy.purgedNotice });
+      props.onChanged?.();
+      await loadTrash();
+    } catch {
+      if (aliveRef.current) {
+        setNotice({ tone: 'err', text: copy.errorPurge });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusyKey(null);
+      }
     }
-    setBusyKey(null);
-    if (!result.ok) {
-      setNotice({
-        tone: 'err',
-        text: resolveTrashPurgeFailureMessage(lang, result.errorKind, result.precondition?.reason),
-      });
-      return;
-    }
-    setPendingPurgeKey(null);
-    setNotice({ tone: 'ok', text: copy.purgedNotice });
-    props.onChanged?.();
-    await loadTrash();
   };
 
   const tabs: ReadonlyArray<{

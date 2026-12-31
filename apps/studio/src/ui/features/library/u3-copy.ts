@@ -296,7 +296,7 @@ const ZH: U3CopyBundle = {
     collectionsNone: '暂未加入任何合集',
     addToCollectionBtn: '加入合集',
     seriesMembersHeading: '组照照片（共 {count} 张）',
-    seriesMembersViewAll: '在双栏编辑页调整顺序与每张旁白 →',
+    seriesMembersViewAll: '在双栏编辑页调整顺序与每张旁白',
     exhibitSingleBtn: '作为单图作品展出',
     exhibitingSingle: '正在新建单图…',
     deleteWorkBtn: '移出展出列表',
@@ -353,7 +353,7 @@ const ZH: U3CopyBundle = {
     createdSeriesSummary: '同时已为你新建组照「{title}」（共 {count} 张）。',
     createdPartialWarning:
       '照片已全部入库，但有 {failed} 件作品未能自动新建，可在「照片与作品」里手动补建。',
-    goMediaAction: '前往「照片与作品」查看 →',
+    goMediaAction: '前往「照片与作品」查看',
     fileSizeRuleHint:
       '支持 JPG / PNG / WebP / TIFF / HEIC 及相机 RAW（DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2），单张不超过 100 MB（按 1024 进制计算）。',
     desktopFolderLabel: '待扫描的本机文件夹',
@@ -507,7 +507,7 @@ const ZH_TW: U3CopyBundle = {
     collectionsNone: '暫未加入任何合集',
     addToCollectionBtn: '加入合集',
     seriesMembersHeading: '組照照片（共 {count} 張）',
-    seriesMembersViewAll: '在雙欄編輯頁調整順序與每張旁白 →',
+    seriesMembersViewAll: '在雙欄編輯頁調整順序與每張旁白',
     exhibitSingleBtn: '作為單圖作品展出',
     exhibitingSingle: '正在新建單圖…',
     deleteWorkBtn: '移出展出列表',
@@ -564,7 +564,7 @@ const ZH_TW: U3CopyBundle = {
     createdSeriesSummary: '同時已為你新建組照「{title}」（共 {count} 張）。',
     createdPartialWarning:
       '照片已全部入庫，但有 {failed} 件作品未能自動新建，可在「照片與作品」裡手動補建。',
-    goMediaAction: '前往「照片與作品」檢視 →',
+    goMediaAction: '前往「照片與作品」檢視',
     fileSizeRuleHint:
       '支援 JPG / PNG / WebP / TIFF / HEIC 及相機 RAW（DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2），單張不超過 100 MB（按 1024 進制計算）。',
     desktopFolderLabel: '待掃描的本機資料夾',
@@ -719,7 +719,7 @@ const EN: U3CopyBundle = {
     collectionsNone: 'Not in any collection yet',
     addToCollectionBtn: 'Add to collection',
     seriesMembersHeading: 'Series photos ({count})',
-    seriesMembersViewAll: 'Reorder photos & edit scene notes in full editor →',
+    seriesMembersViewAll: 'Reorder photos & edit scene notes in full editor',
     exhibitSingleBtn: 'Exhibit as single work',
     exhibitingSingle: 'Creating work…',
     deleteWorkBtn: 'Remove from works',
@@ -779,7 +779,7 @@ const EN: U3CopyBundle = {
     createdSeriesSummary: 'Created series "{title}" with {count} photo(s).',
     createdPartialWarning:
       'Photos are imported, but {failed} work(s) could not be created automatically.',
-    goMediaAction: 'View in Photos & Works →',
+    goMediaAction: 'View in Photos & Works',
     fileSizeRuleHint:
       'Supports JPG / PNG / WebP / TIFF / HEIC and camera RAW (DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2), up to 100 MB per file (1024-based).',
     desktopFolderLabel: 'Local folder path',
@@ -813,8 +813,8 @@ const EN: U3CopyBundle = {
     workCount: '{count} work(s)',
     pickerTitle: 'Add works or photos to collection',
     pickerTabWorks: 'Existing works',
-    pickerTabSingles: 'Unexhibited → Singles',
-    pickerTabSeries: 'Photos → New series',
+    pickerTabSingles: 'Unexhibited as singles',
+    pickerTabSeries: 'Photos as new series',
     pickerSearchPlaceholder: 'Search by title…',
     pickerAlreadyIn: 'Already here',
     pickerSelectedCount: '{count} selected',
@@ -935,7 +935,7 @@ const JA: U3CopyBundle = {
     collectionsNone: 'まだどのコレクションにも未所属',
     addToCollectionBtn: 'コレクションに追加',
     seriesMembersHeading: '組写真メンバー（全 {count} 枚）',
-    seriesMembersViewAll: '2 カラム編集ページで並び順と各写真の解説を編集 →',
+    seriesMembersViewAll: '2 カラム編集ページで並び順と各写真の解説を編集',
     exhibitSingleBtn: '単写真作品として展示',
     exhibitingSingle: '単写真を作成中…',
     deleteWorkBtn: '展示リストから外す',
@@ -997,7 +997,7 @@ const JA: U3CopyBundle = {
     createdSeriesSummary: 'あわせて組写真「{title}」（全 {count} 枚）を作成しました。',
     createdPartialWarning:
       '写真はすべて登録済みですが、{failed} 件の作品は自動作成できませんでした。「写真と作品」から手動作成できます。',
-    goMediaAction: '「写真と作品」で確認 →',
+    goMediaAction: '「写真と作品」で確認',
     fileSizeRuleHint:
       'JPG / PNG / WebP / TIFF / HEIC およびカメラ RAW（DNG / CR2 / CR3 / NEF / ARW / RAF / ORF / RW2）に対応（1 枚最大 100 MB・1024 進法）。',
     desktopFolderLabel: 'スキャン対象のローカルフォルダー',

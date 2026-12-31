@@ -1,3 +1,5 @@
+import { formatDate, formatDimensions } from '@psb/ui-kit';
+
 import { pickText, uiLanguage, type Locale } from '../../app/messages.js';
 import type {
   AssetPickFlagView,
@@ -92,10 +94,7 @@ export function computeAssetAspect(
 }
 
 export function formatShortDate(iso: string | undefined): string {
-  if (iso === undefined || iso.length < 10) {
-    return '';
-  }
-  return iso.slice(0, 10);
+  return formatDate(iso);
 }
 
 export function readLocalizedMap(raw: unknown): Record<string, string> {
@@ -414,9 +413,7 @@ export function buildUnifiedMediaItems(params: {
     const title = w.title.length > 0 ? w.title : (meta?.title ?? '');
     const story = meta !== undefined ? pickLocalizedText(meta.text, sourceLocale) : '';
     const dimFallback =
-      coverAsset !== null && coverAsset.width > 0 && coverAsset.height > 0
-        ? `${coverAsset.width}×${coverAsset.height}`
-        : '';
+      coverAsset !== null ? formatDimensions(coverAsset.width, coverAsset.height) : '';
     const dateRight = formatShortDate(meta?.createdAt) || dimFallback;
     const memberCount =
       w.kind === 'series' ? Math.max(meta?.members.length ?? 0, seriesCounts[w.id] ?? 0, 1) : 1;
@@ -494,7 +491,7 @@ export function buildUnifiedMediaItems(params: {
       continue;
     }
     const fileLabel = a.title || fileNameOf(a.path);
-    const dimText = a.width > 0 && a.height > 0 ? `${a.width}×${a.height}` : '';
+    const dimText = formatDimensions(a.width, a.height);
     const locText = pickLocalizedText(a.locationName, sourceLocale);
     const captionText = pickLocalizedText(a.text, sourceLocale);
     items.push({

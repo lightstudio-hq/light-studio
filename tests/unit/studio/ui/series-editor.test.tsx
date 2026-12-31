@@ -134,13 +134,13 @@ describe('编辑面骨架（1:1 原型顶部工具条 + 成员卡片网格 + 信
   it('顶部工具条标题：就绪显示草稿标题，空标题用「未命名作品」，读取中提示正在读取', () => {
     const html = renderView(baseProps());
     expect(html).toContain('href="#/media"');
-    expect(html).toContain('>潮汐之间</span>');
+    expect(html).toContain('>潮汐之间</h1>');
 
     const empty = renderView(baseProps(readyState({ draft: { ...DRAFT, title: '' } })));
-    expect(empty).toContain('>未命名作品</span>');
+    expect(empty).toContain('>未命名作品</h1>');
 
     const loading = renderView(baseProps({ status: 'loading' }));
-    expect(loading).toContain(`>${TEXT.loading}</span>`);
+    expect(loading).toContain(`>${TEXT.loading}</h1>`);
   });
 
   it('成员按顺序渲染：序号 #1..#3、缩略图、组照数量徽章与标题', () => {

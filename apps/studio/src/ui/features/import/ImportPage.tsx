@@ -20,7 +20,9 @@ import {
   ImportPhotoIcon,
   PhotoIcon,
   PlusIcon,
+  Switch,
   ZoomInIcon,
+  formatDimensions,
 } from '@psb/ui-kit';
 
 import {
@@ -699,6 +701,7 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
   const objectUrlsRef = useRef<Set<string>>(new Set());
   const fileCounterRef = useRef(0);
   const aliveRef = useRef(true);
+  const runningRef = useRef(false);
   const removedIdsRef = useRef<Set<string>>(new Set());
   const abortControllerRef = useRef<AbortController | null>(null);
   const dimProberRef = useRef<BatchedDimensionProber | null>(null);
@@ -918,9 +921,10 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
 
   const runQueue = useCallback(
     async (itemsToRun: readonly UploadQueueItemState[]): Promise<void> => {
-      if (readOnly || itemsToRun.length === 0) {
+      if (readOnly || runningRef.current || itemsToRun.length === 0) {
         return;
       }
+      runningRef.current = true;
       const controller = new AbortController();
       abortControllerRef.current = controller;
       setUploading(true);
@@ -939,20 +943,25 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
           if (removedIdsRef.current.has(item.id)) {
             continue;
           }
-          const outcome = await uploadSingleFile({
-            client: props.client,
-            file: item.file,
-            mime: item.mime,
-            signal: controller.signal,
-            onStage: (stage) => {
-              if (!aliveRef.current || removedIdsRef.current.has(item.id)) return;
-              updateItem(item.id, { status: stage });
-            },
-            onChunkProgress: (uploadedChunks, totalChunks) => {
-              if (!aliveRef.current || removedIdsRef.current.has(item.id)) return;
-              updateItem(item.id, { uploadedChunks, totalChunks });
-            },
-          });
+          let outcome: Awaited<ReturnType<typeof uploadSingleFile>>;
+          try {
+            outcome = await uploadSingleFile({
+              client: props.client,
+              file: item.file,
+              mime: item.mime,
+              signal: controller.signal,
+              onStage: (stage) => {
+                if (!aliveRef.current || removedIdsRef.current.has(item.id)) return;
+                updateItem(item.id, { status: stage });
+              },
+              onChunkProgress: (uploadedChunks, totalChunks) => {
+                if (!aliveRef.current || removedIdsRef.current.has(item.id)) return;
+                updateItem(item.id, { uploadedChunks, totalChunks });
+              },
+            });
+          } catch {
+            outcome = { status: 'failed', error: 'env' };
+          }
           if (outcome.status === 'done') {
             importedAny = true;
             importedAssetIds.push(outcome.assetId);
@@ -1016,6 +1025,18 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
               if (aliveRef.current) {
                 setPostSummary(summary);
               }
+            } catch {
+              if (aliveRef.current) {
+                setPostSummary({
+                  mode: chosenMode,
+                  createdSingles: 0,
+                  createdSeriesId: null,
+                  seriesTitle: postSeriesTitleRef.current.trim(),
+                  memberCount: 0,
+                  failedCount: importedAssetIds.length,
+                  skippedDuplicates: duplicateCountInRun,
+                });
+              }
             } finally {
               if (aliveRef.current) {
                 setCreatingWorks(false);
@@ -1034,6 +1055,7 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
           }
         }
       } finally {
+        runningRef.current = false;
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null;
         }
@@ -1051,7 +1073,7 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
   );
 
   const startUpload = useCallback((): void => {
-    if (uploading) {
+    if (uploading || runningRef.current) {
       return;
     }
     const selectedSet = new Set(selectedIdsRef.current);
@@ -1062,7 +1084,7 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
   }, [runQueue, uploading]);
 
   const retryFailed = useCallback((): void => {
-    if (uploading) {
+    if (uploading || runningRef.current) {
       return;
     }
     const retryItems = queueRef.current.filter(
@@ -1164,7 +1186,7 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
   }, []);
 
   const resetQueue = useCallback((): void => {
-    if (uploading) {
+    if (uploading || runningRef.current) {
       return;
     }
     dimProberRef.current?.cancel();
@@ -1175,6 +1197,7 @@ function ServerUploadPage(props: ImportPageProps): ReactElement {
       }
     }
     objectUrlsRef.current.clear();
+    removedIdsRef.current.clear();
     setQueue([]);
     setSelectedIds([]);
     setDimensionsById({});
@@ -1312,7 +1335,10 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
           return {
             id: item.id,
             name: item.fileName,
-            dimLabel: dim !== undefined ? `${dim.width}×${dim.height}` : formatBytes(item.bytes),
+            dimLabel:
+              dim !== undefined
+                ? formatDimensions(dim.width, dim.height) || formatBytes(item.bytes)
+                : formatBytes(item.bytes),
             formatLabel: formatBadgeLabel(item.mime, item.fileName),
             previewUrl: BROWSER_PREVIEWABLE_MIMES.has(item.mime) ? item.previewUrl : null,
             assetId: item.assetId ?? null,
@@ -1327,14 +1353,16 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
     if (readOnly || props.uploading || props.creatingWorks === true) {
       return;
     }
-    void extractDroppedFiles(event.dataTransfer).then((extracted) => {
-      if (!viewAliveRef.current) {
-        return;
-      }
-      if (extracted.files.length > 0) {
-        props.onAddFiles(extracted.files, { fromDirectory: extracted.fromDirectory });
-      }
-    });
+    void extractDroppedFiles(event.dataTransfer)
+      .then((extracted) => {
+        if (!viewAliveRef.current) {
+          return;
+        }
+        if (extracted.files.length > 0) {
+          props.onAddFiles(extracted.files, { fromDirectory: extracted.fromDirectory });
+        }
+      })
+      .catch(() => undefined);
   };
 
   const handleFileChange =
@@ -1639,7 +1667,9 @@ export function ServerUploadView(props: ServerUploadViewProps): ReactElement {
                     const formatLabel = formatBadgeLabel(item.mime, item.fileName);
                     const dim = props.dimensionsById?.[item.id];
                     const dimText =
-                      dim !== undefined ? `${dim.width}×${dim.height}` : formatBytes(item.bytes);
+                      dim !== undefined
+                        ? formatDimensions(dim.width, dim.height) || formatBytes(item.bytes)
+                        : formatBytes(item.bytes);
                     const ratio =
                       item.totalChunks > 0
                         ? Math.min(1, item.uploadedChunks / item.totalChunks)
@@ -1968,6 +1998,8 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
   const [dropError, setDropError] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const desktopAliveRef = useRef(true);
+  const applyingRef = useRef(false);
+  const pickingRef = useRef(false);
   const scanSeqRef = useRef(0);
   const recursiveRef = useRef(false);
   const applyAbortRef = useRef<AbortController | null>(null);
@@ -2126,18 +2158,24 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
       setApply({ phase: 'idle' });
       setPostSummary(null);
       setSelected([]);
-      void scanMultipleDirectories(cleanDirs, useRecursive).then((result) => {
-        if (!desktopAliveRef.current || scanSeqRef.current !== seq) {
-          return;
-        }
-        if (!result.ok) {
-          setScan({ phase: 'failed', errorKind: result.errorKind });
-          return;
-        }
-        const visiblePayload = applyScanCandidateFilter(result.value, effectiveFilter);
-        setScan({ phase: 'ready', payload: visiblePayload });
-        setSelected(defaultSelection(visiblePayload.candidates));
-      });
+      void scanMultipleDirectories(cleanDirs, useRecursive)
+        .then((result) => {
+          if (!desktopAliveRef.current || scanSeqRef.current !== seq) {
+            return;
+          }
+          if (!result.ok) {
+            setScan({ phase: 'failed', errorKind: result.errorKind });
+            return;
+          }
+          const visiblePayload = applyScanCandidateFilter(result.value, effectiveFilter);
+          setScan({ phase: 'ready', payload: visiblePayload });
+          setSelected(defaultSelection(visiblePayload.candidates));
+        })
+        .catch(() => {
+          if (desktopAliveRef.current && scanSeqRef.current === seq) {
+            setScan({ phase: 'failed', errorKind: 'env' });
+          }
+        });
     },
     [scanMultipleDirectories],
   );
@@ -2171,14 +2209,16 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
   }, [directory, runScanDirectory]);
 
   const pickDirectory = useCallback(() => {
-    if (typeof window === 'undefined' || window.psbDesktop === undefined) {
+    if (typeof window === 'undefined' || window.psbDesktop === undefined || pickingRef.current) {
       return;
     }
+    pickingRef.current = true;
     setPicking(true);
     setDropError(null);
     void window.psbDesktop
       .pickDirectory()
       .then((picked) => {
+        pickingRef.current = false;
         if (!desktopAliveRef.current) {
           return;
         }
@@ -2190,6 +2230,7 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
         runScanDirectory(picked);
       })
       .catch(() => {
+        pickingRef.current = false;
         if (!desktopAliveRef.current) {
           return;
         }
@@ -2317,6 +2358,10 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
   }, [scan]);
 
   const resetSource = useCallback(() => {
+    if (applyingRef.current) {
+      return;
+    }
+    scanSeqRef.current += 1;
     scanFilterRef.current = null;
     setDirectory('');
     setScannedDirs([]);
@@ -2337,9 +2382,17 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
   }, []);
 
   const runApply = useCallback(() => {
-    if (readOnly || scan.phase !== 'ready' || selected.length === 0) {
+    if (
+      readOnly ||
+      scan.phase !== 'ready' ||
+      selected.length === 0 ||
+      apply.phase === 'applying' ||
+      creatingWorks ||
+      applyingRef.current
+    ) {
       return;
     }
+    applyingRef.current = true;
     const controller = new AbortController();
     applyAbortRef.current = controller;
     const requested = selected.length;
@@ -2415,6 +2468,18 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
               if (desktopAliveRef.current) {
                 setPostSummary(summary);
               }
+            } catch {
+              if (desktopAliveRef.current) {
+                setPostSummary({
+                  mode: activePostMode,
+                  createdSingles: 0,
+                  createdSeriesId: null,
+                  seriesTitle: activeSeriesTitle.trim(),
+                  memberCount: 0,
+                  failedCount: importedIds.length,
+                  skippedDuplicates: duplicateSkippedCount,
+                });
+              }
             } finally {
               if (desktopAliveRef.current) {
                 setCreatingWorks(false);
@@ -2454,7 +2519,13 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
           })
           .catch(() => undefined);
       })
+      .catch(() => {
+        if (desktopAliveRef.current) {
+          setApply({ phase: 'failed', errorKind: 'env', requested, paths });
+        }
+      })
       .finally(() => {
+        applyingRef.current = false;
         if (applyAbortRef.current === controller) {
           applyAbortRef.current = null;
         }
@@ -2463,7 +2534,9 @@ function DesktopImportPage(props: ImportPageProps): ReactElement {
         }
       });
   }, [
+    apply.phase,
     client,
+    creatingWorks,
     postMode,
     postSeriesTitle,
     props,
@@ -2636,9 +2709,7 @@ export function ImportView(props: ImportViewProps): ReactElement {
         id: candidate.path,
         name: candidate.fileName,
         dimLabel:
-          candidate.width > 0 && candidate.height > 0
-            ? `${candidate.width}×${candidate.height}`
-            : formatBytes(candidate.bytes),
+          formatDimensions(candidate.width, candidate.height) || formatBytes(candidate.bytes),
         formatLabel: formatBadgeLabel(candidate.mime, candidate.fileName),
         assetId: candidate.duplicateOf ?? importedAssetBySha.get(candidate.sha256) ?? null,
         thumbSha256: candidate.sha256,
@@ -2717,15 +2788,15 @@ export function ImportView(props: ImportViewProps): ReactElement {
         </div>
         <div className="tb-cluster" id="imp-top-actions">
           {props.onRecursiveChange !== undefined ? (
-            <label className="psb-imp-recursive-toggle" data-psb="import-recursive-toggle">
-              <input
+            <div className="psb-imp-recursive-toggle" data-psb="import-recursive-toggle">
+              <Switch
                 checked={props.recursive === true}
+                dataPsb="import-recursive-switch"
                 disabled={readOnly || props.scanning || isRunning}
-                onChange={(event) => props.onRecursiveChange?.(event.target.checked)}
-                type="checkbox"
+                label={ui.recursiveLabel}
+                onCheckedChange={(checked) => props.onRecursiveChange?.(checked)}
               />
-              <span>{ui.recursiveLabel}</span>
-            </label>
+            </div>
           ) : null}
           {props.payload !== null && props.onReset !== undefined ? (
             <button
@@ -3184,9 +3255,7 @@ function DesktopCandidateCard(props: {
 
   const formatLabel = formatBadgeLabel(candidate.mime, candidate.fileName);
   const dimLabel =
-    candidate.width > 0 && candidate.height > 0
-      ? `${candidate.width}×${candidate.height}`
-      : formatBytes(candidate.bytes);
+    formatDimensions(candidate.width, candidate.height) || formatBytes(candidate.bytes);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!selectable) {

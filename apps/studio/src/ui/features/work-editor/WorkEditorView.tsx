@@ -15,11 +15,19 @@ import {
   CheckIcon,
   ChevronRightIcon,
   CloseIcon,
+  ESCAPE_LAYER_PRIORITY,
+  PanelRightIcon,
   PhotoIcon,
   PlusIcon,
   SwapIcon,
+  Switch,
+  Tooltip,
   TrashIcon,
   ZoomInIcon,
+  formatDimensions,
+  useEscapeLayer,
+  useScrollEdgeFade,
+  useTablistKeyboard,
 } from '@psb/ui-kit';
 
 import {
@@ -45,7 +53,13 @@ import type {
   ParamItemView,
   SaveAssetPatch,
 } from '../../data/types.js';
-import { buildExifRows, fileNameOf, pickLocalizedText } from '../library/library-filter.js';
+import { useRestoreOpenerFocus } from '../../hooks/use-dialog-focus.js';
+import {
+  buildExifRows,
+  dedupeExifExtraParams,
+  fileNameOf,
+  pickLocalizedText,
+} from '../library/library-filter.js';
 import type { ExifDisplayFieldKey } from '../library/library-filter.js';
 import { u3Copy } from '../library/u3-copy.js';
 import { useSafeAssetImageUrl } from '../library/use-safe-image.js';
@@ -188,6 +202,7 @@ interface WorkEditorExtraText {
   readonly formatLabel: string;
   readonly stripHeading: string;
   readonly usagesHeading: string;
+  readonly toggleInspector: string;
   readonly overLimitOtherLocales: string;
 }
 
@@ -233,6 +248,7 @@ const EXTRA: Readonly<Record<Locale, WorkEditorExtraText>> = {
     formatLabel: '文件格式',
     stripHeading: '相邻作品',
     usagesHeading: '同时属于组照',
+    toggleInspector: '折叠右侧编辑栏',
     overLimitOtherLocales: '以下语言的标题超出 {limit} 字上限：{locales}',
   },
   'zh-TW': {
@@ -269,6 +285,7 @@ const EXTRA: Readonly<Record<Locale, WorkEditorExtraText>> = {
     formatLabel: '檔案格式',
     stripHeading: '相鄰作品',
     usagesHeading: '同時屬於組照',
+    toggleInspector: '摺疊右側編輯欄',
     overLimitOtherLocales: '以下語言的標題超出 {limit} 字上限：{locales}',
   },
   en: {
@@ -305,6 +322,7 @@ const EXTRA: Readonly<Record<Locale, WorkEditorExtraText>> = {
     formatLabel: 'Format',
     stripHeading: 'Nearby works',
     usagesHeading: 'Also included in series',
+    toggleInspector: 'Toggle inspector panel',
     overLimitOtherLocales: 'Title exceeds {limit} characters in: {locales}',
   },
   ja: {
@@ -342,6 +360,7 @@ const EXTRA: Readonly<Record<Locale, WorkEditorExtraText>> = {
     formatLabel: 'ファイル形式',
     stripHeading: '前後の作品',
     usagesHeading: '含まれる組写真',
+    toggleInspector: '右パネルを切り替え',
     overLimitOtherLocales: '次の言語のタイトルが {limit} 文字の上限を超えています：{locales}',
   },
 };
@@ -522,10 +541,7 @@ export function AssetFileMetaRows(props: {
   const extra = pickText(EXTRA, props.lang);
   const weMsg = pickText(workEditorMessages, props.lang);
   const showDims = props.showDimensions ?? false;
-  const dimsText =
-    props.width !== undefined && props.width > 0 && props.height !== undefined && props.height > 0
-      ? `${props.width}×${props.height}`
-      : '—';
+  const dimsText = formatDimensions(props.width, props.height) || '—';
 
   return (
     <>
@@ -558,6 +574,7 @@ function fieldsEqual(a: readonly CustomFieldItem[], b: readonly CustomFieldItem[
 export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [replaceOpen, setReplaceOpen] = useState(false);
+  const [inspectorCollapsed, setInspectorCollapsed] = useState(false);
   const activeUiLang = useUiLanguage();
   const lang = props.lang ?? activeUiLang;
   const copy: WorkEditorCopySubset =
@@ -662,11 +679,13 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
             <ArrowLeftIcon size={14} />
             <span>{copy.editors.backToMedia}</span>
           </a>
-          <span className="ed-tb-title">
-            {props.state.status === 'ready'
-              ? props.state.title.trim() || copy.common.untitledWork
-              : weMsg.loading}
-          </span>
+          <h1 className="ed-tb-title">
+            <span>
+              {props.state.status === 'ready'
+                ? props.state.title.trim() || copy.common.untitledWork
+                : weMsg.loading}
+            </span>
+          </h1>
           <span className="ed-kind-badge">{msg.works.kindSingle}</span>
         </div>
 
@@ -693,6 +712,20 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
             <CheckIcon size={14} />
             <span>{saving ? copy.common.saving : copy.common.save}</span>
           </button>
+          {props.state.status === 'ready' ? (
+            <Tooltip content={extra.toggleInspector}>
+              <button
+                aria-label={extra.toggleInspector}
+                aria-pressed={inspectorCollapsed}
+                className="pane-fold-btn"
+                data-psb="work-fold-inspector"
+                onClick={() => setInspectorCollapsed((prev) => !prev)}
+                type="button"
+              >
+                <PanelRightIcon size={16} />
+              </button>
+            </Tooltip>
+          ) : null}
         </div>
       </div>
 
@@ -749,6 +782,7 @@ export function WorkEditorView(props: WorkEditorViewProps): ReactElement {
           availableReplacementAssets={props.availableReplacementAssets ?? []}
           copy={copy}
           extra={extra}
+          inspectorCollapsed={inspectorCollapsed}
           lang={lang}
           locales={locales}
           onBodyChange={props.onBodyChange}
@@ -837,6 +871,7 @@ function ReadyWorkBody(props: {
   readonly usages: readonly WorkEditorUsageRef[];
   readonly copy: WorkEditorCopySubset;
   readonly extra: WorkEditorExtraText;
+  readonly inspectorCollapsed: boolean;
   readonly lang: StudioLang;
   readonly sourceLocale: string;
   readonly activeLocale: string;
@@ -869,6 +904,14 @@ function ReadyWorkBody(props: {
   const heroUrl = useSafeAssetImageUrl(photo === null || isVideoHero ? null : photo.assetId, 960);
   const [heroFailedUrl, setHeroFailedUrl] = useState<string | null>(null);
   const formDisabled = props.readOnly || state.saving;
+  const localeTabsRef = useRef<HTMLDivElement>(null);
+  useTablistKeyboard(localeTabsRef, { disabled: props.locales.length <= 1 });
+  const localeFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: localeTabsRef,
+    layoutKey: `${props.lang}:${props.locales.join(',')}`,
+    disabled: props.locales.length <= 1,
+  });
   const customFields = state.customFields ?? [];
   const exifRows = buildExifRows(photo?.exif, extra.exifUnknown);
   const exifLabels: Readonly<Record<ExifDisplayFieldKey, string>> = {
@@ -916,7 +959,7 @@ function ReadyWorkBody(props: {
   };
 
   return (
-    <div className="ed-wrap">
+    <div className="ed-wrap" data-inspector-collapsed={String(props.inspectorCollapsed)}>
       <div className="ed-stage">
         <div className="ed-hero-box">
           {photo === null ? (
@@ -1067,7 +1110,11 @@ function ReadyWorkBody(props: {
       <aside className="ed-inspector">
         {props.locales.length > 1 && props.onLocaleChange !== undefined ? (
           <div className="psb-locale-bar" data-psb="work-locale-bar">
-            <div className="psb-locale-pills" role="tablist">
+            <div
+              className={`psb-locale-pills ${localeFade.className}`}
+              ref={localeTabsRef}
+              role="tablist"
+            >
               {props.locales.map((loc) => {
                 const isSource = loc === props.sourceLocale;
                 const filledTitle = isSource
@@ -1155,18 +1202,16 @@ function ReadyWorkBody(props: {
           ) : null}
 
           {props.onWithdrawnChange !== undefined ? (
-            <label className="ed-field-label" style={{ cursor: 'pointer' }}>
+            <div className="ed-field-label ed-visibility-row">
               <span>{copy.editors.visibilitySection}</span>
-              <input
+              <Switch
+                ariaLabel={copy.editors.visibilitySection}
                 checked={!(state.withdrawn ?? false)}
-                data-psb="work-visible-switch"
+                dataPsb="work-visible-switch"
                 disabled={formDisabled}
-                onChange={(event: ChangeEvent<HTMLInputElement>) =>
-                  props.onWithdrawnChange?.(!event.target.checked)
-                }
-                type="checkbox"
+                onCheckedChange={(checked) => props.onWithdrawnChange?.(!checked)}
               />
-            </label>
+            </div>
           ) : null}
         </div>
 
@@ -1254,15 +1299,17 @@ function ReadyWorkBody(props: {
                   placeholder={copy.editors.customFieldValue}
                   value={field.value}
                 />
-                <button
-                  aria-label={copy.editors.customFieldRemove}
-                  className="icon-btn icon-btn-sm"
-                  disabled={formDisabled}
-                  onClick={() => removeCustomField(idx)}
-                  type="button"
-                >
-                  <TrashIcon size={14} />
-                </button>
+                <Tooltip content={copy.editors.customFieldRemove}>
+                  <button
+                    aria-label={copy.editors.customFieldRemove}
+                    className="icon-btn icon-btn-sm"
+                    disabled={formDisabled}
+                    onClick={() => removeCustomField(idx)}
+                    type="button"
+                  >
+                    <TrashIcon size={14} />
+                  </button>
+                </Tooltip>
               </div>
             ))}
           </div>
@@ -1298,12 +1345,13 @@ function ReadyWorkBody(props: {
               ) : null}
             </dl>
 
-            {photo.params !== undefined && photo.params.length > 0 ? (
+            {photo.params !== undefined &&
+            dedupeExifExtraParams(photo.params, exifRows, extra.exifUnknown).length > 0 ? (
               <>
                 <span className="ed-section-title">{extra.paramsHeading}</span>
                 <dl className="ed-exif-kv">
-                  {photo.params.map((item) => (
-                    <div key={item.key} style={{ display: 'contents' }}>
+                  {dedupeExifExtraParams(photo.params, exifRows, extra.exifUnknown).map((item) => (
+                    <div key={`${item.source}:${item.key}`} style={{ display: 'contents' }}>
                       <dt>{item.label}</dt>
                       <dd>{item.value}</dd>
                     </div>
@@ -1313,7 +1361,10 @@ function ReadyWorkBody(props: {
             ) : null}
 
             <details className="ed-details" data-psb="work-file-info">
-              <summary>{copy.editors.cameraDetailsToggle}</summary>
+              <summary>
+                <ChevronRightIcon aria-hidden="true" className="psb-details-chevron" size={14} />
+                <span>{copy.editors.cameraDetailsToggle}</span>
+              </summary>
               <dl className="ed-exif-kv" style={{ marginTop: 8 }}>
                 <AssetFileMetaRows
                   height={photo.height}
@@ -1372,7 +1423,13 @@ function WorkNativeLightbox(props: {
   readonly onClose: () => void;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const pointerDownInsideRef = useRef(false);
   const url = useSafeAssetImageUrl(props.photo.assetId, 1440);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(true, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -1383,10 +1440,37 @@ function WorkNativeLightbox(props: {
         el.setAttribute('open', '');
       }
     }
+    if (el !== null && typeof document !== 'undefined' && !el.contains(document.activeElement)) {
+      el.focus();
+    }
   }, []);
 
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const resetPointerDown = (): void => {
+      pointerDownInsideRef.current = false;
+    };
+    window.addEventListener('blur', resetPointerDown);
+    window.addEventListener('pointercancel', resetPointerDown);
+    return () => {
+      window.removeEventListener('blur', resetPointerDown);
+      window.removeEventListener('pointercancel', resetPointerDown);
+    };
+  }, []);
+
+  const handleStagePointerDown = (event: {
+    readonly target: EventTarget | null;
+    readonly currentTarget: EventTarget | null;
+  }): void => {
+    pointerDownInsideRef.current = event.target !== event.currentTarget;
+  };
+
   const handleStageClick = (event: MouseEvent<HTMLDivElement>): void => {
-    if (event.target === event.currentTarget) {
+    const startedInside = pointerDownInsideRef.current;
+    pointerDownInsideRef.current = false;
+    if (!startedInside && event.target === event.currentTarget) {
       props.onClose();
     }
   };
@@ -1401,8 +1485,14 @@ function WorkNativeLightbox(props: {
         props.onClose();
       }}
       onKeyDown={(event: KeyboardEvent<HTMLDialogElement>) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         if (event.key === 'Escape') {
           event.preventDefault();
+          event.stopPropagation();
           props.onClose();
         }
       }}
@@ -1420,9 +1510,17 @@ function WorkNativeLightbox(props: {
           <CloseIcon size={16} />
         </button>
       </div>
-      <div className="lb-stage" onClick={handleStageClick}>
+      <div
+        className="lb-stage"
+        onClick={handleStageClick}
+        onMouseDown={handleStagePointerDown}
+        onPointerCancel={() => {
+          pointerDownInsideRef.current = false;
+        }}
+        onPointerDown={handleStagePointerDown}
+      >
         {url !== null ? (
-          <img alt={props.title} src={url} />
+          <img alt={props.title} draggable={false} src={url} />
         ) : (
           <PhotoIcon size={36} weight="duotone" />
         )}
@@ -1442,6 +1540,11 @@ function ReplaceAssetModal(props: {
   readonly onPick: (assetId: string) => void;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(true, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onClose();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -1519,6 +1622,11 @@ function LeaveGuardDialog(props: {
   readonly readOnly?: boolean;
 }): ReactElement {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  useRestoreOpenerFocus(true);
+  useEscapeLayer(true, ESCAPE_LAYER_PRIORITY.modal, () => {
+    props.onStay();
+    return true;
+  });
 
   useEffect(() => {
     const el = dialogRef.current;

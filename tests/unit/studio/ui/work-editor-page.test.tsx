@@ -112,6 +112,7 @@ describe('WorkEditorView 就绪态', () => {
   it('顶部工具条标题：就绪展示当前标题，空标题用「未命名作品」，读取中提示正在读取', () => {
     const html = renderView(CLEAN);
     expect(html).toContain('href="#/media"');
+    expect(html).toContain('<h1 class="ed-tb-title"><span>山径八帧</span></h1>');
     expect(html).toContain('>山径八帧</span>');
 
     const empty = renderView({ ...CLEAN, title: '', savedTitle: '' });
@@ -140,7 +141,7 @@ describe('WorkEditorView 就绪态', () => {
     expect(html).toContain('data-psb="work-file-info"');
     expect(html).toContain('文件与拍摄参数');
     expect(html).toContain('分辨率');
-    expect(html).toContain('6000×4000');
+    expect(html).toContain('6000 × 4000');
     expect(html).toContain('文件格式');
     expect(html).toContain('JPEG');
     expect(html).not.toContain('>image/jpeg<');
@@ -327,5 +328,23 @@ describe('WorkEditorPage 容器（mock client）', () => {
     expect(html).toContain(TEXT.loading);
     expect(html).toContain('data-psb="work-loading"');
     expect(html).not.toContain('<input');
+  });
+
+  it('WorkEditorView 对标准 7 项 EXIF 去重且保留扩展 EXIF 与手动参数', () => {
+    const html = renderView(CLEAN, 'zh-CN', {
+      ...MEDIA,
+      photo: {
+        ...MEDIA.photo!,
+        params: [
+          { key: 'camera', label: '相机', value: 'Nikon Z8', source: 'exif' },
+          { key: 'whiteBalance', label: '白平衡', value: '日光', source: 'exif' },
+          { key: 'film', label: '胶片模拟', value: '标准', source: 'manual' },
+        ],
+      },
+    });
+    expect(html.match(/Nikon Z8/gu)).toHaveLength(1);
+    expect(html).toContain('白平衡');
+    expect(html).toContain('日光');
+    expect(html).toContain('胶片模拟');
   });
 });
