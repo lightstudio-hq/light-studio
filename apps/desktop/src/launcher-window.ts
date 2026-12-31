@@ -3,13 +3,22 @@
  */
 import { fileURLToPath } from 'node:url';
 
-import { BrowserWindow } from 'electron';
+import { BrowserWindow, screen } from 'electron';
 
 import { DEFAULT_DESKTOP_LOCALE, getDesktopMessages, type DesktopLocale } from './i18n.js';
+import { DEFAULT_DESKTOP_THEME, type DesktopTheme } from './session.js';
 import {
-  DARKROOM_TITLEBAR_OVERLAY,
+  applyWindowZoom,
+  clampInitialWindowSize,
   installDesktopApplicationMenu,
+  keepWindowOnDisplays,
+  MAC_TRAFFIC_LIGHT_POSITION,
+  matchWindowShortcut,
+  registerWindowTheme,
   resolveDesktopWindowIconPath,
+  syncWindowChromeForZoom,
+  titlebarOverlayForTheme,
+  windowBackgroundForTheme,
 } from './window.js';
 
 export const LAUNCHER_WINDOW_SIZE = {
@@ -21,23 +30,27 @@ export const LAUNCHER_WINDOW_SIZE = {
 
 export function createLauncherWindow(
   locale: DesktopLocale = DEFAULT_DESKTOP_LOCALE,
+  theme: DesktopTheme = DEFAULT_DESKTOP_THEME,
 ): BrowserWindow {
   installDesktopApplicationMenu();
   const iconPath = resolveDesktopWindowIconPath();
   const isMac = process.platform === 'darwin';
+  const primaryWorkArea =
+    typeof screen?.getPrimaryDisplay === 'function' ? screen.getPrimaryDisplay().workArea : null;
+  const initialSize = clampInitialWindowSize(LAUNCHER_WINDOW_SIZE, primaryWorkArea);
 
   const win = new BrowserWindow({
     title: getDesktopMessages(locale).window.launcher,
     ...(iconPath === undefined ? {} : { icon: iconPath }),
-    width: LAUNCHER_WINDOW_SIZE.width,
-    height: LAUNCHER_WINDOW_SIZE.height,
-    minWidth: LAUNCHER_WINDOW_SIZE.minWidth,
-    minHeight: LAUNCHER_WINDOW_SIZE.minHeight,
-    backgroundColor: '#13161d',
+    width: initialSize.width,
+    height: initialSize.height,
+    minWidth: initialSize.minWidth,
+    minHeight: initialSize.minHeight,
+    backgroundColor: windowBackgroundForTheme(theme),
     titleBarStyle: isMac ? 'hiddenInset' : 'hidden',
     ...(isMac
-      ? { trafficLightPosition: { x: 14, y: 12 } }
-      : { titleBarOverlay: DARKROOM_TITLEBAR_OVERLAY, autoHideMenuBar: true }),
+      ? { trafficLightPosition: MAC_TRAFFIC_LIGHT_POSITION }
+      : { titleBarOverlay: titlebarOverlayForTheme(theme), autoHideMenuBar: true }),
     show: false,
     resizable: true,
     maximizable: true,
@@ -49,10 +62,17 @@ export function createLauncherWindow(
       sandbox: true,
     },
   });
+  registerWindowTheme(win, theme);
+  keepWindowOnDisplays(win, LAUNCHER_WINDOW_SIZE);
 
   if (!isMac) {
     win.setMenu(null);
   }
+
+  // 防止 launcher.html 固定 <title> 在非简体中文语言下覆写原生窗口标题栏。
+  win.on('page-title-updated', (event) => {
+    event.preventDefault();
+  });
 
   win.once('ready-to-show', () => {
     win.show();
@@ -63,9 +83,29 @@ export function createLauncherWindow(
   win.webContents.on('will-navigate', (event) => {
     event.preventDefault();
   });
-
-  void win.loadFile(fileURLToPath(new URL('./launcher.html', import.meta.url)), {
-    query: { lang: locale },
+  win.webContents.on('will-frame-navigate', (details) => {
+    details.preventDefault();
   });
+
+  // 去除原生菜单条后，启动页同步保留缩放快捷键（Ctrl+= / Ctrl+- / Ctrl+0）与滚轮缩放同步。
+  win.webContents.on('before-input-event', (event, input) => {
+    const action = matchWindowShortcut(input);
+    if (action === 'zoom-in' || action === 'zoom-out' || action === 'zoom-reset') {
+      event.preventDefault();
+      applyWindowZoom(win, action, theme);
+    }
+  });
+  win.webContents.on('zoom-changed', (_event, zoomDirection) => {
+    applyWindowZoom(win, zoomDirection === 'in' ? 'zoom-in' : 'zoom-out', theme);
+  });
+  win.webContents.on('did-finish-load', () => {
+    syncWindowChromeForZoom(win, theme);
+  });
+
+  void win
+    .loadFile(fileURLToPath(new URL('./launcher.html', import.meta.url)), {
+      query: { lang: locale, theme },
+    })
+    .catch(() => undefined);
   return win;
 }

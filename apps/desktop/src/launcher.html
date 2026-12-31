@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self'; style-src 'self'"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'"
     />
     <title>Light Studio · 光影工坊</title>
     <link rel="stylesheet" href="./launcher.css" />
@@ -66,12 +66,12 @@
         >
       </div>
       <div class="np-titlebar-actions">
-        <label class="np-lang-control" for="ui-lang-select">
+        <div class="np-lang-control" id="ui-lang-control">
           <svg
             class="np-lang-icon"
             viewBox="0 0 256 256"
-            width="14"
-            height="14"
+            width="16"
+            height="16"
             fill="currentColor"
             aria-hidden="true"
             focusable="false"
@@ -82,29 +82,89 @@
           </svg>
           <select
             id="ui-lang-select"
-            class="np-lang-select"
+            class="sr-only"
             data-psb="launcher-lang-select"
             aria-label="界面语言"
             title="界面语言"
+            tabindex="-1"
+            aria-hidden="true"
           >
             <option value="zh-CN">简体中文</option>
             <option value="zh-TW">繁體中文</option>
             <option value="en">English</option>
             <option value="ja">日本語</option>
           </select>
-        </label>
+          <div
+            class="np-seg-group np-ui-lang-seg"
+            role="radiogroup"
+            aria-label="界面语言"
+            data-psb="launcher-ui-lang-seg"
+          >
+            <span class="np-seg-indicator" aria-hidden="true"></span>
+            <button
+              class="np-seg-btn"
+              type="button"
+              role="radio"
+              aria-checked="true"
+              data-ui-locale="zh-CN"
+              aria-label="简体中文"
+              title="简体中文"
+              tabindex="0"
+            >
+              简中
+            </button>
+            <button
+              class="np-seg-btn"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-ui-locale="zh-TW"
+              aria-label="繁體中文"
+              title="繁體中文"
+              tabindex="-1"
+            >
+              繁中
+            </button>
+            <button
+              class="np-seg-btn"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-ui-locale="en"
+              aria-label="English"
+              title="English"
+              tabindex="-1"
+            >
+              EN
+            </button>
+            <button
+              class="np-seg-btn"
+              type="button"
+              role="radio"
+              aria-checked="false"
+              data-ui-locale="ja"
+              aria-label="日本語"
+              title="日本語"
+              tabindex="-1"
+            >
+              日本語
+            </button>
+          </div>
+        </div>
         <button
           id="theme-toggle"
           class="np-theme-btn"
           type="button"
           aria-pressed="false"
+          aria-label="浅色界面"
           title="切换深浅色界面"
         >
           <svg
             id="theme-toggle-icon"
+            class="np-theme-icon"
             viewBox="0 0 256 256"
-            width="14"
-            height="14"
+            width="16"
+            height="16"
             fill="currentColor"
             aria-hidden="true"
             focusable="false"
@@ -185,7 +245,13 @@
                   <p id="step1-hint" class="np-section-hint">随时可在工作台切换，不丢照片与文字</p>
                 </div>
 
-                <select id="site-template" class="sr-only" aria-label="起步搭配">
+                <select
+                  id="site-template"
+                  class="sr-only"
+                  aria-label="起步搭配"
+                  tabindex="-1"
+                  aria-hidden="true"
+                >
                   <option value="swiss-editorial-portfolio" selected>
                     瑞士编排画册（默认推荐）
                   </option>
@@ -229,17 +295,16 @@
                       <span class="np-tpl-preview-label">结构与风格预览</span>
                       <svg
                         class="np-tpl-preview-chevron"
-                        viewBox="0 0 16 16"
-                        width="12"
-                        height="12"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
+                        viewBox="0 0 256 256"
+                        width="14"
+                        height="14"
+                        fill="currentColor"
                         aria-hidden="true"
+                        focusable="false"
                       >
-                        <path d="M6 3.5 10.5 8 6 12.5" />
+                        <path
+                          d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"
+                        />
                       </svg>
                     </button>
                   </div>
@@ -269,17 +334,16 @@
                         <span class="np-tpl-preview-label">结构与风格预览</span>
                         <svg
                           class="np-tpl-preview-chevron"
-                          viewBox="0 0 16 16"
-                          width="12"
-                          height="12"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
+                          viewBox="0 0 256 256"
+                          width="14"
+                          height="14"
+                          fill="currentColor"
                           aria-hidden="true"
+                          focusable="false"
                         >
-                          <path d="M6 3.5 10.5 8 6 12.5" />
+                          <path
+                            d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"
+                          />
                         </svg>
                       </button>
                     </div>
@@ -310,17 +374,16 @@
                         <span class="np-tpl-preview-label">结构与风格预览</span>
                         <svg
                           class="np-tpl-preview-chevron"
-                          viewBox="0 0 16 16"
-                          width="12"
-                          height="12"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
+                          viewBox="0 0 256 256"
+                          width="14"
+                          height="14"
+                          fill="currentColor"
                           aria-hidden="true"
+                          focusable="false"
                         >
-                          <path d="M6 3.5 10.5 8 6 12.5" />
+                          <path
+                            d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"
+                          />
                         </svg>
                       </button>
                     </div>
@@ -351,17 +414,16 @@
                         <span class="np-tpl-preview-label">结构与风格预览</span>
                         <svg
                           class="np-tpl-preview-chevron"
-                          viewBox="0 0 16 16"
-                          width="12"
-                          height="12"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
+                          viewBox="0 0 256 256"
+                          width="14"
+                          height="14"
+                          fill="currentColor"
                           aria-hidden="true"
+                          focusable="false"
                         >
-                          <path d="M6 3.5 10.5 8 6 12.5" />
+                          <path
+                            d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"
+                          />
                         </svg>
                       </button>
                     </div>
@@ -391,17 +453,16 @@
                         <span class="np-tpl-preview-label">结构与风格预览</span>
                         <svg
                           class="np-tpl-preview-chevron"
-                          viewBox="0 0 16 16"
-                          width="12"
-                          height="12"
-                          fill="none"
-                          stroke="currentColor"
-                          stroke-width="1.5"
-                          stroke-linecap="round"
-                          stroke-linejoin="round"
+                          viewBox="0 0 256 256"
+                          width="14"
+                          height="14"
+                          fill="currentColor"
                           aria-hidden="true"
+                          focusable="false"
                         >
-                          <path d="M6 3.5 10.5 8 6 12.5" />
+                          <path
+                            d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"
+                          />
                         </svg>
                       </button>
                     </div>
@@ -427,17 +488,16 @@
                       <span class="np-tpl-preview-label">结构与风格预览</span>
                       <svg
                         class="np-tpl-preview-chevron"
-                        viewBox="0 0 16 16"
-                        width="12"
-                        height="12"
-                        fill="none"
-                        stroke="currentColor"
-                        stroke-width="1.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
+                        viewBox="0 0 256 256"
+                        width="14"
+                        height="14"
+                        fill="currentColor"
                         aria-hidden="true"
+                        focusable="false"
                       >
-                        <path d="M6 3.5 10.5 8 6 12.5" />
+                        <path
+                          d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"
+                        />
                       </svg>
                     </button>
                   </div>
@@ -463,12 +523,12 @@
                       id="site-name"
                       class="np-input"
                       type="text"
-                      value="光影纪事"
-                      placeholder="例如：光影纪事、林晚摄影作品集"
+                      value=""
+                      placeholder="请输入站点名称"
                       autocomplete="off"
                       aria-describedby="site-name-error"
                     />
-                    <p id="site-name-error" class="np-field-err" hidden></p>
+                    <p id="site-name-error" class="np-field-err" role="alert" hidden></p>
                   </div>
 
                   <div class="np-field">
@@ -479,15 +539,13 @@
                       id="site-author"
                       class="np-input"
                       type="text"
-                      placeholder="例如：林晚"
+                      placeholder="作者署名（选填）"
                       autocomplete="off"
                     />
                   </div>
 
                   <div class="np-field np-field--locale">
-                    <label class="np-label" id="locale-label" for="site-source-locale">
-                      网站语言
-                    </label>
+                    <span class="np-label" id="locale-label">网站语言</span>
                     <div class="np-locale-row" id="locale-group">
                       <select
                         id="site-source-locale"
@@ -495,6 +553,7 @@
                         data-psb="launcher-site-locale"
                         aria-labelledby="locale-label"
                         tabindex="-1"
+                        aria-hidden="true"
                       >
                         <option value="zh-CN">简体中文</option>
                         <option value="zh-TW">繁體中文</option>
@@ -507,6 +566,7 @@
                         aria-labelledby="locale-label"
                         data-psb="launcher-site-locale-seg"
                       >
+                        <span class="np-seg-indicator" aria-hidden="true"></span>
                         <button
                           class="np-seg-btn"
                           type="button"
@@ -550,12 +610,16 @@
                       </div>
                       <button
                         id="site-bilingual-btn"
-                        class="np-seg-btn np-bilingual-btn"
+                        class="np-switch-btn"
                         type="button"
+                        role="switch"
+                        aria-checked="false"
                         data-psb="launcher-site-bilingual"
-                        aria-pressed="false"
                       >
-                        + English
+                        <span class="np-switch-track" aria-hidden="true">
+                          <span class="np-switch-thumb"></span>
+                        </span>
+                        <span id="site-bilingual-label" class="np-switch-label">+ English</span>
                       </button>
                     </div>
                   </div>
@@ -578,7 +642,13 @@
                       </button>
                     </div>
                   </div>
-                  <div id="dir-status" class="np-dir-status" hidden>
+                  <div
+                    id="dir-status"
+                    class="np-dir-status"
+                    role="status"
+                    aria-live="polite"
+                    hidden
+                  >
                     <span id="dir-status-text"></span>
                     <button id="open-existing-dir" class="np-btn-inline" type="button" hidden>
                       打开该已有站点
@@ -588,7 +658,22 @@
 
                 <details id="seed-details" class="np-seed-details">
                   <summary class="np-seed-summary">
-                    <span id="seed-summary-label">可选 · 创建时顺便导入首批照片</span>
+                    <span class="np-seed-summary-main">
+                      <svg
+                        class="np-seed-chevron"
+                        viewBox="0 0 256 256"
+                        width="16"
+                        height="16"
+                        fill="currentColor"
+                        aria-hidden="true"
+                        focusable="false"
+                      >
+                        <path
+                          d="M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z"
+                        />
+                      </svg>
+                      <span id="seed-summary-label">可选 · 创建时顺便导入首批照片</span>
+                    </span>
                     <span id="seed-summary-badge" class="np-seed-badge">未添加</span>
                   </summary>
                   <div class="np-seed-body">
@@ -617,23 +702,47 @@
           </div>
 
           <footer class="np-footer">
-            <div class="np-footer-summary" id="footer-summary">已选：摄影作品集 · 简体中文</div>
+            <div class="np-footer-summary" id="footer-summary">已选：瑞士编排画册 · 简体中文</div>
             <div class="np-footer-actions">
-              <button id="create" class="np-btn-primary" type="submit">新建站点并打开</button>
+              <button id="create" class="np-btn-primary" type="submit" disabled>
+                新建站点并打开
+              </button>
             </div>
           </footer>
         </form>
       </main>
     </div>
 
-    <dialog id="tpl-preview-dialog" class="np-dialog" aria-labelledby="tpl-preview-title">
+    <dialog
+      id="tpl-preview-dialog"
+      class="np-dialog"
+      aria-modal="true"
+      aria-labelledby="tpl-preview-title"
+    >
       <div class="np-dialog-head">
         <div>
           <h3 id="tpl-preview-title" class="np-dialog-title">搭配结构预览</h3>
           <p id="tpl-preview-desc" class="np-dialog-sub"></p>
         </div>
-        <button id="tpl-preview-close" class="np-btn-ghost" type="button" aria-label="关闭预览">
-          关闭
+        <button
+          id="tpl-preview-close"
+          class="np-icon-close-btn"
+          type="button"
+          aria-label="关闭预览"
+          title="关闭"
+        >
+          <svg
+            viewBox="0 0 256 256"
+            width="16"
+            height="16"
+            fill="currentColor"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"
+            />
+          </svg>
         </button>
       </div>
       <div class="np-dialog-body">
@@ -647,12 +756,16 @@
         </div>
       </div>
       <div class="np-dialog-foot">
-        <button id="tpl-preview-cancel" class="np-btn-secondary" type="button">关闭</button>
         <button id="tpl-preview-apply" class="np-btn-primary" type="button">改用这套搭配</button>
       </div>
     </dialog>
 
-    <dialog id="restore-dialog" class="np-dialog" aria-labelledby="restore-dialog-title">
+    <dialog
+      id="restore-dialog"
+      class="np-dialog"
+      aria-modal="true"
+      aria-labelledby="restore-dialog-title"
+    >
       <div class="np-dialog-head">
         <div>
           <h3 id="restore-dialog-title" class="np-dialog-title">从备份包恢复站点</h3>
@@ -660,8 +773,25 @@
             将 .tar.gz / .tgz 备份解包到空文件夹并还原历史
           </p>
         </div>
-        <button id="restore-close" class="np-btn-ghost" type="button" aria-label="关闭恢复对话框">
-          关闭
+        <button
+          id="restore-close"
+          class="np-icon-close-btn"
+          type="button"
+          aria-label="关闭恢复对话框"
+          title="关闭"
+        >
+          <svg
+            viewBox="0 0 256 256"
+            width="16"
+            height="16"
+            fill="currentColor"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path
+              d="M205.66,194.34a8,8,0,0,1-11.32,11.32L128,139.31,61.66,205.66a8,8,0,0,1-11.32-11.32L116.69,128,50.34,61.66A8,8,0,0,1,61.66,50.34L128,116.69l66.34-66.35a8,8,0,0,1,11.32,11.32L139.31,128Z"
+            />
+          </svg>
         </button>
       </div>
       <div class="np-dialog-body">
@@ -688,9 +818,15 @@
               选择空文件夹
             </button>
           </div>
-          <div id="restore-dir-status" class="np-dir-status" hidden></div>
+          <div
+            id="restore-dir-status"
+            class="np-dir-status"
+            role="status"
+            aria-live="polite"
+            hidden
+          ></div>
         </div>
-        <div id="restore-error" class="np-alert" hidden></div>
+        <div id="restore-error" class="np-alert" role="alert" aria-live="polite" hidden></div>
       </div>
       <div class="np-dialog-foot">
         <button id="restore-cancel" class="np-btn-secondary" type="button">取消</button>

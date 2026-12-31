@@ -240,6 +240,8 @@ test('失败保护：取消 / 非空 / 已有站点 / 无风格族 / 无 Git 中
     PSB_PRODUCTION_STYLE_FAMILIES: STYLE_FAMILIES,
   });
   const create = page.getByRole('button', { name: /新建站点/u });
+  await page.locator('#site-name').fill('失败保护测试站');
+  await expect(create).toBeEnabled();
 
   // 1. 取消：留在启动页，按钮恢复可用。
   await setPick(app, '__cancel__');
@@ -349,6 +351,7 @@ test('桌面启动页：搭配预览、目录三态即时校验与 .tar.gz 备�
   await expect(page.locator('#site-template')).toHaveValue('soft-minimal-gallery');
 
   // 2. 目录三态即时检查：非空红标拦截 → 已有站点黄标提醒 → 清除恢复
+  await page.locator('#site-name').fill('目录预检测试站');
   const nonEmpty = freshDir('precheck-non-empty');
   writeFileSync(join(nonEmpty, 'file.txt'), 'keep');
   await setPick(app, nonEmpty);

@@ -5,8 +5,10 @@
  * 因此本模块独立实现 BCP-47 协商、`ui-prefs.json` 读写与主进程/启动页文案表。
  */
 import { mkdirSync, readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
+
+import { writeJsonAtomic } from './session.js';
 
 export const DESKTOP_LOCALES = ['zh-CN', 'zh-TW', 'en', 'ja'] as const;
 
@@ -144,12 +146,7 @@ export async function writeUiPrefs(userDataDir: string, locale: DesktopLocale): 
   const normalized = resolveDesktopLocale(locale);
   const payload: UiPrefs = { uiLocale: normalized };
   try {
-    await mkdir(userDataDir, { recursive: true });
-    await writeFile(
-      join(userDataDir, UI_PREFS_FILENAME),
-      `${JSON.stringify(payload, null, 2)}\n`,
-      'utf8',
-    );
+    await writeJsonAtomic(join(userDataDir, UI_PREFS_FILENAME), payload);
   } catch {
     // 只读或受限环境下的偏好写盘失败不阻断界面运行。
   }

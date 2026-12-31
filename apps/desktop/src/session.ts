@@ -3,8 +3,13 @@
  * 「双击直接进上次项目」，不是任何契约的一部分；读写失败一律静默降级。
  */
 import { randomBytes } from 'node:crypto';
-import { readFile, rename, rm, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+
+export type DesktopTheme = 'dark' | 'light';
+
+export const DEFAULT_DESKTOP_THEME: DesktopTheme = 'dark';
 
 export interface RecentEntry {
   readonly root: string;
@@ -54,16 +59,52 @@ function normalizeRecentKey(root: string): string {
   return normalizeProjectPathKey(root);
 }
 
-async function writeJsonAtomic(filePath: string, payload: unknown): Promise<void> {
-  const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
-  await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
-  try {
-    await rename(tmpPath, filePath);
-  } catch (error) {
-    await rm(tmpPath, { force: true }).catch(() => undefined);
-    throw error;
+const atomicWriteQueues = new Map<string, Promise<void>>();
+const RETRYABLE_RENAME_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
+
+async function renameWithRetry(src: string, dest: string): Promise<void> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await rename(src, dest);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === undefined || !RETRYABLE_RENAME_CODES.has(code) || attempt >= 3) {
+        throw error;
+      }
+      await new Promise<void>((done) => {
+        setTimeout(done, 15 * (attempt + 1));
+      });
+    }
   }
 }
+
+export async function writeJsonAtomic(filePath: string, payload: unknown): Promise<void> {
+  const key = normalizeProjectPathKey(filePath);
+  const prev = atomicWriteQueues.get(key) ?? Promise.resolve();
+  const queued = prev.then(async () => {
+    await mkdir(dirname(filePath), { recursive: true });
+    const tmpPath = `${filePath}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`;
+    try {
+      await writeFile(tmpPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
+      await renameWithRetry(tmpPath, filePath);
+    } catch (error) {
+      await rm(tmpPath, { force: true, maxRetries: 3, retryDelay: 20 }).catch(() => undefined);
+      throw error;
+    }
+  });
+  const settled = queued
+    .catch(() => undefined)
+    .finally(() => {
+      if (atomicWriteQueues.get(key) === settled) {
+        atomicWriteQueues.delete(key);
+      }
+    });
+  atomicWriteQueues.set(key, settled);
+  return queued;
+}
+
+const recentMutationQueues = new Map<string, Promise<void>>();
 
 function trimRecent(entries: readonly RecentEntry[], keepRootKey?: string): RecentEntry[] {
   const sorted = sortRecent(entries);
@@ -220,14 +261,15 @@ export async function writeRecentFile(dir: string, entries: readonly RecentEntry
 }
 
 /**
- * 安全更新 recent.json：
+ * 安全串行更新 recent.json：
+ * - 按文件路径 FIFO 串行化读-改-写，避免高频置顶/移除/记录并发时丢失更新；
  * - ENOENT 视为合法空表；
  * - 读失败（非 ENOENT）绝不覆盖或挪动原文件；
  * - 解析/形状损坏时，默认拒绝覆盖；显式传 `quarantineCorrupt: true` 时先改名为 `.corrupt-*` 备份再写入。
  */
 export async function updateRecentFile(
   dir: string,
-  updater: (entries: readonly RecentEntry[]) => RecentEntry[],
+  updater: (entries: readonly RecentEntry[]) => readonly RecentEntry[],
   options: { readonly quarantineCorrupt?: boolean } = {},
 ): Promise<{
   readonly ok: boolean;
@@ -235,31 +277,47 @@ export async function updateRecentFile(
   readonly reason?: 'unreadable' | 'corrupted';
   readonly quarantinedPath?: string;
 }> {
-  const readRes = await readRecentFileDetailed(dir);
-  let baseEntries: readonly RecentEntry[];
-  let quarantinedPath: string | undefined;
-  if (readRes.ok) {
-    baseEntries = readRes.entries;
-  } else if (readRes.reason === 'corrupted' && options.quarantineCorrupt === true) {
-    const filePath = join(dir, 'recent.json');
-    const backupPath = `${filePath}.corrupt-${String(Date.now())}-${randomBytes(4).toString('hex')}`;
-    try {
-      await rename(filePath, backupPath);
-      quarantinedPath = backupPath;
-      baseEntries = [];
-    } catch {
-      return { ok: false, reason: 'corrupted' };
+  const filePath = join(dir, 'recent.json');
+  const key = normalizeProjectPathKey(filePath);
+  const prev = recentMutationQueues.get(key) ?? Promise.resolve();
+  const queued = prev.then(async () => {
+    const readRes = await readRecentFileDetailed(dir);
+    let baseEntries: readonly RecentEntry[];
+    let quarantinedPath: string | undefined;
+    if (readRes.ok) {
+      baseEntries = readRes.entries;
+    } else if (readRes.reason === 'corrupted' && options.quarantineCorrupt === true) {
+      const backupPath = `${filePath}.corrupt-${String(Date.now())}-${randomBytes(4).toString('hex')}`;
+      try {
+        await renameWithRetry(filePath, backupPath);
+        quarantinedPath = backupPath;
+        baseEntries = [];
+      } catch {
+        return { ok: false, reason: 'corrupted' as const };
+      }
+    } else {
+      return { ok: false, reason: readRes.reason };
     }
-  } else {
-    return { ok: false, reason: readRes.reason };
-  }
-  const next = updater(baseEntries);
-  await writeRecentFile(dir, next);
-  return {
-    ok: true,
-    entries: next,
-    ...(quarantinedPath === undefined ? {} : { quarantinedPath }),
-  };
+    const next = [...updater(baseEntries)];
+    await writeRecentFile(dir, next);
+    return {
+      ok: true,
+      entries: next,
+      ...(quarantinedPath === undefined ? {} : { quarantinedPath }),
+    };
+  });
+  const settled = queued
+    .then(
+      () => undefined,
+      () => undefined,
+    )
+    .finally(() => {
+      if (recentMutationQueues.get(key) === settled) {
+        recentMutationQueues.delete(key);
+      }
+    });
+  recentMutationQueues.set(key, settled);
+  return queued;
 }
 
 /** 解析 window-bounds.json：任何字段无效或损坏均返回 null。 */
@@ -307,4 +365,49 @@ export async function readWindowBounds(dir: string): Promise<WindowBounds | null
 
 export async function writeWindowBounds(dir: string, bounds: WindowBounds): Promise<void> {
   await writeJsonAtomic(join(dir, 'window-bounds.json'), bounds);
+}
+
+/** 解析 window-theme.json：仅接受 'dark' | 'light'，损坏或缺失返回 null。 */
+export function parseWindowTheme(raw: string): DesktopTheme | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw) as unknown;
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return null;
+  }
+  const value = (parsed as Record<string, unknown>)['theme'];
+  if (value === 'dark' || value === 'light') {
+    return value;
+  }
+  return null;
+}
+
+export async function readWindowTheme(dir: string): Promise<DesktopTheme> {
+  try {
+    return (
+      parseWindowTheme(await readFile(join(dir, 'window-theme.json'), 'utf8')) ??
+      DEFAULT_DESKTOP_THEME
+    );
+  } catch {
+    return DEFAULT_DESKTOP_THEME;
+  }
+}
+
+export function readWindowThemeSync(dir: string): DesktopTheme {
+  try {
+    return (
+      parseWindowTheme(readFileSync(join(dir, 'window-theme.json'), 'utf8')) ??
+      DEFAULT_DESKTOP_THEME
+    );
+  } catch {
+    return DEFAULT_DESKTOP_THEME;
+  }
+}
+
+export async function writeWindowTheme(dir: string, theme: DesktopTheme): Promise<void> {
+  const normalized: DesktopTheme = theme === 'light' ? 'light' : 'dark';
+  await writeJsonAtomic(join(dir, 'window-theme.json'), { theme: normalized });
 }

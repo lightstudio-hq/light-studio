@@ -90,18 +90,22 @@ import {
 } from './services.js';
 import {
   addRecent,
+  DEFAULT_DESKTOP_THEME,
   isSameProjectRoot,
   readRecentFileDetailed,
   readWindowBounds,
+  readWindowTheme,
+  readWindowThemeSync,
   removeRecent,
   togglePinRecent,
   updateRecentFile,
   writeWindowBounds,
+  writeWindowTheme,
 } from './session.js';
-import type { RecentEntry, WindowBounds } from './session.js';
+import type { DesktopTheme, RecentEntry, WindowBounds } from './session.js';
 import { BUILD_DONE_PROTOCOL, buildBuildDoneToast } from './toast.js';
 import { checkUpdateFrom, isManifestUrl } from './update.js';
-import { createMainWindow, titlebarOverlayForTheme } from './window.js';
+import { applyWindowTheme, createMainWindow } from './window.js';
 import type { ShellState } from './window.js';
 
 /** API 与界面的就绪超时（任务书 S2：15s）。 */
@@ -209,10 +213,18 @@ let crashDialogOpen = false;
 let generation = 0;
 /** 起会话进行中（防重入：openProject 与启动流程并发时后者直接拒绝）。 */
 let booting = false;
+/** 项目切换/创建/恢复/打开的顶层互斥标记：避免异步预检与选择器期间发生并发重入。 */
+let projectSwitchInFlight = false;
+/** 托盘菜单刷新序号：防止并发读取 recent.json 乱序回写旧菜单或旧语言。 */
+let trayRefreshSeq = 0;
+/** macOS Dock 点击恢复主窗防重入标记：避免双击期间并发建出重复主窗口。 */
+let activatingMainWindow = false;
 /** 渲染进程导入页通过 `psb:import:busy` 上报的在途导入标记。 */
 let rendererImportBusy = false;
 /** 托盘：创建失败保持 null，此时关窗走「关窗即退出」。 */
 let tray: Tray | null = null;
+/** Studio 主窗口引用：与本地预览窗区分，防止预览窗覆盖主窗尺寸或抢占聚焦。 */
+let mainWindow: BrowserWindow | null = null;
 /** 首启启动页（W16 F1-03）：只在没有可自动打开的项目时存在。 */
 let launcherWindow: BrowserWindow | null = null;
 /** 最近一条通知的引用：持有到关闭，避免通知对象被回收后点击回调失效。 */
@@ -223,6 +235,9 @@ let captureServerPromise: Promise<OffscreenCaptureServer | null> | null = null;
 /** 当前桌面壳界面语言（启动前由 userData/ui-prefs.json 初始化）。 */
 let activeLocale: DesktopLocale = DEFAULT_DESKTOP_LOCALE;
 let activeLocaleLoaded = false;
+/** 当前桌面壳外观主题（启动前由 userData/window-theme.json 初始化，避免浅色启动黑闪）。 */
+let activeTheme: DesktopTheme = DEFAULT_DESKTOP_THEME;
+let activeThemeLoaded = false;
 /** 当前已打开站点的显示名（用于同步主窗口标题）。 */
 let activeSiteName: string | null = null;
 
@@ -245,8 +260,34 @@ async function initUiLocale(): Promise<void> {
   if (activeLocaleLoaded) {
     return;
   }
-  activeLocale = await readUiPrefs(app.getPath('userData'), getSystemLocaleCandidates());
-  activeLocaleLoaded = true;
+  const loaded = await readUiPrefs(app.getPath('userData'), getSystemLocaleCandidates());
+  if (!activeLocaleLoaded) {
+    activeLocale = loaded;
+    activeLocaleLoaded = true;
+  }
+}
+
+async function initWindowTheme(): Promise<void> {
+  if (activeThemeLoaded) {
+    return;
+  }
+  const loaded = await readWindowTheme(app.getPath('userData'));
+  if (!activeThemeLoaded) {
+    activeTheme = loaded;
+    activeThemeLoaded = true;
+  }
+}
+
+function getActiveTheme(): DesktopTheme {
+  if (!activeThemeLoaded) {
+    try {
+      activeTheme = readWindowThemeSync(app.getPath('userData'));
+      activeThemeLoaded = true;
+    } catch {
+      // app ready 之前尚未初始化路径时先退回默认主题。
+    }
+  }
+  return activeTheme;
 }
 
 function getActiveLocale(): DesktopLocale {
@@ -261,7 +302,7 @@ function getActiveLocale(): DesktopLocale {
   return activeLocale;
 }
 
-function applyLocaleToShell(locale: DesktopLocale): void {
+function applyLocaleToShell(locale: DesktopLocale, senderWebContents?: Electron.WebContents): void {
   const m = getDesktopMessages(locale);
   if (tray !== null) {
     tray.setToolTip(m.window.launcher);
@@ -269,7 +310,9 @@ function applyLocaleToShell(locale: DesktopLocale): void {
   }
   if (launcherWindow !== null && !launcherWindow.isDestroyed()) {
     launcherWindow.setTitle(m.window.launcher);
-    launcherWindow.webContents.send('psb:ui-lang:changed', locale);
+    if (senderWebContents !== launcherWindow.webContents) {
+      launcherWindow.webContents.send('psb:ui-lang:changed', locale);
+    }
   }
   for (const win of BrowserWindow.getAllWindows()) {
     if (win !== launcherWindow && !win.isDestroyed()) {
@@ -332,8 +375,8 @@ ipcMain.handle('psb:ui-lang:set', async (event, rawLang: unknown) => {
   const next = resolveDesktopLocale(typeof rawLang === 'string' ? rawLang : undefined, current);
   activeLocale = next;
   activeLocaleLoaded = true;
+  applyLocaleToShell(next, event.sender);
   await writeUiPrefs(app.getPath('userData'), next);
-  applyLocaleToShell(next);
   return next;
 });
 ipcMain.handle('psb:project:pick', (event) => {
@@ -370,7 +413,7 @@ ipcMain.handle('psb:logs:open', (event) => {
   return openLogsFolder();
 });
 ipcMain.handle('psb:project:switch', (event, root: unknown) => {
-  assertTrustedIpc(event);
+  assertTrustedIpc(event, { allowLauncher: true });
   return switchProject(event, root);
 });
 ipcMain.handle('psb:site:new-from-app', (event) => {
@@ -429,22 +472,16 @@ ipcMain.handle('psb:notify:build-done', (event) => {
   assertTrustedIpc(event);
   return notifyBuildDone();
 });
-ipcMain.handle('psb:window:theme', (event, rawTheme: unknown) => {
+ipcMain.handle('psb:window:theme', async (event, rawTheme: unknown) => {
   assertTrustedIpc(event, { allowLauncher: true });
-  const theme = rawTheme === 'light' ? 'light' : 'dark';
-  const overlay = titlebarOverlayForTheme(theme);
+  const theme: DesktopTheme = rawTheme === 'light' ? 'light' : 'dark';
+  activeTheme = theme;
+  activeThemeLoaded = true;
   const win = BrowserWindow.fromWebContents(event.sender);
-  if (win === null || win.isDestroyed()) {
-    return;
+  if (win !== null && !win.isDestroyed()) {
+    applyWindowTheme(win, theme);
   }
-  try {
-    win.setBackgroundColor(overlay.color);
-    if (process.platform !== 'darwin' && typeof win.setTitleBarOverlay === 'function') {
-      win.setTitleBarOverlay(overlay);
-    }
-  } catch {
-    // 非 Windows/Linux 或无标题栏浮层环境下忽略。
-  }
+  await writeWindowTheme(app.getPath('userData'), theme).catch(() => undefined);
 });
 // 检查更新·手动提示（ADR-0060）：只读清单 + 比版本，不下载不执行；失败收敛成
 // 固定形态枚举。开下载页是第二个具名通道，协议在主进程再校验一道。
@@ -493,7 +530,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   void app.whenReady().then(async () => {
-    await initUiLocale();
+    await Promise.all([initUiLocale(), initWindowTheme()]);
     await ensureOffscreenCaptureServer();
     await boot();
   });
@@ -503,8 +540,17 @@ if (!app.requestSingleInstanceLock()) {
       showMainWindow();
       return;
     }
+    if (booting || restartingSession) {
+      return;
+    }
     if (session !== null && state.projectRoot !== null) {
-      void createMainWindowWithBounds(session.uiUrl);
+      if (activatingMainWindow) {
+        return;
+      }
+      activatingMainWindow = true;
+      void createMainWindowWithBounds(session.uiUrl).finally(() => {
+        activatingMainWindow = false;
+      });
       return;
     }
     showLauncher();
@@ -848,7 +894,9 @@ async function confirmSwitchIfWriteBusy(): Promise<boolean> {
     return true;
   }
   const m = getDesktopMessages(getActiveLocale()).errors;
-  const parent = BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
+  const parent =
+    (mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow : undefined) ??
+    BrowserWindow.getAllWindows().find((win) => !win.isDestroyed());
   const boxOptions = {
     type: 'warning' as const,
     title: 'Light Studio',
@@ -867,21 +915,29 @@ async function confirmSwitchIfWriteBusy(): Promise<boolean> {
 
 /** 打开/切换项目（菜单「打开项目…」与 `openProject` IPC 共用）：检查在途写入、温和停旧树、关旧窗、重开。 */
 async function openProject(root: unknown): Promise<{ ok: boolean }> {
-  if (booting || restartingSession) {
+  if (booting || restartingSession || projectSwitchInFlight) {
     return { ok: false };
   }
-  let target: string | null;
-  if (typeof root === 'string' && root.trim().length > 0) {
-    const abs = resolve(root);
-    target = (await isProjectRootDir(abs)) ? abs : null;
-  } else {
-    target = await pickProjectRoot(PICK_ATTEMPTS);
+  projectSwitchInFlight = true;
+  try {
+    let target: string | null;
+    if (typeof root === 'string' && root.trim().length > 0) {
+      if (root.includes('\0')) {
+        return { ok: false };
+      }
+      const abs = resolve(root.trim());
+      target = (await isProjectRootDir(abs)) ? abs : null;
+    } else {
+      target = await pickProjectRoot(PICK_ATTEMPTS);
+    }
+    if (target === null) {
+      return { ok: false };
+    }
+    const switched = await restartSession(target);
+    return { ok: switched };
+  } finally {
+    projectSwitchInFlight = false;
   }
-  if (target === null) {
-    return { ok: false };
-  }
-  const switched = await restartSession(target);
-  return { ok: switched };
 }
 
 async function restartSession(projectRoot: string): Promise<boolean> {
@@ -895,9 +951,11 @@ async function restartSession(projectRoot: string): Promise<boolean> {
   try {
     await stopRunningGracefully();
     session = null;
+    const prevMain = mainWindow;
+    mainWindow = null;
     for (const win of BrowserWindow.getAllWindows()) {
       if (win !== launcherWindow && !win.isDestroyed()) {
-        if (!win.isMinimized()) {
+        if (win === prevMain && !win.isMinimized()) {
           const maximized = win.isMaximized();
           const rect = maximized ? win.getNormalBounds() : win.getBounds();
           void writeWindowBounds(app.getPath('userData'), {
@@ -912,6 +970,7 @@ async function restartSession(projectRoot: string): Promise<boolean> {
       }
     }
     await startSession(projectRoot);
+    closeLauncher();
     return true;
   } catch (error: unknown) {
     failStartup(error);
@@ -967,16 +1026,24 @@ async function getRecentProjectsForUi(): Promise<RecentProjectSummary[]> {
 async function createMainWindowWithBounds(uiUrl: string): Promise<BrowserWindow> {
   const userDataDir = app.getPath('userData');
   const initialBounds = await readWindowBounds(userDataDir).catch(() => null);
-  return createMainWindow(state, uiUrl, {
+  const win = createMainWindow(state, uiUrl, {
     onOpenProject: () => void openProject(undefined),
     shouldHideOnClose: () => tray !== null && !quitting,
     locale: getActiveLocale(),
+    theme: getActiveTheme(),
     siteName: activeSiteName,
     initialBounds,
     onBoundsChange: (bounds: WindowBounds) => {
       void writeWindowBounds(userDataDir, bounds).catch(() => undefined);
     },
   });
+  mainWindow = win;
+  win.once('closed', () => {
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+  });
+  return win;
 }
 
 function resolveLogsDir(): string {
@@ -1013,12 +1080,13 @@ async function openLogsFolder(): Promise<{ readonly ok: boolean; readonly path: 
 }
 
 async function removeRecentProject(root: unknown): Promise<RecentProjectSummary[]> {
-  if (typeof root !== 'string' || root.trim().length === 0) {
+  if (typeof root !== 'string' || root.trim().length === 0 || root.includes('\0')) {
     return getRecentProjectsForUi();
   }
   try {
     const dir = app.getPath('userData');
-    const updated = await updateRecentFile(dir, (entries) => removeRecent(entries, root));
+    const trimmed = root.trim();
+    const updated = await updateRecentFile(dir, (entries) => removeRecent(entries, trimmed));
     if (!updated.ok) {
       console.warn(`[psb-desktop] Skipped updating recent.json (${updated.reason ?? 'error'})`);
     } else {
@@ -1031,12 +1099,13 @@ async function removeRecentProject(root: unknown): Promise<RecentProjectSummary[
 }
 
 async function togglePinRecentProject(root: unknown): Promise<RecentProjectSummary[]> {
-  if (typeof root !== 'string' || root.trim().length === 0) {
+  if (typeof root !== 'string' || root.trim().length === 0 || root.includes('\0')) {
     return getRecentProjectsForUi();
   }
   try {
     const dir = app.getPath('userData');
-    const updated = await updateRecentFile(dir, (entries) => togglePinRecent(entries, root));
+    const trimmed = root.trim();
+    const updated = await updateRecentFile(dir, (entries) => togglePinRecent(entries, trimmed));
     if (!updated.ok) {
       console.warn(`[psb-desktop] Skipped updating recent.json (${updated.reason ?? 'error'})`);
     } else {
@@ -1054,53 +1123,60 @@ async function switchProject(
   root: unknown,
 ): Promise<{ ok: boolean; message?: string }> {
   const m = getDesktopMessages(getActiveLocale()).errors;
-  if (booting || restartingSession) {
+  if (booting || restartingSession || projectSwitchInFlight) {
     return { ok: false, message: m.switchingSiteBusy };
   }
-  if (typeof root !== 'string' || root.trim().length === 0) {
+  if (typeof root !== 'string' || root.trim().length === 0 || root.includes('\0')) {
     return { ok: false, message: m.invalidSitePath };
   }
-  const abs = resolve(root);
-  if (!(await isProjectRootDir(abs))) {
-    return {
-      ok: false,
-      message: m.siteDirInvalid,
-    };
-  }
-  const senderWindow = BrowserWindow.fromWebContents(event.sender);
-  const fromLauncher = launcherWindow !== null && senderWindow === launcherWindow;
-  if (!fromLauncher && state.projectRoot !== null && isSameProjectRoot(state.projectRoot, abs)) {
-    showMainWindow();
-    return { ok: true };
-  }
-  if (fromLauncher && session === null) {
-    const result = await enterSessionFromLauncher(abs);
-    if (result.ok) {
+  const fromLauncher =
+    launcherWindow !== null &&
+    !launcherWindow.isDestroyed() &&
+    event.sender === launcherWindow.webContents;
+  projectSwitchInFlight = true;
+  try {
+    const abs = resolve(root.trim());
+    if (!(await isProjectRootDir(abs))) {
+      return {
+        ok: false,
+        message: m.siteDirInvalid,
+      };
+    }
+    if (!fromLauncher && state.projectRoot !== null && isSameProjectRoot(state.projectRoot, abs)) {
+      showMainWindow();
       return { ok: true };
     }
-    return {
-      ok: false,
-      message: result.canceled ? m.actionCanceled : result.message,
-    };
+    if (fromLauncher) {
+      const result = await enterSessionFromLauncher(abs);
+      if (result.ok) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        message: result.canceled ? m.actionCanceled : result.message,
+      };
+    }
+    const switched = await restartSession(abs);
+    if (!switched) {
+      return { ok: false, message: m.actionCanceled };
+    }
+    return { ok: true };
+  } finally {
+    projectSwitchInFlight = false;
   }
-  const switched = await restartSession(abs);
-  if (!switched) {
-    return { ok: false, message: m.actionCanceled };
-  }
-  if (fromLauncher) {
-    closeLauncher();
-  }
-  return { ok: true };
 }
 
 /** 显示启动页（已存在则唤到前台）；主窗口出现后由 `closeLauncher` 销毁。 */
 function showLauncher(): void {
-  if (launcherWindow !== null) {
+  if (launcherWindow !== null && !launcherWindow.isDestroyed()) {
+    if (launcherWindow.isMinimized()) {
+      launcherWindow.restore();
+    }
     launcherWindow.show();
     launcherWindow.focus();
     return;
   }
-  launcherWindow = createLauncherWindow(getActiveLocale());
+  launcherWindow = createLauncherWindow(getActiveLocale(), getActiveTheme());
   launcherWindow.once('closed', () => {
     launcherWindow = null;
   });
@@ -1109,7 +1185,9 @@ function showLauncher(): void {
 function closeLauncher(): void {
   const win = launcherWindow;
   launcherWindow = null;
-  win?.destroy();
+  if (win !== null && !win.isDestroyed()) {
+    win.destroy();
+  }
 }
 
 const PHOTO_DIALOG_EXTENSIONS = [
@@ -1179,7 +1257,11 @@ async function pickNewSiteDirectoryForLauncher(event: IpcMainInvokeEvent): Promi
 async function inspectDirectoryForLauncher(
   rawDirPath: unknown,
 ): Promise<{ readonly path: string; readonly inspection: NewSiteDirectoryInspection } | null> {
-  if (typeof rawDirPath !== 'string' || rawDirPath.trim().length === 0) {
+  if (
+    typeof rawDirPath !== 'string' ||
+    rawDirPath.trim().length === 0 ||
+    rawDirPath.includes('\0')
+  ) {
     return null;
   }
   const abs = resolve(rawDirPath.trim());
@@ -1282,6 +1364,7 @@ async function pickBackupArchiveForLauncher(event: IpcMainInvokeEvent): Promise<
       readonly path: string;
       readonly name: string;
       readonly bytes: number;
+      readonly mtime: string;
     }
 > {
   let candidate: string | null;
@@ -1312,7 +1395,13 @@ async function pickBackupArchiveForLauncher(event: IpcMainInvokeEvent): Promise<
   if (info === null || info.isSymbolicLink() || !info.isFile()) {
     return { canceled: true };
   }
-  return { canceled: false, path: abs, name: basename(abs), bytes: info.size };
+  return {
+    canceled: false,
+    path: abs,
+    name: basename(abs),
+    bytes: info.size,
+    mtime: info.mtime.toISOString(),
+  };
 }
 
 interface ParsedLauncherCreatePayload {
@@ -1380,6 +1469,14 @@ async function createSiteFromLauncher(
 ): Promise<CreateSiteResult> {
   const locale = getActiveLocale();
   const m = getDesktopMessages(locale);
+  if (booting || restartingSession || projectSwitchInFlight) {
+    return {
+      ok: false,
+      canceled: false,
+      code: 'busy',
+      message: m.errors.switchingSiteBusy,
+    };
+  }
   const payload = parseLauncherCreatePayload(rawPayload);
   if (payload === null || !/^[a-z0-9-]{1,64}$/u.test(payload.siteTemplate)) {
     return {
@@ -1427,75 +1524,96 @@ async function createSiteFromLauncher(
       message: m.launcherErrors.invalidLocales,
     };
   }
-
-  const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-  const picked =
-    payload.root !== undefined
-      ? payload.root
-      : await pickDirectory(parent, m.dialogs.pickNewSiteDirTitle);
-  if (picked === null) {
-    return { ok: false, canceled: true };
+  if (payload.root !== undefined && payload.root.includes('\0')) {
+    return {
+      ok: false,
+      canceled: false,
+      code: 'invalid-path',
+      message: m.errors.invalidSitePath,
+    };
   }
-  const root = resolve(picked);
+  if (payload.seedDirectory !== undefined && payload.seedDirectory.includes('\0')) {
+    return {
+      ok: false,
+      canceled: false,
+      code: 'invalid-seed-dir',
+      message: m.launcherErrors.invalidSeedDir,
+    };
+  }
 
-  let stagedSeedDir: string | null = null;
-  let assetsDir: string | undefined;
-  let result: CreateSiteResult;
+  projectSwitchInFlight = true;
   try {
-    if (payload.seedDirectory !== undefined) {
-      const absSeed = resolve(payload.seedDirectory);
-      const seedInfo = await stat(absSeed).catch(() => null);
-      if (seedInfo === null || !seedInfo.isDirectory()) {
-        return {
-          ok: false,
-          canceled: false,
-          code: 'invalid-seed-dir',
-          message: m.launcherErrors.invalidSeedDir,
-        };
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    const picked =
+      payload.root !== undefined
+        ? payload.root
+        : await pickDirectory(parent, m.dialogs.pickNewSiteDirTitle);
+    if (picked === null) {
+      return { ok: false, canceled: true };
+    }
+    const root = resolve(picked);
+
+    let stagedSeedDir: string | null = null;
+    let assetsDir: string | undefined;
+    let result: CreateSiteResult;
+    try {
+      if (payload.seedDirectory !== undefined) {
+        const absSeed = resolve(payload.seedDirectory);
+        const seedInfo = await stat(absSeed).catch(() => null);
+        if (seedInfo === null || !seedInfo.isDirectory()) {
+          return {
+            ok: false,
+            canceled: false,
+            code: 'invalid-seed-dir',
+            message: m.launcherErrors.invalidSeedDir,
+          };
+        }
+        assetsDir = absSeed;
+      } else if (payload.seedFiles !== undefined && payload.seedFiles.length > 0) {
+        try {
+          stagedSeedDir = await stageSeedFilesToTempDir(payload.seedFiles);
+        } catch (error: unknown) {
+          const detail = error instanceof Error ? error.message : String(error);
+          return {
+            ok: false,
+            canceled: false,
+            code: 'seed-stage-failed',
+            message: m.launcherErrors.seedStageFailed(detail),
+          };
+        }
+        if (stagedSeedDir !== null) {
+          assetsDir = stagedSeedDir;
+        }
       }
-      assetsDir = absSeed;
-    } else if (payload.seedFiles !== undefined && payload.seedFiles.length > 0) {
-      try {
-        stagedSeedDir = await stageSeedFilesToTempDir(payload.seedFiles);
-      } catch (error: unknown) {
-        const detail = error instanceof Error ? error.message : String(error);
-        return {
-          ok: false,
-          canceled: false,
-          code: 'seed-stage-failed',
-          message: m.launcherErrors.seedStageFailed(detail),
-        };
-      }
+
+      result = await runCreateSite({
+        root,
+        siteTemplate: payload.siteTemplate,
+        ...(payload.name !== undefined ? { name: payload.name.trim() } : {}),
+        ...(payload.author !== undefined && payload.author.trim().length > 0
+          ? { author: payload.author.trim() }
+          : {}),
+        ...(payload.sourceLocale !== undefined ? { sourceLocale: payload.sourceLocale } : {}),
+        ...(payload.locales !== undefined ? { locales: payload.locales } : {}),
+        ...(assetsDir !== undefined ? { assetsDir } : {}),
+        locale: getActiveLocale(),
+        packaged: isPackagedRuntime(),
+        resourcesPath: process.resourcesPath,
+        repoRoot: REPO_ROOT,
+      });
+    } finally {
       if (stagedSeedDir !== null) {
-        assetsDir = stagedSeedDir;
+        await rm(stagedSeedDir, { recursive: true, force: true }).catch(() => undefined);
       }
     }
 
-    result = await runCreateSite({
-      root,
-      siteTemplate: payload.siteTemplate,
-      ...(payload.name !== undefined ? { name: payload.name.trim() } : {}),
-      ...(payload.author !== undefined && payload.author.trim().length > 0
-        ? { author: payload.author.trim() }
-        : {}),
-      ...(payload.sourceLocale !== undefined ? { sourceLocale: payload.sourceLocale } : {}),
-      ...(payload.locales !== undefined ? { locales: payload.locales } : {}),
-      ...(assetsDir !== undefined ? { assetsDir } : {}),
-      locale: getActiveLocale(),
-      packaged: isPackagedRuntime(),
-      resourcesPath: process.resourcesPath,
-      repoRoot: REPO_ROOT,
-    });
-  } finally {
-    if (stagedSeedDir !== null) {
-      await rm(stagedSeedDir, { recursive: true, force: true }).catch(() => undefined);
+    if (!result.ok) {
+      return result;
     }
+    return await enterSessionFromLauncher(root);
+  } finally {
+    projectSwitchInFlight = false;
   }
-
-  if (!result.ok) {
-    return result;
-  }
-  return await enterSessionFromLauncher(root);
 }
 
 /** 启动页「从备份包恢复 (.tar.gz)」：校验归档与空目录 → 解包并自动补齐 Git → 起会话。 */
@@ -1504,6 +1622,14 @@ async function restoreSiteFromLauncher(
   rawPayload: unknown,
 ): Promise<CreateSiteResult> {
   const m = getDesktopMessages(getActiveLocale());
+  if (booting || restartingSession || projectSwitchInFlight) {
+    return {
+      ok: false,
+      canceled: false,
+      code: 'busy',
+      message: m.errors.switchingSiteBusy,
+    };
+  }
   if (typeof rawPayload !== 'object' || rawPayload === null || Array.isArray(rawPayload)) {
     return {
       ok: false,
@@ -1514,7 +1640,11 @@ async function restoreSiteFromLauncher(
   }
   const obj = rawPayload as Record<string, unknown>;
   const rawArchive = typeof obj['archivePath'] === 'string' ? obj['archivePath'].trim() : '';
-  if (rawArchive.length === 0 || !isAllowedBackupFileName(basename(rawArchive))) {
+  if (
+    rawArchive.length === 0 ||
+    rawArchive.includes('\0') ||
+    !isAllowedBackupFileName(basename(rawArchive))
+  ) {
     return {
       ok: false,
       canceled: false,
@@ -1522,31 +1652,44 @@ async function restoreSiteFromLauncher(
       message: m.launcherErrors.invalidArchiveExtension,
     };
   }
-
-  const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
   const rawTarget = typeof obj['targetRoot'] === 'string' ? obj['targetRoot'].trim() : '';
-  const picked =
-    rawTarget.length > 0 ? rawTarget : await pickDirectory(parent, m.dialogs.pickRestoreDirTitle);
-  if (picked === null) {
-    return { ok: false, canceled: true };
-  }
-  const targetRoot = resolve(picked);
-  const restored = await restoreProjectArchive({
-    archivePath: resolve(rawArchive),
-    targetRoot,
-    locale: getActiveLocale(),
-    packaged: isPackagedRuntime(),
-    resourcesPath: process.resourcesPath,
-  });
-  if (!restored.ok) {
+  if (rawTarget.includes('\0')) {
     return {
       ok: false,
       canceled: false,
-      code: restored.code,
-      message: restored.message,
+      code: 'invalid-path',
+      message: m.errors.invalidSitePath,
     };
   }
-  return await enterSessionFromLauncher(restored.root);
+
+  projectSwitchInFlight = true;
+  try {
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    const picked =
+      rawTarget.length > 0 ? rawTarget : await pickDirectory(parent, m.dialogs.pickRestoreDirTitle);
+    if (picked === null) {
+      return { ok: false, canceled: true };
+    }
+    const targetRoot = resolve(picked);
+    const restored = await restoreProjectArchive({
+      archivePath: resolve(rawArchive),
+      targetRoot,
+      locale: getActiveLocale(),
+      packaged: isPackagedRuntime(),
+      resourcesPath: process.resourcesPath,
+    });
+    if (!restored.ok) {
+      return {
+        ok: false,
+        canceled: false,
+        code: restored.code,
+        message: restored.message,
+      };
+    }
+    return await enterSessionFromLauncher(restored.root);
+  } finally {
+    projectSwitchInFlight = false;
+  }
 }
 
 /** 启动页「打开站点」：只接受已有站点；可传入已检查目录或弹出原生选择器，取消或失败同样留在启动页。 */
@@ -1555,24 +1698,45 @@ async function openSiteFromLauncher(
   rawDirPath?: unknown,
 ): Promise<CreateSiteResult> {
   const m = getDesktopMessages(getActiveLocale());
-  const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
-  const picked =
-    typeof rawDirPath === 'string' && rawDirPath.trim().length > 0
-      ? rawDirPath.trim()
-      : await pickDirectory(parent, m.dialogs.pickOpenSiteDirTitle);
-  if (picked === null) {
-    return { ok: false, canceled: true };
-  }
-  const root = resolve(picked);
-  if (!(await isProjectRootDir(root))) {
+  if (booting || restartingSession || projectSwitchInFlight) {
     return {
       ok: false,
       canceled: false,
-      code: 'not-a-project',
-      message: m.launcherErrors.notAProject,
+      code: 'busy',
+      message: m.errors.switchingSiteBusy,
     };
   }
-  return await enterSessionFromLauncher(root);
+  if (typeof rawDirPath === 'string' && rawDirPath.includes('\0')) {
+    return {
+      ok: false,
+      canceled: false,
+      code: 'invalid-path',
+      message: m.errors.invalidSitePath,
+    };
+  }
+  projectSwitchInFlight = true;
+  try {
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+    const picked =
+      typeof rawDirPath === 'string' && rawDirPath.trim().length > 0
+        ? rawDirPath.trim()
+        : await pickDirectory(parent, m.dialogs.pickOpenSiteDirTitle);
+    if (picked === null) {
+      return { ok: false, canceled: true };
+    }
+    const root = resolve(picked);
+    if (!(await isProjectRootDir(root))) {
+      return {
+        ok: false,
+        canceled: false,
+        code: 'not-a-project',
+        message: m.launcherErrors.notAProject,
+      };
+    }
+    return await enterSessionFromLauncher(root);
+  } finally {
+    projectSwitchInFlight = false;
+  }
 }
 
 function killProcessPair(
@@ -1592,9 +1756,13 @@ function killProcessPair(
 async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult> {
   if (
     running !== null &&
+    session !== null &&
     state.projectRoot !== null &&
     isSameProjectRoot(state.projectRoot, root)
   ) {
+    if (mainWindow === null || mainWindow.isDestroyed()) {
+      await createMainWindowWithBounds(session.uiUrl);
+    }
     closeLauncher();
     showMainWindow();
     return { ok: true, projectRoot: root };
@@ -1643,6 +1811,7 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
     const prevSession = session;
     const prevRoot = state.projectRoot;
     const prevSiteName = activeSiteName;
+    const prevMain = mainWindow;
     const prevWindows = BrowserWindow.getAllWindows().filter(
       (win) => win !== launcherWindow && !win.isDestroyed(),
     );
@@ -1670,6 +1839,7 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
       state.projectRoot = prevRoot;
       activeSiteName = prevSiteName;
       session = prevSession;
+      mainWindow = prevMain;
       if (isPackagedRuntime() && prevSession !== null) {
         installPreviewToken(prevSession.apiPort, prevSession.token);
       }
@@ -1699,7 +1869,7 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
 
     for (const win of prevWindows) {
       if (!win.isDestroyed()) {
-        if (!win.isMinimized()) {
+        if (win === prevMain && !win.isMinimized()) {
           const maximized = win.isMaximized();
           const rect = maximized ? win.getNormalBounds() : win.getBounds();
           void writeWindowBounds(app.getPath('userData'), {
@@ -1721,6 +1891,14 @@ async function enterSessionFromLauncher(root: string): Promise<CreateSiteResult>
     return { ok: true, projectRoot: root };
   } finally {
     booting = false;
+    if (
+      process.platform !== 'darwin' &&
+      !quitting &&
+      tray === null &&
+      BrowserWindow.getAllWindows().length === 0
+    ) {
+      app.quit();
+    }
   }
 }
 
@@ -1830,24 +2008,39 @@ async function stopRunningGracefully(): Promise<void> {
 }
 
 async function handleSecondInstance(argv: readonly string[]): Promise<void> {
-  const project = argValue(argv, '--project');
-  if (project !== undefined && !booting && !restartingSession) {
-    const abs = resolve(project);
-    if (await isProjectRootDir(abs)) {
-      if (
-        state.projectRoot !== null &&
-        isSameProjectRoot(state.projectRoot, abs) &&
-        running !== null
-      ) {
-        closeLauncher();
-        showMainWindow();
-        return;
+  const rawProject = argValue(argv, '--project');
+  const project = typeof rawProject === 'string' ? rawProject.trim() : '';
+  if (
+    project.length > 0 &&
+    !project.includes('\0') &&
+    !booting &&
+    !restartingSession &&
+    !projectSwitchInFlight
+  ) {
+    projectSwitchInFlight = true;
+    let switched = false;
+    let sameSite = false;
+    try {
+      const abs = resolve(project);
+      if (await isProjectRootDir(abs)) {
+        if (
+          state.projectRoot !== null &&
+          isSameProjectRoot(state.projectRoot, abs) &&
+          running !== null
+        ) {
+          closeLauncher();
+          sameSite = true;
+        } else {
+          switched = await restartSession(abs);
+        }
       }
-      const switched = await restartSession(abs);
-      if (switched) {
-        closeLauncher();
-        return;
-      }
+    } finally {
+      projectSwitchInFlight = false;
+    }
+    if (switched) {
+      return;
+    }
+    if (sameSite) {
       showMainWindow();
       return;
     }
@@ -1858,6 +2051,7 @@ async function handleSecondInstance(argv: readonly string[]): Promise<void> {
 /** 托盘与第二实例共用的前台动作：隐藏/最小化的窗口先恢复再聚焦（优先主窗口）。 */
 function showMainWindow(): void {
   const win =
+    (mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow : undefined) ??
     BrowserWindow.getAllWindows().find((item) => item !== launcherWindow) ??
     BrowserWindow.getAllWindows()[0];
   if (win === undefined) {
@@ -1910,13 +2104,14 @@ async function refreshTrayMenu(): Promise<void> {
   if (tray === null) {
     return;
   }
+  const seq = ++trayRefreshSeq;
   let recent: RecentEntry[] = [];
   try {
     recent = await readValidRecent();
   } catch (error) {
     console.warn('[psb-desktop] Failed to read recent projects; using empty tray menu:', error);
   }
-  if (tray === null) {
+  if (tray === null || seq !== trayRefreshSeq) {
     return;
   }
   const t = getDesktopMessages(getActiveLocale()).tray;
@@ -1956,7 +2151,9 @@ async function refreshTrayMenu(): Promise<void> {
  * 通知不可用或创建失败只记日志，返回 false。
  */
 function notifyBuildDone(): boolean {
-  const win = BrowserWindow.getAllWindows().find((item) => item !== launcherWindow);
+  const win =
+    (mainWindow !== null && !mainWindow.isDestroyed() ? mainWindow : undefined) ??
+    BrowserWindow.getAllWindows().find((item) => item !== launcherWindow);
   if (win !== undefined && win.isVisible() && !win.isMinimized()) {
     return false;
   }

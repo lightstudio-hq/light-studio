@@ -176,6 +176,7 @@ test('安装包副本（仓外）新建 → 编辑保存 → 关闭 → 重开�
   expect(await app.evaluate(({ app: electronApp }) => electronApp.isPackaged)).toBe(true);
   expect(await app.evaluate(() => process.defaultApp)).not.toBe(true);
 
+  await launcher.locator('#site-name').fill('打包态站点');
   const [studio] = await Promise.all([
     app.waitForEvent('window', { timeout: 180_000 }),
     launcher.getByRole('button', { name: '新建站点' }).click(),
@@ -372,6 +373,8 @@ test('安装包失败保护：取消 / 非空 / 已有站点 / 随包 Git 不可
   apps.push(app);
   const page = await app.firstWindow({ timeout: 120_000 });
   const create = page.getByRole('button', { name: '新建站点' });
+  await page.locator('#site-name').fill('打包态失败保护站');
+  await expect(create).toBeEnabled();
 
   await app.evaluate((_electronApi, value) => {
     process.env.PSB_DESKTOP_E2E_PICK_DIR = value;

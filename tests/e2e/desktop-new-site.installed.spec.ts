@@ -87,6 +87,7 @@ for (const template of ['blank', 'swiss-editorial-portfolio']) {
       const launcher = await app.firstWindow({ timeout: 120_000 });
       await launcher.locator(`[data-template="${template}"]`).click();
       await expect(launcher.locator('#site-template')).toHaveValue(template);
+      await launcher.locator('#site-name').fill('我的摄影档案');
       const [page] = await Promise.all([
         app.waitForEvent('window', { timeout: 180_000 }),
         launcher.getByRole('button', { name: /新建站点/u }).click(),
