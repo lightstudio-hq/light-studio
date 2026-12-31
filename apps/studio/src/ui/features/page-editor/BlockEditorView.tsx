@@ -8,23 +8,27 @@
  * - 窄屏 `<1200px` 下左右栏降为滑出抽屉 + 遮罩，全工作区高度吃满 `.psb-workspace` 且零横向溢出；
  * - SSR 安全、`exactOptionalPropertyTypes: true`、`.lock` 只读保护。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactElement } from 'react';
-import type { Binding, BlockInstance, PageLayout } from '@psb/core-schema';
+import './builder-narrow.css';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import type { DragEvent as ReactDragEvent, ReactElement } from 'react';
+import type { PageLayout } from '@psb/core-schema';
 import { pickLocalizedText } from '@psb/i18n';
 import {
   AddressInput,
   ArrowDownIcon,
   ArrowLeftIcon,
+  ArrowRightIcon,
   ArrowUpIcon,
   ArrowUpRightIcon,
   BlocksIcon,
+  CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   CloseIcon,
   ConfirmDialog,
   DesktopIcon,
-  EditViewIcon,
   ESCAPE_LAYER_PRIORITY,
+  EditViewIcon,
   EyeIcon,
   EyeOffIcon,
   FlowBoardIcon,
@@ -32,21 +36,29 @@ import {
   HomeIcon,
   InlineAlert,
   LinkIcon,
+  Menu,
   MobileIcon,
+  MoreHorizontalIcon,
   NavAddIcon,
   NavRemoveIcon,
   PaletteIcon,
+  PanelBottomIcon,
   PanelLeftIcon,
   PanelRightIcon,
+  PanelTopIcon,
+  PlusIcon,
   ReadOnlyBanner,
   RedoIcon,
+  SegmentedControl,
   Select,
   Switch,
   TabletIcon,
+  Tooltip,
   TrashIcon,
   UndoIcon,
   useEscapeLayer,
   useFluidTabIndicator,
+  useScrollEdgeFade,
 } from '@psb/ui-kit';
 import type {
   AppDiagnostic,
@@ -84,6 +96,7 @@ import {
   type DevicePreviewAction,
   type DevicePreviewTarget,
 } from '../template-library/DevicePreviewModal.js';
+import { ModalDialog } from '../template-library/ModalDialog.js';
 import { StyleSwapDialog } from '../template-library/StyleSwapDialog.js';
 import {
   getBlockThumbDimensions,
@@ -135,6 +148,7 @@ import {
   MAJOR_BLOCK_CATEGORIES,
   blockMatchesSearchQuery,
   buildFineCategoryOptions,
+  buildFineCategorySelectOptions,
   classifyBlockMajorCategory,
   countMajorBlockCategories,
   fineCategoryDisplayLabel,
@@ -222,6 +236,7 @@ export interface BlockEditorViewProps {
   readonly onUndo?: () => void;
   readonly onRedo?: () => void;
   readonly initialLeftTab?: LeftEditorTab;
+  readonly hideModeTabsInCenterPortal?: boolean;
   readonly previewMode?: boolean;
   readonly onPreviewModeChange?: (next: boolean) => void;
   readonly routeHistory?: readonly Readonly<{ pageId: string; title: string }>[];
@@ -246,56 +261,6 @@ function blockFamilyGroup(block: BlockManifestView): string {
   if (block.origin === 'project') return 'project';
   const fam = block.family?.id ?? block.manifest.styleFamilyId;
   return fam && fam.trim() !== '' ? fam : 'other';
-}
-
-function bindingReferencesEntity(binding: Binding | undefined, entityId: string): boolean {
-  if (binding === undefined || entityId === '') return false;
-  if (binding.type === 'works') return binding.workIds.includes(entityId);
-  if (binding.type === 'assets') return binding.assetIds.includes(entityId);
-  if (binding.type === 'collection') return binding.collectionId === entityId;
-  if (binding.type === 'links') {
-    return binding.entries.some((entry) => {
-      if (entry.target.type === 'page') return entry.target.pageId === entityId;
-      if (entry.target.type === 'work') return entry.target.workId === entityId;
-      if (entry.target.type === 'block-anchor') {
-        return entry.target.pageId === entityId || entry.target.instanceId === entityId;
-      }
-      return false;
-    });
-  }
-  return false;
-}
-
-function resolveDiagnosticInstanceId(
-  diagnostic: AppDiagnostic,
-  blocks: readonly BlockInstance[],
-): string | undefined {
-  const rawInstanceId = diagnostic.params['instanceId'];
-  if (typeof rawInstanceId === 'string' && blocks.some((b) => b.instanceId === rawInstanceId)) {
-    return rawInstanceId;
-  }
-  const rawBlockId = diagnostic.params['blockId'];
-  if (typeof rawBlockId !== 'string') return undefined;
-  const candidates = blocks.filter((b) => b.blockId === rawBlockId);
-  if (candidates.length === 0) return undefined;
-  if (candidates.length === 1) return candidates[0]?.instanceId;
-  const inputName = diagnostic.params['inputName'];
-  if (diagnostic.code === 'block.binding_missing' && typeof inputName === 'string') {
-    const kind = diagnostic.params['kind'];
-    const entityId = diagnostic.params['entityId'];
-    if (kind === 'binding') {
-      const unbound = candidates.find(
-        (b) => b.source !== 'system' && b.bindings[inputName] === undefined,
-      );
-      if (unbound !== undefined) return unbound.instanceId;
-    } else if (typeof entityId === 'string' && entityId !== '') {
-      const matched = candidates.find(
-        (b) => b.source !== 'system' && bindingReferencesEntity(b.bindings[inputName], entityId),
-      );
-      if (matched !== undefined) return matched.instanceId;
-    }
-  }
-  return candidates[0]?.instanceId;
 }
 
 function renderBlockSchematicSvg(block: BlockManifestView, compact = false): ReactElement {
@@ -386,6 +351,160 @@ function orderCollectionsAsTree(
   return rows;
 }
 
+interface OutlineRowProps {
+  readonly block: PageLayout['blocks'][number];
+  readonly index: number;
+  readonly total: number;
+  readonly manifest: BlockManifestView | undefined;
+  readonly label: string;
+  readonly subLabel: string;
+  readonly isSelected: boolean;
+  readonly isHidden: boolean;
+  readonly isDragging: boolean;
+  readonly dropSide: 'before' | 'after' | undefined;
+  readonly readOnly: boolean;
+  readonly upLabel: string;
+  readonly downLabel: string;
+  readonly toggleHideLabel: string;
+  readonly removeLabel: string;
+  readonly onSelect: (instanceId: string) => void;
+  readonly onMoveBy: (index: number, delta: -1 | 1) => void;
+  readonly onToggleHidden: (instanceId: string) => void;
+  readonly onRequestRemove: (index: number, label: string) => void;
+  readonly onRowDragStart: (
+    event: ReactDragEvent<HTMLDivElement>,
+    index: number,
+    instanceId: string,
+  ) => void;
+  readonly onRowDragOver: (event: ReactDragEvent<HTMLDivElement>, index: number) => void;
+  readonly onRowDragLeave: (event: ReactDragEvent<HTMLDivElement>, index: number) => void;
+  readonly onRowDrop: (event: ReactDragEvent<HTMLDivElement>, index: number) => void;
+  readonly onRowDragEnd: () => void;
+}
+
+const OutlineRow = memo(function OutlineRow(props: OutlineRowProps): ReactElement {
+  const {
+    block,
+    index,
+    total,
+    manifest,
+    label,
+    subLabel,
+    isSelected,
+    isHidden,
+    isDragging,
+    dropSide,
+    readOnly,
+  } = props;
+  return (
+    <div
+      className={`outline-row${isSelected ? ' active' : ''}${isHidden ? ' is-hidden' : ''}`}
+      data-dragging={isDragging ? 'true' : undefined}
+      data-drop-side={dropSide}
+      data-selected={isSelected}
+      draggable={!readOnly}
+      id={`block-row-${block.instanceId}`}
+      onClick={() => props.onSelect(block.instanceId)}
+      onDragEnd={props.onRowDragEnd}
+      onDragLeave={(event) => props.onRowDragLeave(event, index)}
+      onDragOver={(event) => props.onRowDragOver(event, index)}
+      onDragStart={(event) => props.onRowDragStart(event, index, block.instanceId)}
+      onDrop={(event) => props.onRowDrop(event, index)}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          props.onSelect(block.instanceId);
+          return;
+        }
+        if (readOnly) return;
+        if (event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
+          event.preventDefault();
+          props.onMoveBy(index, event.key === 'ArrowUp' ? -1 : 1);
+        }
+      }}
+      role="listitem"
+      tabIndex={0}
+    >
+      <span className="outline-idx num">{String(index + 1).padStart(2, '0')}</span>
+      <div className="outline-thumb">
+        {manifest !== undefined ? (
+          renderBlockSchematicSvg(manifest, true)
+        ) : (
+          <div className="outline-thumb-fallback">{block.blockId.slice(0, 4)}</div>
+        )}
+      </div>
+      <div className="outline-meta">
+        <div className="outline-title">{label}</div>
+        <div className="outline-jump-hint" data-psb="outline-variant-label">
+          {subLabel}
+        </div>
+      </div>
+      <div className="outline-actions">
+        <Tooltip content={props.upLabel}>
+          <button
+            aria-label={`${props.upLabel} ${label}`}
+            className="mini-icon-btn"
+            disabled={readOnly || index === 0}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onMoveBy(index, -1);
+            }}
+            title={props.upLabel}
+            type="button"
+          >
+            <ArrowUpIcon size={14} />
+          </button>
+        </Tooltip>
+        <Tooltip content={props.downLabel}>
+          <button
+            aria-label={`${props.downLabel} ${label}`}
+            className="mini-icon-btn"
+            disabled={readOnly || index === total - 1}
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onMoveBy(index, 1);
+            }}
+            title={props.downLabel}
+            type="button"
+          >
+            <ArrowDownIcon size={14} />
+          </button>
+        </Tooltip>
+        <Tooltip content={props.toggleHideLabel}>
+          <button
+            aria-label={props.toggleHideLabel}
+            aria-pressed={isHidden}
+            className="mini-icon-btn"
+            onClick={(event) => {
+              event.stopPropagation();
+              props.onToggleHidden(block.instanceId);
+            }}
+            title={props.toggleHideLabel}
+            type="button"
+          >
+            {isHidden ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />}
+          </button>
+        </Tooltip>
+        <Tooltip content={props.removeLabel}>
+          <button
+            aria-label={`${props.removeLabel} ${label}`}
+            className="mini-icon-btn danger"
+            disabled={readOnly}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (!readOnly) props.onRequestRemove(index, label);
+            }}
+            title={props.removeLabel}
+            type="button"
+          >
+            <TrashIcon size={14} />
+          </button>
+        </Tooltip>
+      </div>
+    </div>
+  );
+});
+
 function pruneSavedFooterOverrides(
   current: Record<string, string>,
   submitted: Readonly<Record<string, string>>,
@@ -457,6 +576,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
   // 核心工作台状态
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const deferredSelectedId = useDeferredValue(selectedId);
   const [focusRequestNonce, setFocusRequestNonce] = useState(0);
   const [device, setDevice] = useState<BuilderDeviceWidth>('desktop');
   const [localPreviewMode, setLocalPreviewMode] = useState<boolean>(false);
@@ -533,7 +653,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const [newPageInNav, setNewPageInNav] = useState<boolean>(true);
   const [newPageBusy, setNewPageBusy] = useState<boolean>(false);
   const [newPageError, setNewPageError] = useState<string | null>(null);
-  const newPageModalRef = useRef<HTMLDialogElement | null>(null);
 
   // 其它弹层与确认态
   const [switcherOpen, setSwitcherOpen] = useState<boolean>(false);
@@ -560,17 +679,33 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     readonly index: number;
   } | null>(null);
   const draggingOutlineIdx = useRef<number | null>(null);
+  const [draggingBlockId, setDraggingBlockId] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    readonly index: number;
+    readonly side: 'before' | 'after';
+  } | null>(null);
 
   const [exportName, setExportName] = useState<string>('');
   const [exported, setExported] = useState<boolean | null>(null);
   const baseSourceLocale = props.sourceLocale ?? props.options.locale;
   const [localEditLocale, setLocalEditLocale] = useState<string>(props.options.locale);
   const [syncPreviewOnEditLocale, setSyncPreviewOnEditLocale] = useState<boolean>(true);
-  const [activeIntroLocale, setActiveIntroLocale] = useState<string>(props.options.locale);
   const [addressDrafts, setAddressDrafts] = useState<Readonly<Record<string, string>>>({});
   const [settingsBusy, setSettingsBusy] = useState<boolean>(false);
   const [settingsNote, setSettingsNote] = useState<string | null>(null);
   const [duplicateNote, setDuplicateNote] = useState<string | null>(null);
+  const newPageSubmittingRef = useRef(false);
+  const pageTreeBusyRef = useRef(false);
+  const settingsBusyRef = useRef(false);
+  const exportingRef = useRef(false);
+  const aliveRef = useRef(true);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   // 搜索防抖
   useEffect(() => {
@@ -605,10 +740,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     const onChange = (event: MediaQueryListEvent): void => setNarrowViewportState(event.matches);
     syncNarrow();
     query.addEventListener('change', onChange);
-    window.addEventListener('resize', syncNarrow);
     return () => {
       query.removeEventListener('change', onChange);
-      window.removeEventListener('resize', syncNarrow);
     };
   }, [viewportNarrowProp]);
 
@@ -647,17 +780,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     setPreviewMode(false);
     return true;
   });
-
-  // 原生模态对话框同步 (#new-page-modal)
-  useEffect(() => {
-    const dlg = newPageModalRef.current;
-    if (dlg === null) return;
-    if (createPageOpen) {
-      if (!dlg.open && typeof dlg.showModal === 'function') dlg.showModal();
-    } else if (dlg.open && typeof dlg.close === 'function') {
-      dlg.close();
-    }
-  }, [createPageOpen]);
 
   // 换风格弹窗打开时懒加载整站起步模板
   useEffect(() => {
@@ -701,12 +823,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const handleExternalUndo = useCallback((): void => {
     setRemoved(null);
     onUndo?.();
-  }, [onUndo]);
+  }, [onUndo, setRemoved]);
   const handleExternalRedo = useCallback((): void => {
     setRemoved(null);
     onRedo?.();
-  }, [onRedo]);
-  const handlePrimarySave = useCallback((): void => {
+  }, [onRedo, setRemoved]);
+  const handlePrimarySave = (): void => {
     if (readOnly || !dirty || readyState.saving) return;
     if (
       props.onFooterDraftOverridesChange === undefined &&
@@ -715,37 +837,47 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       props.siteThemeDirty !== true &&
       props.onSiteFooterSave !== undefined
     ) {
+      if (pageTreeBusyRef.current) return;
+      pageTreeBusyRef.current = true;
+      setPageTreeBusy(true);
       const nextFooter = {
         ...(props.site?.footer ?? {}),
         ...footerDraftOverrides,
       };
       const submittedFooter = { ...footerDraftOverrides };
-      void props.onSiteFooterSave(nextFooter).then((ok) => {
-        if (ok) {
-          setFooterDraftOverrides((curr) => pruneSavedFooterOverrides(curr, submittedFooter));
-        }
-      });
+      void props
+        .onSiteFooterSave(nextFooter)
+        .then((ok) => {
+          if (!aliveRef.current) return;
+          if (ok) {
+            setFooterDraftOverrides((curr) => pruneSavedFooterOverrides(curr, submittedFooter));
+          }
+          setFooterNote(ok ? bt.footerSaved : pageMsg.pageSettings.writeFailed);
+        })
+        .catch(() => {
+          if (aliveRef.current) {
+            setFooterNote(pageMsg.pageSettings.writeFailed);
+          }
+        })
+        .finally(() => {
+          pageTreeBusyRef.current = false;
+          if (aliveRef.current) setPageTreeBusy(false);
+        });
       return;
     }
     onSave();
-  }, [
-    dirty,
-    footerDirty,
-    footerDraftOverrides,
-    onSave,
-    pageDirty,
-    props,
-    readOnly,
-    readyState.saving,
-    setFooterDraftOverrides,
-  ]);
+  };
+  const primarySaveRef = useRef(handlePrimarySave);
+  useEffect(() => {
+    primarySaveRef.current = handlePrimarySave;
+  });
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onKeyDown = (event: KeyboardEvent): void => {
       const mod = event.ctrlKey || event.metaKey;
       if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 's') {
         event.preventDefault();
-        handlePrimarySave();
+        primarySaveRef.current();
         return;
       }
       if (mod && event.key === 'Enter') {
@@ -772,7 +904,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
   }, [
-    handlePrimarySave,
     handleExternalUndo,
     handleExternalRedo,
     setPreviewMode,
@@ -802,9 +933,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             : 'block-input-' + instanceId + '-' + inputName;
         const fieldset = document.getElementById(fieldsetId);
         const focusable =
-          fieldset?.querySelector<HTMLElement>(
-            'textarea, input:not([aria-hidden="true"]):not([tabindex="-1"]):not([type="hidden"])',
-          ) ??
+          fieldset?.querySelector<HTMLElement>('textarea, input') ??
           fieldset ??
           document.getElementById('block-row-' + instanceId);
         if (focusable !== null && focusable !== undefined) {
@@ -918,12 +1047,15 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     return counts;
   }, [props.blocks]);
 
+  const effectiveFamilyFilter =
+    familyFilter === 'all' || (familyCounts[familyFilter] ?? 0) > 0 ? familyFilter : 'all';
+
   const familyMatchedBlocks = useMemo(
     () =>
-      familyFilter === 'all'
+      effectiveFamilyFilter === 'all'
         ? props.blocks
-        : props.blocks.filter((b) => blockFamilyGroup(b) === familyFilter),
-    [props.blocks, familyFilter],
+        : props.blocks.filter((b) => blockFamilyGroup(b) === effectiveFamilyFilter),
+    [props.blocks, effectiveFamilyFilter],
   );
 
   const pickerMsg = messages.blockPicker;
@@ -947,7 +1079,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         subtitle: `${famName} · ${fineLabel}`,
       });
     },
-    [lang, pickerMsg.fineCategories, tlCopy.families, ui.familyCustom],
+    [lang, pickerMsg.fineCategories, setPreviewTarget, tlCopy.families, ui.familyCustom],
   );
 
   const openCompositionPreview = useCallback(
@@ -962,7 +1094,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         subtitle: `${famName} · ${tlCopy.pagesTab.blocksCount.replace('{count}', String(composition.recipe.entries.length))}`,
       });
     },
-    [lang, tlCopy.families, tlCopy.pagesTab.blocksCount],
+    [lang, setPreviewTarget, tlCopy.families, tlCopy.pagesTab.blocksCount],
   );
 
   const availableFamilies = useMemo(() => {
@@ -994,23 +1126,28 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     [familyMatchedBlocks],
   );
 
+  const effectiveMajorCategory: MajorBlockCategory =
+    majorCategory === 'all' || (majorCounts[majorCategory] ?? 0) > 0 ? majorCategory : 'all';
+
   const majorMatchedBlocks = useMemo(
     () =>
-      majorCategory === 'all'
+      effectiveMajorCategory === 'all'
         ? familyMatchedBlocks
-        : familyMatchedBlocks.filter((b) => classifyBlockMajorCategory(b) === majorCategory),
-    [familyMatchedBlocks, majorCategory],
+        : familyMatchedBlocks.filter(
+            (b) => classifyBlockMajorCategory(b) === effectiveMajorCategory,
+          ),
+    [familyMatchedBlocks, effectiveMajorCategory],
   );
 
   const fineCategoryOptions = useMemo(
     () =>
       buildFineCategoryOptions(
         familyMatchedBlocks,
-        majorCategory,
+        effectiveMajorCategory,
         currentPageKind,
         pickerMsg.fineCategories,
       ),
-    [familyMatchedBlocks, majorCategory, currentPageKind, pickerMsg.fineCategories],
+    [familyMatchedBlocks, effectiveMajorCategory, currentPageKind, pickerMsg.fineCategories],
   );
 
   const effectiveFineCategory = useMemo(() => {
@@ -1064,11 +1201,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const editLocale = localeCandidates.includes(requestedEditLocale)
     ? requestedEditLocale
     : baseSourceLocale;
-  const introLocale = localeCandidates.includes(editLocale)
-    ? editLocale
-    : localeCandidates.includes(activeIntroLocale)
-      ? activeIntroLocale
-      : baseSourceLocale;
+  const introLocale = editLocale;
   const leftRailLayoutKey = `${lang}:${leftCollapsed ? '1' : '0'}:${previewMode ? '1' : '0'}:${narrowViewport && structureOpen ? '1' : '0'}`;
   const rightRailLayoutKey = `${lang}:${rightCollapsed ? '1' : '0'}:${previewMode ? '1' : '0'}:${narrowViewport && inspectorOpen ? '1' : '0'}`;
   const modeTabsFluid = useFluidTabIndicator({
@@ -1086,6 +1219,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     activeKey: leftTab,
     layoutKey: `${leftRailLayoutKey}:${layout?.blocks.length ?? 0}`,
   });
+  const leftTabsScrollRef = useRef<HTMLDivElement | null>(null);
+  useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: leftTabsScrollRef,
+    layoutKey: `${leftRailLayoutKey}:${layout?.blocks.length ?? 0}`,
+  });
   const rightTabsFluid = useFluidTabIndicator({
     mode: 'stretchy-bar',
     activeKey: rightTab,
@@ -1093,32 +1232,230 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   });
   const familyTabsFluid = useFluidTabIndicator({
     mode: 'stretchy-pill',
-    activeKey: familyFilter,
+    activeKey: effectiveFamilyFilter,
     layoutKey: `${leftRailLayoutKey}:${leftTab}:${props.blocks.length}`,
   });
   const majorCatFluid = useFluidTabIndicator({
     mode: 'stretchy-pill',
-    activeKey: majorCategory,
-    layoutKey: `${leftRailLayoutKey}:${leftTab}:${familyFilter}`,
+    activeKey: effectiveMajorCategory,
+    layoutKey: `${leftRailLayoutKey}:${leftTab}:${effectiveFamilyFilter}`,
   });
   const editLocaleFluid = useFluidTabIndicator({
     mode: 'ink-drop',
     activeKey: editLocale,
     layoutKey: `${rightRailLayoutKey}:${rightTab}:${localeCandidates.join(',')}`,
   });
-  const introLocaleFluid = useFluidTabIndicator({
-    mode: 'ink-drop',
-    activeKey: introLocale,
+  const editLocaleScrollRef = useRef<HTMLDivElement | null>(null);
+  useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: editLocaleScrollRef,
     layoutKey: `${rightRailLayoutKey}:${rightTab}:${localeCandidates.join(',')}`,
   });
-  const pageHeadingFluid = useFluidTabIndicator({
-    mode: 'ink-drop',
-    activeKey: layout?.pageHeading ?? 'auto',
-    layoutKey: `${rightRailLayoutKey}:${rightTab}`,
-  });
+
+  const selfPage = props.options.pages.find((p) => p.id === props.options.pageId);
+  const isDetailPreset = selfPage?.kind === 'detail-preset';
+  const outlineLocked = readOnly || isDetailPreset;
+
+  // 稳定回调与 memo 值（A-03/A-04：避免点击大纲行或切换设备时重渲染整颗画布/检查器树）
+  const handleMoveBlockBy = useCallback(
+    (index: number, delta: -1 | 1): void => {
+      if (outlineLocked || layout === undefined) return;
+      update({ ...layout, blocks: moveBlock(layout.blocks, index, index + delta) });
+    },
+    [layout, outlineLocked, update],
+  );
+
+  const handleToggleHidden = useCallback((instanceId: string): void => {
+    setHiddenInstanceIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(instanceId)) next.delete(instanceId);
+      else next.add(instanceId);
+      return next;
+    });
+  }, []);
+
+  const handleRequestRemoveBlock = useCallback(
+    (index: number, label: string): void => {
+      if (!outlineLocked) {
+        setConfirmRemoveBlock({ index, label });
+      }
+    },
+    [outlineLocked, setConfirmRemoveBlock],
+  );
+
+  const handleRowDragStart = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>, index: number, instanceId: string): void => {
+      if (outlineLocked) return;
+      draggingOutlineIdx.current = index;
+      setDraggingBlockId(instanceId);
+      if (event.dataTransfer) {
+        event.dataTransfer.effectAllowed = 'move';
+        try {
+          event.dataTransfer.setData('text/plain', instanceId);
+        } catch {
+          // Ignore synthetic drag events in tests.
+        }
+      }
+    },
+    [outlineLocked],
+  );
+
+  const handleRowDragOver = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>, index: number): void => {
+      if (outlineLocked || draggingOutlineIdx.current === null) return;
+      event.preventDefault();
+      if (event.dataTransfer) {
+        event.dataTransfer.dropEffect = 'move';
+      }
+      const rect = event.currentTarget.getBoundingClientRect();
+      const side: 'before' | 'after' =
+        rect.height > 0 && event.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
+      setDropTarget((prev) =>
+        prev !== null && prev.index === index && prev.side === side ? prev : { index, side },
+      );
+    },
+    [outlineLocked],
+  );
+
+  const handleRowDragLeave = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>, index: number): void => {
+      const related = event.relatedTarget as Node | null;
+      if (related !== null && event.currentTarget.contains(related)) return;
+      setDropTarget((prev) => (prev !== null && prev.index === index ? null : prev));
+    },
+    [],
+  );
+
+  const handleRowDrop = useCallback(
+    (event: ReactDragEvent<HTMLDivElement>, index: number): void => {
+      event.preventDefault();
+      const fromIdx = draggingOutlineIdx.current;
+      draggingOutlineIdx.current = null;
+      setDraggingBlockId(null);
+      setDropTarget(null);
+      if (outlineLocked || layout === undefined || fromIdx === null || fromIdx === index) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const side: 'before' | 'after' =
+        rect.height > 0 && event.clientY >= rect.top + rect.height / 2 ? 'after' : 'before';
+      const targetIdx =
+        fromIdx < index
+          ? side === 'before'
+            ? index - 1
+            : index
+          : side === 'before'
+            ? index
+            : index + 1;
+      const clamped = Math.max(0, Math.min(layout.blocks.length - 1, targetIdx));
+      if (clamped !== fromIdx) {
+        update({ ...layout, blocks: moveBlock(layout.blocks, fromIdx, clamped) });
+      }
+    },
+    [layout, outlineLocked, update],
+  );
+
+  const handleRowDragEnd = useCallback((): void => {
+    draggingOutlineIdx.current = null;
+    setDraggingBlockId(null);
+    setDropTarget(null);
+  }, []);
+
+  const handleStageInsertClick = useCallback((): void => {
+    setLeftTab('blocks');
+    setLeftCollapsed(false);
+    if (narrowViewport) {
+      setStructureOpen(true);
+    }
+    setBlockSearchFocusNonce((n) => n + 1);
+  }, [narrowViewport]);
+
+  const handleCanvasSelectBlock = useCallback(
+    (instanceId: string): void => {
+      selectBlock(instanceId);
+      setRightCollapsed(false);
+      if (narrowViewport) setInspectorOpen(true);
+    },
+    [narrowViewport, selectBlock],
+  );
+
+  const handlePickText = useCallback(
+    (target: {
+      readonly instanceId: string;
+      readonly inputName: string;
+      readonly ensureText?: boolean;
+    }): void => {
+      if (readOnly || layout === undefined) return;
+      if (target.ensureText === true) {
+        const block = layout.blocks.find((entry) => entry.instanceId === target.instanceId);
+        if (block !== undefined && block.bindings[target.inputName] === undefined) {
+          update({
+            ...layout,
+            blocks: layout.blocks.map((entry) =>
+              entry.instanceId === target.instanceId
+                ? ({
+                    ...entry,
+                    bindings: {
+                      ...entry.bindings,
+                      [target.inputName]: {
+                        type: 'text',
+                        value: { [editLocale]: '' },
+                      },
+                    },
+                  } as PageLayout['blocks'][number])
+                : entry,
+            ),
+          });
+        }
+      }
+      selectAndFocus(target.instanceId, target.inputName);
+    },
+    [editLocale, layout, readOnly, selectAndFocus, update],
+  );
+
+  const handleBlockInspectorChange = useCallback(
+    (block: PageLayout['blocks'][number]): void => {
+      if (layout === undefined) return;
+      update({
+        ...layout,
+        blocks: layout.blocks.map((entry) =>
+          entry.instanceId === block.instanceId ? block : entry,
+        ),
+      });
+    },
+    [layout, update],
+  );
+
+  const handlePageHeadingChange = useCallback(
+    (nextHeading: PageHeadingModeView): void => {
+      if (layout === undefined) return;
+      update({ ...layout, pageHeading: nextHeading });
+    },
+    [layout, update],
+  );
+
+  const blockInspectorOptions = useMemo(
+    () => ({ ...props.options, locale: editLocale, blocks: layout?.blocks ?? [] }),
+    [props.options, editLocale, layout?.blocks],
+  );
+
+  const stageFooterEl = useMemo(
+    () =>
+      !previewMode && !isDetailPreset && !readOnly ? (
+        <div className="psb-stage-insert-bar">
+          <button
+            className="btn btn-sm btn-with-icon psb-stage-insert-btn"
+            data-psb="editor-stage-insert-block"
+            onClick={handleStageInsertClick}
+            type="button"
+          >
+            <PlusIcon size={14} />
+            <span>{ui.stageInsertBlock}</span>
+          </button>
+        </div>
+      ) : undefined,
+    [handleStageInsertClick, isDetailPreset, previewMode, readOnly, ui.stageInsertBlock],
+  );
   const handleEditLocaleChange = (nextLocale: string): void => {
     setLocalEditLocale(nextLocale);
-    setActiveIntroLocale(nextLocale);
     props.onEditLocaleChange?.(nextLocale);
     if (syncPreviewOnEditLocale) {
       props.onPreviewLocaleChange?.(nextLocale);
@@ -1150,10 +1487,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     return <p role="alert">{text.unavailable}</p>;
   }
 
-  const selfPage = props.options.pages.find((p) => p.id === props.options.pageId);
-  const isDetailPreset = selfPage?.kind === 'detail-preset';
   const isHomePage = selfPage?.kind === 'home';
   const selfInNav = navPages.some((p) => p.id === props.options.pageId);
+  const inspectorBlock = layout.blocks.find((block) => block.instanceId === deferredSelectedId);
+  const inspectorManifest =
+    inspectorBlock === undefined
+      ? undefined
+      : catalogBlockForInstance(props.blocks, inspectorBlock);
 
   const diagnostics =
     props.state.outcome?.kind === 'failed'
@@ -1182,7 +1522,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   );
   const siblingUpOrder = siblingSwapOrder(props.options.pages, props.options.pageId, -1);
   const siblingDownOrder = siblingSwapOrder(props.options.pages, props.options.pageId, 1);
-  const outlineLocked = readOnly || isDetailPreset;
 
   const titlesOf = (ids: readonly string[]): string =>
     formatLocaleList(
@@ -1274,15 +1613,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     selectBlock(next.blocks[0]?.instanceId ?? null);
     handleRecordRecent(resolveCompositionItemKey(composition));
     return true;
-  };
-
-  const handleStageInsertClick = (): void => {
-    setLeftTab('blocks');
-    setLeftCollapsed(false);
-    if (narrowViewport) {
-      setStructureOpen(true);
-    }
-    setBlockSearchFocusNonce((n) => n + 1);
   };
 
   const previewPrimaryActions: readonly DevicePreviewAction[] = (() => {
@@ -1402,28 +1732,40 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   };
 
   const submitNewPage = async (): Promise<void> => {
-    if (!canCreateNewPage || props.client === undefined) return;
+    if (!canCreateNewPage || props.client === undefined || newPageSubmittingRef.current) return;
+    newPageSubmittingRef.current = true;
     setNewPageBusy(true);
     setNewPageError(null);
-    const res = await props.client.createPage({
-      kind: newPageKind,
-      title: newPageTitle.trim(),
-      address: newPageAddress.trim(),
-      parentId: newPageParentId === '' ? null : newPageParentId,
-      inNavigation: newPageInNav,
-    });
-    setNewPageBusy(false);
-    if (!res.ok) {
-      setNewPageError(
-        res.precondition?.reason === 'duplicate-address'
-          ? pcMsg.addressTaken
-          : `${pageMsg.pageSettings.writeFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
-      );
-      return;
+    try {
+      const res = await props.client.createPage({
+        kind: newPageKind,
+        title: newPageTitle.trim(),
+        address: newPageAddress.trim(),
+        parentId: newPageParentId === '' ? null : newPageParentId,
+        inNavigation: newPageInNav,
+      });
+      if (!aliveRef.current) return;
+      if (!res.ok) {
+        setNewPageError(
+          res.precondition?.reason === 'duplicate-address'
+            ? pcMsg.addressTaken
+            : `${pageMsg.pageSettings.writeFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
+        );
+        return;
+      }
+      setCreatePageOpen(false);
+      props.onPagesUpdated?.();
+      navigateHash(pageEditorHash(res.value.id));
+    } catch {
+      if (aliveRef.current) {
+        setNewPageError(pageMsg.pageSettings.writeFailed);
+      }
+    } finally {
+      newPageSubmittingRef.current = false;
+      if (aliveRef.current) {
+        setNewPageBusy(false);
+      }
     }
-    setCreatePageOpen(false);
-    props.onPagesUpdated?.();
-    navigateHash(pageEditorHash(res.value.id));
   };
 
   const effectiveCanUndo = props.canUndo === true && props.onUndo !== undefined;
@@ -1520,190 +1862,310 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         ) : null}
       </div>
 
-      <button
-        aria-label={ui.foldLeft}
-        aria-pressed={narrowViewport ? structureOpen : leftCollapsed}
-        className="pane-fold-btn"
-        data-psb="editor-toggle-left"
-        onClick={() => {
-          if (narrowViewport) {
-            setInspectorOpen(false);
-            setStructureOpen((open) => !open);
-          } else {
-            setLeftCollapsed((prev) => !prev);
-          }
-        }}
-        title={ui.foldLeft}
-        type="button"
-      >
-        <PanelLeftIcon size={14} />
-      </button>
+      <Tooltip content={ui.foldLeft}>
+        <button
+          aria-label={ui.foldLeft}
+          aria-pressed={narrowViewport ? structureOpen : leftCollapsed}
+          className="pane-fold-btn"
+          data-psb="editor-toggle-left"
+          onClick={() => {
+            if (narrowViewport) {
+              setInspectorOpen(false);
+              setStructureOpen((open) => !open);
+            } else {
+              setLeftCollapsed((prev) => !prev);
+            }
+          }}
+          type="button"
+        >
+          <PanelLeftIcon size={14} />
+        </button>
+      </Tooltip>
 
-      <button
-        aria-label={ui.foldRight}
-        aria-pressed={narrowViewport ? inspectorOpen : rightCollapsed}
-        className="pane-fold-btn"
-        data-psb="editor-toggle-right"
-        onClick={() => {
-          if (narrowViewport) {
-            setStructureOpen(false);
-            setInspectorOpen((open) => !open);
-          } else {
-            setRightCollapsed((prev) => !prev);
-          }
-        }}
-        title={ui.foldRight}
-        type="button"
-      >
-        <PanelRightIcon size={14} />
-      </button>
+      <Tooltip content={ui.foldRight}>
+        <button
+          aria-label={ui.foldRight}
+          aria-pressed={narrowViewport ? inspectorOpen : rightCollapsed}
+          className="pane-fold-btn"
+          data-psb="editor-toggle-right"
+          onClick={() => {
+            if (narrowViewport) {
+              setStructureOpen(false);
+              setInspectorOpen((open) => !open);
+            } else {
+              setRightCollapsed((prev) => !prev);
+            }
+          }}
+          type="button"
+        >
+          <PanelRightIcon size={14} />
+        </button>
+      </Tooltip>
     </div>
   );
 
   const portalCenterControls = (
     <div className="psb-editor-top-center" data-psb="editor-center-controls">
-      <div
-        {...modeTabsFluid.railProps}
-        aria-label={pageMsg.builder.modeLabel}
-        className="ed-mode-tabs"
-        role="tablist"
-      >
-        {modeTabsFluid.indicator}
-        <button
-          aria-selected="true"
-          className="ed-mode-btn"
-          data-psb="editor-mode-edit"
-          onClick={() => setPreviewMode(false)}
-          role="tab"
-          type="button"
+      {props.hideModeTabsInCenterPortal ? null : (
+        <div
+          {...modeTabsFluid.railProps}
+          aria-label={pageMsg.builder.modeLabel}
+          className="ed-mode-tabs"
+          id="ed-mode-tabs"
+          role="tablist"
         >
-          <EditViewIcon size={14} />
-          <span>{ui.modeEdit}</span>
-        </button>
-        <button
-          aria-selected="false"
-          className="ed-mode-btn"
-          data-psb="editor-mode-board"
-          onClick={() => navigateHash(pagesBoardHash())}
-          role="tab"
-          type="button"
-        >
-          <FlowBoardIcon size={14} />
-          <span>{ui.modeBoard}</span>
-        </button>
-      </div>
+          {modeTabsFluid.indicator}
+          <button
+            aria-selected="true"
+            className="ed-mode-btn"
+            data-psb="editor-mode-edit"
+            onClick={() => setPreviewMode(false)}
+            role="tab"
+            type="button"
+          >
+            <EditViewIcon size={14} />
+            <span>{ui.modeEdit}</span>
+          </button>
+          <button
+            aria-selected="false"
+            className="ed-mode-btn"
+            data-psb="editor-mode-board"
+            onClick={() => navigateHash(pagesBoardHash())}
+            role="tab"
+            type="button"
+          >
+            <FlowBoardIcon size={14} />
+            <span>{ui.modeBoard}</span>
+          </button>
+        </div>
+      )}
 
-      <div aria-orientation="vertical" className="tb-sep" role="separator" />
+      <div className="psb-editor-center-secondary">
+        {props.hideModeTabsInCenterPortal ? null : (
+          <div aria-orientation="vertical" className="tb-sep" role="separator" />
+        )}
 
-      <div
-        {...deviceFluid.railProps}
-        aria-label={ui.previewViewportLabel}
-        className="icon-group"
-        role="group"
-      >
-        {deviceFluid.indicator}
-        <button
-          aria-label={ui.deviceDesktop}
-          aria-pressed={device === 'desktop'}
-          className="icon-btn"
-          data-device="desktop"
-          data-psb="device-toggle-desktop"
-          onClick={() => setDevice('desktop')}
-          title={ui.deviceDesktop}
-          type="button"
+        <div
+          {...deviceFluid.railProps}
+          aria-label={ui.previewViewportLabel}
+          className="icon-group"
+          role="group"
         >
-          <DesktopIcon size={16} />
-        </button>
-        <button
-          aria-label={ui.deviceTablet}
-          aria-pressed={device === 'tablet'}
-          className="icon-btn"
-          data-device="tablet"
-          data-psb="device-toggle-tablet"
-          onClick={() => setDevice('tablet')}
-          title={ui.deviceTablet}
-          type="button"
-        >
-          <TabletIcon size={16} />
-        </button>
-        <button
-          aria-label={ui.deviceMobile}
-          aria-pressed={device === 'mobile'}
-          className="icon-btn"
-          data-device="mobile"
-          data-psb="device-toggle-mobile"
-          onClick={() => setDevice('mobile')}
-          title={ui.deviceMobile}
-          type="button"
-        >
-          <MobileIcon size={16} />
-        </button>
-      </div>
+          {deviceFluid.indicator}
+          <Tooltip content={ui.deviceDesktop}>
+            <button
+              aria-label={ui.deviceDesktop}
+              aria-pressed={device === 'desktop'}
+              className="icon-btn"
+              data-device="desktop"
+              data-psb="device-toggle-desktop"
+              onClick={() => setDevice('desktop')}
+              type="button"
+            >
+              <DesktopIcon size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip content={ui.deviceTablet}>
+            <button
+              aria-label={ui.deviceTablet}
+              aria-pressed={device === 'tablet'}
+              className="icon-btn"
+              data-device="tablet"
+              data-psb="device-toggle-tablet"
+              onClick={() => setDevice('tablet')}
+              type="button"
+            >
+              <TabletIcon size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip content={ui.deviceMobile}>
+            <button
+              aria-label={ui.deviceMobile}
+              aria-pressed={device === 'mobile'}
+              className="icon-btn"
+              data-device="mobile"
+              data-psb="device-toggle-mobile"
+              onClick={() => setDevice('mobile')}
+              type="button"
+            >
+              <MobileIcon size={16} />
+            </button>
+          </Tooltip>
+        </div>
 
-      <div aria-orientation="vertical" className="tb-sep" role="separator" />
+        <div aria-orientation="vertical" className="tb-sep" role="separator" />
 
-      <button
-        aria-label={ui.previewToggle}
-        aria-pressed={previewMode}
-        className="icon-btn"
-        data-psb="editor-preview-toggle"
-        onClick={() =>
-          setPreviewMode((prev) => {
-            const next = !prev;
-            if (next) {
-              setStructureOpen(false);
-              setInspectorOpen(false);
+        <Tooltip content={ui.previewToggle}>
+          <button
+            aria-label={ui.previewToggle}
+            aria-pressed={previewMode}
+            className="icon-btn"
+            data-psb="editor-preview-toggle"
+            onClick={() =>
+              setPreviewMode((prev) => {
+                const next = !prev;
+                if (next) {
+                  setStructureOpen(false);
+                  setInspectorOpen(false);
+                }
+                return next;
+              })
             }
-            return next;
-          })
-        }
-        title={ui.previewToggle}
-        type="button"
-      >
-        <EyeIcon size={14} />
-      </button>
+            type="button"
+          >
+            <EyeIcon size={14} />
+          </button>
+        </Tooltip>
 
-      <div aria-label={ui.undoRedoGroup} className="icon-group" role="group">
+        <div aria-label={ui.undoRedoGroup} className="icon-group" role="group">
+          <Tooltip content={ui.undoLabel}>
+            <button
+              aria-label={ui.undoLabel}
+              className="icon-btn"
+              data-psb="editor-undo"
+              disabled={readOnly || !effectiveCanUndo}
+              onClick={handleExternalUndo}
+              type="button"
+            >
+              <UndoIcon size={14} />
+            </button>
+          </Tooltip>
+          <Tooltip content={ui.redoLabel}>
+            <button
+              aria-label={ui.redoLabel}
+              className="icon-btn"
+              data-psb="editor-redo"
+              disabled={readOnly || !effectiveCanRedo}
+              onClick={handleExternalRedo}
+              type="button"
+            >
+              <RedoIcon size={14} />
+            </button>
+          </Tooltip>
+        </div>
+
         <button
-          aria-label={ui.undoLabel}
-          className="icon-btn"
-          data-psb="editor-undo"
-          disabled={readOnly || !effectiveCanUndo}
-          onClick={handleExternalUndo}
-          title={ui.undoLabel}
+          aria-pressed={!previewMode && !rightCollapsed && rightTab === 'theme'}
+          className="btn btn-sm btn-with-icon"
+          data-psb="editor-theme-shortcut"
+          onClick={() => {
+            setPreviewMode(false);
+            setRightTab('theme');
+            setRightCollapsed(false);
+            if (narrowViewport) setInspectorOpen(true);
+          }}
+          title={bt.topbarThemeShortcut}
           type="button"
         >
-          <UndoIcon size={14} />
-        </button>
-        <button
-          aria-label={ui.redoLabel}
-          className="icon-btn"
-          data-psb="editor-redo"
-          disabled={readOnly || !effectiveCanRedo}
-          onClick={handleExternalRedo}
-          title={ui.redoLabel}
-          type="button"
-        >
-          <RedoIcon size={14} />
+          <PaletteIcon size={14} />
+          <span>{bt.topbarThemeShortcut}</span>
         </button>
       </div>
 
-      <button
-        aria-pressed={!previewMode && !rightCollapsed && rightTab === 'theme'}
-        className="btn btn-sm btn-with-icon"
-        data-psb="editor-theme-shortcut"
-        onClick={() => {
-          setPreviewMode(false);
-          setRightTab('theme');
-          setRightCollapsed(false);
-          if (narrowViewport) setInspectorOpen(true);
-        }}
-        title={bt.topbarThemeShortcut}
-        type="button"
-      >
-        <PaletteIcon size={14} />
-        <span>{bt.topbarThemeShortcut}</span>
-      </button>
+      <div className="psb-editor-more-menu-wrap">
+        <Menu.Root>
+          <Menu.Trigger
+            aria-label={ui.moreActions}
+            className="btn btn-sm btn-with-icon psb-editor-more-trigger"
+            data-psb="editor-topbar-more"
+          >
+            <MoreHorizontalIcon size={14} />
+            <span>{ui.moreActions}</span>
+          </Menu.Trigger>
+          <Menu.Portal className="psb-dialog-portal">
+            <Menu.Positioner
+              align="end"
+              className="psb-row-menu-positioner"
+              side="bottom"
+              sideOffset={6}
+            >
+              <Menu.Popup className="psb-row-menu-list">
+                <Menu.Item
+                  className="psb-row-menu-item"
+                  onClick={() => {
+                    if (narrowViewport) {
+                      setInspectorOpen(false);
+                      setStructureOpen((open) => !open);
+                    } else {
+                      setLeftCollapsed((prev) => !prev);
+                    }
+                  }}
+                >
+                  {ui.foldLeft}
+                </Menu.Item>
+                <Menu.Item
+                  className="psb-row-menu-item"
+                  onClick={() => {
+                    if (narrowViewport) {
+                      setStructureOpen(false);
+                      setInspectorOpen((open) => !open);
+                    } else {
+                      setRightCollapsed((prev) => !prev);
+                    }
+                  }}
+                >
+                  {ui.foldRight}
+                </Menu.Item>
+                <Menu.Item
+                  className="psb-row-menu-item"
+                  onClick={() => navigateHash(pagesBoardHash())}
+                >
+                  {ui.modeBoard}
+                </Menu.Item>
+                <Menu.Item className="psb-row-menu-item" onClick={() => setDevice('desktop')}>
+                  {ui.deviceDesktop}
+                </Menu.Item>
+                <Menu.Item className="psb-row-menu-item" onClick={() => setDevice('tablet')}>
+                  {ui.deviceTablet}
+                </Menu.Item>
+                <Menu.Item className="psb-row-menu-item" onClick={() => setDevice('mobile')}>
+                  {ui.deviceMobile}
+                </Menu.Item>
+                <Menu.Item
+                  className="psb-row-menu-item"
+                  onClick={() =>
+                    setPreviewMode((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setStructureOpen(false);
+                        setInspectorOpen(false);
+                      }
+                      return next;
+                    })
+                  }
+                >
+                  {ui.previewToggle}
+                </Menu.Item>
+                <Menu.Item
+                  className="psb-row-menu-item"
+                  disabled={readOnly || !effectiveCanUndo}
+                  onClick={handleExternalUndo}
+                >
+                  {ui.undoLabel}
+                </Menu.Item>
+                <Menu.Item
+                  className="psb-row-menu-item"
+                  disabled={readOnly || !effectiveCanRedo}
+                  onClick={handleExternalRedo}
+                >
+                  {ui.redoLabel}
+                </Menu.Item>
+                <Menu.Item
+                  className="psb-row-menu-item"
+                  onClick={() => {
+                    setPreviewMode(false);
+                    setRightTab('theme');
+                    setRightCollapsed(false);
+                    if (narrowViewport) setInspectorOpen(true);
+                  }}
+                >
+                  {bt.topbarThemeShortcut}
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Positioner>
+          </Menu.Portal>
+        </Menu.Root>
+      </div>
     </div>
   );
 
@@ -1718,11 +2180,15 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
   const portalRightSave = (
     <div className="psb-editor-top-save" data-psb="editor-save-cluster">
       <span className="psb-editor-save-indicator" role="status">
-        <span aria-hidden="true" className="status-dot" data-tone={saveTone} />
+        {saveTone === 'ok' ? (
+          <CheckIcon className="psb-editor-save-check" size={14} />
+        ) : (
+          <span aria-hidden="true" className="status-dot" data-tone={saveTone} />
+        )}
         <span>{props.state.saving ? text.saving : dirty ? text.dirty : text.saved}</span>
       </span>
       <button
-        className="btn btn-primary btn-sm"
+        className={dirty ? 'btn btn-primary btn-sm' : 'btn btn-sm'}
         data-psb="save-page"
         disabled={readOnly || !dirty || props.state.saving}
         onClick={handlePrimarySave}
@@ -1733,13 +2199,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     </div>
   );
 
-  // ------------------------------------------------------------------ 左栏 4 页签内容
-  const leftPagesTabContent = (
+  // ------------------------------------------------------------------ 左栏 4 页签内容（按当前激活页签惰性渲染）
+  const renderLeftPagesTab = (): ReactElement => (
     <div className="ed-pages-pane" data-psb="editor-left-pages">
       <div className="ed-pages-head">
         {props.client !== undefined ? (
           <button
-            className="btn btn-primary btn-sm btn-with-icon"
+            className="btn btn-sm btn-with-icon"
             data-psb="builder-create-page"
             disabled={readOnly}
             onClick={openNewPageModal}
@@ -1788,46 +2254,64 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     {!isHome &&
                     canOfferSetHome(p, props.options.pages) &&
                     props.onSetHomePage !== undefined ? (
-                      <button
-                        className="icon-btn icon-btn-sm"
-                        disabled={readOnly || pageTreeBusy}
-                        onClick={() => setConfirmHomeTarget(p)}
-                        title={bt.setHomeAction}
-                        type="button"
-                      >
-                        <HomeIcon size={14} />
-                      </button>
+                      <Tooltip content={bt.setHomeAction}>
+                        <button
+                          className="icon-btn icon-btn-sm"
+                          disabled={readOnly || pageTreeBusy}
+                          onClick={() => setConfirmHomeTarget(p)}
+                          title={bt.setHomeAction}
+                          type="button"
+                        >
+                          <HomeIcon size={14} />
+                        </button>
+                      </Tooltip>
                     ) : null}
                     {!isHome && props.onToggleNav !== undefined ? (
-                      <button
-                        className="icon-btn icon-btn-sm"
-                        disabled={readOnly || pageTreeBusy}
-                        onClick={() => {
-                          setPageTreeBusy(true);
-                          void props
-                            .onToggleNav?.(p, false)
-                            .then((res) => {
-                              if (typeof res === 'string') setPageTreeAlert(res);
-                            })
-                            .finally(() => setPageTreeBusy(false));
-                        }}
-                        title={bt.removeFromNav}
-                        type="button"
-                      >
-                        <NavRemoveIcon size={14} />
-                      </button>
+                      <Tooltip content={bt.removeFromNav}>
+                        <button
+                          className="icon-btn icon-btn-sm"
+                          disabled={readOnly || pageTreeBusy}
+                          onClick={() => {
+                            if (readOnly || pageTreeBusyRef.current) return;
+                            pageTreeBusyRef.current = true;
+                            setPageTreeBusy(true);
+                            void props
+                              .onToggleNav?.(p, false)
+                              .then((res) => {
+                                if (aliveRef.current && typeof res === 'string') {
+                                  setPageTreeAlert(res);
+                                }
+                              })
+                              .catch(() => {
+                                if (aliveRef.current) {
+                                  setPageTreeAlert(pageMsg.pageSettings.writeFailed);
+                                }
+                              })
+                              .finally(() => {
+                                pageTreeBusyRef.current = false;
+                                if (aliveRef.current) setPageTreeBusy(false);
+                              });
+                          }}
+                          title={bt.removeFromNav}
+                          type="button"
+                        >
+                          <NavRemoveIcon size={14} />
+                        </button>
+                      </Tooltip>
                     ) : null}
                     {canOfferDeletePage(p) && props.onDeletePage !== undefined ? (
-                      <button
-                        aria-label={`${bt.deletePageAction} ${p.title}`}
-                        className="icon-btn icon-btn-sm icon-btn-danger"
-                        disabled={readOnly || pageTreeBusy}
-                        onClick={() => setConfirmDeleteTarget(p)}
-                        title={bt.deletePageAction}
-                        type="button"
-                      >
-                        <TrashIcon size={14} />
-                      </button>
+                      <Tooltip content={bt.deletePageAction}>
+                        <button
+                          aria-label={`${bt.deletePageAction} ${p.title}`}
+                          className="icon-btn icon-btn-sm icon-btn-danger"
+                          disabled={readOnly || pageTreeBusy}
+                          onClick={() => setConfirmDeleteTarget(p)}
+                          title={bt.deletePageAction}
+                          type="button"
+                        >
+                          <TrashIcon size={14} />
+                        </button>
+                      </Tooltip>
                     ) : null}
                   </div>
                 </div>
@@ -1876,46 +2360,64 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   <div className="ed-tree-ops">
                     {canOfferSetHome(p, props.options.pages) &&
                     props.onSetHomePage !== undefined ? (
-                      <button
-                        className="icon-btn icon-btn-sm"
-                        disabled={readOnly || pageTreeBusy}
-                        onClick={() => setConfirmHomeTarget(p)}
-                        title={bt.setHomeAction}
-                        type="button"
-                      >
-                        <HomeIcon size={14} />
-                      </button>
+                      <Tooltip content={bt.setHomeAction}>
+                        <button
+                          className="icon-btn icon-btn-sm"
+                          disabled={readOnly || pageTreeBusy}
+                          onClick={() => setConfirmHomeTarget(p)}
+                          title={bt.setHomeAction}
+                          type="button"
+                        >
+                          <HomeIcon size={14} />
+                        </button>
+                      </Tooltip>
                     ) : null}
                     {props.onToggleNav !== undefined ? (
-                      <button
-                        className="icon-btn icon-btn-sm"
-                        disabled={readOnly || pageTreeBusy}
-                        onClick={() => {
-                          setPageTreeBusy(true);
-                          void props
-                            .onToggleNav?.(p, true)
-                            .then((res) => {
-                              if (typeof res === 'string') setPageTreeAlert(res);
-                            })
-                            .finally(() => setPageTreeBusy(false));
-                        }}
-                        title={bt.addToNav}
-                        type="button"
-                      >
-                        <NavAddIcon size={14} />
-                      </button>
+                      <Tooltip content={bt.addToNav}>
+                        <button
+                          className="icon-btn icon-btn-sm"
+                          disabled={readOnly || pageTreeBusy}
+                          onClick={() => {
+                            if (readOnly || pageTreeBusyRef.current) return;
+                            pageTreeBusyRef.current = true;
+                            setPageTreeBusy(true);
+                            void props
+                              .onToggleNav?.(p, true)
+                              .then((res) => {
+                                if (aliveRef.current && typeof res === 'string') {
+                                  setPageTreeAlert(res);
+                                }
+                              })
+                              .catch(() => {
+                                if (aliveRef.current) {
+                                  setPageTreeAlert(pageMsg.pageSettings.writeFailed);
+                                }
+                              })
+                              .finally(() => {
+                                pageTreeBusyRef.current = false;
+                                if (aliveRef.current) setPageTreeBusy(false);
+                              });
+                          }}
+                          title={bt.addToNav}
+                          type="button"
+                        >
+                          <NavAddIcon size={14} />
+                        </button>
+                      </Tooltip>
                     ) : null}
                     {canOfferDeletePage(p) && props.onDeletePage !== undefined ? (
-                      <button
-                        aria-label={`${bt.deletePageAction} ${p.title}`}
-                        className="icon-btn icon-btn-sm icon-btn-danger"
-                        disabled={readOnly || pageTreeBusy}
-                        onClick={() => setConfirmDeleteTarget(p)}
-                        title={bt.deletePageAction}
-                        type="button"
-                      >
-                        <TrashIcon size={14} />
-                      </button>
+                      <Tooltip content={bt.deletePageAction}>
+                        <button
+                          aria-label={`${bt.deletePageAction} ${p.title}`}
+                          className="icon-btn icon-btn-sm icon-btn-danger"
+                          disabled={readOnly || pageTreeBusy}
+                          onClick={() => setConfirmDeleteTarget(p)}
+                          title={bt.deletePageAction}
+                          type="button"
+                        >
+                          <TrashIcon size={14} />
+                        </button>
+                      </Tooltip>
                     ) : null}
                   </div>
                 </div>
@@ -1939,7 +2441,10 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
         {props.onSiteFooterSave !== undefined ? (
           <details className="ed-footer-details">
-            <summary>{bt.topbarSiteFooter}</summary>
+            <summary>
+              <ChevronRightIcon aria-hidden="true" className="psb-details-chevron" size={14} />
+              <span>{bt.topbarSiteFooter}</span>
+            </summary>
             <div className="ed-footer-body">
               <div className="insp-row">
                 {locales.length > 1 ? (
@@ -1976,6 +2481,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   className="btn btn-sm"
                   disabled={readOnly || pageTreeBusy}
                   onClick={() => {
+                    if (readOnly || pageTreeBusyRef.current) return;
+                    pageTreeBusyRef.current = true;
                     setPageTreeBusy(true);
                     setFooterNote(null);
                     const nextFooter = {
@@ -1987,15 +2494,26 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                       ...footerDraftOverrides,
                       [editLocale]: footerDraft,
                     };
-                    void props.onSiteFooterSave?.(nextFooter).then((ok) => {
-                      setPageTreeBusy(false);
-                      if (ok) {
-                        setFooterDraftOverrides((curr) =>
-                          pruneSavedFooterOverrides(curr, submittedFooter),
-                        );
-                      }
-                      setFooterNote(ok ? bt.footerSaved : pageMsg.pageSettings.writeFailed);
-                    });
+                    void props
+                      .onSiteFooterSave?.(nextFooter)
+                      .then((ok) => {
+                        if (!aliveRef.current) return;
+                        if (ok) {
+                          setFooterDraftOverrides((curr) =>
+                            pruneSavedFooterOverrides(curr, submittedFooter),
+                          );
+                        }
+                        setFooterNote(ok ? bt.footerSaved : pageMsg.pageSettings.writeFailed);
+                      })
+                      .catch(() => {
+                        if (aliveRef.current) {
+                          setFooterNote(pageMsg.pageSettings.writeFailed);
+                        }
+                      })
+                      .finally(() => {
+                        pageTreeBusyRef.current = false;
+                        if (aliveRef.current) setPageTreeBusy(false);
+                      });
                   }}
                   type="button"
                 >
@@ -2020,7 +2538,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     </div>
   );
 
-  const leftOutlineTabContent = (
+  const renderLeftOutlineTab = (): ReactElement => (
     <div className="psb-ed-outline-pane" data-psb="editor-left-outline">
       {isDetailPreset ? (
         <div className="detail-preset-list">
@@ -2049,134 +2567,43 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             const variantCount = manifest?.manifest.variants.length ?? 0;
             const isSel = selectedId === block.instanceId;
             const isHidden = hiddenInstanceIds.has(block.instanceId);
+            const subLabel = isHidden
+              ? ui.outlineHiddenTag
+              : block.source === 'project'
+                ? variantCount > 1
+                  ? `${text.originProject} · ${variantLabel}`
+                  : text.originProject
+                : variantLabel;
+            const rowDropSide =
+              dropTarget !== null && dropTarget.index === index ? dropTarget.side : undefined;
             return (
-              <div
-                className={`outline-row${isSel ? ' active' : ''}${isHidden ? ' is-hidden' : ''}`}
-                data-selected={isSel}
-                draggable={!outlineLocked}
-                id={`block-row-${block.instanceId}`}
+              <OutlineRow
+                block={block}
+                downLabel={text.down}
+                dropSide={rowDropSide}
+                index={index}
+                isDragging={draggingBlockId === block.instanceId}
+                isHidden={isHidden}
+                isSelected={isSel}
                 key={block.instanceId}
-                onClick={() => selectBlock(block.instanceId)}
-                onDragOver={(event) => {
-                  if (!outlineLocked) event.preventDefault();
-                }}
-                onDragStart={() => {
-                  if (!outlineLocked) draggingOutlineIdx.current = index;
-                }}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  if (!outlineLocked && draggingOutlineIdx.current !== null) {
-                    update({
-                      ...layout,
-                      blocks: moveBlock(layout.blocks, draggingOutlineIdx.current, index),
-                    });
-                  }
-                  draggingOutlineIdx.current = null;
-                }}
-                onKeyDown={(event) => {
-                  if (outlineLocked) return;
-                  if (event.ctrlKey && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
-                    event.preventDefault();
-                    update({
-                      ...layout,
-                      blocks: moveBlock(
-                        layout.blocks,
-                        index,
-                        index + (event.key === 'ArrowUp' ? -1 : 1),
-                      ),
-                    });
-                  } else if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    selectBlock(block.instanceId);
-                  }
-                }}
-                role="listitem"
-                tabIndex={0}
-              >
-                <span className="outline-idx num">{String(index + 1).padStart(2, '0')}</span>
-                <div className="outline-thumb">
-                  {manifest !== undefined ? (
-                    renderBlockSchematicSvg(manifest, true)
-                  ) : (
-                    <div className="outline-thumb-fallback">{block.blockId.slice(0, 4)}</div>
-                  )}
-                </div>
-                <div className="outline-meta">
-                  <div className="outline-title">{label}</div>
-                  <div className="outline-jump-hint" data-psb="outline-variant-label">
-                    {isHidden
-                      ? ui.outlineHiddenTag
-                      : block.source === 'project'
-                        ? variantCount > 1
-                          ? `${text.originProject} · ${variantLabel}`
-                          : text.originProject
-                        : variantLabel}
-                  </div>
-                </div>
-                <div className="outline-actions">
-                  <button
-                    aria-label={`${text.up} ${label}`}
-                    className="mini-icon-btn"
-                    disabled={outlineLocked || index === 0}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (!outlineLocked) {
-                        update({ ...layout, blocks: moveBlock(layout.blocks, index, index - 1) });
-                      }
-                    }}
-                    title={text.up}
-                    type="button"
-                  >
-                    <ArrowUpIcon size={14} />
-                  </button>
-                  <button
-                    aria-label={`${text.down} ${label}`}
-                    className="mini-icon-btn"
-                    disabled={outlineLocked || index === layout.blocks.length - 1}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (!outlineLocked) {
-                        update({ ...layout, blocks: moveBlock(layout.blocks, index, index + 1) });
-                      }
-                    }}
-                    title={text.down}
-                    type="button"
-                  >
-                    <ArrowDownIcon size={14} />
-                  </button>
-                  <button
-                    aria-label={isHidden ? ui.outlineShow : ui.outlineHide}
-                    aria-pressed={isHidden}
-                    className="mini-icon-btn"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setHiddenInstanceIds((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(block.instanceId)) next.delete(block.instanceId);
-                        else next.add(block.instanceId);
-                        return next;
-                      });
-                    }}
-                    title={isHidden ? ui.outlineShow : ui.outlineHide}
-                    type="button"
-                  >
-                    {isHidden ? <EyeOffIcon size={14} /> : <EyeIcon size={14} />}
-                  </button>
-                  <button
-                    aria-label={`${text.remove} ${label}`}
-                    className="mini-icon-btn danger"
-                    disabled={outlineLocked}
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      if (!outlineLocked) setConfirmRemoveBlock({ index, label });
-                    }}
-                    title={text.remove}
-                    type="button"
-                  >
-                    <TrashIcon size={14} />
-                  </button>
-                </div>
-              </div>
+                label={label}
+                manifest={manifest}
+                onMoveBy={handleMoveBlockBy}
+                onRequestRemove={handleRequestRemoveBlock}
+                onRowDragEnd={handleRowDragEnd}
+                onRowDragLeave={handleRowDragLeave}
+                onRowDragOver={handleRowDragOver}
+                onRowDragStart={handleRowDragStart}
+                onRowDrop={handleRowDrop}
+                onSelect={selectBlock}
+                onToggleHidden={handleToggleHidden}
+                readOnly={outlineLocked}
+                removeLabel={text.remove}
+                subLabel={subLabel}
+                toggleHideLabel={isHidden ? ui.outlineShow : ui.outlineHide}
+                total={layout.blocks.length}
+                upLabel={text.up}
+              />
             );
           })
         )}
@@ -2186,7 +2613,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       layout.blocks.some((item) => item.instanceId === removed.block.instanceId) ? null : (
         <div className="psb-ed-undo-strip">
           <button
-            className="btn btn-primary btn-sm"
+            className="btn btn-sm"
             disabled={outlineLocked}
             id="block-undo-delete"
             onClick={() => {
@@ -2210,11 +2637,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
       {!isDetailPreset ? (
         <div className="outline-add-foot">
-          <button
-            className="btn btn-primary btn-sm"
-            onClick={() => setLeftTab('blocks')}
-            type="button"
-          >
+          <button className="btn btn-sm" onClick={() => setLeftTab('blocks')} type="button">
             {ui.outlineGoAdd}
           </button>
         </div>
@@ -2241,7 +2664,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     { id: 'project', label: ui.familyCustom },
   ].filter((item) => item.id === 'all' || (familyCounts[item.id] ?? 0) > 0);
 
-  const leftBlocksTabContent = (
+  const renderLeftBlocksTab = (): ReactElement => (
     <div className="psb-ed-blocks-pane" data-psb="editor-left-blocks">
       <div className="psb-ed-blocks-bridge">
         <button
@@ -2258,6 +2681,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       {props.catalogStatus === 'ready' ? null : (
         <p
           className="psb-builder-catalog-status"
+          data-status={props.catalogStatus}
           role={props.catalogStatus === 'failed' ? 'alert' : 'status'}
         >
           {props.catalogStatus === 'failed' ? text.failed : text.loading}
@@ -2292,11 +2716,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               {familyTabsFluid.indicator}
               {familyTabs.map((fam) => (
                 <button
-                  aria-selected={familyFilter === fam.id}
+                  aria-selected={effectiveFamilyFilter === fam.id}
                   className="tpl-family-btn"
                   key={fam.id}
                   onClick={() => {
                     setFamilyFilter(fam.id);
+                    setMajorCategory('all');
+                    setFineCategory('all');
                     setBlockLimit(LIBRARY_BATCH_SIZE);
                   }}
                   role="tab"
@@ -2334,7 +2760,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               {MAJOR_BLOCK_CATEGORIES.filter((cat) => cat === 'all' || majorCounts[cat] > 0).map(
                 (cat) => (
                   <button
-                    aria-pressed={majorCategory === cat}
+                    aria-pressed={effectiveMajorCategory === cat}
                     className="tpl-cat-btn"
                     data-psb={`block-major-${cat}`}
                     key={cat}
@@ -2353,54 +2779,24 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             <div className="tpl-subcat-row">
               {fineCategoryOptions.length > 0 ? (
                 <Select
+                  ariaLabel={pickerMsg.fineCategoryLabel}
                   className="tpl-subcat-select"
                   dataPsb="block-fine-category"
-                  groups={
-                    fineCategoryOptions.some((opt) => opt.recommended) &&
-                    fineCategoryOptions.some((opt) => !opt.recommended)
-                      ? [
-                          {
-                            label: pickerMsg.fineCategoryRecommended,
-                            options: fineCategoryOptions
-                              .filter((opt) => opt.recommended)
-                              .map((opt) => ({
-                                value: opt.id,
-                                label: `${opt.label} (${opt.count})`,
-                              })),
-                          },
-                          {
-                            label: pickerMsg.fineCategoryLabel,
-                            options: fineCategoryOptions
-                              .filter((opt) => !opt.recommended)
-                              .map((opt) => ({
-                                value: opt.id,
-                                label: `${opt.label} (${opt.count})`,
-                              })),
-                          },
-                        ]
-                      : []
-                  }
-                  label={pickerMsg.fineCategoryLabel}
-                  onValueChange={(nextValue) => {
-                    setFineCategory(nextValue);
+                  onValueChange={(next) => {
+                    setFineCategory(next);
                     setBlockLimit(LIBRARY_BATCH_SIZE);
                   }}
-                  options={[
+                  options={buildFineCategorySelectOptions(
+                    fineCategoryOptions,
+                    majorMatchedBlocks.length,
                     {
-                      value: 'all',
-                      label: `${pickerMsg.fineCategoryAll} (${majorMatchedBlocks.length})`,
+                      allLabel: pickerMsg.fineCategoryAll,
+                      recommendedGroup: pickerMsg.fineCategoryRecommended,
+                      otherGroup: pickerMsg.fineCategoryLabel,
                     },
-                    ...(fineCategoryOptions.some((opt) => opt.recommended) &&
-                    fineCategoryOptions.some((opt) => !opt.recommended)
-                      ? []
-                      : fineCategoryOptions.map((opt) => ({
-                          value: opt.id,
-                          label: `${opt.label} (${opt.count})`,
-                        }))),
-                  ]}
+                  )}
                   size="sm"
                   value={effectiveFineCategory}
-                  variant="ghost"
                 />
               ) : null}
               <button
@@ -2419,113 +2815,146 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             </div>
           </div>
 
-          <div className="tpl-grid">
-            {visibleBlocks.map((block) => {
-              const name = localizedName(block.manifest.name, lang);
-              const fineSlug = normalizeBlockFineCategory(block);
-              const fineLabel = fineCategoryDisplayLabel(fineSlug, pickerMsg.fineCategories);
-              const variantCount = block.manifest.variants.length;
-              const isCustom = block.origin === 'project';
-              const activeForSelected =
-                selected !== undefined &&
-                selected.source !== 'system' &&
-                selected.blockId === block.blockId;
-              const itemKey = resolveBlockItemKey(block);
-              const isFav = favoriteSet.has(itemKey);
-              const firstVariantId = block.manifest.variants[0]?.id ?? 'default';
-              const dims = getBlockThumbDimensions(block, firstVariantId, sitePreviewTone);
-              const rawRatio = dims.width > 0 ? dims.height / dims.width : 420 / 640;
-              const clampedRatio = Math.min(1.15, Math.max(0.34, rawRatio));
-              const thumbAspectRatio = `${dims.width} / ${Math.round(dims.width * clampedRatio)}`;
-              return (
-                <div
-                  className={`tpl-card${activeForSelected ? ' active' : ''}`}
-                  data-origin={isCustom ? 'project' : 'official'}
-                  key={blockCatalogKey(block)}
-                >
-                  {isCustom ? (
-                    <span className="tpl-custom-badge">
-                      <BlocksIcon size={12} style={{ marginRight: 4 }} />
-                      <span>{text.originProject}</span>
-                    </span>
-                  ) : null}
-                  <button
-                    aria-label={`${ui.previewBlock} ${name}`}
-                    className="tpl-thumb-frame psb-tpl-thumb-btn"
-                    onClick={() => openBlockPreview(block)}
-                    style={{ aspectRatio: thumbAspectRatio }}
-                    title={bt.previewBlock}
-                    type="button"
+          {filteredBlocks.length === 0 ? (
+            <div className="psb-ed-empty-pane" data-psb="editor-blocks-empty">
+              <p role="status">{tlCopy.blocksTab.empty}</p>
+              <button
+                className="btn btn-sm"
+                data-psb="editor-blocks-clear-filters"
+                onClick={() => {
+                  setFamilyFilter('all');
+                  setMajorCategory('all');
+                  setFineCategory('all');
+                  setOnlyFavorites(false);
+                  setRawBlockQuery('');
+                  setDebouncedBlockQuery('');
+                  setBlockLimit(LIBRARY_BATCH_SIZE);
+                }}
+                type="button"
+              >
+                {tlCopy.blocksTab.clearFilters}
+              </button>
+            </div>
+          ) : (
+            <div className="tpl-grid">
+              {visibleBlocks.map((block) => {
+                const name = localizedName(block.manifest.name, lang);
+                const fineSlug = normalizeBlockFineCategory(block);
+                const fineLabel = fineCategoryDisplayLabel(fineSlug, pickerMsg.fineCategories);
+                const variantCount = block.manifest.variants.length;
+                const isCustom = block.origin === 'project';
+                const activeForSelected =
+                  selected !== undefined &&
+                  selected.source !== 'system' &&
+                  selected.blockId === block.blockId;
+                const itemKey = resolveBlockItemKey(block);
+                const isFav = favoriteSet.has(itemKey);
+                const firstVariantId = block.manifest.variants[0]?.id ?? 'default';
+                const dims = getBlockThumbDimensions(block, firstVariantId, sitePreviewTone);
+                const rawRatio = dims.width > 0 ? dims.height / dims.width : 420 / 640;
+                const clampedRatio = Math.min(1.15, Math.max(0.34, rawRatio));
+                const thumbAspectRatio = `${dims.width} / ${Math.round(dims.width * clampedRatio)}`;
+                return (
+                  <div
+                    className={`tpl-card${activeForSelected ? ' active' : ''}`}
+                    data-origin={isCustom ? 'project' : 'official'}
+                    key={blockCatalogKey(block)}
                   >
-                    <BlockThumbImage
-                      block={block}
-                      client={props.client}
-                      fallback={renderBlockSchematicSvg(block)}
-                      tone={sitePreviewTone}
-                      variantId={block.manifest.variants[0]?.id}
-                    />
-                  </button>
-                  <div className="tpl-card-head">
-                    <div className="psb-tpl-name-col">
-                      <span className="tpl-card-name" title={name}>
-                        {name}
+                    {isCustom ? (
+                      <span className="tpl-custom-badge">
+                        <BlocksIcon size={12} style={{ marginRight: 4 }} />
+                        <span>{text.originProject}</span>
                       </span>
-                      <div className="psb-tpl-sub-row">
-                        <span className="tpl-sub-tag">{fineLabel}</span>
-                        {variantCount > 1 ? (
-                          <span className="psb-tpl-variant-badge" data-psb="block-variant-count">
-                            {interpolate(ui.variantCountBadge, { count: variantCount })}
-                          </span>
+                    ) : null}
+                    <button
+                      aria-label={`${ui.previewBlock} ${name}`}
+                      className="tpl-thumb-frame psb-tpl-thumb-btn"
+                      onClick={() => openBlockPreview(block)}
+                      style={{ aspectRatio: thumbAspectRatio }}
+                      title={bt.previewBlock}
+                      type="button"
+                    >
+                      <BlockThumbImage
+                        block={block}
+                        client={props.client}
+                        fallback={renderBlockSchematicSvg(block)}
+                        tone={sitePreviewTone}
+                        variantId={block.manifest.variants[0]?.id}
+                      />
+                    </button>
+                    <div className="tpl-card-head">
+                      <div className="psb-tpl-name-col">
+                        <span className="tpl-card-name" title={name}>
+                          {name}
+                        </span>
+                        {effectiveFineCategory === 'all' || variantCount > 1 ? (
+                          <div className="psb-tpl-sub-row">
+                            {effectiveFineCategory === 'all' ? (
+                              <span className="psb-tpl-fine-meta">{fineLabel}</span>
+                            ) : null}
+                            {variantCount > 1 ? (
+                              <span
+                                className="psb-tpl-variant-badge"
+                                data-psb="block-variant-count"
+                              >
+                                {interpolate(ui.variantCountBadge, { count: variantCount })}
+                              </span>
+                            ) : null}
+                          </div>
                         ) : null}
                       </div>
-                    </div>
-                    <div className="tpl-card-actions">
-                      <button
-                        aria-label={isFav ? ui.favoriteRemove : ui.favoriteAdd}
-                        aria-pressed={isFav}
-                        className={`tpl-act-btn tpl-act-icon${isFav ? ' is-favorited' : ''}`}
-                        data-psb={`editor-block-fav-${block.blockId}`}
-                        onClick={() => handleToggleFavorite(itemKey)}
-                        title={isFav ? ui.favoriteRemove : ui.favoriteAdd}
-                        type="button"
-                      >
-                        <HeartIcon filled={isFav} size={14} />
-                      </button>
-                      <button
-                        aria-label={`${ui.previewBlock} ${name}`}
-                        className="tpl-act-btn tpl-act-icon"
-                        onClick={() => openBlockPreview(block)}
-                        title={ui.previewBlock}
-                        type="button"
-                      >
-                        <EyeIcon size={14} />
-                      </button>
-                      {selected !== undefined && selected.source !== 'system' ? (
+                      <div className="tpl-card-actions">
+                        <Tooltip content={isFav ? ui.favoriteRemove : ui.favoriteAdd}>
+                          <button
+                            aria-label={isFav ? ui.favoriteRemove : ui.favoriteAdd}
+                            aria-pressed={isFav}
+                            className={`tpl-act-btn tpl-act-icon${isFav ? ' is-favorited' : ''}`}
+                            data-psb={`editor-block-fav-${block.blockId}`}
+                            onClick={() => handleToggleFavorite(itemKey)}
+                            title={isFav ? ui.favoriteRemove : ui.favoriteAdd}
+                            type="button"
+                          >
+                            <HeartIcon filled={isFav} size={14} />
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={ui.previewBlock}>
+                          <button
+                            aria-label={`${ui.previewBlock} ${name}`}
+                            className="tpl-act-btn tpl-act-icon"
+                            onClick={() => openBlockPreview(block)}
+                            title={ui.previewBlock}
+                            type="button"
+                          >
+                            <EyeIcon size={14} />
+                          </button>
+                        </Tooltip>
+                        {selected !== undefined && selected.source !== 'system' ? (
+                          <button
+                            className="tpl-act-btn"
+                            disabled={readOnly}
+                            onClick={() => replaceCurrentBlock(block)}
+                            title={bt.replaceCurrentBlock}
+                            type="button"
+                          >
+                            {ui.replaceBlock}
+                          </button>
+                        ) : null}
                         <button
-                          className="tpl-act-btn"
+                          aria-label={name}
+                          className="tpl-act-btn primary"
                           disabled={readOnly}
-                          onClick={() => replaceCurrentBlock(block)}
-                          title={bt.replaceCurrentBlock}
+                          onClick={() => insertBlockIntoPage(block)}
                           type="button"
                         >
-                          {ui.replaceBlock}
+                          + {ui.insertBlock}
                         </button>
-                      ) : null}
-                      <button
-                        aria-label={name}
-                        className="tpl-act-btn primary"
-                        disabled={readOnly}
-                        onClick={() => insertBlockIntoPage(block)}
-                        type="button"
-                      >
-                        + {ui.insertBlock}
-                      </button>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {filteredBlocks.length > visibleBlocks.length ? (
             <div className="psb-tpl-more-wrap">
@@ -2558,12 +2987,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     </div>
   );
 
-  const leftCollectionsTabContent = (
+  const renderLeftCollectionsTab = (): ReactElement => (
     <div className="ed-collections-pane" data-psb="editor-left-collections">
       <div className="ed-pages-head">
         <strong className="psb-ed-pane-heading">{ui.collectionsTitle}</strong>
         <a className="psb-builder-hint-link" href={routeToHash('collections')}>
-          {ui.collectionsManage}
+          <span>{ui.collectionsManage}</span>
+          <ArrowRightIcon size={12} />
         </a>
       </div>
 
@@ -2638,8 +3068,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     </div>
   );
 
-  // ------------------------------------------------------------------ 右栏 3 页签内容
-  const pageSettingsPanel = (
+  // ------------------------------------------------------------------ 右栏 3 页签内容（按当前激活页签惰性渲染）
+  const renderPageSettingsPanel = (): ReactElement => (
     <div className="psb-ed-inspector-scroll" data-psb="builder-page-settings">
       <div className="insp-group">
         <div className="insp-sec-head">
@@ -2702,33 +3132,6 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               </span>
             ) : null}
           </div>
-          {locales.length > 1 ? (
-            <div {...introLocaleFluid.railProps} className="psb-builder-locale-pills">
-              {introLocaleFluid.indicator}
-              {locales.map((loc) => (
-                <button
-                  aria-pressed={introLocale === loc}
-                  className={`psb-locale-pill${introLocale === loc ? ' is-active' : ''}`}
-                  key={loc}
-                  onClick={() => handleEditLocaleChange(loc)}
-                  type="button"
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`psb-locale-dot${
-                      (loc === baseSourceLocale
-                        ? draft.intro
-                        : (draft.introLocales[loc] ?? '')
-                      ).trim().length > 0
-                        ? ' is-filled'
-                        : ''
-                    }`}
-                  />
-                  <span>{loc}</span>
-                </button>
-              ))}
-            </div>
-          ) : null}
           <textarea
             className="field-textarea"
             disabled={readOnly}
@@ -2759,14 +3162,21 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               disabled={readOnly || pageTreeBusy || isHomePage || isDetailPreset}
               label={ui.pageInNavLabel}
               onCheckedChange={(checked) => {
-                if (readOnly || isHomePage || isDetailPreset) return;
+                if (readOnly || isHomePage || isDetailPreset || pageTreeBusyRef.current) return;
+                pageTreeBusyRef.current = true;
                 setPageTreeBusy(true);
                 void props
                   .onToggleNav?.(selfPage, checked)
                   .then((res) => {
-                    if (typeof res === 'string') setPageTreeAlert(res);
+                    if (aliveRef.current && typeof res === 'string') setPageTreeAlert(res);
                   })
-                  .finally(() => setPageTreeBusy(false));
+                  .catch(() => {
+                    if (aliveRef.current) setPageTreeAlert(pageMsg.pageSettings.writeFailed);
+                  })
+                  .finally(() => {
+                    pageTreeBusyRef.current = false;
+                    if (aliveRef.current) setPageTreeBusy(false);
+                  });
               }}
             />
             {isHomePage || isDetailPreset ? (
@@ -2794,62 +3204,46 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
         <div className="insp-row">
           <span className="insp-label">{ui.pageHeadingLabel}</span>
-          <div
-            {...pageHeadingFluid.railProps}
-            aria-label={ui.pageHeadingLabel}
-            className="param-seg"
-            role="group"
-          >
-            {pageHeadingFluid.indicator}
-            {(
-              [
-                { value: 'auto', label: ui.pageHeadingAuto },
-                { value: 'show', label: ui.pageHeadingShow },
-                { value: 'hide', label: ui.pageHeadingHide },
-              ] as const
-            ).map((opt) => {
-              const active = (layout.pageHeading ?? 'auto') === opt.value;
-              return (
-                <button
-                  aria-pressed={active}
-                  className="btn btn-sm seg-btn"
-                  disabled={readOnly}
-                  key={opt.value}
-                  onClick={() => {
-                    if (!readOnly) update({ ...layout, pageHeading: opt.value });
-                  }}
-                  type="button"
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          {headingAdvisories.map((msg, idx) => (
-            <InlineAlert key={idx} tone="warning">
-              {msg}
-            </InlineAlert>
-          ))}
+          <SegmentedControl<PageHeadingModeView>
+            dataPsb="builder-page-heading"
+            disabled={readOnly}
+            fullWidth
+            label={ui.pageHeadingLabel}
+            onChange={(val) => {
+              if (!readOnly) update({ ...layout, pageHeading: val });
+            }}
+            options={[
+              { value: 'auto', label: ui.pageHeadingAuto },
+              { value: 'show', label: ui.pageHeadingShow },
+              { value: 'hide', label: ui.pageHeadingHide },
+            ]}
+            size="sm"
+            value={layout.pageHeading ?? 'auto'}
+          />
         </div>
 
         <div className="insp-row">
-          <label className="insp-label" htmlFor="builder-chrome-nav">
+          <span className="insp-label" id="builder-chrome-nav-label">
             {ui.chromeNavLabel}
-          </label>
-          <Select
+          </span>
+          <SegmentedControl<'auto' | 'neutral'>
+            dataPsb="builder-chrome-nav"
             disabled={readOnly}
-            id="builder-chrome-nav"
-            onValueChange={(nextValue) =>
-              update({
-                ...layout,
-                chrome: {
-                  ...layout.chrome,
-                  navigation: nextValue as 'auto' | 'neutral',
-                },
-              })
-            }
+            fullWidth
+            label={ui.chromeNavLabel}
+            onChange={(val) => {
+              if (!readOnly) {
+                update({
+                  ...layout,
+                  chrome: {
+                    ...layout.chrome,
+                    navigation: val,
+                  },
+                });
+              }
+            }}
             options={[
-              { value: 'auto', label: ui.chromeAuto },
+              { value: 'auto', label: ui.chromeAuto, icon: <PanelTopIcon size={16} /> },
               { value: 'neutral', label: ui.chromeNeutral },
             ]}
             size="sm"
@@ -2858,29 +3252,43 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         </div>
 
         <div className="insp-row">
-          <label className="insp-label" htmlFor="builder-chrome-footer">
+          <span className="insp-label" id="builder-chrome-footer-label">
             {ui.chromeFooterLabel}
-          </label>
-          <Select
+          </span>
+          <SegmentedControl<'auto' | 'neutral'>
+            dataPsb="builder-chrome-footer"
             disabled={readOnly}
-            id="builder-chrome-footer"
-            onValueChange={(nextValue) =>
-              update({
-                ...layout,
-                chrome: {
-                  ...layout.chrome,
-                  footer: nextValue as 'auto' | 'neutral',
-                },
-              })
-            }
+            fullWidth
+            label={ui.chromeFooterLabel}
+            onChange={(val) => {
+              if (!readOnly) {
+                update({
+                  ...layout,
+                  chrome: {
+                    ...layout.chrome,
+                    footer: val,
+                  },
+                });
+              }
+            }}
             options={[
-              { value: 'auto', label: ui.chromeAuto },
+              { value: 'auto', label: ui.chromeAuto, icon: <PanelBottomIcon size={16} /> },
               { value: 'neutral', label: ui.chromeNeutral },
             ]}
             size="sm"
             value={layout.chrome.footer}
           />
         </div>
+
+        {headingAdvisories.length > 0 ? (
+          <div className="psb-ed-heading-advisories">
+            {headingAdvisories.map((msg, idx) => (
+              <InlineAlert key={idx} tone="warning">
+                {msg}
+              </InlineAlert>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {props.onPageStructureChange !== undefined ||
@@ -2910,20 +3318,33 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                       className="btn btn-sm"
                       disabled={readOnly || settingsBusy || !changed}
                       onClick={() => {
+                        if (readOnly || settingsBusyRef.current) return;
+                        settingsBusyRef.current = true;
                         setSettingsBusy(true);
-                        void props.onPageAddressSave?.(loc, currentAddr).then((res) => {
-                          setSettingsBusy(false);
-                          if (res.ok) {
-                            setAddressDrafts((prev) => {
-                              const next = { ...prev };
-                              delete next[loc];
-                              return next;
-                            });
-                            setSettingsNote(pageMsg.pageSettings.addressSaved);
-                          } else {
-                            setSettingsNote(formatAddressError(res));
-                          }
-                        });
+                        void props
+                          .onPageAddressSave?.(loc, currentAddr)
+                          .then((res) => {
+                            if (!aliveRef.current) return;
+                            if (res.ok) {
+                              setAddressDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[loc];
+                                return next;
+                              });
+                              setSettingsNote(pageMsg.pageSettings.addressSaved);
+                            } else {
+                              setSettingsNote(formatAddressError(res));
+                            }
+                          })
+                          .catch(() => {
+                            if (aliveRef.current) {
+                              setSettingsNote(pageMsg.pageSettings.writeFailed);
+                            }
+                          })
+                          .finally(() => {
+                            settingsBusyRef.current = false;
+                            if (aliveRef.current) setSettingsBusy(false);
+                          });
                       }}
                       type="button"
                     >
@@ -2942,29 +3363,39 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                   {pageMsg.pageSettings.parentLabel}
                 </label>
                 <Select
+                  ariaLabel={pageMsg.pageSettings.parentLabel}
+                  dataPsb="builder-page-parent"
                   disabled={readOnly || settingsBusy}
                   id="builder-page-parent"
                   onValueChange={(val) => {
+                    if (readOnly || settingsBusyRef.current) return;
+                    settingsBusyRef.current = true;
                     setSettingsBusy(true);
                     setSettingsNote(null);
                     void props
-                      .onPageStructureChange?.({ parentId: val === '' ? null : val })
+                      .onPageStructureChange?.({ parentId: val === '__root__' ? null : val })
                       .then((res) => {
-                        setSettingsBusy(false);
+                        if (!aliveRef.current) return;
                         setSettingsNote(
                           res.ok ? pageMsg.pageSettings.structureSaved : formatStructureError(res),
                         );
+                      })
+                      .catch(() => {
+                        if (aliveRef.current) {
+                          setSettingsNote(pageMsg.pageSettings.writeFailed);
+                        }
+                      })
+                      .finally(() => {
+                        settingsBusyRef.current = false;
+                        if (aliveRef.current) setSettingsBusy(false);
                       });
                   }}
                   options={[
-                    { value: '', label: pageMsg.pageSettings.parentRoot },
-                    ...parentOptions.map((p) => ({
-                      value: p.id,
-                      label: p.title,
-                    })),
+                    { value: '__root__', label: pageMsg.pageSettings.parentRoot },
+                    ...parentOptions.map((p) => ({ value: p.id, label: p.title })),
                   ]}
                   size="sm"
-                  value={selfPage?.parentId ?? ''}
+                  value={selfPage?.parentId ?? '__root__'}
                 />
               </div>
               <div className="insp-row">
@@ -2973,14 +3404,28 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     className="btn btn-sm"
                     disabled={readOnly || settingsBusy || siblingUpOrder === null}
                     onClick={() => {
-                      if (siblingUpOrder === null) return;
+                      if (readOnly || siblingUpOrder === null || settingsBusyRef.current) return;
+                      settingsBusyRef.current = true;
                       setSettingsBusy(true);
-                      void props.onPageStructureChange?.({ order: siblingUpOrder }).then((res) => {
-                        setSettingsBusy(false);
-                        setSettingsNote(
-                          res.ok ? pageMsg.pageSettings.structureSaved : formatStructureError(res),
-                        );
-                      });
+                      void props
+                        .onPageStructureChange?.({ order: siblingUpOrder })
+                        .then((res) => {
+                          if (!aliveRef.current) return;
+                          setSettingsNote(
+                            res.ok
+                              ? pageMsg.pageSettings.structureSaved
+                              : formatStructureError(res),
+                          );
+                        })
+                        .catch(() => {
+                          if (aliveRef.current) {
+                            setSettingsNote(pageMsg.pageSettings.writeFailed);
+                          }
+                        })
+                        .finally(() => {
+                          settingsBusyRef.current = false;
+                          if (aliveRef.current) setSettingsBusy(false);
+                        });
                     }}
                     type="button"
                   >
@@ -2990,17 +3435,27 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     className="btn btn-sm"
                     disabled={readOnly || settingsBusy || siblingDownOrder === null}
                     onClick={() => {
-                      if (siblingDownOrder === null) return;
+                      if (readOnly || siblingDownOrder === null || settingsBusyRef.current) return;
+                      settingsBusyRef.current = true;
                       setSettingsBusy(true);
                       void props
                         .onPageStructureChange?.({ order: siblingDownOrder })
                         .then((res) => {
-                          setSettingsBusy(false);
+                          if (!aliveRef.current) return;
                           setSettingsNote(
                             res.ok
                               ? pageMsg.pageSettings.structureSaved
                               : formatStructureError(res),
                           );
+                        })
+                        .catch(() => {
+                          if (aliveRef.current) {
+                            setSettingsNote(pageMsg.pageSettings.writeFailed);
+                          }
+                        })
+                        .finally(() => {
+                          settingsBusyRef.current = false;
+                          if (aliveRef.current) setSettingsBusy(false);
                         });
                     }}
                     type="button"
@@ -3045,17 +3500,30 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
               data-psb="page-duplicate"
               disabled={readOnly || pageTreeBusy}
               onClick={() => {
+                if (readOnly || pageTreeBusyRef.current) return;
+                pageTreeBusyRef.current = true;
                 setPageTreeBusy(true);
                 setDuplicateNote(null);
-                void props.onDuplicatePage?.().then((res) => {
-                  setPageTreeBusy(false);
-                  if (res.ok && res.id !== undefined) {
-                    setDuplicateNote(ui.duplicatePageDone);
-                    navigateHash(pageEditorHash(res.id));
-                  } else {
-                    setDuplicateNote(ui.duplicatePageFailed);
-                  }
-                });
+                void props
+                  .onDuplicatePage?.()
+                  .then((res) => {
+                    if (!aliveRef.current) return;
+                    if (res.ok && res.id !== undefined) {
+                      setDuplicateNote(ui.duplicatePageDone);
+                      navigateHash(pageEditorHash(res.id));
+                    } else {
+                      setDuplicateNote(ui.duplicatePageFailed);
+                    }
+                  })
+                  .catch(() => {
+                    if (aliveRef.current) {
+                      setDuplicateNote(ui.duplicatePageFailed);
+                    }
+                  })
+                  .finally(() => {
+                    pageTreeBusyRef.current = false;
+                    if (aliveRef.current) setPageTreeBusy(false);
+                  });
               }}
               type="button"
             >
@@ -3088,12 +3556,27 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
 
         {props.onExport !== undefined ? (
           <details className="more-details psb-ed-export-details">
-            <summary>{text.export}</summary>
+            <summary>
+              <ChevronRightIcon aria-hidden="true" className="psb-details-chevron" size={14} />
+              <span>{text.export}</span>
+            </summary>
             <form
               className="more-details-body"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (!readOnly) void props.onExport?.(exportName).then(setExported);
+                if (readOnly || exportingRef.current || props.onExport === undefined) return;
+                exportingRef.current = true;
+                void props
+                  .onExport(exportName)
+                  .then((ok) => {
+                    if (aliveRef.current) setExported(ok);
+                  })
+                  .catch(() => {
+                    if (aliveRef.current) setExported(false);
+                  })
+                  .finally(() => {
+                    exportingRef.current = false;
+                  });
               }}
             >
               <div className="insp-row">
@@ -3128,31 +3611,24 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     </div>
   );
 
-  const blockInspectorPanel =
-    selected?.source === 'design' || selected?.source === 'project' ? (
+  const renderBlockInspectorPanel = (): ReactElement =>
+    inspectorBlock?.source === 'design' || inspectorBlock?.source === 'project' ? (
       <div className="psb-ed-inspector-scroll">
         <div className="insp-group">
           <BlockInspector
-            block={selected}
+            block={inspectorBlock}
             {...(props.client === undefined ? {} : { client: props.client })}
             disabled={readOnly}
-            {...(props.fallbackDigests?.[selected.instanceId] === undefined
+            {...(props.fallbackDigests?.[inspectorBlock.instanceId] === undefined
               ? {}
-              : { fallbackDigests: props.fallbackDigests[selected.instanceId] })}
+              : { fallbackDigests: props.fallbackDigests[inspectorBlock.instanceId] })}
             focusRequestNonce={focusRequestNonce}
-            key={selected.instanceId}
-            manifest={selectedManifest}
+            key={inspectorBlock.instanceId}
+            manifest={inspectorManifest}
             manifests={props.blocks}
-            onChange={(block) =>
-              update({
-                ...layout,
-                blocks: layout.blocks.map((entry) =>
-                  entry.instanceId === block.instanceId ? block : entry,
-                ),
-              })
-            }
-            onPageHeadingChange={(nextHeading) => update({ ...layout, pageHeading: nextHeading })}
-            options={{ ...props.options, locale: editLocale, blocks: layout.blocks }}
+            onChange={handleBlockInspectorChange}
+            onPageHeadingChange={handlePageHeadingChange}
+            options={blockInspectorOptions}
             locales={locales}
             sourceLocale={baseSourceLocale}
             pageHeading={layout.pageHeading ?? 'auto'}
@@ -3163,10 +3639,10 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     ) : (
       <div className="psb-ed-inspector-scroll">
         <div className="psb-inspector-empty">
-          <p>{selected === undefined ? ui.selectBlockHint : text.legacy}</p>
+          <p>{inspectorBlock === undefined ? ui.selectBlockHint : text.legacy}</p>
           <div className="psb-inline-row">
             <button
-              className="btn btn-primary btn-sm"
+              className="btn btn-sm"
               onClick={() => {
                 setLeftTab('blocks');
                 setLeftCollapsed(false);
@@ -3184,7 +3660,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       </div>
     );
 
-  const themeInspectorPanel = (
+  const renderThemeInspectorPanel = (): ReactElement => (
     <div className="psb-ed-inspector-scroll">
       {props.styleFamily !== undefined || props.client !== undefined ? (
         <div className="insp-group">
@@ -3193,7 +3669,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           </div>
           {props.styleFamily !== undefined ? (
             <p className="psb-ed-family-tag num">
-              {props.styleFamily.id} · v{props.styleFamily.version}
+              {tlCopy.families[props.styleFamily.id]?.name ?? props.styleFamily.id} · v
+              {props.styleFamily.version}
             </p>
           ) : null}
           {props.client !== undefined ? (
@@ -3251,57 +3728,63 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       </div>
 
       <div className="ed-pane-tabs-head">
-        <div
-          {...leftTabsFluid.railProps}
-          aria-label={bt.leftTabNavLabel}
-          className="panel-tabs ed-left-tabs"
-          data-psb="editor-left-tabs"
-          role="tablist"
-        >
-          {leftTabsFluid.indicator}
-          {(
-            [
-              { id: 'pages', label: ui.tabPages },
-              { id: 'outline', label: `${ui.tabOutline} (${layout.blocks.length})` },
-              { id: 'blocks', label: ui.tabBlocks },
-              { id: 'collections', label: ui.tabCollections },
-            ] as const
-          ).map((tab) => (
-            <button
-              aria-selected={leftTab === tab.id}
-              className="panel-tab"
-              data-psb={`editor-left-tab-${tab.id}`}
-              key={tab.id}
-              onClick={() => setLeftTab(tab.id)}
-              role="tab"
-              type="button"
-            >
-              {tab.label}
-            </button>
-          ))}
+        <div className="ed-left-tabs-scroll psb-scroll-fade-x" ref={leftTabsScrollRef}>
+          <div
+            {...leftTabsFluid.railProps}
+            aria-label={bt.leftTabNavLabel}
+            className="panel-tabs ed-left-tabs"
+            data-psb="editor-left-tabs"
+            role="tablist"
+          >
+            {leftTabsFluid.indicator}
+            {(
+              [
+                { id: 'pages', label: ui.tabPages },
+                { id: 'outline', label: `${ui.tabOutline} (${layout.blocks.length})` },
+                { id: 'blocks', label: ui.tabBlocks },
+                { id: 'collections', label: ui.tabCollections },
+              ] as const
+            ).map((tab) => (
+              <button
+                aria-selected={leftTab === tab.id}
+                className="panel-tab"
+                data-psb={`editor-left-tab-${tab.id}`}
+                key={tab.id}
+                onClick={() => setLeftTab(tab.id)}
+                role="tab"
+                type="button"
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
         {narrowViewport ? null : (
-          <button
-            aria-label={ui.foldLeft}
-            aria-pressed={leftCollapsed}
-            className="pane-fold-btn psb-ed-inline-fold"
-            onClick={() => setLeftCollapsed(true)}
-            title={ui.foldLeft}
-            type="button"
-          >
-            <PanelLeftIcon size={14} />
-          </button>
+          <Tooltip content={ui.foldLeft}>
+            <button
+              aria-label={ui.foldLeft}
+              aria-pressed={leftCollapsed}
+              className="pane-fold-btn psb-ed-inline-fold"
+              onClick={() => setLeftCollapsed(true)}
+              title={ui.foldLeft}
+              type="button"
+            >
+              <PanelLeftIcon size={14} />
+            </button>
+          </Tooltip>
         )}
       </div>
 
       <div className="panel-scroll psb-ed-panel-scroll">
-        {leftTab === 'pages'
-          ? leftPagesTabContent
-          : leftTab === 'outline'
-            ? leftOutlineTabContent
-            : leftTab === 'blocks'
-              ? leftBlocksTabContent
-              : leftCollectionsTabContent}
+        {previewMode
+          ? null
+          : leftTab === 'pages'
+            ? renderLeftPagesTab()
+            : leftTab === 'outline'
+              ? renderLeftOutlineTab()
+              : leftTab === 'blocks'
+                ? renderLeftBlocksTab()
+                : renderLeftCollectionsTab()}
       </div>
     </aside>
   );
@@ -3358,49 +3841,53 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           ))}
         </div>
         {narrowViewport ? null : (
-          <button
-            aria-label={ui.foldRight}
-            aria-pressed={rightCollapsed}
-            className="pane-fold-btn psb-ed-inline-fold"
-            onClick={() => setRightCollapsed(true)}
-            title={ui.foldRight}
-            type="button"
-          >
-            <PanelRightIcon size={14} />
-          </button>
+          <Tooltip content={ui.foldRight}>
+            <button
+              aria-label={ui.foldRight}
+              aria-pressed={rightCollapsed}
+              className="pane-fold-btn psb-ed-inline-fold"
+              onClick={() => setRightCollapsed(true)}
+              title={ui.foldRight}
+              type="button"
+            >
+              <PanelRightIcon size={14} />
+            </button>
+          </Tooltip>
         )}
       </div>
 
       <div className="panel-scroll psb-ed-panel-scroll">
         {locales.length > 1 && (rightTab === 'block' || rightTab === 'page') ? (
           <div className="psb-locale-bar" data-psb="editor-edit-locale-bar">
-            <div
-              {...editLocaleFluid.railProps}
-              className="psb-locale-pills"
-              role="group"
-              aria-label={
-                lang === 'en'
-                  ? 'Editing language'
-                  : lang === 'ja'
-                    ? '編集言語'
-                    : lang === 'zh-TW'
-                      ? '編輯語言'
-                      : '编辑语言'
-              }
-            >
-              {editLocaleFluid.indicator}
-              {locales.map((loc) => (
-                <button
-                  aria-pressed={editLocale === loc}
-                  className={`psb-locale-pill${editLocale === loc ? ' is-active' : ''}`}
-                  data-psb={`editor-edit-locale-${loc}`}
-                  key={loc}
-                  onClick={() => handleEditLocaleChange(loc)}
-                  type="button"
-                >
-                  <span>{localeDisplayName(loc)}</span>
-                </button>
-              ))}
+            <div className="psb-locale-pills-scroll psb-scroll-fade-x" ref={editLocaleScrollRef}>
+              <div
+                {...editLocaleFluid.railProps}
+                className="psb-locale-pills"
+                role="group"
+                aria-label={
+                  lang === 'en'
+                    ? 'Editing language'
+                    : lang === 'ja'
+                      ? '編集言語'
+                      : lang === 'zh-TW'
+                        ? '編輯語言'
+                        : '编辑语言'
+                }
+              >
+                {editLocaleFluid.indicator}
+                {locales.map((loc) => (
+                  <button
+                    aria-pressed={editLocale === loc}
+                    className={`psb-locale-pill${editLocale === loc ? ' is-active' : ''}`}
+                    data-psb={`editor-edit-locale-${loc}`}
+                    key={loc}
+                    onClick={() => handleEditLocaleChange(loc)}
+                    type="button"
+                  >
+                    <span>{localeDisplayName(loc)}</span>
+                  </button>
+                ))}
+              </div>
             </div>
             {props.onPreviewLocaleChange !== undefined ? (
               <button
@@ -3416,11 +3903,13 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
             ) : null}
           </div>
         ) : null}
-        {rightTab === 'block'
-          ? blockInspectorPanel
-          : rightTab === 'page'
-            ? pageSettingsPanel
-            : themeInspectorPanel}
+        {previewMode
+          ? null
+          : rightTab === 'block'
+            ? renderBlockInspectorPanel()
+            : rightTab === 'page'
+              ? renderPageSettingsPanel()
+              : renderThemeInspectorPanel()}
       </div>
     </aside>
   );
@@ -3475,9 +3964,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           >
             <div className="psb-builder-diagnostics-list">
               {diagnostics.map((diagnostic, index) => {
-                const targetInstanceId = resolveDiagnosticInstanceId(diagnostic, layout.blocks);
+                const instanceId = diagnostic.params['instanceId'];
                 const inputName = diagnostic.params['inputName'];
-                if (targetInstanceId === undefined) {
+                if (
+                  typeof instanceId !== 'string' ||
+                  !layout.blocks.some((block) => block.instanceId === instanceId)
+                ) {
                   return <p key={index}>{diagnosticMessage(diagnostic)}</p>;
                 }
                 return (
@@ -3487,7 +3979,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                     key={index}
                     onClick={() => {
                       selectAndFocus(
-                        targetInstanceId,
+                        instanceId,
                         typeof inputName === 'string' ? inputName : undefined,
                       );
                     }}
@@ -3523,41 +4015,12 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           {...(props.onOpenPreviewWindow !== undefined
             ? { onOpenPreviewWindow: props.onOpenPreviewWindow }
             : {})}
-          onPickText={(target) => {
-            if (readOnly) return;
-            if (target.ensureText === true) {
-              const block = layout.blocks.find((entry) => entry.instanceId === target.instanceId);
-              if (block !== undefined && block.bindings[target.inputName] === undefined) {
-                update({
-                  ...layout,
-                  blocks: layout.blocks.map((entry) =>
-                    entry.instanceId === target.instanceId
-                      ? ({
-                          ...entry,
-                          bindings: {
-                            ...entry.bindings,
-                            [target.inputName]: {
-                              type: 'text',
-                              value: { [editLocale]: '' },
-                            },
-                          },
-                        } as PageLayout['blocks'][number])
-                      : entry,
-                  ),
-                });
-              }
-            }
-            selectAndFocus(target.instanceId, target.inputName);
-          }}
+          onPickText={handlePickText}
           {...(props.onPreviewLocaleChange !== undefined
             ? { onPreviewLocaleChange: props.onPreviewLocaleChange }
             : {})}
           onRefresh={props.onBuild}
-          onSelectBlock={(instanceId) => {
-            selectBlock(instanceId);
-            setRightCollapsed(false);
-            if (narrowViewport) setInspectorOpen(true);
-          }}
+          onSelectBlock={handleCanvasSelectBlock}
           options={props.options}
           {...(props.allAddresses?.[props.previewLocale ?? props.options.locale] !== undefined
             ? {
@@ -3584,22 +4047,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
           {...(props.site?.name !== undefined ? { siteName: props.site.name } : {})}
           selectedInstanceId={selectedId}
           sourceLocale={baseSourceLocale}
-          {...(!previewMode && !isDetailPreset && !readOnly
-            ? {
-                stageFooter: (
-                  <div className="psb-stage-insert-bar">
-                    <button
-                      className="btn btn-sm psb-stage-insert-btn"
-                      data-psb="editor-stage-insert-block"
-                      onClick={handleStageInsertClick}
-                      type="button"
-                    >
-                      {ui.stageInsertBlock}
-                    </button>
-                  </div>
-                ),
-              }
-            : {})}
+          {...(stageFooterEl === undefined ? {} : { stageFooter: stageFooterEl })}
           works={props.options.works}
         />
 
@@ -3617,146 +4065,158 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         />
       ) : null}
 
-      {/* 新建页面弹窗 (#new-page-modal) */}
-      {!createPageOpen ? null : (
-        <dialog
-          aria-label={ui.newPageTitle}
-          className="modal-dialog psb-new-page-dialog"
-          data-psb="new-page-modal"
-          id="new-page-modal"
-          onCancel={(event) => {
-            event.preventDefault();
-            setCreatePageOpen(false);
-          }}
-          onClick={(event) => {
-            if (event.target === newPageModalRef.current) setCreatePageOpen(false);
-          }}
-          ref={newPageModalRef}
-        >
-          <div className="psb-ed-modal-head">
-            <strong>{ui.newPageTitle}</strong>
-            <button
-              aria-label={text.cancel}
-              className="icon-btn icon-btn-sm"
-              onClick={() => setCreatePageOpen(false)}
-              type="button"
-            >
-              <CloseIcon size={14} />
-            </button>
-          </div>
-          <div className="psb-ed-modal-body">
-            <div className="insp-row">
-              <label className="insp-label" htmlFor="np-title">
-                {ui.newPageNameLabel}
-              </label>
-              <input
-                className="field-input"
-                id="np-title"
-                onChange={(event) => {
-                  const val = event.target.value;
-                  setNewPageTitle(val);
-                  if (!newPageAddressTouched) {
-                    setNewPageAddress(slugifyTitle(val));
-                  }
-                }}
-                placeholder={ui.newPageNamePlaceholder}
-                type="text"
-                value={newPageTitle}
-              />
-            </div>
-
-            <div className="insp-row">
-              <label className="insp-label" htmlFor="np-kind">
-                {ui.newPageKindLabel}
-              </label>
-              <Select
-                id="np-kind"
-                onValueChange={(nextValue) => setNewPageKind(nextValue as CreatePageKind)}
-                options={[
-                  { value: 'gallery', label: ui.newPageKindGallery },
-                  { value: 'about', label: ui.newPageKindAbout },
-                  { value: 'custom', label: ui.newPageKindCustom },
-                ]}
-                value={newPageKind}
-              />
-            </div>
-
-            <div className="insp-row">
-              <label className="insp-label">
-                {ui.newPageAddressLabel}
-                <AddressInput
-                  invalid={newPageAddressIssue !== null && newPageAddress !== ''}
-                  onChange={(val) => {
-                    setNewPageAddressTouched(true);
-                    setNewPageAddress(val);
-                  }}
-                  value={newPageAddress}
-                />
-              </label>
-              {newPageAddressIssue !== null && newPageAddress !== '' ? (
-                <p className="psb-builder-save-blocked" role="alert">
-                  {newPageAddressIssue === 'reserved'
-                    ? pcMsg.addressReserved
-                    : newPageAddressIssue === 'taken'
-                      ? pcMsg.addressTaken
-                      : pcMsg.addressInvalid}
-                </p>
-              ) : null}
-              {newPagePrefixIssue ? (
-                <p className="psb-builder-save-blocked" role="alert">
-                  {interpolate(pcMsg.addressPrefixInvalid, {
-                    prefix: newPageParentAddress ?? '',
-                  })}
-                </p>
-              ) : null}
-            </div>
-
-            <div className="insp-row">
-              <label className="insp-label" htmlFor="np-parent">
-                {ui.newPageParentLabel}
-              </label>
-              <Select
-                id="np-parent"
-                onValueChange={setNewPageParentId}
-                options={[
-                  { value: '', label: ui.newPageParentRoot },
-                  ...props.options.pages
-                    .filter((p) => p.kind !== 'detail-preset' && p.kind !== 'home')
-                    .map((p) => ({
-                      value: p.id,
-                      label: p.title,
-                    })),
-                ]}
-                value={newPageParentId}
-              />
-            </div>
-
-            <label className="psb-ed-check-row">
-              <input
-                checked={newPageInNav}
-                onChange={(event) => setNewPageInNav(event.target.checked)}
-                type="checkbox"
-              />
-              <span>{ui.newPageInNavLabel}</span>
+      {/* 新建页面弹窗 (#new-page-modal)：走 ModalDialog 避免原生 showModal 顶层锁死内部 Select 弹层 */}
+      <ModalDialog
+        ariaLabel={ui.newPageTitle}
+        className="modal-dialog psb-new-page-dialog"
+        dataPsb="new-page-modal"
+        dismissDisabled={newPageBusy}
+        id="new-page-modal"
+        onClose={() => {
+          if (!newPageBusy) setCreatePageOpen(false);
+        }}
+        open={createPageOpen}
+      >
+        <div className="psb-ed-modal-head">
+          <strong>{ui.newPageTitle}</strong>
+          <button
+            aria-label={text.cancel}
+            className="icon-btn icon-btn-sm"
+            disabled={newPageBusy}
+            onClick={() => {
+              if (!newPageBusy) setCreatePageOpen(false);
+            }}
+            type="button"
+          >
+            <CloseIcon size={14} />
+          </button>
+        </div>
+        <div className="psb-ed-modal-body">
+          <div className="insp-row">
+            <label className="insp-label" htmlFor="np-title">
+              {ui.newPageNameLabel}
             </label>
+            <input
+              className="field-input"
+              disabled={newPageBusy}
+              id="np-title"
+              onChange={(event) => {
+                const val = event.target.value;
+                setNewPageTitle(val);
+                if (!newPageAddressTouched) {
+                  setNewPageAddress(slugifyTitle(val));
+                }
+              }}
+              placeholder={ui.newPageNamePlaceholder}
+              type="text"
+              value={newPageTitle}
+            />
+          </div>
 
-            {newPageError === null ? null : <InlineAlert title={newPageError} tone="danger" />}
+          <div className="insp-row">
+            <span className="insp-label" id="np-kind-label">
+              {ui.newPageKindLabel}
+            </span>
+            <SegmentedControl<CreatePageKind>
+              dataPsb="new-page-kind"
+              disabled={newPageBusy}
+              fullWidth
+              label={ui.newPageKindLabel}
+              onChange={setNewPageKind}
+              options={[
+                { value: 'gallery', label: ui.newPageKindGallery },
+                { value: 'about', label: ui.newPageKindAbout },
+                { value: 'custom', label: ui.newPageKindCustom },
+              ]}
+              size="sm"
+              value={newPageKind}
+            />
           </div>
-          <div className="picker-foot psb-ed-modal-foot">
-            <button className="btn btn-sm" onClick={() => setCreatePageOpen(false)} type="button">
-              {text.cancel}
-            </button>
-            <button
-              className="btn btn-primary btn-sm"
-              disabled={!canCreateNewPage}
-              onClick={() => void submitNewPage()}
-              type="button"
-            >
-              {newPageBusy ? ui.newPageCreating : ui.newPageSubmit}
-            </button>
+
+          <div className="insp-row">
+            <label className="insp-label">
+              {ui.newPageAddressLabel}
+              <AddressInput
+                disabled={newPageBusy}
+                invalid={newPageAddressIssue !== null && newPageAddress !== ''}
+                onChange={(val) => {
+                  setNewPageAddressTouched(true);
+                  setNewPageAddress(val);
+                }}
+                value={newPageAddress}
+              />
+            </label>
+            {newPageAddressIssue !== null && newPageAddress !== '' ? (
+              <p className="psb-builder-save-blocked" role="alert">
+                {newPageAddressIssue === 'reserved'
+                  ? pcMsg.addressReserved
+                  : newPageAddressIssue === 'taken'
+                    ? pcMsg.addressTaken
+                    : pcMsg.addressInvalid}
+              </p>
+            ) : null}
+            {newPagePrefixIssue ? (
+              <p className="psb-builder-save-blocked" role="alert">
+                {interpolate(pcMsg.addressPrefixInvalid, {
+                  prefix: newPageParentAddress ?? '',
+                })}
+              </p>
+            ) : null}
           </div>
-        </dialog>
-      )}
+
+          <div className="insp-row">
+            <label className="insp-label" htmlFor="np-parent">
+              {ui.newPageParentLabel}
+            </label>
+            <Select
+              ariaLabel={ui.newPageParentLabel}
+              dataPsb="new-page-parent"
+              disabled={newPageBusy}
+              id="np-parent"
+              onValueChange={(val) => setNewPageParentId(val === '__root__' ? '' : val)}
+              options={[
+                { value: '__root__', label: ui.newPageParentRoot },
+                ...props.options.pages
+                  .filter((p) => p.kind !== 'detail-preset' && p.kind !== 'home')
+                  .map((p) => ({ value: p.id, label: p.title })),
+              ]}
+              size="sm"
+              value={newPageParentId === '' ? '__root__' : newPageParentId}
+            />
+          </div>
+
+          <div className="psb-ed-check-row">
+            <Switch
+              checked={newPageInNav}
+              disabled={newPageBusy}
+              label={ui.newPageInNavLabel}
+              onCheckedChange={setNewPageInNav}
+            />
+          </div>
+
+          {newPageError === null ? null : <InlineAlert title={newPageError} tone="danger" />}
+        </div>
+        <div className="picker-foot psb-ed-modal-foot">
+          <button
+            className="btn btn-sm"
+            disabled={newPageBusy}
+            onClick={() => {
+              if (!newPageBusy) setCreatePageOpen(false);
+            }}
+            type="button"
+          >
+            {text.cancel}
+          </button>
+          <button
+            className="btn btn-primary btn-sm"
+            disabled={!canCreateNewPage}
+            onClick={() => void submitNewPage()}
+            type="button"
+          >
+            {newPageBusy ? ui.newPageCreating : ui.newPageSubmit}
+          </button>
+        </div>
+      </ModalDialog>
 
       {/* 三档全站风格切换弹窗 */}
       {props.client !== undefined ? (
@@ -3869,18 +4329,32 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         }}
         onConfirm={() => {
           const target = confirmHomeTarget;
-          if (target === null || pageTreeBusy || props.onSetHomePage === undefined) return;
+          if (
+            target === null ||
+            readOnly ||
+            pageTreeBusyRef.current ||
+            props.onSetHomePage === undefined
+          )
+            return;
+          pageTreeBusyRef.current = true;
           setPageTreeBusy(true);
           setPageTreeAlert(null);
           void props
             .onSetHomePage(target.id)
             .then((res) => {
+              if (!aliveRef.current) return;
               if (typeof res === 'string') setPageTreeAlert(res);
               else if (!res) setPageTreeAlert(pageMsg.setHomeFailed);
             })
+            .catch(() => {
+              if (aliveRef.current) setPageTreeAlert(pageMsg.setHomeFailed);
+            })
             .finally(() => {
-              setPageTreeBusy(false);
-              setConfirmHomeTarget(null);
+              pageTreeBusyRef.current = false;
+              if (aliveRef.current) {
+                setPageTreeBusy(false);
+                setConfirmHomeTarget(null);
+              }
             });
         }}
         open={confirmHomeTarget !== null}
@@ -3902,12 +4376,20 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
         }}
         onConfirm={() => {
           const target = confirmDeleteTarget;
-          if (target === null || pageTreeBusy || props.onDeletePage === undefined) return;
+          if (
+            target === null ||
+            readOnly ||
+            pageTreeBusyRef.current ||
+            props.onDeletePage === undefined
+          )
+            return;
+          pageTreeBusyRef.current = true;
           setPageTreeBusy(true);
           setPageTreeAlert(null);
           void props
             .onDeletePage(target.id)
             .then((res) => {
+              if (!aliveRef.current) return;
               if (typeof res === 'string') {
                 setPageTreeAlert(res);
                 return;
@@ -3920,9 +4402,15 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 navigateHash(routeToHash('project'));
               }
             })
+            .catch(() => {
+              if (aliveRef.current) setPageTreeAlert(bt.deletePageFailed);
+            })
             .finally(() => {
-              setPageTreeBusy(false);
-              setConfirmDeleteTarget(null);
+              pageTreeBusyRef.current = false;
+              if (aliveRef.current) {
+                setPageTreeBusy(false);
+                setConfirmDeleteTarget(null);
+              }
             });
         }}
         open={confirmDeleteTarget !== null}

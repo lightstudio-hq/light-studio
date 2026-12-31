@@ -6,13 +6,14 @@
  */
 import '../styles/onboarding.css';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 import {
   BrandMark,
   FieldGroup,
   InlineAlert,
   MoonIcon,
+  SegmentedControl,
   ShieldCheckIcon,
   SunIcon,
   SurfaceCard,
@@ -52,21 +53,22 @@ export function AuthGate(props: AuthGateProps): ReactElement {
   const needsSiteSetup = !props.initialized && props.projectInitialized === false;
   const [theme, setTheme] = useState<OnboardingTheme>(() => readOnboardingTheme());
   const [setupMode, setSetupMode] = useState<'create' | 'password-only'>('create');
-  const [siteName, setSiteName] = useState(text.siteNameDefault);
+  const [siteName, setSiteName] = useState('');
   const [siteNameTouched, setSiteNameTouched] = useState(false);
-  const [prevLang, setPrevLang] = useState(lang);
-  if (lang !== prevLang) {
-    setPrevLang(lang);
-    if (!siteNameTouched) {
-      setSiteName(text.siteNameDefault);
-    }
-  }
   const [siteAuthor, setSiteAuthor] = useState('');
   const [siteTemplate, setSiteTemplate] = useState<StarterTemplateId>('swiss-editorial-portfolio');
   const [setupCode, setSetupCode] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const aliveRef = useRef(true);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
   const [gateNotice, setGateNotice] = useState<AuthNoticeState>(() => ({
     lockSeconds: Math.max(0, Math.ceil(props.initialLockRetryAfterSec ?? 0)),
     alert: null,
@@ -160,7 +162,7 @@ export function AuthGate(props: AuthGateProps): ReactElement {
 
   const submitSetup = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (submitting) {
+    if (submitting || submittingRef.current) {
       return;
     }
     if (props.setupCodeRequired && setupCode.trim().length === 0) {
@@ -178,10 +180,12 @@ export function AuthGate(props: AuthGateProps): ReactElement {
     const createSiteOnSetup = needsSiteSetup && setupMode === 'create';
     const trimmedSiteName = siteName.trim();
     if (createSiteOnSetup && trimmedSiteName.length === 0) {
+      setSiteNameTouched(true);
       setAlert({ kind: 'error', text: text.siteNameRequired });
       return;
     }
     const trimmedAuthor = siteAuthor.trim();
+    submittingRef.current = true;
     setSubmitting(true);
     setAlert(null);
     void props.client
@@ -199,7 +203,9 @@ export function AuthGate(props: AuthGateProps): ReactElement {
           : {}),
       })
       .then((result) => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         if (result.ok) {
           setPassword('');
           setConfirmPassword('');
@@ -214,26 +220,37 @@ export function AuthGate(props: AuthGateProps): ReactElement {
         handleFailure(result);
       })
       .catch(() => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         setAlert({ kind: 'error', text: text.failedFallback });
+      })
+      .finally(() => {
+        submittingRef.current = false;
+        if (aliveRef.current) {
+          setSubmitting(false);
+        }
       });
   };
 
   const submitLogin = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (submitting || lockSeconds > 0) {
+    if (submitting || submittingRef.current || lockSeconds > 0) {
       return;
     }
     if (password.length === 0) {
       setAlert({ kind: 'error', text: text.passwordRequired });
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setAlert(null);
     void props.client
       .authLogin({ password })
       .then((result) => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         if (result.ok) {
           setPassword('');
           setLockSeconds(0);
@@ -243,8 +260,16 @@ export function AuthGate(props: AuthGateProps): ReactElement {
         handleFailure(result);
       })
       .catch(() => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         setAlert({ kind: 'error', text: text.failedFallback });
+      })
+      .finally(() => {
+        submittingRef.current = false;
+        if (aliveRef.current) {
+          setSubmitting(false);
+        }
       });
   };
 
@@ -282,12 +307,12 @@ export function AuthGate(props: AuthGateProps): ReactElement {
         <LanguageSwitcher className="psb-lang-trigger--gate" variant="menu" />
         <button
           aria-pressed={theme === 'light'}
-          className="psb-onb-theme-btn"
+          className="psb-button psb-button--secondary psb-button--sm psb-onb-theme-btn"
           data-psb="auth-theme-toggle"
           onClick={toggleTheme}
           type="button"
         >
-          {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+          {theme === 'light' ? <MoonIcon size={14} /> : <SunIcon size={14} />}
           <span>{theme === 'light' ? extraCopy.themeToDark : extraCopy.themeToLight}</span>
         </button>
       </div>
@@ -310,36 +335,31 @@ export function AuthGate(props: AuthGateProps): ReactElement {
               </div>
               {alertNode}
               {needsSiteSetup ? (
-                <div className="psb-auth-mode-tabs" role="group">
-                  <button
-                    aria-pressed={setupMode === 'create'}
-                    className="psb-button psb-button--secondary psb-mode-tab"
-                    data-active={setupMode === 'create' ? 'true' : 'false'}
-                    data-psb="auth-setup-mode-create"
-                    disabled={submitting}
-                    onClick={() => {
-                      setSetupMode('create');
-                      setAlert(null);
-                    }}
-                    type="button"
-                  >
-                    {text.setupModeCreate}
-                  </button>
-                  <button
-                    aria-pressed={setupMode === 'password-only'}
-                    className="psb-button psb-button--secondary psb-mode-tab"
-                    data-active={setupMode === 'password-only' ? 'true' : 'false'}
-                    data-psb="auth-setup-mode-password-only"
-                    disabled={submitting}
-                    onClick={() => {
-                      setSetupMode('password-only');
-                      setAlert(null);
-                    }}
-                    type="button"
-                  >
-                    {text.setupModePasswordOnly}
-                  </button>
-                </div>
+                <SegmentedControl<'create' | 'password-only'>
+                  className="psb-onb-mode-seg"
+                  dataPsb="auth-setup-mode-tabs"
+                  disabled={submitting}
+                  fullWidth
+                  label={text.setupTitleWithSite}
+                  motionMode="ink-drop"
+                  onChange={(next) => {
+                    setSetupMode(next);
+                    setAlert(null);
+                  }}
+                  options={[
+                    {
+                      value: 'create',
+                      label: text.setupModeCreate,
+                      dataPsb: 'auth-setup-mode-create',
+                    },
+                    {
+                      value: 'password-only',
+                      label: text.setupModePasswordOnly,
+                      dataPsb: 'auth-setup-mode-password-only',
+                    },
+                  ]}
+                  value={setupMode}
+                />
               ) : null}
               {props.setupCodeRequired ? (
                 <FieldGroup htmlFor="psb-auth-setup-code" label={text.setupCodeLabel} required>
@@ -347,6 +367,7 @@ export function AuthGate(props: AuthGateProps): ReactElement {
                     autoComplete="one-time-code"
                     className="psb-input"
                     data-psb="auth-setup-code"
+                    disabled={submitting}
                     id="psb-auth-setup-code"
                     onChange={(event) => {
                       setSetupCode(event.target.value);
@@ -363,6 +384,7 @@ export function AuthGate(props: AuthGateProps): ReactElement {
                     autoComplete="new-password"
                     className="psb-input"
                     data-psb="auth-setup-password"
+                    disabled={submitting}
                     id="psb-auth-setup-password"
                     onChange={(event) => {
                       setPassword(event.target.value);
@@ -382,6 +404,7 @@ export function AuthGate(props: AuthGateProps): ReactElement {
                     autoComplete="new-password"
                     className="psb-input"
                     data-psb="auth-setup-confirm"
+                    disabled={submitting}
                     id="psb-auth-setup-confirm"
                     onChange={(event) => {
                       setConfirmPassword(event.target.value);

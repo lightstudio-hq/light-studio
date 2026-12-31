@@ -7,7 +7,18 @@ import {
   BlockInspector,
   ParamsFields,
 } from '../../../../apps/studio/src/ui/features/page-editor/BlockInspector.js';
+import {
+  resolveEnumControlState,
+  syncStageSectionsInDocument,
+} from '../../../../apps/studio/src/ui/features/page-editor/block-editor-model.js';
+import {
+  friendlyEnumLabel,
+  friendlyFieldLabel,
+  friendlyGroupLabel,
+} from '../../../../apps/studio/src/ui/features/page-editor/block-editor-messages.js';
 import { BlockEditorView } from '../../../../apps/studio/src/ui/features/page-editor/BlockEditorView.js';
+import { DevicePreviewCanvas } from '../../../../apps/studio/src/ui/features/page-editor/DevicePreviewCanvas.js';
+import { mountPreviewTextBridge } from '../../../../apps/studio/src/ui/features/page-editor/preview-edit-bridge.js';
 import { HeaderPresetPicker } from '../../../../apps/studio/src/ui/features/page-editor/header-presets.js';
 import {
   HEADING_GROUPS,
@@ -120,6 +131,11 @@ describe('block builder accessible states', () => {
     expect(html).toContain('尚无可用组合');
     expect(html).toContain('page-editor-title');
     expect(html).toContain('data-psb="save-page"');
+    expect(html).not.toContain('data-tone="ok"');
+    expect(html).toContain('psb-editor-save-check');
+    expect(html).not.toContain('viewBox="0 0 18 14"');
+    expect(html).toContain('data-psb="builder-chrome-nav"');
+    expect(html).toContain('data-psb="builder-chrome-footer"');
     expect(html).toContain('data-psb="device-mockup"');
     expect(html).toContain('data-preview="false"');
     expect(html).toContain('data-preview-only="false"');
@@ -556,11 +572,12 @@ describe('block builder accessible states', () => {
       }),
     );
     const selectedTriggerMatch = selectedHtml.match(
-      /<button[^>]*aria-label="合集"[^>]*>([\s\S]*?)<\/button>/u,
+      /<button[^>]*role="combobox"[^>]*aria-label="合集"[^>]*>([\s\S]*?)<\/button>/u,
     );
     expect(selectedTriggerMatch?.[1]).toBeDefined();
     expect(selectedTriggerMatch?.[1]).toContain('风景');
-    expect(selectedTriggerMatch?.[1]).not.toContain('请选择');
+    expect(selectedTriggerMatch?.[1]).not.toContain('data-placeholder');
+    expect(selectedHtml).not.toContain('<select');
 
     const emptyHtml = renderToStaticMarkup(
       createElement(BlockInspector, {
@@ -595,11 +612,12 @@ describe('block builder accessible states', () => {
       }),
     );
     const emptyTriggerMatch = emptyHtml.match(
-      /<button[^>]*aria-label="合集"[^>]*>([\s\S]*?)<\/button>/u,
+      /<button[^>]*role="combobox"[^>]*aria-label="合集"[^>]*>([\s\S]*?)<\/button>/u,
     );
     expect(emptyTriggerMatch?.[1]).toBeDefined();
-    expect(emptyTriggerMatch?.[1]).toContain('选择');
-    expect(emptyTriggerMatch?.[1]).not.toContain('__psb_select_empty__');
+    expect(emptyTriggerMatch?.[1]).toContain('data-placeholder');
+    expect(emptyHtml).toContain('role="switch"');
+    expect(emptyHtml).toContain('data-psb="binding-expand-items"');
   });
 
   it('prefers server fallbackDigests match state and marks mismatched acknowledgedDigest unchecked', () => {
@@ -674,7 +692,7 @@ describe('block builder accessible states', () => {
       }),
     );
     expect(mismatchedHtml).toContain('data-psb="fallback-confirm-photos"');
-    expect(mismatchedHtml).not.toMatch(/data-psb="fallback-confirm-photos"[^>]*checked/);
+    expect(mismatchedHtml).toMatch(/aria-checked="false"[^>]*data-psb="fallback-confirm-photos"/);
 
     const matchedHtml = renderToStaticMarkup(
       createElement(BlockInspector, {
@@ -697,7 +715,7 @@ describe('block builder accessible states', () => {
         onChange: () => {},
       }),
     );
-    expect(matchedHtml).toMatch(/data-psb="fallback-confirm-photos"[^>]*checked/);
+    expect(matchedHtml).toMatch(/aria-checked="true"[^>]*data-psb="fallback-confirm-photos"/);
   });
 
   it('Stage U4: BlockLibrary 分批懒加载、BlockEditorView 四页签与只读锁保护、BlockInspector 13 转场全覆盖', () => {
@@ -891,5 +909,424 @@ describe('block builder accessible states', () => {
     expect(renderForLocale('ja', { 'ja-JP': '列数設定' })).toContain('ヒーローJP');
     expect(renderForLocale('zh-TW', { 'zh-Hant': '欄數設定' })).toContain('欄數設定');
     expect(renderForLocale('zh-TW', { 'zh-Hant': '欄數設定' })).toContain('主視覺繁體');
+  });
+
+  it('B-04: localizes internal param group keys, enum values, and input slot names without leaking raw English tokens', () => {
+    setUiLanguage('zh-CN');
+    expect(friendlyGroupLabel('framing', 'zh-CN')).toBe('画幅与留白');
+    expect(friendlyEnumLabel('safelight', 'zh-CN')).toBe('暗房红光');
+    expect(friendlyEnumLabel('deep', 'zh-CN')).toBe('深邃');
+    expect(friendlyFieldLabel('kicker', undefined, 'zh-CN')).toBe('眉题标签');
+    // Preserves optical/numeric tokens unchanged
+    expect(friendlyEnumLabel('35mm', 'zh-CN')).toBe('35mm');
+    expect(friendlyEnumLabel('f/2.8', 'zh-CN')).toBe('f/2.8');
+
+    const html = renderToStaticMarkup(
+      createElement(ParamsFields, {
+        id: 'b04-params',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            tone: {
+              type: 'enum',
+              uiGroup: 'framing',
+              values: ['safelight', 'deep'],
+              default: 'safelight',
+            },
+          },
+        },
+        value: { tone: 'safelight' },
+        onChange: () => {},
+      }),
+    );
+    expect(html).toContain('画幅与留白');
+    expect(html).toContain('暗房红光');
+    expect(html).toContain('深邃');
+    expect(html).not.toContain('>framing<');
+    expect(html).not.toContain('>safelight<');
+  });
+
+  it('resolveEnumControlState preserves unknown/custom/empty enum values without coercing to index 0', () => {
+    const customState = resolveEnumControlState(
+      ['left', 'center', 'right', 'wide'],
+      'custom-legacy-align',
+      (raw) => raw,
+    );
+    expect(customState.selectValue).toBe('__custom__');
+    expect(customState.selectOptions[0]).toEqual({
+      value: '__custom__',
+      label: 'custom-legacy-align',
+      disabled: true,
+    });
+    expect(customState.segmentedValue).toBe('');
+
+    const emptyValueState = resolveEnumControlState(['left', 'right'], undefined, (raw) => raw);
+    expect(emptyValueState.selectValue).toBeNull();
+    expect(emptyValueState.segmentedValue).toBe('');
+
+    const emptySchemaState = resolveEnumControlState([], undefined, (raw) => raw);
+    expect(emptySchemaState.selectOptions).toEqual([]);
+    expect(emptySchemaState.selectValue).toBeNull();
+    expect(emptySchemaState.segmentedValue).toBe('');
+
+    // Rendered Select shows custom label instead of silently displaying option 0 ("left")
+    const customSelectHtml = renderToStaticMarkup(
+      createElement(ParamsFields, {
+        id: 'custom-enum',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            align: {
+              type: 'enum',
+              widget: 'select',
+              values: ['left', 'center', 'right', 'wide'],
+            },
+          },
+        },
+        value: { align: 'custom-legacy-align' },
+        onChange: () => {},
+      }),
+    );
+    expect(customSelectHtml).toContain('custom-legacy-align');
+  });
+
+  it('syncStageSectionsInDocument updates attributes on any [data-block-instance] root and triggers style sync callbacks', () => {
+    const makeEl = (instanceId: string) => {
+      const attrs = new Map<string, string>([['data-block-instance', instanceId]]);
+      return {
+        attrs,
+        getAttribute: (name: string) => attrs.get(name) ?? null,
+        setAttribute: (name: string, val: string) => {
+          attrs.set(name, val);
+        },
+        removeAttribute: (name: string) => {
+          attrs.delete(name);
+        },
+      };
+    };
+    const secA = makeEl('blk-a');
+    const divB = makeEl('blk-b');
+    const synced: string[] = [];
+    const syncers = new Map<string, () => void>([
+      ['blk-a', () => synced.push(`a:${secA.attrs.get('data-psb-stage-selected') ?? 'none'}`)],
+      ['blk-b', () => synced.push(`b:${divB.attrs.get('data-psb-stage-hidden') ?? 'none'}`)],
+    ]);
+
+    syncStageSectionsInDocument(
+      { querySelectorAll: () => [secA, divB] },
+      {
+        blocks: [
+          {
+            source: 'design',
+            instanceId: 'blk-a',
+            blockId: 'hero',
+            blockVersion: '1.0.0',
+            variantId: 'default',
+            params: {},
+            bindings: {},
+            surface: { scrollTransition: 'curtain-reveal' },
+          },
+          {
+            source: 'design',
+            instanceId: 'blk-b',
+            blockId: 'grid',
+            blockVersion: '1.0.0',
+            variantId: 'default',
+            params: {},
+            bindings: {},
+          },
+        ],
+        selectedInstanceId: 'blk-a',
+        hiddenInstanceIds: new Set(['blk-b']),
+        styleSyncers: syncers,
+      },
+    );
+
+    expect(secA.attrs.get('data-psb-stage-selected')).toBe('true');
+    expect(secA.attrs.get('data-scroll-transition')).toBe('curtain-reveal');
+    expect(divB.attrs.get('data-psb-stage-hidden')).toBe('true');
+    expect(synced).toEqual(['a:true', 'b:true']);
+  });
+
+  it('disables drag-reordering and media picker controls in BlockInspector and BlockList when disabled/readOnly', () => {
+    const html = renderToStaticMarkup(
+      createElement(BlockInspector, {
+        disabled: true,
+        block: {
+          source: 'design',
+          instanceId: 'inst-ro',
+          blockId: 'gallery',
+          blockVersion: '1.0.0',
+          variantId: 'default',
+          params: {},
+          bindings: { photos: { type: 'works', workIds: ['w1', 'w2'] } },
+        },
+        manifest: {
+          blockId: 'gallery',
+          version: '1.0.0',
+          digest: 'd'.repeat(64),
+          manifest: {
+            id: 'gallery',
+            version: '1.0.0',
+            name: { 'zh-CN': '画廊' },
+            styleFamilyId: 'swiss-editorial',
+            pageKinds: ['home'],
+            variants: [{ id: 'default', name: { 'zh-CN': '默认' } }],
+            inputs: [
+              {
+                name: 'photos',
+                type: 'works',
+                required: true,
+                role: 'content',
+                localizable: false,
+              },
+            ],
+          },
+        },
+        manifests: [],
+        options: {
+          pageId: 'p1',
+          locale: 'zh-CN',
+          pages: [],
+          works: [
+            { id: 'w1', kind: 'single', title: '作品1', badge: 'saved', coverAssetId: 'a1' },
+            { id: 'w2', kind: 'single', title: '作品2', badge: 'saved', coverAssetId: 'a2' },
+          ],
+          assets: [],
+          collections: [],
+          blocks: [],
+        },
+        onChange: () => {},
+      }),
+    );
+    expect(html).toContain('class="psb-bi-selected-item" draggable="false"');
+    expect(html).toMatch(/data-psb="open-picker-photos"[^>]*disabled=""/u);
+
+    const listHtml = renderToStaticMarkup(
+      createElement(BlockList, {
+        blocks: [
+          {
+            source: 'design',
+            instanceId: 'b1',
+            blockId: 'gallery',
+            blockVersion: '1.0.0',
+            variantId: 'default',
+            params: {},
+            bindings: {},
+          },
+        ],
+        manifests: [],
+        locale: 'zh-CN',
+        selectedId: 'b1',
+        disabled: true,
+        onSelect: () => {},
+        onMove: () => {},
+        onRemove: () => {},
+      }),
+    );
+    expect(listHtml).toContain('draggable="false"');
+  });
+
+  it('disables fallback-confirm Checkbox in read-only BlockInspector and reflects detailWorkAddress in DevicePreviewCanvas bezel', () => {
+    const serverDigest = 'f'.repeat(64);
+    const html = renderToStaticMarkup(
+      createElement(BlockInspector, {
+        disabled: true,
+        block: {
+          source: 'design',
+          instanceId: 'inst-ro-fallback',
+          blockId: 'gallery',
+          blockVersion: '1.0.0',
+          variantId: 'default',
+          params: {},
+          bindings: { photos: { type: 'works', workIds: ['w1'] } },
+        },
+        manifest: {
+          blockId: 'gallery',
+          version: '1.0.0',
+          digest: 'b'.repeat(64),
+          manifest: {
+            id: 'gallery',
+            version: '1.0.0',
+            name: { 'zh-CN': '画廊' },
+            styleFamilyId: 'swiss-editorial',
+            pageKinds: ['home'],
+            variants: [
+              {
+                id: 'default',
+                name: { 'zh-CN': '默认' },
+                contentRequirements: {
+                  photos: { minItems: 2, insufficient: 'neutral-insufficient' },
+                },
+              },
+            ],
+            inputs: [
+              {
+                name: 'photos',
+                type: 'works',
+                required: true,
+                role: 'content',
+                localizable: false,
+              },
+            ],
+          },
+        },
+        manifests: [],
+        fallbackDigests: { photos: serverDigest },
+        options: {
+          pageId: 'p1',
+          locale: 'zh-CN',
+          pages: [],
+          works: [{ id: 'w1', kind: 'single', title: '作品1', badge: 'saved', coverAssetId: 'a1' }],
+          assets: [],
+          collections: [],
+          blocks: [],
+        },
+        onChange: () => {},
+      }),
+    );
+    const checkboxTag = /<[^>]*data-psb="fallback-confirm-photos"[^>]*>/u.exec(html)?.[0] ?? '';
+    expect(checkboxTag).toContain('aria-disabled="true"');
+
+    const canvasHtml = renderToStaticMarkup(
+      createElement(DevicePreviewCanvas, {
+        device: 'desktop',
+        previewMode: false,
+        preview: { probe: { state: 'ready' }, buildId: 'b1', builtAt: null, stale: false },
+        locales: ['zh-CN'],
+        previewLocale: 'zh-CN',
+        previewAddress: '',
+        sourceLocale: 'zh-CN',
+        pageId: 'detail-1',
+        pageTitle: '详情预设',
+        pageKind: 'detail-preset',
+        works: [{ id: 'w1', kind: 'single', title: '作品一', badge: 'saved', coverAssetId: null }],
+        workAddresses: { w1: 'works/first-work' },
+        siteName: 'gallery.example',
+      }),
+    );
+    const pillMatch = /class="dev-url-pill"><span>([^<]+)<\/span>/u.exec(canvasHtml);
+    expect(pillMatch?.[1]).toBe('gallery.example/works/first-work');
+  });
+
+  it('mountPreviewTextBridge gracefully handles cross-origin contentDocument SecurityError and matches special instanceIds without selector injection', () => {
+    const crossOriginFrame = {
+      get contentDocument(): Document | null {
+        throw new Error('Blocked a frame with origin');
+      },
+    } as unknown as HTMLIFrameElement;
+
+    const cleanup = mountPreviewTextBridge(crossOriginFrame, {
+      blocks: [],
+      manifests: [],
+      locale: 'zh-CN',
+      sourceLocale: 'zh-CN',
+      options: { pageId: 'p1', pages: [], works: [], assets: [] },
+      labels: {
+        editableHint: 'edit',
+        emptySlot: 'empty {name}',
+        sourcePrefix: 'src:',
+        sharedWarning: 'shared',
+      },
+      onPick: () => undefined,
+    });
+    expect(() => cleanup()).not.toThrow();
+
+    // Special characters inside instanceId must not invoke unescaped CSS attribute interpolation
+    let queriedSelector = '';
+    const listeners = new Map<string, Set<EventListener>>();
+    const mockRoot = {
+      getAttribute: (name: string) => (name === 'data-block-instance' ? 'blk"quoted\\id' : null),
+      querySelectorAll: () => [],
+      appendChild: () => undefined,
+    };
+    const mockDoc = {
+      head: {},
+      body: {},
+      querySelector: (selector: string) => {
+        queriedSelector = selector;
+        throw new Error(`unexpected querySelector: ${selector}`);
+      },
+      querySelectorAll: (selector: string) =>
+        selector === '[data-block-instance]' ? [mockRoot] : [],
+      createElement: () => ({
+        type: '',
+        className: '',
+        dataset: {} as Record<string, string>,
+        textContent: '',
+        setAttribute: () => undefined,
+        appendChild: () => undefined,
+        style: {
+          getPropertyValue: () => '',
+          getPropertyPriority: () => '',
+          setProperty: () => undefined,
+          removeProperty: () => undefined,
+        },
+      }),
+      addEventListener: (ev: string, fn: EventListener) => {
+        const set = listeners.get(ev) ?? new Set<EventListener>();
+        set.add(fn);
+        listeners.set(ev, set);
+      },
+      removeEventListener: (ev: string, fn: EventListener) => {
+        listeners.get(ev)?.delete(fn);
+      },
+    };
+    const safeFrame = { contentDocument: mockDoc } as unknown as HTMLIFrameElement;
+    const dispose = mountPreviewTextBridge(safeFrame, {
+      blocks: [
+        {
+          source: 'design',
+          instanceId: 'blk"quoted\\id',
+          blockId: 'hero',
+          blockVersion: '1.0.0',
+          variantId: 'default',
+          params: {},
+          bindings: {},
+        },
+      ],
+      manifests: [
+        {
+          blockId: 'hero',
+          version: '1.0.0',
+          digest: 'a'.repeat(64),
+          manifest: {
+            id: 'hero',
+            version: '1.0.0',
+            name: { 'zh-CN': '开场' },
+            styleFamilyId: 'swiss-editorial',
+            pageKinds: ['home'],
+            variants: [{ id: 'default', name: { 'zh-CN': '默认' } }],
+            inputs: [
+              {
+                name: 'headline',
+                type: 'text',
+                required: false,
+                role: 'content',
+                localizable: true,
+              },
+            ],
+          },
+        },
+      ],
+      locale: 'zh-CN',
+      sourceLocale: 'zh-CN',
+      options: { pageId: 'p1', pages: [], works: [], assets: [] },
+      labels: {
+        editableHint: 'edit',
+        emptySlot: 'empty {name}',
+        sourcePrefix: 'src:',
+        sharedWarning: 'shared',
+      },
+      onPick: () => undefined,
+    });
+    expect(queriedSelector).toBe('');
+    expect(listeners.get('click')?.size).toBe(1);
+    expect(listeners.get('keydown')?.size).toBe(1);
+    dispose();
+    expect(listeners.get('click')?.size).toBe(0);
+    expect(listeners.get('keydown')?.size).toBe(0);
   });
 });

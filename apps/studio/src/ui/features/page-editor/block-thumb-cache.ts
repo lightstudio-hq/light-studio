@@ -27,7 +27,7 @@ let useClock = 0;
 let cacheEpoch = 0;
 const cache = new Map<string, CacheEntry>();
 const inflight = new Map<string, Promise<string | null>>();
-const pendingWaiters = new Map<string, number>();
+const inflightWaiters = new Map<string, number>();
 
 export function blockThumbCacheKey(request: BlockThumbRequest): string {
   const origin = request.origin === 'project' ? 'project' : 'official';
@@ -115,7 +115,8 @@ function evictIdleEntriesIfNeeded(): void {
       entry.url === null &&
       entry.expiresAt !== undefined &&
       now >= entry.expiresAt &&
-      entry.refCount <= 0
+      entry.refCount <= 0 &&
+      (inflightWaiters.get(key) ?? 0) <= 0
     ) {
       cache.delete(key);
     }
@@ -123,7 +124,7 @@ function evictIdleEntriesIfNeeded(): void {
   if (cache.size <= MAX_CACHED_URLS) return;
   const idle: Array<[string, CacheEntry]> = [];
   for (const pair of cache.entries()) {
-    if (pair[1].refCount <= 0 && (pendingWaiters.get(pair[0]) ?? 0) <= 0) {
+    if (pair[1].refCount <= 0 && (inflightWaiters.get(pair[0]) ?? 0) <= 0) {
       idle.push(pair);
     }
   }
@@ -157,7 +158,9 @@ export async function acquireBlockThumbUrl(
     ) {
       cache.delete(key);
     } else {
-      existing.refCount += 1;
+      if (existing.url !== null) {
+        existing.refCount += 1;
+      }
       existing.lastUsed = ++useClock;
       return existing.url;
     }
@@ -208,7 +211,7 @@ export async function acquireBlockThumbUrl(
     inflight.set(key, created);
   }
 
-  pendingWaiters.set(key, (pendingWaiters.get(key) ?? 0) + 1);
+  inflightWaiters.set(key, (inflightWaiters.get(key) ?? 0) + 1);
   try {
     const url = await pending;
     if (cacheEpoch !== requestEpoch) {
@@ -217,24 +220,26 @@ export async function acquireBlockThumbUrl(
     }
     const after = cache.get(key);
     if (after !== undefined) {
-      after.refCount += 1;
+      if (after.url !== null) {
+        after.refCount += 1;
+      }
       after.lastUsed = ++useClock;
       return after.url;
     }
     cache.set(key, {
       url,
-      refCount: 1,
+      refCount: url !== null ? 1 : 0,
       lastUsed: ++useClock,
       ...(url === null ? { expiresAt: Date.now() + FAILURE_CACHE_TTL_MS } : {}),
     });
     return url;
   } finally {
     if (cacheEpoch === requestEpoch) {
-      const remaining = (pendingWaiters.get(key) ?? 1) - 1;
+      const remaining = (inflightWaiters.get(key) ?? 1) - 1;
       if (remaining <= 0) {
-        pendingWaiters.delete(key);
+        inflightWaiters.delete(key);
       } else {
-        pendingWaiters.set(key, remaining);
+        inflightWaiters.set(key, remaining);
       }
       evictIdleEntriesIfNeeded();
     }
@@ -258,6 +263,6 @@ export function clearBlockThumbCache(): void {
   }
   cache.clear();
   inflight.clear();
-  pendingWaiters.clear();
+  inflightWaiters.clear();
   useClock = 0;
 }

@@ -1,7 +1,7 @@
 /**
  * 自托管模式应用内修改密码表单（SettingsPage → 账户与安全）。
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactElement } from 'react';
 import { LockIcon } from '@psb/ui-kit';
 
@@ -108,10 +108,18 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
   const [submitting, setSubmitting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [successText, setSuccessText] = useState<string | null>(null);
+  const aliveRef = useRef(true);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
-    if (submitting || props.readOnly === true) {
+    if (submitting || submittingRef.current || props.readOnly === true) {
       return;
     }
     setErrorText(null);
@@ -124,28 +132,42 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
       setErrorText(copy.errMismatch);
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
-    const result = await client.changeServerPassword({ currentPassword, newPassword });
-    setSubmitting(false);
-    if (!result.ok) {
-      const reason = result.precondition?.reason ?? result.reason;
-      if (reason === 'invalid-credentials') {
-        setErrorText(copy.errInvalidCurrent);
-      } else if (reason === 'auth-locked') {
-        setErrorText(copy.errLocked);
-      } else if (reason === 'https-required') {
-        setErrorText(copy.errHttpsRequired);
-      } else if (result.errorKind === 'usage') {
-        setErrorText(copy.errInvalidInput);
-      } else {
+    try {
+      const result = await client.changeServerPassword({ currentPassword, newPassword });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!result.ok) {
+        const reason = result.precondition?.reason ?? result.reason;
+        if (reason === 'invalid-credentials') {
+          setErrorText(copy.errInvalidCurrent);
+        } else if (reason === 'auth-locked') {
+          setErrorText(copy.errLocked);
+        } else if (reason === 'https-required') {
+          setErrorText(copy.errHttpsRequired);
+        } else if (result.errorKind === 'usage') {
+          setErrorText(copy.errInvalidInput);
+        } else {
+          setErrorText(copy.errGeneric);
+        }
+        return;
+      }
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setSuccessText(copy.successNote);
+    } catch {
+      if (aliveRef.current) {
         setErrorText(copy.errGeneric);
       }
-      return;
+    } finally {
+      submittingRef.current = false;
+      if (aliveRef.current) {
+        setSubmitting(false);
+      }
     }
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
-    setSuccessText(copy.successNote);
   };
 
   return (
@@ -214,7 +236,7 @@ export function ChangePasswordSection(props: ChangePasswordSectionProps): ReactE
         ) : null}
         <div className="psb-pwd-actions">
           <button
-            className="btn btn-primary btn-sm btn-with-icon"
+            className="btn btn-sm btn-with-icon"
             data-psb="pwd-submit-btn"
             disabled={submitting || props.readOnly === true}
             type="submit"

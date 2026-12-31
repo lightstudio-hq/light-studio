@@ -37,6 +37,18 @@ export const DEFAULT_MEDIA_PROTECTION: MediaProtectionSettingsView = {
   },
 };
 
+function clampFinite(
+  value: number | undefined,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return fallback;
+  }
+  return Math.min(max, Math.max(min, value));
+}
+
 export function normalizeMediaProtection(raw: MediaProtectionSettingsView | undefined): {
   readonly watermark: WatermarkSettingsView;
   readonly exifFrame: {
@@ -61,16 +73,16 @@ export function normalizeMediaProtection(raw: MediaProtectionSettingsView | unde
       mode: wm?.mode ?? 'text',
       text: wm?.text ?? '',
       position: wm?.position ?? 'bottom-right',
-      opacity: wm?.opacity ?? 0.45,
-      scale: wm?.scale ?? 0.16,
-      margin: wm?.margin ?? 0.03,
+      opacity: clampFinite(wm?.opacity, 0.1, 0.95, 0.45),
+      scale: clampFinite(wm?.scale, 0.05, 0.4, 0.16),
+      margin: clampFinite(wm?.margin, 0.01, 0.15, 0.03),
       logoAssetId: wm?.logoAssetId ?? null,
       logoPath: wm?.logoPath ?? null,
     },
     exifFrame: {
       enabled: ef?.enabled ?? false,
       theme: ef?.theme ?? 'paper',
-      borderRatio: ef?.borderRatio ?? 0.12,
+      borderRatio: clampFinite(ef?.borderRatio, 0.08, 0.24, 0.12),
       fields: {
         camera: ef?.fields?.camera ?? true,
         lens: ef?.fields?.lens ?? true,

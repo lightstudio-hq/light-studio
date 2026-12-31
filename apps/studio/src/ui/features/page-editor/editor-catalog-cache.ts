@@ -30,6 +30,7 @@ interface ClientCatalogSlot {
 }
 
 const DEFAULT_PROJECT_ROOT_KEY = '';
+export const MAX_CACHED_PROJECTS_PER_CLIENT = 8;
 
 const catalogCache = new WeakMap<StudioClient, Map<string, ClientCatalogSlot>>();
 
@@ -57,12 +58,41 @@ function getClientSlots(client: StudioClient): Map<string, ClientCatalogSlot> {
   return slots;
 }
 
+function touchSlot(
+  slots: Map<string, ClientCatalogSlot>,
+  key: string,
+  slot: ClientCatalogSlot,
+): void {
+  slots.delete(key);
+  slots.set(key, slot);
+}
+
+function evictOverflowSlots(slots: Map<string, ClientCatalogSlot>, protectKey: string): void {
+  if (slots.size <= MAX_CACHED_PROJECTS_PER_CLIENT) {
+    return;
+  }
+  for (const [candidateKey, candidateSlot] of slots) {
+    if (slots.size <= MAX_CACHED_PROJECTS_PER_CLIENT) {
+      break;
+    }
+    if (candidateKey === protectKey || candidateSlot.inflight !== null) {
+      continue;
+    }
+    candidateSlot.generation += 1;
+    candidateSlot.data = null;
+    slots.delete(candidateKey);
+  }
+}
+
 function getSlot(slots: Map<string, ClientCatalogSlot>, key: string): ClientCatalogSlot {
   let slot = slots.get(key);
   if (slot === undefined) {
     slot = { data: null, inflight: null, generation: 0 };
     slots.set(key, slot);
+  } else {
+    touchSlot(slots, key, slot);
   }
+  evictOverflowSlots(slots, key);
   return slot;
 }
 
@@ -70,8 +100,17 @@ export function getCachedEditorCatalog(
   client: StudioClient,
   projectRoot?: string | null,
 ): CachedEditorCatalog | null {
+  const slots = catalogCache.get(client);
+  if (slots === undefined) {
+    return null;
+  }
   const key = normalizeProjectRootKey(projectRoot);
-  return catalogCache.get(client)?.get(key)?.data ?? null;
+  const slot = slots.get(key);
+  if (slot === undefined || slot.data === null) {
+    return null;
+  }
+  touchSlot(slots, key, slot);
+  return slot.data;
 }
 
 export function loadEditorCatalog(
@@ -105,6 +144,8 @@ export function loadEditorCatalog(
       };
       if (slot.generation === requestGeneration && slots.get(key) === slot) {
         slot.data = value;
+        touchSlot(slots, key, slot);
+        evictOverflowSlots(slots, key);
       }
       return { ok: true, value };
     })
@@ -112,6 +153,11 @@ export function loadEditorCatalog(
     .finally(() => {
       if (slot.inflight === promise) {
         slot.inflight = null;
+      }
+      if (slot.data === null && slot.inflight === null && slots.get(key) === slot) {
+        slots.delete(key);
+      } else {
+        evictOverflowSlots(slots, key);
       }
     });
   slot.inflight = promise;
@@ -123,13 +169,18 @@ export function updateCachedEditorCompositions(
   compositions: CompositionsPayload,
   projectRoot?: string | null,
 ): void {
+  const slots = catalogCache.get(client);
+  if (slots === undefined) {
+    return;
+  }
   const key = normalizeProjectRootKey(projectRoot);
-  const slot = catalogCache.get(client)?.get(key);
+  const slot = slots.get(key);
   if (slot?.data != null) {
     slot.data = {
       blocks: slot.data.blocks,
       compositions,
     };
+    touchSlot(slots, key, slot);
   }
 }
 

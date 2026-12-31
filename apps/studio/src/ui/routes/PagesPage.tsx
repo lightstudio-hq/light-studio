@@ -13,8 +13,10 @@ import {
   ArrowUpIcon,
   Badge,
   ConfirmDialog,
+  EditViewIcon,
   EmptyState,
   FileTextIcon,
+  FlowBoardIcon,
   InlineAlert,
   Menu,
   PageHeader,
@@ -22,6 +24,7 @@ import {
   SegmentedControl,
   Select,
   SurfaceCard,
+  Tooltip,
   WorkbenchTable,
   useFluidTabIndicator,
 } from '@psb/ui-kit';
@@ -94,6 +97,7 @@ export interface PagesPageProps {
   readonly navigation?: ProjectView['navigation'];
   readonly works?: readonly WorkSummaryView[];
   readonly initialView?: 'tree' | 'board';
+  readonly hideModeTabsInCenterPortal?: boolean;
   readonly readOnly?: boolean;
   readonly isAiTakeoverLocked?: boolean;
   readonly onSaved?: () => void;
@@ -165,7 +169,7 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     moveUpNav: '上移',
     moveDownNav: '下移',
     orphanBadge: '暂无入口',
-    linkedFrom: '← {title}',
+    linkedFrom: '来自 {title}',
     outgoingHeading: '本页出口跳转',
     outgoingEmpty: '本页暂无向外跳转的按钮或卡片链接。',
     incomingHeading: '本页入口来源',
@@ -210,7 +214,7 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     moveUpNav: '上移',
     moveDownNav: '下移',
     orphanBadge: '暫無入口',
-    linkedFrom: '← {title}',
+    linkedFrom: '來自 {title}',
     outgoingHeading: '本頁出口跳轉',
     outgoingEmpty: '本頁暫無向外跳轉的按鈕或卡片連結。',
     incomingHeading: '本頁入口來源',
@@ -300,7 +304,7 @@ const WORKBENCH_TEXT: Readonly<Record<Locale, WorkbenchText>> = {
     moveUpNav: '上へ移動',
     moveDownNav: '下へ移動',
     orphanBadge: '入口なし',
-    linkedFrom: '← {title}',
+    linkedFrom: '{title} より',
     outgoingHeading: 'このページからのリンク先',
     outgoingEmpty: '他ページや作品へのリンクはまだありません。',
     incomingHeading: 'このページへの入口',
@@ -397,9 +401,11 @@ export function PagesPage(props: PagesPageProps): ReactElement {
 
   useEffect(() => {
     let alive = true;
+    let loadSeq = 0;
     const loadGraph = async (): Promise<void> => {
+      const seq = ++loadSeq;
       const stateResult = await props.client.state().catch(() => null);
-      if (!alive) return;
+      if (!alive || loadSeq !== seq) return;
       let currentWorks = props.works ?? [];
       if (stateResult !== null && stateResult.ok) {
         setLoadedLock(stateResult.value.lock);
@@ -439,7 +445,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
           }),
         ),
       ]);
-      if (!alive) return;
+      if (!alive || loadSeq !== seq) return;
       const blockNames = blocksRes.ok
         ? extractBlockNamesFromCatalog(blocksRes.value, props.sourceLocale)
         : {};
@@ -522,45 +528,83 @@ export function PagesPage(props: PagesPageProps): ReactElement {
     setFailure(null);
     setDeleteId(id);
   };
-  const cancelDelete = (): void => setDeleteId(null);
+  const cancelDelete = (): void => {
+    if (!deletingRef.current) setDeleteId(null);
+  };
+
+  const aliveRef = useRef(true);
+  const deletingRef = useRef(false);
+  const settingHomeRef = useRef(false);
+  const rowMutatingRef = useRef(false);
+  const navBusyRef = useRef(false);
+  const focusBusyRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const confirmDelete = (id: string): void => {
-    if (deleting || isHomeProtected(id)) return;
+    if (pagesReadOnly || deletingRef.current || deleting || isHomeProtected(id)) return;
+    deletingRef.current = true;
     setDeleting(true);
     setFailure(null);
-    void props.client.deletePage(id).then((result) => {
-      setDeleting(false);
-      setDeleteId(null);
-      if (result.ok) {
-        focusRequestRef.current =
-          neighborIdAfterDelete(
-            sortedPages.map((page) => page.id),
-            id,
-          ) ?? 'empty-anchor';
-        props.onSaved?.();
-        return;
-      }
-      setFailure({
-        errorKind: result.errorKind,
-        ...(result.precondition?.reason === undefined
-          ? {}
-          : { reason: result.precondition.reason }),
-        ...(result.children === undefined ? {} : { children: result.children }),
+    void props.client
+      .deletePage(id)
+      .then((result) => {
+        deletingRef.current = false;
+        if (!aliveRef.current) return;
+        setDeleting(false);
+        setDeleteId(null);
+        if (result.ok) {
+          focusRequestRef.current =
+            neighborIdAfterDelete(
+              sortedPages.map((page) => page.id),
+              id,
+            ) ?? 'empty-anchor';
+          props.onSaved?.();
+          return;
+        }
+        setFailure({
+          errorKind: result.errorKind,
+          ...(result.precondition?.reason === undefined
+            ? {}
+            : { reason: result.precondition.reason }),
+          ...(result.children === undefined ? {} : { children: result.children }),
+        });
+      })
+      .catch(() => {
+        deletingRef.current = false;
+        if (!aliveRef.current) return;
+        setDeleting(false);
+        setDeleteId(null);
+        setFailure({ errorKind: 'internal' });
       });
-    });
   };
 
   const duplicatePage = (id: string): void => {
+    if (pagesReadOnly || rowMutatingRef.current) return;
+    rowMutatingRef.current = true;
     setDuplicatedId(null);
-    void props.client.duplicatePage(id).then((result) => {
-      if (result.ok) {
-        setDuplicatedId(result.value.id);
-        setActionFailure(null);
-        props.onSaved?.();
-        return;
-      }
-      setActionFailure({ kind: 'duplicate', errorKind: result.errorKind });
-    });
+    void props.client
+      .duplicatePage(id)
+      .then((result) => {
+        rowMutatingRef.current = false;
+        if (!aliveRef.current) return;
+        if (result.ok) {
+          setDuplicatedId(result.value.id);
+          setActionFailure(null);
+          props.onSaved?.();
+          return;
+        }
+        setActionFailure({ kind: 'duplicate', errorKind: result.errorKind });
+      })
+      .catch(() => {
+        rowMutatingRef.current = false;
+        if (!aliveRef.current) return;
+        setActionFailure({ kind: 'duplicate', errorKind: 'internal' });
+      });
   };
 
   const currentHome = sortedPages.find((page) => page.kind === 'home');
@@ -570,48 +614,76 @@ export function PagesPage(props: PagesPageProps): ReactElement {
     setDuplicatedId(null);
     setSetHomeId(id);
   };
-  const cancelSetHome = (): void => setSetHomeId(null);
+  const cancelSetHome = (): void => {
+    if (!settingHomeRef.current) setSetHomeId(null);
+  };
 
   const confirmSetHome = (id: string): void => {
-    if (settingHome) return;
+    if (pagesReadOnly || settingHomeRef.current || settingHome) return;
+    settingHomeRef.current = true;
     setSettingHome(true);
     setActionFailure(null);
-    void props.client.setHomePage(id).then((result) => {
-      setSettingHome(false);
-      setSetHomeId(null);
-      if (result.ok) {
-        setActionFailure(null);
-        props.onSaved?.();
-        return;
-      }
-      setActionFailure({
-        kind: 'set-home',
-        errorKind: result.errorKind,
-        ...(result.children === undefined ? {} : { children: result.children }),
-        ...(result.incompatible === undefined ? {} : { incompatible: result.incompatible }),
+    void props.client
+      .setHomePage(id)
+      .then((result) => {
+        settingHomeRef.current = false;
+        if (!aliveRef.current) return;
+        setSettingHome(false);
+        setSetHomeId(null);
+        if (result.ok) {
+          setActionFailure(null);
+          props.onSaved?.();
+          return;
+        }
+        setActionFailure({
+          kind: 'set-home',
+          errorKind: result.errorKind,
+          ...(result.children === undefined ? {} : { children: result.children }),
+          ...(result.incompatible === undefined ? {} : { incompatible: result.incompatible }),
+        });
+      })
+      .catch(() => {
+        settingHomeRef.current = false;
+        if (!aliveRef.current) return;
+        setSettingHome(false);
+        setSetHomeId(null);
+        setActionFailure({ kind: 'set-home', errorKind: 'internal' });
       });
-    });
   };
 
   const toggleWithdrawn = (page: PageSummaryView): void => {
+    if (pagesReadOnly || rowMutatingRef.current) return;
+    rowMutatingRef.current = true;
     setDuplicatedId(null);
-    void props.client.savePage(page.id, { withdrawn: !page.withdrawn }).then((result) => {
-      if (result.ok) {
-        setActionFailure(null);
-        props.onSaved?.();
-        return;
-      }
-      setActionFailure({ kind: 'withdraw', errorKind: result.errorKind });
-    });
+    void props.client
+      .savePage(page.id, { withdrawn: !page.withdrawn })
+      .then((result) => {
+        rowMutatingRef.current = false;
+        if (!aliveRef.current) return;
+        if (result.ok) {
+          setActionFailure(null);
+          props.onSaved?.();
+          return;
+        }
+        setActionFailure({ kind: 'withdraw', errorKind: result.errorKind });
+      })
+      .catch(() => {
+        rowMutatingRef.current = false;
+        if (!aliveRef.current) return;
+        setActionFailure({ kind: 'withdraw', errorKind: 'internal' });
+      });
   };
 
   const saveNavigationList = (nextNav: ProjectView['navigation']): void => {
-    if (navBusy || pagesReadOnly) return;
+    if (navBusyRef.current || navBusy || pagesReadOnly) return;
+    navBusyRef.current = true;
     setNavBusy(true);
     setActionFailure(null);
     void props.client
       .save({ kind: 'project', id: 'project.json', patch: { navigation: nextNav } })
       .then((result) => {
+        navBusyRef.current = false;
+        if (!aliveRef.current) return;
         setNavBusy(false);
         if (result.ok) {
           setLoadedNav(nextNav);
@@ -619,6 +691,12 @@ export function PagesPage(props: PagesPageProps): ReactElement {
         } else {
           setActionFailure({ kind: 'navigation', errorKind: result.errorKind });
         }
+      })
+      .catch(() => {
+        navBusyRef.current = false;
+        if (!aliveRef.current) return;
+        setNavBusy(false);
+        setActionFailure({ kind: 'navigation', errorKind: 'internal' });
       });
   };
 
@@ -652,54 +730,76 @@ export function PagesPage(props: PagesPageProps): ReactElement {
     pageId: string,
     input: Readonly<{ parentId?: string | null; order?: number }>,
   ): void => {
-    if (navBusy || pagesReadOnly) return;
+    if (navBusyRef.current || navBusy || pagesReadOnly) return;
+    navBusyRef.current = true;
     setNavBusy(true);
     setActionFailure(null);
     setQuickStatus(null);
-    void props.client.updatePageStructure(pageId, input).then((result) => {
-      setNavBusy(false);
-      if (result.ok) {
-        setQuickStatus(wb.structureSaved);
-        props.onSaved?.();
-      } else {
-        setActionFailure({
-          kind: 'structure',
-          errorKind: result.errorKind,
-          ...(result.precondition?.reason === undefined
-            ? {}
-            : { reason: result.precondition.reason }),
-          ...(result.children === undefined ? {} : { children: result.children }),
-        });
-      }
-    });
+    void props.client
+      .updatePageStructure(pageId, input)
+      .then((result) => {
+        navBusyRef.current = false;
+        if (!aliveRef.current) return;
+        setNavBusy(false);
+        if (result.ok) {
+          setQuickStatus(wb.structureSaved);
+          props.onSaved?.();
+        } else {
+          setActionFailure({
+            kind: 'structure',
+            errorKind: result.errorKind,
+            ...(result.precondition?.reason === undefined
+              ? {}
+              : { reason: result.precondition.reason }),
+            ...(result.children === undefined ? {} : { children: result.children }),
+          });
+        }
+      })
+      .catch(() => {
+        navBusyRef.current = false;
+        if (!aliveRef.current) return;
+        setNavBusy(false);
+        setActionFailure({ kind: 'structure', errorKind: 'internal' });
+      });
   };
 
   const handleQuickAddress = (pageId: string, locale: string, address: string): void => {
-    if (navBusy || pagesReadOnly) return;
+    if (navBusyRef.current || navBusy || pagesReadOnly) return;
+    navBusyRef.current = true;
     setNavBusy(true);
     setActionFailure(null);
     setQuickStatus(null);
-    void props.client.updatePageAddress(pageId, { locale, address }).then((result) => {
-      setNavBusy(false);
-      if (result.ok) {
-        setAddressDrafts((prev) => {
-          const next = { ...prev };
-          delete next[`${pageId}:${locale}`];
-          return next;
-        });
-        setQuickStatus(wb.addressSaved);
-        props.onSaved?.();
-      } else {
-        setActionFailure({
-          kind: 'address',
-          errorKind: result.errorKind,
-          ...(result.precondition?.reason === undefined
-            ? {}
-            : { reason: result.precondition.reason }),
-          ...(result.children === undefined ? {} : { children: result.children }),
-        });
-      }
-    });
+    void props.client
+      .updatePageAddress(pageId, { locale, address })
+      .then((result) => {
+        navBusyRef.current = false;
+        if (!aliveRef.current) return;
+        setNavBusy(false);
+        if (result.ok) {
+          setAddressDrafts((prev) => {
+            const next = { ...prev };
+            delete next[`${pageId}:${locale}`];
+            return next;
+          });
+          setQuickStatus(wb.addressSaved);
+          props.onSaved?.();
+        } else {
+          setActionFailure({
+            kind: 'address',
+            errorKind: result.errorKind,
+            ...(result.precondition?.reason === undefined
+              ? {}
+              : { reason: result.precondition.reason }),
+            ...(result.children === undefined ? {} : { children: result.children }),
+          });
+        }
+      })
+      .catch(() => {
+        navBusyRef.current = false;
+        if (!aliveRef.current) return;
+        setNavBusy(false);
+        setActionFailure({ kind: 'address', errorKind: 'internal' });
+      });
   };
 
   const addressLocale = props.previewLocale ?? props.sourceLocale;
@@ -786,7 +886,7 @@ export function PagesPage(props: PagesPageProps): ReactElement {
     );
   };
 
-  const treeTopbarCenter = (
+  const treeTopbarCenter = props.hideModeTabsInCenterPortal ? null : (
     <div
       {...viewModeFluid.railProps}
       className="psb-board-topbar-switch"
@@ -801,7 +901,8 @@ export function PagesPage(props: PagesPageProps): ReactElement {
         type="button"
         onClick={() => setViewMode('tree')}
       >
-        {bt.topbarPagesList}
+        <EditViewIcon size={14} />
+        <span>{bt.topbarPagesList}</span>
       </button>
       <button
         role="tab"
@@ -810,15 +911,21 @@ export function PagesPage(props: PagesPageProps): ReactElement {
         type="button"
         onClick={() => setViewMode('board')}
       >
-        {bt.topbarFlowBoard}
+        <FlowBoardIcon size={14} />
+        <span>{bt.topbarFlowBoard}</span>
       </button>
     </div>
   );
 
+  const isEmptyPages = sortedPages.length === 0;
+  const topbarCreateClass = isEmptyPages
+    ? 'psb-button psb-button--secondary psb-button--sm'
+    : 'psb-button psb-button--primary psb-button--sm';
+
   const treeTopbarLeft = (
     <div className="psb-board-topbar-actions">
       <button
-        className="psb-button psb-button--primary psb-button--sm"
+        className={topbarCreateClass}
         data-psb="page-create-open"
         disabled={pagesReadOnly}
         onClick={() => setCreateOpen(true)}
@@ -850,7 +957,11 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                 onChange={setViewMode}
               />
               <button
-                className="psb-button psb-button--primary"
+                className={
+                  isEmptyPages
+                    ? 'psb-button psb-button--secondary'
+                    : 'psb-button psb-button--primary'
+                }
                 data-psb="page-create-open"
                 disabled={pagesReadOnly}
                 onClick={() => setCreateOpen(true)}
@@ -1003,6 +1114,9 @@ export function PagesPage(props: PagesPageProps): ReactElement {
           addresses={activeAddresses}
           client={props.client}
           currentView="board"
+          {...(props.hideModeTabsInCenterPortal === undefined
+            ? {}
+            : { hideModeTabsInCenterPortal: props.hideModeTabsInCenterPortal })}
           locales={loadedLocales}
           lock={loadedLock}
           navigation={activeNav ?? []}
@@ -1075,31 +1189,35 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                             </button>
                             {isHome ? null : (
                               <div className="psb-pages-tree-ops">
-                                <button
-                                  aria-label={`${wb.moveUpNav} ${page.title}`}
-                                  className="psb-button psb-button--subtle psb-button--sm"
-                                  disabled={
-                                    pagesReadOnly ||
-                                    navBusy ||
-                                    index === 0 ||
-                                    (index === 1 && navPages[0]?.kind === 'home')
-                                  }
-                                  onClick={() => moveNavEntry(page.id, -1)}
-                                  type="button"
-                                >
-                                  <ArrowUpIcon size={14} />
-                                </button>
-                                <button
-                                  aria-label={`${wb.moveDownNav} ${page.title}`}
-                                  className="psb-button psb-button--subtle psb-button--sm"
-                                  disabled={
-                                    pagesReadOnly || navBusy || index >= navPages.length - 1
-                                  }
-                                  onClick={() => moveNavEntry(page.id, 1)}
-                                  type="button"
-                                >
-                                  <ArrowDownIcon size={14} />
-                                </button>
+                                <Tooltip content={wb.moveUpNav}>
+                                  <button
+                                    aria-label={`${wb.moveUpNav} ${page.title}`}
+                                    className="psb-button psb-button--subtle psb-button--sm"
+                                    disabled={
+                                      pagesReadOnly ||
+                                      navBusy ||
+                                      index === 0 ||
+                                      (index === 1 && navPages[0]?.kind === 'home')
+                                    }
+                                    onClick={() => moveNavEntry(page.id, -1)}
+                                    type="button"
+                                  >
+                                    <ArrowUpIcon size={14} />
+                                  </button>
+                                </Tooltip>
+                                <Tooltip content={wb.moveDownNav}>
+                                  <button
+                                    aria-label={`${wb.moveDownNav} ${page.title}`}
+                                    className="psb-button psb-button--subtle psb-button--sm"
+                                    disabled={
+                                      pagesReadOnly || navBusy || index >= navPages.length - 1
+                                    }
+                                    onClick={() => moveNavEntry(page.id, 1)}
+                                    type="button"
+                                  >
+                                    <ArrowDownIcon size={14} />
+                                  </button>
+                                </Tooltip>
                                 <button
                                   aria-label={`${wb.removeFromNav} ${page.title}`}
                                   className="psb-button psb-button--subtle psb-button--sm"
@@ -1205,7 +1323,8 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                           data-psb="set-ai-focus"
                           disabled={pagesReadOnly || focusBusy}
                           onClick={() => {
-                            if (pagesReadOnly || focusBusy) return;
+                            if (pagesReadOnly || focusBusyRef.current || focusBusy) return;
+                            focusBusyRef.current = true;
                             setFocusBusy(true);
                             setQuickStatus(null);
                             void setCollabFocus({
@@ -1214,12 +1333,16 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                               label: selectedPage.title,
                             })
                               .then((res) => {
-                                if (res.ok) {
+                                if (aliveRef.current && res.ok) {
                                   setQuickStatus(wb.focusUpdated);
                                 }
                               })
+                              .catch(() => undefined)
                               .finally(() => {
-                                setFocusBusy(false);
+                                focusBusyRef.current = false;
+                                if (aliveRef.current) {
+                                  setFocusBusy(false);
+                                }
                               });
                           }}
                           type="button"
@@ -1275,27 +1398,28 @@ export function PagesPage(props: PagesPageProps): ReactElement {
                     <div className="psb-pages-inspector-block">
                       <h4>{wb.quickStructureHeading}</h4>
                       <div className="psb-pages-quick-grid">
-                        <label className="psb-pages-quick-field">
+                        <div className="psb-pages-quick-field">
                           <span>{text.pageSettings.parentLabel}</span>
                           <Select
+                            ariaLabel={text.pageSettings.parentLabel}
+                            dataPsb="pages-quick-parent"
                             disabled={pagesReadOnly || navBusy}
-                            label={text.pageSettings.parentLabel}
                             onValueChange={(value) => {
                               handleQuickStructure(selectedPage.id, {
-                                parentId: value === '' ? null : value,
+                                parentId: value === '__root__' ? null : value,
                               });
                             }}
                             options={[
-                              { value: '', label: text.pageSettings.parentRoot },
+                              { value: '__root__', label: text.pageSettings.parentRoot },
                               ...parentCandidates.map((candidate) => ({
                                 value: candidate.id,
                                 label: candidate.title,
                               })),
                             ]}
                             size="sm"
-                            value={selectedPage.parentId ?? ''}
+                            value={selectedPage.parentId ?? '__root__'}
                           />
-                        </label>
+                        </div>
                         <div className="psb-pages-quick-order">
                           <button
                             className="psb-button psb-button--secondary psb-button--sm"

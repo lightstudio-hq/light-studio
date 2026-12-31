@@ -4,16 +4,19 @@
  */
 import '../styles/onboarding.css';
 
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent, FormEvent, KeyboardEvent, ReactElement } from 'react';
 import {
   BrandMark,
+  CloseIcon,
   FieldGroup,
+  formatBytes,
   InlineAlert,
   LogOutIcon,
   MoonIcon,
   SunIcon,
   SurfaceCard,
+  useFluidTabIndicator,
 } from '@psb/ui-kit';
 
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
@@ -32,7 +35,6 @@ import { StarterTemplatePicker } from './StarterTemplatePicker.js';
 import { uploadAndRestoreBackup } from '../data/client.js';
 import type { StudioClient } from '../data/client.js';
 import type { BackupRestoreProgress } from '../data/types.js';
-import { formatBytes } from '../features/import/import-model.js';
 
 export interface ServerOnboardingGateProps {
   readonly client: StudioClient;
@@ -58,15 +60,8 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
   const [tab, setTab] = useState<OnboardingTab>(
     props.projectCorrupt === true ? 'restore' : 'create',
   );
-  const [siteName, setSiteName] = useState(authText.siteNameDefault);
+  const [siteName, setSiteName] = useState('');
   const [siteNameTouched, setSiteNameTouched] = useState(false);
-  const [prevLang, setPrevLang] = useState(lang);
-  if (lang !== prevLang) {
-    setPrevLang(lang);
-    if (!siteNameTouched) {
-      setSiteName(authText.siteNameDefault);
-    }
-  }
   const [siteAuthor, setSiteAuthor] = useState('');
   const [siteTemplate, setSiteTemplate] = useState<StarterTemplateId>('swiss-editorial-portfolio');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -74,6 +69,22 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
   const [submitting, setSubmitting] = useState(false);
   const [progress, setProgress] = useState<BackupRestoreProgress | null>(null);
   const [errorText, setErrorText] = useState<string | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const aliveRef = useRef(true);
+  const submittingRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  const modeTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'ink-drop',
+    activeKey: tab,
+    activeSelector: '[aria-selected="true"]',
+    layoutKey: lang,
+  });
 
   const toggleTheme = (): void => {
     const next: OnboardingTheme = theme === 'light' ? 'dark' : 'light';
@@ -83,7 +94,7 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
   };
 
   const switchTab = (next: OnboardingTab): void => {
-    if (submitting) {
+    if (submitting || submittingRef.current) {
       return;
     }
     setTab(next);
@@ -91,7 +102,7 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
   };
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
-    if (submitting) {
+    if (submitting || submittingRef.current) {
       return;
     }
     let next: OnboardingTab | null = null;
@@ -112,14 +123,16 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
 
   const handleCreateSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (submitting) {
+    if (submitting || submittingRef.current) {
       return;
     }
     const trimmedName = siteName.trim();
     if (trimmedName.length === 0) {
+      setSiteNameTouched(true);
       setErrorText(authText.siteNameRequired);
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorText(null);
     const trimmedAuthor = siteAuthor.trim();
@@ -130,7 +143,9 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
         siteTemplate,
       })
       .then((result) => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         if (result.ok) {
           props.onProjectReady();
           return;
@@ -151,8 +166,16 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
         setErrorText(errorKindLabels[result.errorKind] ?? text.failedFallback);
       })
       .catch(() => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         setErrorText(text.failedFallback);
+      })
+      .finally(() => {
+        submittingRef.current = false;
+        if (aliveRef.current) {
+          setSubmitting(false);
+        }
       });
   };
 
@@ -172,7 +195,9 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
 
   const handleDropZoneLeave = (event: DragEvent<HTMLDivElement>): void => {
     event.preventDefault();
-    setDragActive(false);
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      setDragActive(false);
+    }
   };
 
   const handleDropZoneDrop = (event: DragEvent<HTMLDivElement>): void => {
@@ -191,20 +216,25 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
 
   const handleRestoreSubmit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
-    if (submitting || selectedFile === null) {
+    if (submitting || submittingRef.current || selectedFile === null) {
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorText(null);
     setProgress(null);
     void uploadAndRestoreBackup(props.client, selectedFile, {
       confirmReplace: props.projectCorrupt === true,
       onProgress: (next) => {
-        setProgress(next);
+        if (aliveRef.current) {
+          setProgress(next);
+        }
       },
     })
       .then((result) => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         if (result.ok) {
           props.onProjectReady();
           return;
@@ -214,8 +244,16 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
         );
       })
       .catch(() => {
-        setSubmitting(false);
+        if (!aliveRef.current) {
+          return;
+        }
         setErrorText(text.failedFallback);
+      })
+      .finally(() => {
+        submittingRef.current = false;
+        if (aliveRef.current) {
+          setSubmitting(false);
+        }
       });
   };
 
@@ -237,16 +275,16 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
             <LanguageSwitcher className="psb-lang-trigger--gate" variant="menu" />
             <button
               aria-pressed={theme === 'light'}
-              className="psb-onb-theme-btn"
+              className="psb-button psb-button--secondary psb-button--sm psb-onb-theme-btn"
               data-psb="onboarding-theme-toggle"
               onClick={toggleTheme}
               type="button"
             >
-              {theme === 'light' ? <MoonIcon size={16} /> : <SunIcon size={16} />}
+              {theme === 'light' ? <MoonIcon size={14} /> : <SunIcon size={14} />}
               <span>{theme === 'light' ? extraCopy.themeToDark : extraCopy.themeToLight}</span>
             </button>
             <button
-              className="psb-button psb-button--subtle psb-button--sm"
+              className="psb-button psb-button--secondary psb-button--sm psb-onb-logout-btn"
               data-psb="onboarding-logout"
               disabled={submitting}
               onClick={() => {
@@ -262,15 +300,19 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
         <SurfaceCard title={text.title}>
           <div className="psb-onboarding-body">
             <div
+              {...modeTabsFluid.railProps}
+              aria-label={text.title}
               aria-orientation="horizontal"
-              className="psb-auth-mode-tabs"
+              className="psb-segmented psb-segmented--full psb-auth-mode-tabs psb-onb-mode-seg"
+              data-psb="onboarding-mode-tabs"
               onKeyDown={handleTabKeyDown}
               role="tablist"
             >
+              {modeTabsFluid.indicator}
               <button
                 aria-controls="onboarding-panel-create"
                 aria-selected={tab === 'create'}
-                className="psb-button psb-button--secondary psb-mode-tab"
+                className="psb-segmented-item"
                 data-active={tab === 'create' ? 'true' : 'false'}
                 data-psb="onboarding-tab-create"
                 disabled={submitting}
@@ -288,7 +330,7 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
               <button
                 aria-controls="onboarding-panel-restore"
                 aria-selected={tab === 'restore'}
-                className="psb-button psb-button--secondary psb-mode-tab"
+                className="psb-segmented-item"
                 data-active={tab === 'restore' ? 'true' : 'false'}
                 data-psb="onboarding-tab-restore"
                 disabled={submitting}
@@ -404,11 +446,12 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
                       >
                         <input
                           accept=".tar.gz,.tgz,application/gzip,application/x-gzip"
-                          className="psb-sr-file-input"
+                          className="psb-sr-only psb-sr-file-input"
                           data-psb="onboarding-restore-file"
                           disabled={submitting}
                           id={fileInputId}
                           onChange={handleFileChange}
+                          ref={fileInputRef}
                           type="file"
                         />
                         <span>{text.restorePickFile}</span>
@@ -420,15 +463,19 @@ export function ServerOnboardingGate(props: ServerOnboardingGateProps): ReactEle
                       </span>
                       {selectedFile !== null && !submitting ? (
                         <button
-                          className="psb-onb-theme-btn"
+                          className="psb-button psb-button--secondary psb-button--sm psb-onb-theme-btn"
                           onClick={() => {
+                            if (fileInputRef.current !== null) {
+                              fileInputRef.current.value = '';
+                            }
                             setSelectedFile(null);
                             setProgress(null);
                             setErrorText(null);
                           }}
                           type="button"
                         >
-                          {extraCopy.clearFile}
+                          <CloseIcon size={14} />
+                          <span>{extraCopy.clearFile}</span>
                         </button>
                       ) : null}
                     </div>

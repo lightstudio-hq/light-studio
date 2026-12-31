@@ -155,7 +155,10 @@ describe('Stage F3 page editor unification', () => {
     expect(html).toContain('data-psb="editor-blocks-favorites-toggle"');
     expect(html).toContain('已收藏');
     expect(html).toContain('data-psb="editor-stage-insert-block"');
-    expect(html).toContain('+ 插入板块');
+    expect(html).toMatch(
+      /data-psb="editor-stage-insert-block"[^>]*><svg[^>]*>[\s\S]*?<\/svg><span>插入板块<\/span><\/button>/u,
+    );
+    expect(html).not.toContain('+ 插入板块');
     expect(html).toContain('data-psb="editor-block-fav-se-hero-wide"');
     expect(html).toContain('data-psb="composition-preview-comp-home-01"');
 

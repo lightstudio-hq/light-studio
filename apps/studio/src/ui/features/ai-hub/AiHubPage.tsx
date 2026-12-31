@@ -8,10 +8,10 @@
  * 4. 底部「摄影品味档案」表单读取/保存 `.studio/TASTE.md`（间距、暗房色调、文字风格、版权水印、补充偏好）。
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
-  ArrowRightIcon,
+  ArrowUpRightIcon,
   CheckIcon,
   CopyIcon,
   DesktopIcon,
@@ -19,12 +19,17 @@ import {
   KeyIcon,
   PackageIcon,
   PlugIcon,
-  PulseIcon,
   RefreshIcon,
+  SaveIcon,
+  SearchCheckIcon,
   Select,
   SparklesIcon,
   TerminalIcon,
+  formatDate,
+  formatDateTime,
   useFluidTabIndicator,
+  useScrollEdgeFade,
+  useTablistKeyboard,
 } from '@psb/ui-kit';
 
 import { interpolate, useUiLanguage } from '../../app/messages.js';
@@ -480,17 +485,17 @@ function TasteWatermarkSpecimen(props: {
 function WizardTabIcon(props: { readonly tab: AiHubWizardTabId }): ReactElement {
   switch (props.tab) {
     case 'prompt':
-      return <SparklesIcon size={16} />;
+      return <SparklesIcon size={18} />;
     case 'desktop':
-      return <DesktopIcon size={16} />;
+      return <DesktopIcon size={18} />;
     case 'cli':
-      return <TerminalIcon size={16} />;
+      return <TerminalIcon size={18} />;
     case 'bundle':
-      return <PackageIcon size={16} />;
+      return <PackageIcon size={18} />;
     case 'remote':
-      return <PlugIcon size={16} />;
+      return <PlugIcon size={18} />;
     case 'tokens':
-      return <KeyIcon size={16} />;
+      return <KeyIcon size={18} />;
   }
 }
 
@@ -552,6 +557,21 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     | Readonly<{ status: 'error' }>
     | Readonly<{ status: 'ready'; events: readonly McpAuditEntryView[]; total: number }>
   >({ status: 'loading' });
+  const aliveRef = useRef(true);
+  const policySeqRef = useRef(0);
+  const tierSavingRef = useRef(false);
+  const applyBusyRef = useRef(false);
+  const tokenBusyRef = useRef(false);
+  const revokingTokenRef = useRef(false);
+  const probeBusyRef = useRef(false);
+  const bundleBusyRef = useRef(false);
+  const tasteSavingRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const reloadPresets = useCallback((): void => {
     setPresetsState({ status: 'loading' });
@@ -561,16 +581,23 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   useEffect(() => {
     let alive = true;
     const loadPolicy = (): void => {
-      void onboardingClient.getAiPolicy().then((result) => {
-        if (!alive) {
-          return;
-        }
-        if (result.ok) {
-          setSafetyTier(result.value.safetyTier);
-        } else {
-          setSafetyTier('tiered');
-        }
-      });
+      if (tierSavingRef.current) {
+        return;
+      }
+      const seq = ++policySeqRef.current;
+      void onboardingClient
+        .getAiPolicy()
+        .then((result) => {
+          if (!alive || seq !== policySeqRef.current) {
+            return;
+          }
+          if (result.ok) {
+            setSafetyTier(result.value.safetyTier);
+          } else {
+            setSafetyTier('tiered');
+          }
+        })
+        .catch(() => undefined);
     };
     loadPolicy();
     if (typeof window === 'undefined') {
@@ -590,16 +617,23 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   useEffect(() => {
     let alive = true;
-    void props.client.mcpPresets().then((result) => {
-      if (!alive) {
-        return;
-      }
-      if (result.ok) {
-        setPresetsState({ status: 'ready', data: result.value });
-      } else {
-        setPresetsState({ status: 'error' });
-      }
-    });
+    void props.client
+      .mcpPresets()
+      .then((result) => {
+        if (!alive) {
+          return;
+        }
+        if (result.ok) {
+          setPresetsState({ status: 'ready', data: result.value });
+        } else {
+          setPresetsState({ status: 'error' });
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setPresetsState({ status: 'error' });
+        }
+      });
     return () => {
       alive = false;
     };
@@ -607,16 +641,23 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   useEffect(() => {
     let alive = true;
-    void onboardingClient.getAiPrompt(safetyTier, uiLang).then((result) => {
-      if (!alive) {
-        return;
-      }
-      if (result.ok) {
-        setDynamicPrompt(result.value.prompt);
-      } else {
-        setDynamicPrompt(null);
-      }
-    });
+    void onboardingClient
+      .getAiPrompt(safetyTier, uiLang)
+      .then((result) => {
+        if (!alive) {
+          return;
+        }
+        if (result.ok) {
+          setDynamicPrompt(result.value.prompt);
+        } else {
+          setDynamicPrompt(null);
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setDynamicPrompt(null);
+        }
+      });
     return () => {
       alive = false;
     };
@@ -624,26 +665,34 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   useEffect(() => {
     let alive = true;
-    void tasteClient.getTasteProfile().then((result) => {
-      if (!alive) {
-        return;
-      }
-      if (!result.ok) {
-        setTasteStatus('error');
-        setTasteErrorKind('load');
-        return;
-      }
-      const profile = result.value;
-      setTasteSpacing(profile.spacing);
-      setTasteTone(profile.tone);
-      setTasteVoice(profile.voice);
-      setTasteWatermark(profile.watermark);
-      const joinedRules = profile.rules.join('；');
-      setTasteRulesText(joinedRules.length > 0 ? joinedRules : (profile.notes ?? ''));
-      setTastePreferredFamilies(profile.preferredFamilies);
-      setTasteStatus('local');
-      setTasteErrorKind(null);
-    });
+    void tasteClient
+      .getTasteProfile()
+      .then((result) => {
+        if (!alive) {
+          return;
+        }
+        if (!result.ok) {
+          setTasteStatus('error');
+          setTasteErrorKind('load');
+          return;
+        }
+        const profile = result.value;
+        setTasteSpacing(profile.spacing);
+        setTasteTone(profile.tone);
+        setTasteVoice(profile.voice);
+        setTasteWatermark(profile.watermark);
+        const joinedRules = profile.rules.join('；');
+        setTasteRulesText(joinedRules.length > 0 ? joinedRules : (profile.notes ?? ''));
+        setTastePreferredFamilies(profile.preferredFamilies);
+        setTasteStatus('local');
+        setTasteErrorKind(null);
+      })
+      .catch(() => {
+        if (alive) {
+          setTasteStatus('error');
+          setTasteErrorKind('load');
+        }
+      });
     return () => {
       alive = false;
     };
@@ -664,18 +713,34 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   const handleSelectTier = useCallback(
     async (tier: SafetyTierView): Promise<void> => {
-      if (readOnly || tierSaving || tier === safetyTier) {
+      if (readOnly || tierSaving || tierSavingRef.current || tier === safetyTier) {
         return;
       }
       const prevTier = safetyTier;
+      tierSavingRef.current = true;
+      policySeqRef.current += 1;
       setSafetyTier(tier);
       setTierError(null);
       setTierSaving(true);
-      const result = await onboardingClient.setAiPolicy(tier).catch(() => null);
-      setTierSaving(false);
-      if (result === null || !result.ok) {
-        setSafetyTier(prevTier);
-        setTierError(copy.tierSaveError);
+      try {
+        const result = await onboardingClient.setAiPolicy(tier);
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!result.ok) {
+          setSafetyTier(prevTier);
+          setTierError(copy.tierSaveError);
+        }
+      } catch {
+        if (aliveRef.current) {
+          setSafetyTier(prevTier);
+          setTierError(copy.tierSaveError);
+        }
+      } finally {
+        tierSavingRef.current = false;
+        if (aliveRef.current) {
+          setTierSaving(false);
+        }
       }
     },
     [copy.tierSaveError, onboardingClient, readOnly, safetyTier, tierSaving],
@@ -683,6 +748,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   const handleCopy = useCallback(async (id: string, text: string): Promise<void> => {
     const ok = await copyTextSafe(text);
+    if (!aliveRef.current) {
+      return;
+    }
     if (ok) {
       setCopyErrorId(null);
       setCopiedId(id);
@@ -694,23 +762,38 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   const handleApply = useCallback(
     async (clientId: AiHubClientId): Promise<void> => {
-      setApplyState({ kind: 'applying', clientId });
-      const result = await props.client.mcpApply(clientId);
-      if (result.ok) {
-        setApplyState({ kind: 'success', clientId, payload: result.value });
-        setReloadSeq((seq) => seq + 1);
+      if (applyBusyRef.current) {
         return;
       }
-      const reason = result.precondition?.reason ?? result.reason;
-      const message =
-        reason === 'invalid-config-json' || reason === 'invalid-config-toml'
-          ? copy.applyInvalidFileError
-          : reason === 'desktop-only'
-            ? copy.applyDesktopOnlyError
-            : reason === 'manual-config-only'
-              ? copy.applyManualOnlyError
-              : copy.applyGenericError;
-      setApplyState({ kind: 'error', clientId, message });
+      applyBusyRef.current = true;
+      setApplyState({ kind: 'applying', clientId });
+      try {
+        const result = await props.client.mcpApply(clientId);
+        if (!aliveRef.current) {
+          return;
+        }
+        if (result.ok) {
+          setApplyState({ kind: 'success', clientId, payload: result.value });
+          setReloadSeq((seq) => seq + 1);
+          return;
+        }
+        const reason = result.precondition?.reason ?? result.reason;
+        const message =
+          reason === 'invalid-config-json' || reason === 'invalid-config-toml'
+            ? copy.applyInvalidFileError
+            : reason === 'desktop-only'
+              ? copy.applyDesktopOnlyError
+              : reason === 'manual-config-only'
+                ? copy.applyManualOnlyError
+                : copy.applyGenericError;
+        setApplyState({ kind: 'error', clientId, message });
+      } catch {
+        if (aliveRef.current) {
+          setApplyState({ kind: 'error', clientId, message: copy.applyGenericError });
+        }
+      } finally {
+        applyBusyRef.current = false;
+      }
     },
     [copy, props.client],
   );
@@ -724,16 +807,23 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       return undefined;
     }
     let alive = true;
-    void onboardingClient.listMcpTokens().then((result) => {
-      if (!alive) {
-        return;
-      }
-      if (result.ok) {
-        setTokensState({ status: 'ready', tokens: result.value.tokens });
-      } else {
-        setTokensState({ status: 'error' });
-      }
-    });
+    void onboardingClient
+      .listMcpTokens()
+      .then((result) => {
+        if (!alive) {
+          return;
+        }
+        if (result.ok) {
+          setTokensState({ status: 'ready', tokens: result.value.tokens });
+        } else {
+          setTokensState({ status: 'error' });
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setTokensState({ status: 'error' });
+        }
+      });
     return () => {
       alive = false;
     };
@@ -760,20 +850,27 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       return undefined;
     }
     let alive = true;
-    void onboardingClient.listMcpAudit({ limit: 50, filter: auditFilter }).then((result) => {
-      if (!alive) {
-        return;
-      }
-      if (result.ok) {
-        setAuditState({
-          status: 'ready',
-          events: result.value.events,
-          total: result.value.total,
-        });
-      } else {
-        setAuditState({ status: 'error' });
-      }
-    });
+    void onboardingClient
+      .listMcpAudit({ limit: 50, filter: auditFilter })
+      .then((result) => {
+        if (!alive) {
+          return;
+        }
+        if (result.ok) {
+          setAuditState({
+            status: 'ready',
+            events: result.value.events,
+            total: result.value.total,
+          });
+        } else {
+          setAuditState({ status: 'error' });
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setAuditState({ status: 'error' });
+        }
+      });
     return () => {
       alive = false;
     };
@@ -821,7 +918,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
   );
 
   const handleIssueToken = useCallback(async (): Promise<void> => {
-    if (readOnly || tokenBusy) {
+    if (readOnly || tokenBusy || tokenBusyRef.current) {
       return;
     }
     const trimmed = tokenLabel.trim();
@@ -829,27 +926,43 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
       setTokenActionError(copy.tokenIssueError);
       return;
     }
+    tokenBusyRef.current = true;
     setTokenBusy(true);
     setTokenActionError(null);
-    const expiresAt = resolveTokenExpiresAt(tokenExpiryPreset);
-    const result = await onboardingClient.issueMcpToken(trimmed, {
-      scope: tokenScope,
-      ...(expiresAt === undefined ? {} : { expiresAt }),
-    });
-    setTokenBusy(false);
-    if (!result.ok) {
-      setTokenActionError(
-        result.precondition?.reason === 'token-limit' ? copy.tokenLimitError : copy.tokenIssueError,
+    try {
+      const expiresAt = resolveTokenExpiresAt(tokenExpiryPreset);
+      const result = await onboardingClient.issueMcpToken(trimmed, {
+        scope: tokenScope,
+        ...(expiresAt === undefined ? {} : { expiresAt }),
+      });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!result.ok) {
+        setTokenActionError(
+          result.precondition?.reason === 'token-limit'
+            ? copy.tokenLimitError
+            : copy.tokenIssueError,
+        );
+        return;
+      }
+      setTokenLabel('');
+      setIssuedPlaintextToken(result.value.plaintextToken);
+      setTokensState((prev) =>
+        prev.status === 'ready'
+          ? { status: 'ready', tokens: [result.value.token, ...prev.tokens] }
+          : { status: 'ready', tokens: [result.value.token] },
       );
-      return;
+    } catch {
+      if (aliveRef.current) {
+        setTokenActionError(copy.tokenIssueError);
+      }
+    } finally {
+      tokenBusyRef.current = false;
+      if (aliveRef.current) {
+        setTokenBusy(false);
+      }
     }
-    setTokenLabel('');
-    setIssuedPlaintextToken(result.value.plaintextToken);
-    setTokensState((prev) =>
-      prev.status === 'ready'
-        ? { status: 'ready', tokens: [result.value.token, ...prev.tokens] }
-        : { status: 'ready', tokens: [result.value.token] },
-    );
   }, [
     copy.tokenIssueError,
     copy.tokenLimitError,
@@ -863,124 +976,180 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
 
   const handleRevokeToken = useCallback(
     async (tokenId: string): Promise<void> => {
-      if (revokingTokenId !== null) {
+      if (revokingTokenId !== null || revokingTokenRef.current) {
         return;
       }
+      revokingTokenRef.current = true;
       setRevokingTokenId(tokenId);
       setTokenActionError(null);
-      const result = await onboardingClient.revokeMcpToken(tokenId);
-      setRevokingTokenId(null);
-      if (!result.ok) {
-        setTokenActionError(copy.tokenRevokeError);
-        return;
-      }
-      setTokensState((prev) => {
-        if (prev.status !== 'ready') {
-          return prev;
+      try {
+        const result = await onboardingClient.revokeMcpToken(tokenId);
+        if (!aliveRef.current) {
+          return;
         }
-        return {
-          status: 'ready',
-          tokens: prev.tokens.map((item) =>
-            item.tokenId === tokenId ? { ...item, active: false } : item,
-          ),
-        };
-      });
+        if (!result.ok) {
+          setTokenActionError(copy.tokenRevokeError);
+          return;
+        }
+        setTokensState((prev) => {
+          if (prev.status !== 'ready') {
+            return prev;
+          }
+          return {
+            status: 'ready',
+            tokens: prev.tokens.map((item) =>
+              item.tokenId === tokenId ? { ...item, active: false } : item,
+            ),
+          };
+        });
+      } catch {
+        if (aliveRef.current) {
+          setTokenActionError(copy.tokenRevokeError);
+        }
+      } finally {
+        revokingTokenRef.current = false;
+        if (aliveRef.current) {
+          setRevokingTokenId(null);
+        }
+      }
     },
     [copy.tokenRevokeError, onboardingClient, revokingTokenId],
   );
 
   const handleProbe = useCallback(async (): Promise<void> => {
+    if (probeBusyRef.current) {
+      return;
+    }
     if (isServerMode) {
       setProbeState({ kind: 'error', message: copy.probeServerOnly });
       return;
     }
+    probeBusyRef.current = true;
     setProbeState({ kind: 'probing' });
-    const result = await onboardingClient.testMcpConnection();
-    if (result.ok) {
-      setProbeState({ kind: 'done', result: result.value });
-      return;
+    try {
+      const result = await onboardingClient.testMcpConnection();
+      if (!aliveRef.current) {
+        return;
+      }
+      if (result.ok) {
+        setProbeState({ kind: 'done', result: result.value });
+        return;
+      }
+      const reason = result.precondition?.reason ?? result.reason;
+      setProbeState({
+        kind: 'error',
+        message: reason === 'desktop-only' ? copy.probeServerOnly : copy.loadPresetsFailed,
+      });
+    } catch {
+      if (aliveRef.current) {
+        setProbeState({ kind: 'error', message: copy.loadPresetsFailed });
+      }
+    } finally {
+      probeBusyRef.current = false;
     }
-    const reason = result.precondition?.reason ?? result.reason;
-    setProbeState({
-      kind: 'error',
-      message: reason === 'desktop-only' ? copy.probeServerOnly : copy.loadPresetsFailed,
-    });
   }, [copy.loadPresetsFailed, copy.probeServerOnly, isServerMode, onboardingClient]);
 
   const handleDownloadBundle = useCallback(async (): Promise<void> => {
-    if (bundleBusy) {
+    if (bundleBusy || bundleBusyRef.current) {
       return;
     }
+    bundleBusyRef.current = true;
     setBundleBusy(true);
     setBundleFeedback(null);
-    const result = await onboardingClient.downloadMcpBundle();
-    setBundleBusy(false);
-    if (!result.ok) {
-      setBundleFeedback({ kind: 'error', message: copy.bundleFailed });
-      return;
-    }
-    if (
-      typeof document !== 'undefined' &&
-      typeof URL !== 'undefined' &&
-      typeof URL.createObjectURL === 'function'
-    ) {
-      const objectUrl = URL.createObjectURL(result.value.blob);
-      const link = document.createElement('a');
-      link.href = objectUrl;
-      link.download = result.value.fileName;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      if (typeof URL.revokeObjectURL === 'function') {
-        if (typeof window !== 'undefined') {
-          window.setTimeout(() => {
+    try {
+      const result = await onboardingClient.downloadMcpBundle();
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!result.ok) {
+        setBundleFeedback({ kind: 'error', message: copy.bundleFailed });
+        return;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        typeof URL !== 'undefined' &&
+        typeof URL.createObjectURL === 'function'
+      ) {
+        const objectUrl = URL.createObjectURL(result.value.blob);
+        const link = document.createElement('a');
+        link.href = objectUrl;
+        link.download = result.value.fileName;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        if (typeof URL.revokeObjectURL === 'function') {
+          if (typeof window !== 'undefined') {
+            window.setTimeout(() => {
+              URL.revokeObjectURL(objectUrl);
+            }, 1000);
+          } else {
             URL.revokeObjectURL(objectUrl);
-          }, 1000);
-        } else {
-          URL.revokeObjectURL(objectUrl);
+          }
         }
       }
+      setBundleFeedback({ kind: 'ok', message: copy.bundleDownloaded });
+    } catch {
+      if (aliveRef.current) {
+        setBundleFeedback({ kind: 'error', message: copy.bundleFailed });
+      }
+    } finally {
+      bundleBusyRef.current = false;
+      if (aliveRef.current) {
+        setBundleBusy(false);
+      }
     }
-    setBundleFeedback({ kind: 'ok', message: copy.bundleDownloaded });
   }, [bundleBusy, copy.bundleDownloaded, copy.bundleFailed, onboardingClient]);
 
   const handleSaveTaste = useCallback(async (): Promise<void> => {
-    if (readOnly || tasteStatus === 'saving') {
+    if (readOnly || tasteStatus === 'saving' || tasteSavingRef.current) {
       return;
     }
+    tasteSavingRef.current = true;
     setTasteStatus('saving');
     setTasteErrorKind(null);
-    const rules = tasteRulesText
-      .split(/[;；\n]+/u)
-      .map((item) => item.trim())
-      .filter((item) => item.length > 0)
-      .slice(0, 20);
-    const result = await tasteClient.saveTasteProfile({
-      spacing: tasteSpacing,
-      tone: tasteTone,
-      voice: tasteVoice,
-      watermark: tasteWatermark,
-      rules,
-      ...(tastePreferredFamilies === undefined
-        ? {}
-        : { preferredFamilies: tastePreferredFamilies }),
-      source: 'manual',
-    });
-    if (!result.ok) {
-      setTasteStatus('error');
-      setTasteErrorKind('save');
-      return;
+    try {
+      const rules = tasteRulesText
+        .split(/[;；\n]+/u)
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+        .slice(0, 20);
+      const result = await tasteClient.saveTasteProfile({
+        spacing: tasteSpacing,
+        tone: tasteTone,
+        voice: tasteVoice,
+        watermark: tasteWatermark,
+        rules,
+        ...(tastePreferredFamilies === undefined
+          ? {}
+          : { preferredFamilies: tastePreferredFamilies }),
+        source: 'manual',
+      });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!result.ok) {
+        setTasteStatus('error');
+        setTasteErrorKind('save');
+        return;
+      }
+      const saved = result.value;
+      setTasteSpacing(saved.spacing);
+      setTasteTone(saved.tone);
+      setTasteVoice(saved.voice);
+      setTasteWatermark(saved.watermark);
+      const joinedRules = saved.rules.join('；');
+      setTasteRulesText(joinedRules.length > 0 ? joinedRules : (saved.notes ?? ''));
+      setTastePreferredFamilies(saved.preferredFamilies);
+      setTasteStatus('saved');
+      setTasteErrorKind(null);
+    } catch {
+      if (aliveRef.current) {
+        setTasteStatus('error');
+        setTasteErrorKind('save');
+      }
+    } finally {
+      tasteSavingRef.current = false;
     }
-    const saved = result.value;
-    setTasteSpacing(saved.spacing);
-    setTasteTone(saved.tone);
-    setTasteVoice(saved.voice);
-    setTasteWatermark(saved.watermark);
-    const joinedRules = saved.rules.join('；');
-    setTasteRulesText(joinedRules.length > 0 ? joinedRules : (saved.notes ?? ''));
-    setTastePreferredFamilies(saved.preferredFamilies);
-    setTasteStatus('saved');
-    setTasteErrorKind(null);
   }, [
     readOnly,
     tasteClient,
@@ -1002,12 +1171,23 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     activeSelector: '[aria-selected="true"]',
     layoutKey: `${uiLang}:${isServerMode ? 'server' : 'desktop'}`,
   });
+  const wizardTabsFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: wizardTabsFluid.containerRef,
+    layoutKey: `${uiLang}:${isServerMode ? 'server' : 'desktop'}`,
+  });
 
   const clientTabsFluid = useFluidTabIndicator<HTMLDivElement>({
     mode: 'stretchy-pill',
     activeKey: activeClientId,
     activeSelector: '[aria-pressed="true"]',
     layoutKey: uiLang,
+    disabled: effectiveTab !== 'desktop' && effectiveTab !== 'remote',
+  });
+  const clientTabsFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: clientTabsFluid.containerRef,
+    layoutKey: `${uiLang}:${effectiveTab}`,
     disabled: effectiveTab !== 'desktop' && effectiveTab !== 'remote',
   });
 
@@ -1017,6 +1197,50 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     activeSelector: '[aria-pressed="true"]',
     layoutKey: uiLang,
     disabled: !isServerMode,
+  });
+
+  const safetyTierGroupRef = useRef<HTMLDivElement | null>(null);
+  const tokenScopeGroupRef = useRef<HTMLDivElement | null>(null);
+  const tokenExpiryGroupRef = useRef<HTMLDivElement | null>(null);
+  const tasteSpacingGroupRef = useRef<HTMLDivElement | null>(null);
+  const tasteToneGroupRef = useRef<HTMLDivElement | null>(null);
+  const tasteVoiceGroupRef = useRef<HTMLDivElement | null>(null);
+  const tasteWatermarkGroupRef = useRef<HTMLDivElement | null>(null);
+
+  useTablistKeyboard(safetyTierGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: 'button[role="radio"]:not(:disabled)',
+    activateOnFocus: false,
+  });
+  useTablistKeyboard(tokenScopeGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: 'button[role="radio"]:not(:disabled)',
+    activateOnFocus: false,
+  });
+  useTablistKeyboard(tokenExpiryGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: 'button[role="radio"]:not(:disabled)',
+    activateOnFocus: false,
+  });
+  useTablistKeyboard(tasteSpacingGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: 'button[role="radio"]:not(:disabled)',
+    activateOnFocus: false,
+  });
+  useTablistKeyboard(tasteToneGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: 'button[role="radio"]:not(:disabled)',
+    activateOnFocus: false,
+  });
+  useTablistKeyboard(tasteVoiceGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: 'button[role="radio"]:not(:disabled)',
+    activateOnFocus: false,
+  });
+  useTablistKeyboard(tasteWatermarkGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: 'button[role="radio"]:not(:disabled)',
+    activateOnFocus: false,
   });
 
   const presetsData = presetsState.status === 'ready' ? presetsState.data : null;
@@ -1124,6 +1348,8 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
     issuedPlaintextToken !== null;
   const stepThreeDone = probeState.kind === 'done' && probeState.result.ok;
 
+  const tasteDirty = tasteStatus === 'dirty';
+
   const statsText = interpolate(copy.siteStatsTemplate, {
     siteName: props.siteContext.siteName,
     assets: props.siteContext.assetCount,
@@ -1146,7 +1372,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
             data-psb="ai-jump-pages"
             href={routeToHash('pages')}
           >
-            <ArrowRightIcon size={14} />
+            <ArrowUpRightIcon size={16} />
             <span>{copy.goPagesBtn}</span>
           </a>
         </div>
@@ -1184,7 +1410,12 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           <h2 className="psb-ai-section-title">{copy.safetyTitle}</h2>
         </div>
 
-        <div className="psb-ai-tier-grid" role="radiogroup" aria-label={copy.safetyTitle}>
+        <div
+          aria-label={copy.safetyTitle}
+          className="psb-ai-tier-grid"
+          ref={safetyTierGroupRef}
+          role="radiogroup"
+        >
           {copy.tiers.map((tier) => {
             const active = safetyTier === tier.id;
             const recommended = tier.id === 'tiered';
@@ -1201,6 +1432,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                   void handleSelectTier(tier.id);
                 }}
                 role="radio"
+                tabIndex={active ? 0 : -1}
                 type="button"
               >
                 <span className="psb-ai-tier-top">
@@ -1230,7 +1462,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
           <div
             {...wizardTabsFluid.railProps}
             aria-label={copy.wizardTitle}
-            className="psb-ai-seg-group"
+            className={`psb-ai-seg-group ${wizardTabsFade.className}`}
             role="tablist"
           >
             {wizardTabsFluid.indicator}
@@ -1243,7 +1475,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                   data-psb={`ai-wizard-tab-${tabId}`}
                   key={tabId}
                   onClick={() => {
-                    setActiveTab(tabId);
+                    startTransition(() => {
+                      setActiveTab(tabId);
+                    });
                   }}
                   role="tab"
                   type="button"
@@ -1266,7 +1500,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         {effectiveTab === 'desktop' || effectiveTab === 'remote' ? (
           <div
             {...clientTabsFluid.railProps}
-            className="psb-ai-clients"
+            className={`psb-ai-clients ${clientTabsFade.className}`}
             data-psb="ai-client-selector"
           >
             {clientTabsFluid.indicator}
@@ -1283,7 +1517,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                   data-psb={`ai-tab-${clientId}`}
                   key={clientId}
                   onClick={() => {
-                    setActiveClientId(clientId);
+                    startTransition(() => {
+                      setActiveClientId(clientId);
+                    });
                   }}
                   type="button"
                 >
@@ -1378,6 +1614,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 <div
                   aria-labelledby="ai-token-scope-label"
                   className="psb-ai-seg-strip"
+                  ref={tokenScopeGroupRef}
                   role="radiogroup"
                 >
                   {(
@@ -1399,6 +1636,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                         setTokenScope(opt.id);
                       }}
                       role="radio"
+                      tabIndex={tokenScope === opt.id ? 0 : -1}
                       type="button"
                     >
                       {opt.label}
@@ -1434,6 +1672,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 <div
                   aria-labelledby="ai-token-expiry-label"
                   className="psb-ai-seg-strip"
+                  ref={tokenExpiryGroupRef}
                   role="radiogroup"
                 >
                   {TOKEN_EXPIRY_PRESETS.map((preset) => {
@@ -1459,6 +1698,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                           setTokenExpiryPreset(preset);
                         }}
                         role="radio"
+                        tabIndex={tokenExpiryPreset === preset ? 0 : -1}
                         type="button"
                       >
                         {label}
@@ -1482,7 +1722,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 value={tokenLabel}
               />
               <button
-                className="btn btn-sm btn-primary"
+                className={tasteDirty ? 'btn btn-sm btn-secondary' : 'btn btn-sm btn-primary'}
                 data-psb="ai-issue-token-btn"
                 disabled={readOnly || tokenBusy}
                 onClick={() => {
@@ -1548,7 +1788,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                       </span>
                       {item.expiresAt !== undefined ? (
                         <span className="psb-ai-token-meta" data-psb="ai-token-expiry">
-                          {`${copy.tokenExpiresPrefix} ${item.expiresAt.slice(0, 10)}`}
+                          {`${copy.tokenExpiresPrefix} ${formatDate(item.expiresAt) || item.expiresAt.slice(0, 10)}`}
                         </span>
                       ) : null}
                     </div>
@@ -1618,7 +1858,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
         {effectiveTab !== 'tokens' ? (
           <div className="psb-ai-actions">
             <button
-              className="btn btn-primary"
+              className={tasteDirty ? 'btn btn-secondary' : 'btn btn-primary'}
               data-psb="ai-copy-prompt-btn"
               onClick={() => {
                 setActiveTab('prompt');
@@ -1640,7 +1880,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <CheckIcon size={14} />
+                <SaveIcon size={14} />
                 <span>
                   {applyState.kind === 'applying' && applyState.clientId === activeClientId
                     ? copy.writingConfigBtn
@@ -1696,7 +1936,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 }}
                 type="button"
               >
-                <PulseIcon size={14} />
+                <SearchCheckIcon size={14} />
                 <span>{probeState.kind === 'probing' ? copy.probingBtn : copy.probeBtn}</span>
               </button>
             ) : null}
@@ -1796,7 +2036,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                     className={`psb-ai-seg-btn${auditFilter === 'all' ? ' psb-ai-seg-btn--active' : ''}`}
                     data-psb="ai-audit-filter-all"
                     onClick={() => {
-                      handleSelectAuditFilter('all');
+                      startTransition(() => {
+                        handleSelectAuditFilter('all');
+                      });
                     }}
                     type="button"
                   >
@@ -1807,7 +2049,9 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                     className={`psb-ai-seg-btn${auditFilter === 'blocked' ? ' psb-ai-seg-btn--active' : ''}`}
                     data-psb="ai-audit-filter-blocked"
                     onClick={() => {
-                      handleSelectAuditFilter('blocked');
+                      startTransition(() => {
+                        handleSelectAuditFilter('blocked');
+                      });
                     }}
                     type="button"
                   >
@@ -1845,7 +2089,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
               <ul className="psb-ai-audit-list" data-psb="ai-audit-list">
                 {auditState.events.map((entry, idx) => {
                   const outcome = formatAuditOutcome(entry);
-                  const displayTime = entry.ts.replace('T', ' ').slice(0, 19);
+                  const displayTime = formatDateTime(entry.ts, { seconds: true }) || entry.ts;
                   const target = entry.tool ?? entry.method;
                   return (
                     <li
@@ -1931,6 +2175,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 aria-labelledby="taste-spacing-label"
                 className="psb-ai-specimen-grid"
                 data-psb="ai-taste-spacing-cards"
+                ref={tasteSpacingGroupRef}
                 role="radiogroup"
               >
                 {TASTE_SPACING_OPTIONS.map((opt) => {
@@ -1950,6 +2195,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                         setTasteErrorKind(null);
                       }}
                       role="radio"
+                      tabIndex={selected ? 0 : -1}
                       type="button"
                     >
                       <TasteSpacingSpecimen value={opt} />
@@ -1984,6 +2230,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 aria-labelledby="taste-tone-label"
                 className="psb-ai-specimen-grid"
                 data-psb="ai-taste-tone-cards"
+                ref={tasteToneGroupRef}
                 role="radiogroup"
               >
                 {TASTE_TONE_OPTIONS.map((opt) => {
@@ -2003,6 +2250,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                         setTasteErrorKind(null);
                       }}
                       role="radio"
+                      tabIndex={selected ? 0 : -1}
                       type="button"
                     >
                       <TasteToneSpecimen value={opt} />
@@ -2037,6 +2285,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 aria-labelledby="taste-voice-label"
                 className="psb-ai-specimen-grid"
                 data-psb="ai-taste-voice-cards"
+                ref={tasteVoiceGroupRef}
                 role="radiogroup"
               >
                 {TASTE_VOICE_OPTIONS.map((opt) => {
@@ -2056,6 +2305,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                         setTasteErrorKind(null);
                       }}
                       role="radio"
+                      tabIndex={selected ? 0 : -1}
                       type="button"
                     >
                       <TasteVoiceSpecimen value={opt} />
@@ -2090,6 +2340,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                 aria-labelledby="taste-watermark-label"
                 className="psb-ai-specimen-grid"
                 data-psb="ai-taste-watermark-cards"
+                ref={tasteWatermarkGroupRef}
                 role="radiogroup"
               >
                 {TASTE_WATERMARK_OPTIONS.map((opt) => {
@@ -2109,6 +2360,7 @@ export function AiHubPage(props: AiHubPageProps): ReactElement {
                         setTasteErrorKind(null);
                       }}
                       role="radio"
+                      tabIndex={selected ? 0 : -1}
                       type="button"
                     >
                       <TasteWatermarkSpecimen value={opt} />

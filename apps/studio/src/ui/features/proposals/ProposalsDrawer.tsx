@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactElement } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactElement, SyntheticEvent } from 'react';
 import {
   ArrowUpRightIcon,
   CheckIcon,
@@ -8,8 +8,10 @@ import {
   DesktopIcon,
   ESCAPE_LAYER_PRIORITY,
   FileTextIcon,
+  forwardIframeEscape,
   MobileIcon,
   SplitDiffIcon,
+  Tooltip,
   useEscapeLayer,
   useFluidTabIndicator,
 } from '@psb/ui-kit';
@@ -261,7 +263,7 @@ function statusTextOf(status: ProposalStatusView, copy: ProposalsCopy): string {
 
 function statusPillClass(status: ProposalStatusView): string {
   if (status === 'applied' || status === 'partially-applied') {
-    return 'psb-proposals-tag is-ok';
+    return 'psb-proposals-tag is-settled';
   }
   if (status === 'discarded') {
     return 'psb-proposals-tag is-warn';
@@ -343,6 +345,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   );
   const listSeqRef = useRef<number>(0);
   const aliveRef = useRef<boolean>(true);
+  const submittingRef = useRef<boolean>(false);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -401,56 +404,142 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     return base.filter((id) => selectableSet.has(id));
   }, [activeProposal, selectedByProposal]);
 
+  const reconcileProposalSelection = useCallback(
+    (proposalsList: readonly ProposalRecordView[]): void => {
+      setSelectedByProposal((prev) => {
+        const next = { ...prev };
+        for (const p of proposalsList) {
+          const selectableSet = new Set(
+            p.items.filter((item) => isItemSelectable(p, item)).map((item) => item.id),
+          );
+          const existing = next[p.id];
+          if (existing === undefined) {
+            next[p.id] = selectableItemIdsOf(p);
+          } else {
+            next[p.id] = existing.filter((id) => selectableSet.has(id));
+          }
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
   const loadList = useCallback(async (): Promise<void> => {
     const seq = ++listSeqRef.current;
     setLoadingList(true);
     setErrorText(null);
-    const res = await client.listProposals();
-    if (!aliveRef.current || listSeqRef.current !== seq) {
-      return;
-    }
-    setLoadingList(false);
-    setInitialListSettled(true);
-    if (!res.ok) {
-      setErrorText(formatFailureMessage(res, copy));
-      return;
-    }
-    setProposals(res.value.proposals);
-    setSelectedByProposal((prev) => {
-      const next = { ...prev };
-      for (const p of res.value.proposals) {
-        const selectableSet = new Set(
-          p.items.filter((item) => isItemSelectable(p, item)).map((item) => item.id),
-        );
-        const existing = next[p.id];
-        if (existing === undefined) {
-          next[p.id] = selectableItemIdsOf(p);
-        } else {
-          next[p.id] = existing.filter((id) => selectableSet.has(id));
+    try {
+      const res = await client.listProposals();
+      if (!aliveRef.current || listSeqRef.current !== seq) {
+        return;
+      }
+      setLoadingList(false);
+      setInitialListSettled(true);
+      if (!res.ok) {
+        setErrorText(formatFailureMessage(res, copyRef.current));
+        return;
+      }
+      setProposals(res.value.proposals);
+      reconcileProposalSelection(res.value.proposals);
+      setActiveId((prev) => {
+        if (prev !== null && res.value.proposals.some((p) => p.id === prev)) {
+          return prev;
         }
+        return res.value.proposals[0]?.id ?? null;
+      });
+    } catch {
+      if (!aliveRef.current || listSeqRef.current !== seq) {
+        return;
       }
-      return next;
-    });
-    setActiveId((prev) => {
-      if (prev !== null && res.value.proposals.some((p) => p.id === prev)) {
-        return prev;
-      }
-      return res.value.proposals[0]?.id ?? null;
-    });
-  }, [client, copy]);
+      setLoadingList(false);
+      setInitialListSettled(true);
+      setErrorText(copyRef.current.errGeneric);
+    }
+  }, [client, reconcileProposalSelection]);
 
   const onCloseCallback = props.onClose;
   useEscapeLayer(isOpen && onCloseCallback !== undefined, ESCAPE_LAYER_PRIORITY.overlay, () => {
-    onCloseCallback?.();
+    if (!submittingRef.current) {
+      onCloseCallback?.();
+    }
     return true;
   });
+
+  useEffect(() => {
+    if (!isOpen || onCloseCallback === undefined || typeof window === 'undefined') {
+      return;
+    }
+    const handleHashChange = (): void => {
+      onCloseCallback();
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => {
+      window.removeEventListener('hashchange', handleHashChange);
+    };
+  }, [isOpen, onCloseCallback]);
+
+  const iframeEscapeCleanupsRef = useRef<Map<string, () => void>>(new Map());
+  const bindPreviewIframeEscape = useCallback(
+    (slotKey: string) => (event: SyntheticEvent<HTMLIFrameElement>) => {
+      iframeEscapeCleanupsRef.current.get(slotKey)?.();
+      const cleanup = forwardIframeEscape(event.currentTarget);
+      iframeEscapeCleanupsRef.current.set(slotKey, cleanup);
+    },
+    [],
+  );
+
+  useEffect(() => {
+    const cleanups = iframeEscapeCleanupsRef.current;
+    return () => {
+      for (const dispose of cleanups.values()) {
+        dispose();
+      }
+      cleanups.clear();
+    };
+  }, [activeProposal?.id, diffMode, isOpen]);
+
+  const splitGridRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!isOpen || diffMode !== 'split' || viewport !== 'desktop') {
+      return;
+    }
+    const grid = splitGridRef.current;
+    if (grid === null) {
+      return;
+    }
+    const desktopTargetWidth = 1040;
+    const syncScale = (): void => {
+      const firstViewport = grid.querySelector<HTMLElement>('.psb-split-viewport');
+      const colWidth = firstViewport?.clientWidth ?? 0;
+      if (colWidth <= 0) {
+        return;
+      }
+      const scale = Math.min(1, Math.max(0.36, colWidth / desktopTargetWidth));
+      grid.style.setProperty('--psb-split-scale', scale.toFixed(4));
+      grid.style.setProperty('--psb-split-target-w', `${String(desktopTargetWidth)}px`);
+      grid.style.setProperty(
+        '--psb-split-target-h',
+        `${String(Math.round(560 / Math.max(scale, 0.36)))}px`,
+      );
+    };
+    syncScale();
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const observer = new ResizeObserver(syncScale);
+    observer.observe(grid);
+    return () => {
+      observer.disconnect();
+    };
+  }, [activeProposal?.id, diffMode, isOpen, viewport]);
 
   useEffect(() => {
     if (!isOpen || props.initialProposals !== undefined || typeof window === 'undefined') {
       return;
     }
     const onProposalsChanged = (): void => {
-      if (!submitting) {
+      if (!submittingRef.current) {
         void loadList();
       }
     };
@@ -458,7 +547,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     return () => {
       window.removeEventListener('psb:proposals-changed', onProposalsChanged);
     };
-  }, [isOpen, loadList, props.initialProposals, submitting]);
+  }, [isOpen, loadList, props.initialProposals]);
 
   useEffect(() => {
     if (!isOpen || props.initialProposals !== undefined) {
@@ -478,17 +567,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
           return;
         }
         setProposals(res.value.proposals);
-        setSelectedByProposal((prev) => {
-          const next = { ...prev };
-          for (const p of res.value.proposals) {
-            if (next[p.id] === undefined) {
-              next[p.id] = p.items
-                .filter((item) => item.selectedByDefault !== false && item.status !== 'discarded')
-                .map((item) => item.id);
-            }
-          }
-          return next;
-        });
+        reconcileProposalSelection(res.value.proposals);
         setActiveId((prev) => {
           if (prev !== null && res.value.proposals.some((p) => p.id === prev)) {
             return prev;
@@ -500,12 +579,13 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
         if (aliveRef.current && listSeqRef.current === seq) {
           setLoadingList(false);
           setInitialListSettled(true);
+          setErrorText(copyRef.current.errGeneric);
         }
       });
     return () => {
       listSeqRef.current += 1;
     };
-  }, [client, isOpen, props.initialProposals]);
+  }, [client, isOpen, props.initialProposals, reconcileProposalSelection]);
 
   const skipPreviewFetch = pureNonVisual && diffMode === 'details';
   const previewRequestKey =
@@ -563,47 +643,75 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
   };
 
   const handleApply = async (): Promise<void> => {
-    if (activeProposal === null || checkedIds.length === 0 || submitting) {
+    if (activeProposal === null || checkedIds.length === 0 || submitting || submittingRef.current) {
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorText(null);
-    const res = await client.applyProposal(
-      activeProposal.id,
-      checkedIds,
-      activeProposal.baseRevision,
-    );
-    setSubmitting(false);
-    if (!res.ok) {
-      setErrorText(formatFailureMessage(res, copy));
-      return;
-    }
-    const updated = res.value.proposal;
-    setProposals((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    setSelectedByProposal((prev) => ({
-      ...prev,
-      [updated.id]: selectableItemIdsOf(updated),
-    }));
-    if (updated.status === 'applied' || updated.status === 'partially-applied') {
-      props.onResolved?.({ proposalId: updated.id, status: updated.status });
+    try {
+      const res = await client.applyProposal(
+        activeProposal.id,
+        checkedIds,
+        activeProposal.baseRevision,
+      );
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setErrorText(formatFailureMessage(res, copyRef.current));
+        return;
+      }
+      const updated = res.value.proposal;
+      setProposals((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      setSelectedByProposal((prev) => ({
+        ...prev,
+        [updated.id]: selectableItemIdsOf(updated),
+      }));
+      if (updated.status === 'applied' || updated.status === 'partially-applied') {
+        props.onResolved?.({ proposalId: updated.id, status: updated.status });
+      }
+    } catch {
+      if (aliveRef.current) {
+        setErrorText(copyRef.current.errGeneric);
+      }
+    } finally {
+      submittingRef.current = false;
+      if (aliveRef.current) {
+        setSubmitting(false);
+      }
     }
   };
 
   const handleDiscard = async (): Promise<void> => {
-    if (activeProposal === null || submitting) {
+    if (activeProposal === null || submitting || submittingRef.current) {
       return;
     }
+    submittingRef.current = true;
     setSubmitting(true);
     setErrorText(null);
-    const res = await client.discardProposal(activeProposal.id);
-    setSubmitting(false);
-    if (!res.ok) {
-      setErrorText(formatFailureMessage(res, copy));
-      return;
+    try {
+      const res = await client.discardProposal(activeProposal.id);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setErrorText(formatFailureMessage(res, copyRef.current));
+        return;
+      }
+      const updated = res.value.proposal;
+      setProposals((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      props.onResolved?.({ proposalId: updated.id, status: 'discarded' });
+    } catch {
+      if (aliveRef.current) {
+        setErrorText(copyRef.current.errGeneric);
+      }
+    } finally {
+      submittingRef.current = false;
+      if (aliveRef.current) {
+        setSubmitting(false);
+      }
     }
-    const updated = res.value.proposal;
-    setProposals((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    props.onResolved?.({ proposalId: updated.id, status: 'discarded' });
   };
 
   const activePreview =
@@ -626,6 +734,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
     <section
       ref={drawerRef}
       className={rootClassName}
+      data-diff-mode={diffMode}
       data-psb="proposals-drawer"
       aria-label={copy.drawerAria}
       aria-modal={shellMode === 'drawer' ? 'true' : undefined}
@@ -655,9 +764,12 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                       key={proposal.id}
                       type="button"
                       className={`psb-proposals-item-btn${active ? ' is-active' : ''}`}
+                      disabled={submitting}
                       onClick={() => {
-                        setActiveId(proposal.id);
-                        setErrorText(null);
+                        startTransition(() => {
+                          setActiveId(proposal.id);
+                          setErrorText(null);
+                        });
                       }}
                       data-psb={`proposal-item-${proposal.id}`}
                     >
@@ -685,7 +797,11 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 type="button"
                 className={`psb-proposals-seg-btn${diffMode === 'wipe' ? ' is-active' : ''}`}
                 aria-pressed={diffMode === 'wipe'}
-                onClick={() => setDiffMode('wipe')}
+                onClick={() => {
+                  startTransition(() => {
+                    setDiffMode('wipe');
+                  });
+                }}
                 data-psb="diff-mode-wipe"
               >
                 <SplitDiffIcon size={14} />
@@ -695,7 +811,11 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 type="button"
                 className={`psb-proposals-seg-btn${diffMode === 'split' ? ' is-active' : ''}`}
                 aria-pressed={diffMode === 'split'}
-                onClick={() => setDiffMode('split')}
+                onClick={() => {
+                  startTransition(() => {
+                    setDiffMode('split');
+                  });
+                }}
                 data-psb="diff-mode-split"
               >
                 <ColumnsIcon size={14} />
@@ -705,7 +825,11 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 type="button"
                 className={`psb-proposals-seg-btn${diffMode === 'details' ? ' is-active' : ''}`}
                 aria-pressed={diffMode === 'details'}
-                onClick={() => setDiffMode('details')}
+                onClick={() => {
+                  startTransition(() => {
+                    setDiffMode('details');
+                  });
+                }}
                 data-psb="diff-mode-details"
               >
                 <FileTextIcon size={14} />
@@ -726,7 +850,11 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     type="button"
                     className={`psb-proposals-seg-btn${viewport === 'desktop' ? ' is-active' : ''}`}
                     aria-pressed={viewport === 'desktop'}
-                    onClick={() => setViewport('desktop')}
+                    onClick={() => {
+                      startTransition(() => {
+                        setViewport('desktop');
+                      });
+                    }}
                     data-psb="diff-vp-desktop"
                   >
                     <DesktopIcon size={14} />
@@ -736,7 +864,11 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     type="button"
                     className={`psb-proposals-seg-btn${viewport === 'mobile' ? ' is-active' : ''}`}
                     aria-pressed={viewport === 'mobile'}
-                    onClick={() => setViewport('mobile')}
+                    onClick={() => {
+                      startTransition(() => {
+                        setViewport('mobile');
+                      });
+                    }}
                     data-psb="diff-vp-mobile"
                   >
                     <MobileIcon size={14} />
@@ -746,14 +878,18 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               )}
 
               {props.onClose !== undefined ? (
-                <button
-                  type="button"
-                  className="psb-proposals-btn psb-proposals-btn--sm"
-                  onClick={props.onClose}
-                  data-psb="proposals-close"
-                >
-                  <span>{copy.closeBtn}</span>
-                </button>
+                <Tooltip content={copy.closeBtn}>
+                  <button
+                    aria-label={copy.closeBtn}
+                    type="button"
+                    className="psb-proposals-btn psb-proposals-btn--sm psb-proposals-btn--icon"
+                    disabled={submitting}
+                    onClick={props.onClose}
+                    data-psb="proposals-close"
+                  >
+                    <CloseIcon size={16} />
+                  </button>
+                </Tooltip>
               ) : null}
             </div>
           </div>
@@ -819,7 +955,7 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                               </span>
                             )}
                             <span
-                              className={`psb-proposals-tag${applied || checked ? ' is-ok' : ''}`}
+                              className={`psb-proposals-tag${applied || checked ? ' is-settled' : ''}`}
                             >
                               {selectionLabel}
                             </span>
@@ -867,27 +1003,29 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                 data-psb="diff-wipe-shell"
               >
                 <div className="psb-wipe-label-strip" data-psb="diff-wipe-label-strip">
-                  <span className="psb-wipe-tag psb-wipe-tag--left">{copy.afterTitle}</span>
-                  <span className="psb-wipe-tag psb-wipe-tag--right">{copy.beforeTitle}</span>
+                  <span className="psb-wipe-tag psb-wipe-tag--left">{copy.beforeTitle}</span>
+                  <span className="psb-wipe-tag psb-wipe-tag--right">{copy.afterTitle}</span>
                 </div>
                 <div className="psb-wipe-frame">
-                  <div className="psb-wipe-layer">
+                  <div className="psb-wipe-layer" data-psb="diff-wipe-after">
                     <iframe
                       className="psb-proposal-iframe"
-                      title={copy.beforeTitle}
-                      srcDoc={beforeHtml}
+                      onLoad={bindPreviewIframeEscape('wipe-after')}
+                      title={copy.afterTitle}
+                      srcDoc={afterHtml}
                       sandbox="allow-same-origin"
                     />
                   </div>
                   <div
-                    className="psb-wipe-after"
+                    className="psb-wipe-before"
                     style={{ clipPath: `inset(0 ${String(100 - wipePercent)}% 0 0)` }}
-                    data-psb="diff-wipe-after"
+                    data-psb="diff-wipe-before"
                   >
                     <iframe
                       className="psb-proposal-iframe"
-                      title={copy.afterTitle}
-                      srcDoc={afterHtml}
+                      onLoad={bindPreviewIframeEscape('wipe-before')}
+                      title={copy.beforeTitle}
+                      srcDoc={beforeHtml}
                       sandbox="allow-same-origin"
                     />
                   </div>
@@ -910,27 +1048,33 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               </div>
             ) : (
               <div
-                className={`psb-diff-shell${viewport === 'mobile' ? ' is-mobile' : ''}`}
+                className={`psb-diff-shell is-split${viewport === 'mobile' ? ' is-mobile' : ''}`}
                 data-psb="diff-split-shell"
               >
-                <div className="psb-split-grid">
+                <div className="psb-split-grid" ref={splitGridRef}>
                   <div className="psb-split-col">
                     <div className="psb-split-label">{copy.beforeTitle}</div>
-                    <iframe
-                      className="psb-proposal-iframe"
-                      title={copy.beforeTitle}
-                      srcDoc={beforeHtml}
-                      sandbox="allow-same-origin"
-                    />
+                    <div className="psb-split-viewport">
+                      <iframe
+                        className="psb-proposal-iframe"
+                        onLoad={bindPreviewIframeEscape('split-before')}
+                        title={copy.beforeTitle}
+                        srcDoc={beforeHtml}
+                        sandbox="allow-same-origin"
+                      />
+                    </div>
                   </div>
                   <div className="psb-split-col">
                     <div className="psb-split-label">{copy.afterTitle}</div>
-                    <iframe
-                      className="psb-proposal-iframe"
-                      title={copy.afterTitle}
-                      srcDoc={afterHtml}
-                      sandbox="allow-same-origin"
-                    />
+                    <div className="psb-split-viewport">
+                      <iframe
+                        className="psb-proposal-iframe"
+                        onLoad={bindPreviewIframeEscape('split-after')}
+                        title={copy.afterTitle}
+                        srcDoc={afterHtml}
+                        sandbox="allow-same-origin"
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -962,15 +1106,28 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
                     ? ` · ${copy.statusDiscarded}`
                     : '';
                 return (
-                  <label key={item.id} className="psb-check-card">
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={locked}
-                      onChange={(e) => toggleItem(activeProposal.id, item.id, e.target.checked)}
+                  <label
+                    key={item.id}
+                    className="psb-check-card psb-checkbox"
+                    data-disabled={locked ? 'true' : undefined}
+                  >
+                    <button
+                      aria-checked={checked}
+                      className="psb-checkbox-root"
+                      data-checked={checked ? '' : undefined}
                       data-psb={`proposal-check-${item.id}`}
-                    />
-                    <div>
+                      disabled={locked}
+                      onClick={() => toggleItem(activeProposal.id, item.id, !checked)}
+                      role="checkbox"
+                      type="button"
+                    >
+                      {checked ? (
+                        <span className="psb-checkbox-indicator" data-checked="">
+                          <CheckIcon size={12} />
+                        </span>
+                      ) : null}
+                    </button>
+                    <div className="psb-checkbox-label">
                       <div className="psb-check-title">{item.title}</div>
                       <div className="psb-check-meta">{`${baseMeta}${statusSuffix}`}</div>
                     </div>
@@ -989,6 +1146,16 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
           <div className="psb-proposals-foot">
             <button
               type="button"
+              className="psb-proposals-btn psb-proposals-btn--warn"
+              disabled={!canAct || submitting}
+              onClick={() => void handleDiscard()}
+              data-psb="proposal-discard-btn"
+            >
+              <CloseIcon size={14} />
+              <span>{copy.discardBtn}</span>
+            </button>
+            <button
+              type="button"
               className="psb-proposals-btn psb-proposals-btn--primary"
               disabled={!canAct || checkedCount === 0 || submitting}
               onClick={() => void handleApply()}
@@ -997,16 +1164,6 @@ export function ProposalsDrawer(props: ProposalsDrawerProps): ReactElement | nul
               <CheckIcon size={14} />
               <span>{copy.applyBtn}</span>
               <span className="psb-proposals-btn-count">{checkedCount}</span>
-            </button>
-            <button
-              type="button"
-              className="psb-proposals-btn psb-proposals-btn--warn"
-              disabled={!canAct || submitting}
-              onClick={() => void handleDiscard()}
-              data-psb="proposal-discard-btn"
-            >
-              <CloseIcon size={14} />
-              <span>{copy.discardBtn}</span>
             </button>
           </div>
         </aside>

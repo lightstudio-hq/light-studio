@@ -2,7 +2,7 @@ import { catalogBlockForInstance } from './block-editor-model.js';
 import { useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { PageLayout } from '@psb/core-schema';
-import { ConfirmDialog } from '@psb/ui-kit';
+import { ConfirmDialog, GripIcon } from '@psb/ui-kit';
 import { messages, useUiLanguage } from '../../app/messages.js';
 import type { BlockManifestView } from './block-editor-model.js';
 import { blockText, localizedName } from './block-editor-messages.js';
@@ -24,6 +24,7 @@ export function BlockList(props: {
   const bt = boardText(lang);
   const duplicateLabel = messages.pages.builder.duplicate;
   const dragging = useRef<number | null>(null);
+  const [draggingIndex, setDraggingIndex] = useState<number | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<{
     readonly index: number;
     readonly label: string;
@@ -45,21 +46,28 @@ export function BlockList(props: {
           return (
             <li
               key={block.instanceId}
+              data-dragging={draggingIndex === index ? 'true' : undefined}
               data-selected={selected}
               draggable={!disabled}
               onDragStart={() => {
                 if (disabled) return;
                 dragging.current = index;
+                setDraggingIndex(index);
               }}
               onDragOver={(event) => {
                 if (!disabled) event.preventDefault();
               }}
               onDrop={(event) => {
                 event.preventDefault();
-                if (!disabled && dragging.current !== null) {
+                if (!disabled && dragging.current !== null && dragging.current !== index) {
                   props.onMove(dragging.current, index);
                 }
                 dragging.current = null;
+                setDraggingIndex(null);
+              }}
+              onDragEnd={() => {
+                dragging.current = null;
+                setDraggingIndex(null);
               }}
             >
               <button
@@ -73,12 +81,16 @@ export function BlockList(props: {
                   if (!event.ctrlKey || (event.key !== 'ArrowUp' && event.key !== 'ArrowDown')) {
                     return;
                   }
+                  const nextIndex = index + (event.key === 'ArrowUp' ? -1 : 1);
+                  if (nextIndex < 0 || nextIndex >= props.blocks.length) {
+                    return;
+                  }
                   event.preventDefault();
-                  props.onMove(index, index + (event.key === 'ArrowUp' ? -1 : 1));
+                  props.onMove(index, nextIndex);
                 }}
               >
                 <span aria-hidden="true" className="psb-block-row-grip">
-                  ⠿
+                  <GripIcon size={14} />
                 </span>
                 <span className="psb-block-row-num">{String(index + 1).padStart(2, '0')}</span>
                 <span className="psb-block-row-label">{label}</span>

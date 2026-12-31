@@ -15,6 +15,7 @@ export interface CommandPaletteItem {
 export interface PaletteCopy {
   readonly title: string;
   readonly placeholder: string;
+  readonly clearBtn: string;
   readonly closeBtn: string;
   readonly empty: string;
   readonly kindLabels: Readonly<Record<CommandPaletteItem['kind'], string>>;
@@ -37,6 +38,7 @@ export const PALETTE_COPY: Readonly<Record<Locale, PaletteCopy>> = {
   'zh-CN': {
     title: '快捷跳转',
     placeholder: '搜索入口、页面、作品或合集…',
+    clearBtn: '清空搜索',
     closeBtn: '关闭',
     empty: '无匹配结果',
     kindLabels: {
@@ -62,6 +64,7 @@ export const PALETTE_COPY: Readonly<Record<Locale, PaletteCopy>> = {
   'zh-TW': {
     title: '快速跳轉',
     placeholder: '搜尋入口、頁面、作品或合集…',
+    clearBtn: '清除搜尋',
     closeBtn: '關閉',
     empty: '無相符結果',
     kindLabels: {
@@ -87,6 +90,7 @@ export const PALETTE_COPY: Readonly<Record<Locale, PaletteCopy>> = {
   en: {
     title: 'Quick Jump',
     placeholder: 'Search views, pages, works, or collections…',
+    clearBtn: 'Clear search',
     closeBtn: 'Close',
     empty: 'No matching items',
     kindLabels: {
@@ -112,6 +116,7 @@ export const PALETTE_COPY: Readonly<Record<Locale, PaletteCopy>> = {
   ja: {
     title: 'クイック移動',
     placeholder: '画面・ページ・作品・コレクションを検索…',
+    clearBtn: '検索をクリア',
     closeBtn: '閉じる',
     empty: '一致する項目はありません',
     kindLabels: {
@@ -223,6 +228,18 @@ export function buildCommandPaletteItems(input: {
   return items;
 }
 
+export function stepCommandPaletteIndex(
+  currentIndex: number,
+  delta: 1 | -1,
+  length: number,
+): number {
+  if (length <= 0) {
+    return 0;
+  }
+  const clamped = Math.max(0, Math.min(currentIndex, length - 1));
+  return (clamped + delta + length) % length;
+}
+
 export function filterCommandPaletteItems(
   items: readonly CommandPaletteItem[],
   query: string,
@@ -237,4 +254,81 @@ export function filterCommandPaletteItems(
         item.label.toLowerCase().includes(normalized) || item.id.toLowerCase().includes(normalized),
     )
     .slice(0, 40);
+}
+
+const OPEN_NATIVE_DIALOG_SELECTOR = 'dialog[open]:not([hidden]):not([data-closed])';
+
+const COMMAND_PALETTE_BLOCKING_OVERLAY_SELECTOR = [
+  OPEN_NATIVE_DIALOG_SELECTOR,
+  '[role="dialog"][aria-modal="true"]:not([hidden]):not([data-closed]):not([data-ending-style]):not([aria-hidden="true"])',
+  '[role="dialog"][data-open]:not([hidden]):not([data-closed]):not([data-ending-style]):not([data-open="false"]):not([aria-hidden="true"])',
+  '[role="alertdialog"][aria-modal="true"]:not([hidden]):not([data-closed]):not([data-ending-style]):not([aria-hidden="true"])',
+  '[role="alertdialog"][data-open]:not([hidden]):not([data-closed]):not([data-ending-style]):not([data-open="false"]):not([aria-hidden="true"])',
+  '.psb-select-popup[data-open]:not([hidden]):not([data-closed]):not([data-ending-style]):not([data-open="false"])',
+  '.psb-row-menu-list[data-open]:not([hidden]):not([data-closed]):not([data-ending-style]):not([data-open="false"])',
+  '[role="listbox"][data-open]:not([hidden]):not([data-closed]):not([data-ending-style]):not([data-open="false"])',
+  '[role="menu"][data-open]:not([hidden]):not([data-closed]):not([data-ending-style]):not([data-open="false"])',
+].join(', ');
+
+function isVisibleOverlayElement(el: Element): boolean {
+  if (
+    el.hasAttribute('hidden') ||
+    el.hasAttribute('data-closed') ||
+    el.hasAttribute('data-ending-style') ||
+    (typeof el.getAttribute === 'function' &&
+      (el.getAttribute('data-open') === 'false' || el.getAttribute('aria-hidden') === 'true'))
+  ) {
+    return false;
+  }
+  if (
+    typeof el.closest === 'function' &&
+    el.closest('[hidden], [data-closed], [inert], [aria-hidden="true"]') !== null
+  ) {
+    return false;
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    try {
+      const style = window.getComputedStyle(el);
+      if (style.display === 'none' || style.visibility === 'hidden') {
+        return false;
+      }
+    } catch {
+      // 测试环境中若非真实 Element 节点则跳过样式计算
+    }
+  }
+  return true;
+}
+
+export function hasOpenNativeDialog(
+  doc: Document | undefined = typeof document === 'undefined' ? undefined : document,
+): boolean {
+  if (doc === undefined) {
+    return false;
+  }
+  const dialogs = doc.querySelectorAll(OPEN_NATIVE_DIALOG_SELECTOR);
+  for (const el of dialogs) {
+    if (isVisibleOverlayElement(el)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 判定当前 DOM 中是否存在真正处于开态且可见的模态或 Base UI 浮层（用于 `Ctrl/Cmd+K` 互斥拦截）。
+ * 显式排除 Base UI 关闭后仍驻留 DOM 的 `[data-closed]` / 祖先 `[hidden]` 节点，防止关闭下拉后永久锁死快捷跳转。
+ */
+export function hasBlockingOverlayForCommandPalette(
+  doc: Document | undefined = typeof document === 'undefined' ? undefined : document,
+): boolean {
+  if (doc === undefined) {
+    return false;
+  }
+  const candidates = doc.querySelectorAll(COMMAND_PALETTE_BLOCKING_OVERLAY_SELECTOR);
+  for (const el of candidates) {
+    if (isVisibleOverlayElement(el)) {
+      return true;
+    }
+  }
+  return false;
 }

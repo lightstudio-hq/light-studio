@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
-  CheckIcon,
   CloudSyncIcon,
   ConfirmDialog,
   DatabaseIcon,
@@ -10,10 +9,14 @@ import {
   InlineAlert,
   KeyIcon,
   LockIcon,
-  PulseIcon,
+  SaveIcon,
+  SearchCheckIcon,
   Select,
   TrashIcon,
+  formatDateTime,
   useFluidTabIndicator,
+  useScrollEdgeFade,
+  useTablistKeyboard,
 } from '@psb/ui-kit';
 
 import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
@@ -74,6 +77,21 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
     activeSelector: '[aria-selected="true"]',
     layoutKey: lang,
   });
+  const platformFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: platformTabsFluid.containerRef,
+    layoutKey: `${lang}:${props.platform}`,
+  });
+  const cfEnvGroupRef = useRef<HTMLDivElement | null>(null);
+  const ghDirGroupRef = useRef<HTMLDivElement | null>(null);
+  useTablistKeyboard(cfEnvGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: '[role="radio"]',
+  });
+  useTablistKeyboard(ghDirGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: '[role="radio"]',
+  });
 
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const busy =
@@ -130,7 +148,11 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
 
         {props.readOnly ? <InlineAlert tone="warning">{copy.readOnlyNotice}</InlineAlert> : null}
 
-        <div {...platformTabsFluid.railProps} className="pub-sync-platforms" role="tablist">
+        <div
+          {...platformTabsFluid.railProps}
+          className={`pub-sync-platforms ${platformFade.className}`}
+          role="tablist"
+        >
           {platformTabsFluid.indicator}
           {platforms.map((p) => {
             const active = props.platform === p;
@@ -142,7 +164,9 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                 data-psb={`deploy-platform-${p}`}
                 key={p}
                 onClick={() => {
-                  props.onSelectPlatform(p);
+                  startTransition(() => {
+                    props.onSelectPlatform(p);
+                  });
                 }}
                 role="tab"
                 title={copy.platformLabels[p]}
@@ -175,7 +199,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-cf-proj`}
                   onChange={(e) => props.onChangeForm({ cfProjectName: e.target.value })}
-                  placeholder="light-studio-site"
+                  placeholder={copy.fields.cfProjectNamePlaceholder}
                   type="text"
                   value={props.form.cfProjectName}
                 />
@@ -212,6 +236,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                 <div
                   aria-labelledby={`${uid}-cf-env-label`}
                   className="pub-sync-seg"
+                  ref={cfEnvGroupRef}
                   role="radiogroup"
                 >
                   {(
@@ -231,6 +256,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                       key={opt.id}
                       onClick={() => props.onChangeForm({ cfEnvironment: opt.id })}
                       role="radio"
+                      tabIndex={props.form.cfEnvironment === opt.id ? 0 : -1}
                       type="button"
                     >
                       {opt.label}
@@ -244,7 +270,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-cf-dom`}
                   onChange={(e) => props.onChangeForm({ cfCustomDomain: e.target.value })}
-                  placeholder="photos.example.com"
+                  placeholder={copy.fields.customDomainPlaceholder}
                   type="text"
                   value={props.form.cfCustomDomain}
                 />
@@ -306,6 +332,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                 <div
                   aria-labelledby={`${uid}-gh-dir-label`}
                   className="pub-sync-seg"
+                  ref={ghDirGroupRef}
                   role="radiogroup"
                 >
                   {(
@@ -325,6 +352,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                       key={opt.id}
                       onClick={() => props.onChangeForm({ ghPublishDir: opt.id })}
                       role="radio"
+                      tabIndex={props.form.ghPublishDir === opt.id ? 0 : -1}
                       type="button"
                     >
                       {opt.label}
@@ -338,7 +366,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-gh-dom`}
                   onChange={(e) => props.onChangeForm({ ghCustomDomain: e.target.value })}
-                  placeholder="photos.example.com"
+                  placeholder={copy.fields.customDomainPlaceholder}
                   type="text"
                   value={props.form.ghCustomDomain}
                 />
@@ -354,7 +382,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-oss-reg`}
                   onChange={(e) => props.onChangeForm({ ossRegion: e.target.value })}
-                  placeholder="cn-hongkong"
+                  placeholder={copy.fields.ossRegionPlaceholder}
                   type="text"
                   value={props.form.ossRegion}
                 />
@@ -385,7 +413,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   disabled={props.readOnly || props.syncing}
                   id={`${uid}-oss-dom`}
                   onChange={(e) => props.onChangeForm({ ossCustomDomain: e.target.value })}
-                  placeholder="gallery.example.com"
+                  placeholder={copy.fields.customDomainPlaceholder}
                   type="text"
                   value={props.form.ossCustomDomain}
                 />
@@ -402,7 +430,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
             onClick={props.onSaveTarget}
             type="button"
           >
-            <CheckIcon size={14} />
+            <SaveIcon size={14} />
             <span>{copy.vault.saveTargetBtn}</span>
           </button>
         </div>
@@ -550,7 +578,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
             onClick={props.onCheckPlan}
             type="button"
           >
-            <PulseIcon size={14} />
+            <SearchCheckIcon size={14} />
             <span>{props.planning ? copy.actions.checkingPlan : copy.actions.checkPlanBtn}</span>
           </button>
 
@@ -691,7 +719,7 @@ export function DeploySyncView(props: DeploySyncViewProps): ReactElement {
                   <li className="pub-release-row" key={entry.id}>
                     <div className="pub-release-meta">
                       <span className="pub-release-time">
-                        {entry.publishedAt.slice(0, 19).replace('T', ' ')}
+                        {formatDateTime(entry.publishedAt, { seconds: true }) || entry.publishedAt}
                       </span>
                       <a href={entry.url} rel="noreferrer" target="_blank">
                         {entry.url}
@@ -850,9 +878,14 @@ export function DeploySyncSection(props: {
   const pollTimerRef = useRef<number | null>(null);
   const aliveRef = useRef(true);
   const planSeqRef = useRef(0);
+  const overviewSeqRef = useRef(0);
+  const vaultSeqRef = useRef(0);
   const formDirtyRef = useRef(false);
   const targetBusyRef = useRef(false);
   const secretBusyRef = useRef(false);
+  const planningBusyRef = useRef(false);
+  const syncBusyRef = useRef(false);
+  const clearSnapshotsBusyRef = useRef(false);
 
   const preflight = preflightState?.epoch === currentEpoch ? preflightState.value : null;
   const plan = planState?.epoch === currentEpoch ? planState.value : null;
@@ -885,10 +918,11 @@ export function DeploySyncSection(props: {
 
   const refreshOverview = useCallback((): void => {
     if (props.isServerMode) return;
+    const seq = ++overviewSeqRef.current;
     void props.client
       .deployOverview()
       .then((res) => {
-        if (res.ok && aliveRef.current) {
+        if (res.ok && aliveRef.current && seq === overviewSeqRef.current) {
           setOverview(res.value);
           if (!formDirtyRef.current) {
             setForm((prev) => applyOverviewTargetsToForm(res.value.targets.targets, prev));
@@ -900,10 +934,11 @@ export function DeploySyncSection(props: {
 
   const refreshVault = useCallback((): void => {
     if (desktop?.deployVaultStatus === undefined) return;
+    const seq = ++vaultSeqRef.current;
     void desktop
       .deployVaultStatus()
       .then((status) => {
-        if (!aliveRef.current) return;
+        if (!aliveRef.current || seq !== vaultSeqRef.current) return;
         setEncryptionAvailable(status.encryptionAvailable);
         const map: Record<string, { readonly maskedHint: string }> = {};
         for (const [k, v] of Object.entries(status.profiles)) {
@@ -922,6 +957,7 @@ export function DeploySyncSection(props: {
   const pollUntilTaskDone = useCallback(
     (taskId: string): void => {
       const check = (id: string): void => {
+        clearPollTimer();
         void props.client
           .deployTaskStatus(id)
           .then((res) => {
@@ -931,6 +967,7 @@ export function DeploySyncSection(props: {
             if (!res.ok) {
               clearPollTimer();
               activeTaskIdRef.current = null;
+              syncBusyRef.current = false;
               setSyncing(false);
               setSyncProgress(null);
               setActionError(resolveDeployActionError(res, copy.errors.pollLost, copy));
@@ -940,6 +977,7 @@ export function DeploySyncSection(props: {
             if (val.status === 'done') {
               clearPollTimer();
               activeTaskIdRef.current = null;
+              syncBusyRef.current = false;
               setSyncing(false);
               setSyncProgress(null);
               setLastResult(val.result);
@@ -959,6 +997,7 @@ export function DeploySyncSection(props: {
             }
             clearPollTimer();
             activeTaskIdRef.current = null;
+            syncBusyRef.current = false;
             setSyncing(false);
             setSyncProgress(null);
             setActionError(copy.errors.pollLost);
@@ -1113,6 +1152,10 @@ export function DeploySyncSection(props: {
   };
 
   const handleCheckPlan = (): void => {
+    if (planningBusyRef.current || planning || syncing || syncBusyRef.current || props.readOnly) {
+      return;
+    }
+    planningBusyRef.current = true;
     const seq = ++planSeqRef.current;
     setPlanning(true);
     setActionError(null);
@@ -1155,14 +1198,21 @@ export function DeploySyncSection(props: {
         setPlanState(null);
         setActionError(copy.errors.planFailed);
       } finally {
-        if (aliveRef.current && planSeqRef.current === seq) {
-          setPlanning(false);
+        if (planSeqRef.current === seq) {
+          planningBusyRef.current = false;
+          if (aliveRef.current) {
+            setPlanning(false);
+          }
         }
       }
     })();
   };
 
   const handleConfirmSync = (): void => {
+    if (syncBusyRef.current || syncing || props.readOnly) {
+      return;
+    }
+    syncBusyRef.current = true;
     setDiffConfirmOpen(false);
     setSyncing(true);
     setLastActionKind('sync');
@@ -1173,7 +1223,10 @@ export function DeploySyncSection(props: {
     void (async () => {
       try {
         const res = await runViaDesktopVault('sync');
-        if (!aliveRef.current) return;
+        if (!aliveRef.current) {
+          syncBusyRef.current = false;
+          return;
+        }
         if (res.ok && typeof res.value === 'object' && res.value !== null) {
           const taskId = (res.value as { readonly taskId?: string }).taskId;
           if (typeof taskId === 'string') {
@@ -1187,10 +1240,12 @@ export function DeploySyncSection(props: {
             return;
           }
         }
+        syncBusyRef.current = false;
         setSyncing(false);
         setSyncProgress(null);
         setActionError(resolveDeployActionError(res, copy.errors.syncStartFailed, copy));
       } catch {
+        syncBusyRef.current = false;
         if (!aliveRef.current) return;
         setSyncing(false);
         setSyncProgress(null);
@@ -1200,6 +1255,9 @@ export function DeploySyncSection(props: {
   };
 
   const handleConfirmRollback = (): void => {
+    if (syncBusyRef.current || syncing || props.readOnly) {
+      return;
+    }
     const entry = rollbackTarget;
     setRollbackTarget(null);
     if (entry === null) return;
@@ -1208,6 +1266,7 @@ export function DeploySyncSection(props: {
       setActionError(copy.errors.rollbackStartFailed);
       return;
     }
+    syncBusyRef.current = true;
     setSyncing(true);
     setLastActionKind('rollback');
     setActionError(null);
@@ -1218,6 +1277,7 @@ export function DeploySyncSection(props: {
       try {
         const rbKey = vaultProfileKey(props.projectRoot, entryTarget.platform);
         if (desktop?.deployRunWithSecret === undefined) {
+          syncBusyRef.current = false;
           setSyncing(false);
           setSyncProgress(null);
           return;
@@ -1242,7 +1302,10 @@ export function DeploySyncSection(props: {
           readonly usage?: Readonly<{ readonly arg?: string; readonly expected?: string }>;
           readonly message?: string;
         };
-        if (!aliveRef.current) return;
+        if (!aliveRef.current) {
+          syncBusyRef.current = false;
+          return;
+        }
         if (res.ok && typeof res.value?.taskId === 'string') {
           activeTaskIdRef.current = res.value.taskId;
           const tid = res.value.taskId;
@@ -1254,10 +1317,12 @@ export function DeploySyncSection(props: {
           }, 800);
           return;
         }
+        syncBusyRef.current = false;
         setSyncing(false);
         setSyncProgress(null);
         setActionError(resolveDeployActionError(res, copy.errors.rollbackStartFailed, copy));
       } catch {
+        syncBusyRef.current = false;
         if (!aliveRef.current) return;
         setSyncing(false);
         setSyncProgress(null);
@@ -1267,6 +1332,10 @@ export function DeploySyncSection(props: {
   };
 
   const handleClearSnapshots = (): void => {
+    if (clearSnapshotsBusyRef.current || props.readOnly) {
+      return;
+    }
+    clearSnapshotsBusyRef.current = true;
     setClearSnapshotsConfirmOpen(false);
     setActionError(null);
     void props.client
@@ -1282,6 +1351,9 @@ export function DeploySyncSection(props: {
       .catch(() => {
         if (!aliveRef.current) return;
         setActionError(copy.errors.clearSnapshotsFailed);
+      })
+      .finally(() => {
+        clearSnapshotsBusyRef.current = false;
       });
   };
 
@@ -1302,6 +1374,7 @@ export function DeploySyncSection(props: {
       onCancelRollback={() => setRollbackTarget(null)}
       onChangeForm={(patch) => {
         planSeqRef.current += 1;
+        planningBusyRef.current = false;
         setPlanning(false);
         formDirtyRef.current = true;
         setForm((prev) => ({ ...prev, ...patch }));
@@ -1323,6 +1396,7 @@ export function DeploySyncSection(props: {
       onSaveTarget={handleSaveTarget}
       onSelectPlatform={(next) => {
         planSeqRef.current += 1;
+        planningBusyRef.current = false;
         setPlanning(false);
         setPlatform(next);
         setPlanState(null);

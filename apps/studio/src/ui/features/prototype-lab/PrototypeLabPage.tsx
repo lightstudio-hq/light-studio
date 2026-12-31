@@ -6,8 +6,40 @@
 
 import '../../styles/prototype-lab.css';
 
-import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ESCAPE_LAYER_PRIORITY, useEscapeLayer, useFluidTabIndicator } from '@psb/ui-kit';
+import {
+  type ReactElement,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import {
+  AlertCircleIcon,
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CheckIcon,
+  CircleIcon,
+  ClipboardCheckIcon,
+  CloseIcon,
+  DesktopIcon,
+  ESCAPE_LAYER_PRIORITY,
+  EyeIcon,
+  MaximizeIcon,
+  MobileIcon,
+  MoonIcon,
+  PlusIcon,
+  SparklesIcon,
+  SunIcon,
+  SwapIcon,
+  Tooltip,
+  TrashIcon,
+  WandIcon,
+  useEscapeLayer,
+  useFluidTabIndicator,
+  useScrollEdgeFade,
+} from '@psb/ui-kit';
 
 import {
   createPrototypeClient,
@@ -17,24 +49,9 @@ import {
   type PrototypePreviewMotionView,
   type PrototypePreviewToneView,
 } from '../../data/prototype-client.js';
-import {
-  CheckIcon,
-  ClipboardCheckIcon,
-  DesktopIcon,
-  EyeIcon,
-  MobileIcon,
-  MoonIcon,
-  PlusIcon,
-  SparklesIcon,
-  SunIcon,
-  SwapIcon,
-  TrashIcon,
-  WandIcon,
-} from '@psb/ui-kit';
-
 import { useUiLanguage } from '../../i18n/locale-store.js';
 import type { Locale } from '../../app/messages.js';
-import { getPrototypeLabCopy } from './prototype-lab-copy.js';
+import { getPrototypeLabCopy, resolvePrototypeTitle } from './prototype-lab-copy.js';
 import { useDialogFocus } from '../../hooks/use-dialog-focus.js';
 
 export interface PrototypeLabPageProps {
@@ -103,21 +120,21 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
 
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const deleteModalRef = useRef<HTMLDivElement | null>(null);
-  useDialogFocus(deleteModalRef, confirmDeleteOpen);
-
-  useEscapeLayer(confirmDeleteOpen, ESCAPE_LAYER_PRIORITY.modal, () => {
-    if (!busy) {
-      setConfirmDeleteOpen(false);
-    }
-    return true;
-  });
+  const deleteBackdropDownInsideRef = useRef(false);
   const [prototypes, setPrototypes] = useState<readonly PrototypeManifestView[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [viewport, setViewport] = useState<ViewportMode>('desktop');
   const [tone, setTone] = useState<PrototypePreviewToneView>('dark');
   const [motion, setMotion] = useState<PrototypePreviewMotionView>('normal');
+  const [stageExpanded, setStageExpanded] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement | null>(null);
+  const toolbarFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: toolbarRef,
+    layoutKey: `${uiLang}:${String(stageExpanded)}`,
+  });
   const viewportFluid = useFluidTabIndicator<HTMLDivElement>({
     mode: 'ink-drop',
     activeKey: viewport,
@@ -143,47 +160,79 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
   >({});
   const [stagedByProto, setStagedByProto] = useState<Readonly<Record<string, string>>>({});
   const [feedbackState, setFeedbackState] = useState<{
-    readonly protoId: string;
+    readonly protoId: string | null;
     readonly text: string;
   } | null>(null);
+  const aliveRef = useRef(true);
+  const busyRef = useRef(false);
+  const listSeqRef = useRef(0);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const loadList = useCallback(
     async (preferId?: string | null) => {
-      const res = await client.list();
-      setLoading(false);
-      if (!res.ok) {
-        return;
-      }
-      const list = res.value.prototypes;
-      setPrototypes(list);
-      setSelectedId((prev) => {
-        const target = preferId ?? prev;
-        if (target !== null && list.some((p) => p.id === target)) {
-          return target;
+      const seq = ++listSeqRef.current;
+      try {
+        const res = await client.list();
+        if (!aliveRef.current || seq !== listSeqRef.current) {
+          return;
         }
-        return list[0]?.id ?? null;
-      });
+        setLoading(false);
+        if (!res.ok) {
+          return;
+        }
+        const list = res.value.prototypes;
+        setPrototypes(list);
+        setDeleteTargetId((prev) =>
+          prev !== null && list.some((p) => p.id === prev) ? prev : null,
+        );
+        setSelectedId((prev) => {
+          const target = preferId ?? prev;
+          if (target !== null && list.some((p) => p.id === target)) {
+            return target;
+          }
+          return list[0]?.id ?? null;
+        });
+      } catch {
+        if (aliveRef.current && seq === listSeqRef.current) {
+          setLoading(false);
+        }
+      }
     },
     [client],
   );
 
   useEffect(() => {
-    let active = true;
-    void client.list().then((res) => {
-      if (!active) return;
-      setLoading(false);
-      if (!res.ok) return;
-      const list = res.value.prototypes;
-      setPrototypes(list);
-      setSelectedId((prev) => {
-        if (prev !== null && list.some((p) => p.id === prev)) {
-          return prev;
+    const seq = ++listSeqRef.current;
+    void client
+      .list()
+      .then((res) => {
+        if (!aliveRef.current || seq !== listSeqRef.current) return;
+        setLoading(false);
+        if (!res.ok) return;
+        const list = res.value.prototypes;
+        setPrototypes(list);
+        setDeleteTargetId((prev) =>
+          prev !== null && list.some((p) => p.id === prev) ? prev : null,
+        );
+        setSelectedId((prev) => {
+          if (prev !== null && list.some((p) => p.id === prev)) {
+            return prev;
+          }
+          return list[0]?.id ?? null;
+        });
+      })
+      .catch(() => {
+        if (aliveRef.current && seq === listSeqRef.current) {
+          setLoading(false);
         }
-        return list[0]?.id ?? null;
       });
-    });
     return () => {
-      active = false;
+      listSeqRef.current += 1;
     };
   }, [client]);
 
@@ -191,6 +240,19 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
     () => prototypes.find((p) => p.id === selectedId) ?? null,
     [prototypes, selectedId],
   );
+  const deleteTarget = useMemo(
+    () =>
+      deleteTargetId === null ? null : (prototypes.find((p) => p.id === deleteTargetId) ?? null),
+    [deleteTargetId, prototypes],
+  );
+  const deleteModalOpen = deleteTarget !== null;
+  useDialogFocus(deleteModalRef, deleteModalOpen);
+  useEscapeLayer(deleteModalOpen, ESCAPE_LAYER_PRIORITY.modal, () => {
+    if (!busy && !busyRef.current) {
+      setDeleteTargetId(null);
+    }
+    return true;
+  });
   const selectedRef = useRef<{ readonly id: string | null; readonly updatedAt: string | null }>({
     id: null,
     updatedAt: null,
@@ -204,29 +266,36 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
       return;
     }
     const onStateChanged = (): void => {
-      if (busy) {
+      if (busy || busyRef.current) {
         return;
       }
-      void client.list().then((res) => {
-        if (!res.ok) {
-          return;
-        }
-        const list = res.value.prototypes;
-        const prev = selectedRef.current;
-        setPrototypes(list);
-        setSelectedId((curr) => {
-          if (curr !== null && list.some((p) => p.id === curr)) {
-            return curr;
+      const seq = ++listSeqRef.current;
+      void client
+        .list()
+        .then((res) => {
+          if (!aliveRef.current || seq !== listSeqRef.current || !res.ok) {
+            return;
           }
-          return list[0]?.id ?? null;
-        });
-        if (prev.id !== null) {
-          const updated = list.find((p) => p.id === prev.id);
-          if (updated !== undefined && updated.updatedAt !== prev.updatedAt) {
-            setPreviewRev((rev) => rev + 1);
+          const list = res.value.prototypes;
+          const prev = selectedRef.current;
+          setPrototypes(list);
+          setDeleteTargetId((curr) =>
+            curr !== null && list.some((p) => p.id === curr) ? curr : null,
+          );
+          setSelectedId((curr) => {
+            if (curr !== null && list.some((p) => p.id === curr)) {
+              return curr;
+            }
+            return list[0]?.id ?? null;
+          });
+          if (prev.id !== null) {
+            const updated = list.find((p) => p.id === prev.id);
+            if (updated !== undefined && updated.updatedAt !== prev.updatedAt) {
+              setPreviewRev((rev) => rev + 1);
+            }
           }
-        }
-      });
+        })
+        .catch(() => undefined);
     };
     window.addEventListener('psb:state-changed', onStateChanged);
     return () => {
@@ -236,124 +305,236 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
 
   const report = selected !== null ? (reportsByProto[selected.id] ?? null) : null;
   const feedback =
-    selected !== null && feedbackState?.protoId === selected.id ? feedbackState.text : null;
+    feedbackState === null
+      ? null
+      : feedbackState.protoId === null ||
+          (selected !== null && feedbackState.protoId === selected.id)
+        ? feedbackState.text
+        : null;
   const stagedProposalId =
     selected !== null ? (stagedByProto[selected.id] ?? selected.promotedProposalId ?? null) : null;
 
   const runCheckFor = useCallback(
     async (protoId: string) => {
-      setBusy(true);
-      const res = await client.check(protoId);
-      setBusy(false);
-      if (!res.ok) {
-        setFeedbackState({ protoId, text: copy.checkErrorFallback });
+      if (busyRef.current) {
         return null;
       }
-      setReportsByProto((prev) => ({ ...prev, [protoId]: res.value.report }));
-      return res.value.report;
+      busyRef.current = true;
+      setBusy(true);
+      try {
+        const res = await client.check(protoId);
+        if (!aliveRef.current) {
+          return null;
+        }
+        if (!res.ok) {
+          setFeedbackState({ protoId, text: copy.checkErrorFallback });
+          return null;
+        }
+        setReportsByProto((prev) => ({ ...prev, [protoId]: res.value.report }));
+        return res.value.report;
+      } catch {
+        if (aliveRef.current) {
+          setFeedbackState({ protoId, text: copy.checkErrorFallback });
+        }
+        return null;
+      } finally {
+        busyRef.current = false;
+        if (aliveRef.current) {
+          setBusy(false);
+        }
+      }
     },
     [client, copy.checkErrorFallback],
   );
 
   const handleCreate = async (): Promise<void> => {
-    if (readOnly) return;
+    if (readOnly || busy || busyRef.current) return;
     const newId = nextDraftId(prototypes, Date.now());
+    busyRef.current = true;
     setBusy(true);
     setFeedbackState(null);
-    const res = await client.init({
-      id: newId,
-      title: `${copy.defaultDraftTitle} ${String(prototypes.length + 1)}`,
-      targetPageKinds: ['home'],
-    });
-    setBusy(false);
-    if (!res.ok) {
-      return;
+    try {
+      const res = await client.init({
+        id: newId,
+        title: `${copy.defaultDraftTitle} ${String(prototypes.length + 1)}`,
+        targetPageKinds: ['home'],
+      });
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setFeedbackState({
+          protoId: selected?.id ?? null,
+          text: res.message ?? copy.checkErrorFallback,
+        });
+        return;
+      }
+      await loadList(res.value.protoId);
+      if (aliveRef.current) {
+        setPreviewRev((n) => n + 1);
+      }
+    } catch {
+      if (aliveRef.current) {
+        setFeedbackState({
+          protoId: selected?.id ?? null,
+          text: copy.checkErrorFallback,
+        });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    await loadList(res.value.protoId);
-    setPreviewRev((n) => n + 1);
   };
 
   const handleAutoFix = async (): Promise<void> => {
-    if (selected === null || readOnly) return;
+    if (selected === null || readOnly || busy || busyRef.current) return;
+    const targetId = selected.id;
+    busyRef.current = true;
     setBusy(true);
     setFeedbackState(null);
-    const res = await client.autoFix(selected.id);
-    setBusy(false);
-    if (!res.ok) {
-      setFeedbackState({ protoId: selected.id, text: copy.checkErrorFallback });
-      return;
+    try {
+      const res = await client.autoFix(targetId);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setFeedbackState({ protoId: targetId, text: copy.checkErrorFallback });
+        return;
+      }
+      setReportsByProto((prev) => ({ ...prev, [targetId]: res.value.report }));
+      setPreviewRev((n) => n + 1);
+      if (res.value.autoFixed) {
+        setFeedbackState({ protoId: targetId, text: copy.autoFixedNotice });
+      }
+      await loadList(targetId);
+    } catch {
+      if (aliveRef.current) {
+        setFeedbackState({ protoId: targetId, text: copy.checkErrorFallback });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    setReportsByProto((prev) => ({ ...prev, [selected.id]: res.value.report }));
-    setPreviewRev((n) => n + 1);
-    if (res.value.autoFixed) {
-      setFeedbackState({ protoId: selected.id, text: copy.autoFixedNotice });
-    }
-    await loadList(selected.id);
   };
 
   const handlePromote = async (): Promise<void> => {
-    if (selected === null || readOnly) return;
+    if (selected === null || readOnly || busy || busyRef.current) return;
+    const targetId = selected.id;
+    busyRef.current = true;
     setBusy(true);
     setFeedbackState(null);
-    const res = await client.promote(selected.id);
-    setBusy(false);
-    if (!res.ok) {
-      setFeedbackState({
-        protoId: selected.id,
-        text: res.message ?? copy.checkErrorFallback,
-      });
-      return;
-    }
-    setReportsByProto((prev) => ({ ...prev, [selected.id]: res.value.checkReport }));
-    if (res.value.mode === 'staged') {
-      if (res.value.proposalId !== undefined) {
-        const proposalId = res.value.proposalId;
-        setStagedByProto((prev) => ({ ...prev, [selected.id]: proposalId }));
+    try {
+      const res = await client.promote(targetId);
+      if (!aliveRef.current) {
+        return;
       }
-      setFeedbackState({ protoId: selected.id, text: copy.stagedNotice });
-    } else if (res.value.mode === 'promoted') {
-      setFeedbackState({ protoId: selected.id, text: copy.committedNotice });
+      if (!res.ok) {
+        setFeedbackState({
+          protoId: targetId,
+          text: res.message ?? copy.checkErrorFallback,
+        });
+        return;
+      }
+      setReportsByProto((prev) => ({ ...prev, [targetId]: res.value.checkReport }));
+      if (res.value.mode === 'staged') {
+        if (res.value.proposalId !== undefined) {
+          const proposalId = res.value.proposalId;
+          setStagedByProto((prev) => ({ ...prev, [targetId]: proposalId }));
+        }
+        setFeedbackState({ protoId: targetId, text: copy.stagedNotice });
+      } else if (res.value.mode === 'promoted') {
+        setFeedbackState({ protoId: targetId, text: copy.committedNotice });
+      }
+      props.onSnapshotChanged?.();
+      await loadList(targetId);
+    } catch {
+      if (aliveRef.current) {
+        setFeedbackState({ protoId: targetId, text: copy.checkErrorFallback });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    props.onSnapshotChanged?.();
-    await loadList(selected.id);
   };
 
   const handleMountHome = async (): Promise<void> => {
-    if (selected === null || readOnly) return;
+    if (selected === null || readOnly || busy || busyRef.current) return;
+    const targetId = selected.id;
+    busyRef.current = true;
     setBusy(true);
     setFeedbackState(null);
-    const res = await client.mountHome(selected.id);
-    setBusy(false);
-    if (!res.ok) {
-      setFeedbackState({
-        protoId: selected.id,
-        text: res.message ?? copy.checkErrorFallback,
-      });
-      return;
-    }
-    setReportsByProto((prev) => ({ ...prev, [selected.id]: res.value.checkReport }));
-    if (res.value.mode === 'staged') {
-      if (res.value.proposalId !== undefined) {
-        const proposalId = res.value.proposalId;
-        setStagedByProto((prev) => ({ ...prev, [selected.id]: proposalId }));
+    try {
+      const res = await client.mountHome(targetId);
+      if (!aliveRef.current) {
+        return;
       }
-      setFeedbackState({ protoId: selected.id, text: copy.stagedNotice });
-    } else {
-      setFeedbackState({ protoId: selected.id, text: copy.mountedNotice });
+      if (!res.ok) {
+        setFeedbackState({
+          protoId: targetId,
+          text: res.message ?? copy.checkErrorFallback,
+        });
+        return;
+      }
+      setReportsByProto((prev) => ({ ...prev, [targetId]: res.value.checkReport }));
+      if (res.value.mode === 'staged') {
+        if (res.value.proposalId !== undefined) {
+          const proposalId = res.value.proposalId;
+          setStagedByProto((prev) => ({ ...prev, [targetId]: proposalId }));
+        }
+        setFeedbackState({ protoId: targetId, text: copy.stagedNotice });
+      } else {
+        setFeedbackState({ protoId: targetId, text: copy.mountedNotice });
+      }
+      props.onSnapshotChanged?.();
+      await loadList(targetId);
+    } catch {
+      if (aliveRef.current) {
+        setFeedbackState({ protoId: targetId, text: copy.checkErrorFallback });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    props.onSnapshotChanged?.();
-    await loadList(selected.id);
   };
 
   const handleDelete = async (): Promise<void> => {
-    if (selected === null || readOnly) return;
+    if (deleteTarget === null || readOnly || busy || busyRef.current) return;
+    const targetId = deleteTarget.id;
+    busyRef.current = true;
     setBusy(true);
-    const res = await client.remove(selected.id);
-    setBusy(false);
-    setConfirmDeleteOpen(false);
-    if (res.ok) {
-      setFeedbackState(null);
-      await loadList(null);
+    try {
+      const res = await client.remove(targetId);
+      if (!aliveRef.current) {
+        return;
+      }
+      setDeleteTargetId(null);
+      if (res.ok) {
+        setFeedbackState(null);
+        await loadList(null);
+      } else {
+        setFeedbackState({
+          protoId: targetId,
+          text: res.message ?? copy.checkErrorFallback,
+        });
+      }
+    } catch {
+      if (aliveRef.current) {
+        setDeleteTargetId(null);
+        setFeedbackState({ protoId: targetId, text: copy.checkErrorFallback });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
   };
 
@@ -363,9 +544,15 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
       : '';
 
   const verdictKey = report?.verdict ?? 'unchecked';
+  const selectedDisplayTitle =
+    selected !== null ? resolvePrototypeTitle(selected.title, uiLang) : '';
 
   return (
-    <section className="proto-lab" data-psb="prototype-lab">
+    <section
+      className="proto-lab"
+      data-psb="prototype-lab"
+      data-stage-expanded={stageExpanded ? 'true' : 'false'}
+    >
       {/* 左栏：组件草案 */}
       <aside className="proto-pane" aria-label={copy.draftsHeading}>
         <div className="proto-pane-head">
@@ -407,10 +594,16 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
                     type="button"
                     className={`proto-draft-btn ${item.id === selected?.id ? 'is-active' : ''}`}
                     data-psb={`proto-draft-${item.id}`}
-                    onClick={() => setSelectedId(item.id)}
+                    onClick={() => {
+                      startTransition(() => {
+                        setSelectedId(item.id);
+                      });
+                    }}
                   >
                     <span className="proto-draft-head">
-                      <span className="proto-draft-name">{item.title}</span>
+                      <span className="proto-draft-name">
+                        {resolvePrototypeTitle(item.title, uiLang)}
+                      </span>
                       <span
                         className={
                           isRoutineDraft ? 'proto-status-tag psb-sr-only' : 'proto-status-tag'
@@ -430,7 +623,12 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
 
       {/* 中栏：顶部切换工具条 + 同源隔离沙盒 iframe */}
       <div className="proto-canvas">
-        <div className="proto-toolbar" role="toolbar" aria-label={copy.navLabel}>
+        <div
+          className={`proto-toolbar ${toolbarFade.className}`}
+          ref={toolbarRef}
+          role="toolbar"
+          aria-label={copy.navLabel}
+        >
           <div
             {...viewportFluid.railProps}
             className="proto-seg-group"
@@ -443,7 +641,11 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               className={`proto-seg-btn ${viewport === 'desktop' ? 'is-active' : ''}`}
               aria-pressed={viewport === 'desktop'}
               data-psb="proto-viewport-desktop"
-              onClick={() => setViewport('desktop')}
+              onClick={() => {
+                startTransition(() => {
+                  setViewport('desktop');
+                });
+              }}
             >
               <DesktopIcon size={14} />
               <span>{copy.desktopLabel}</span>
@@ -453,7 +655,11 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               className={`proto-seg-btn ${viewport === 'mobile' ? 'is-active' : ''}`}
               aria-pressed={viewport === 'mobile'}
               data-psb="proto-viewport-mobile"
-              onClick={() => setViewport('mobile')}
+              onClick={() => {
+                startTransition(() => {
+                  setViewport('mobile');
+                });
+              }}
             >
               <MobileIcon size={14} />
               <span>{copy.mobileLabel}</span>
@@ -472,7 +678,11 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               className={`proto-seg-btn ${tone === 'dark' ? 'is-active' : ''}`}
               aria-pressed={tone === 'dark'}
               data-psb="proto-tone-dark"
-              onClick={() => setTone('dark')}
+              onClick={() => {
+                startTransition(() => {
+                  setTone('dark');
+                });
+              }}
             >
               <MoonIcon size={14} />
               <span>{copy.darkLabel}</span>
@@ -482,7 +692,11 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               className={`proto-seg-btn ${tone === 'light' ? 'is-active' : ''}`}
               aria-pressed={tone === 'light'}
               data-psb="proto-tone-light"
-              onClick={() => setTone('light')}
+              onClick={() => {
+                startTransition(() => {
+                  setTone('light');
+                });
+              }}
             >
               <SunIcon size={14} />
               <span>{copy.lightLabel}</span>
@@ -501,7 +715,11 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               className={`proto-seg-btn ${motion === 'normal' ? 'is-active' : ''}`}
               aria-pressed={motion === 'normal'}
               data-psb="proto-motion-normal"
-              onClick={() => setMotion('normal')}
+              onClick={() => {
+                startTransition(() => {
+                  setMotion('normal');
+                });
+              }}
             >
               <SparklesIcon size={14} />
               <span>{copy.normalMotionLabel}</span>
@@ -511,23 +729,46 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               className={`proto-seg-btn ${motion === 'reduced' ? 'is-active' : ''}`}
               aria-pressed={motion === 'reduced'}
               data-psb="proto-motion-reduced"
-              onClick={() => setMotion('reduced')}
+              onClick={() => {
+                startTransition(() => {
+                  setMotion('reduced');
+                });
+              }}
             >
               <EyeIcon size={14} />
               <span>{copy.reducedMotionLabel}</span>
             </button>
           </div>
 
-          <button
-            type="button"
-            className="proto-btn"
-            data-psb="proto-swap-photo"
-            disabled={selected === null || busy}
-            onClick={() => setPhotoSeed((n) => n + 1)}
-          >
-            <SwapIcon size={14} />
-            <span>{copy.swapPhotoLabel}</span>
-          </button>
+          <div className="proto-toolbar-actions">
+            <button
+              type="button"
+              className="proto-btn"
+              data-psb="proto-swap-photo"
+              disabled={selected === null || busy}
+              onClick={() => setPhotoSeed((n) => n + 1)}
+            >
+              <SwapIcon size={14} />
+              <span>{copy.swapPhotoLabel}</span>
+            </button>
+            <Tooltip content={stageExpanded ? copy.collapseStageLabel : copy.expandStageLabel}>
+              <button
+                type="button"
+                aria-label={stageExpanded ? copy.collapseStageLabel : copy.expandStageLabel}
+                aria-pressed={stageExpanded}
+                className={`proto-btn proto-btn--icon${stageExpanded ? ' is-active' : ''}`}
+                data-psb="proto-expand-stage"
+                onClick={() => {
+                  startTransition(() => {
+                    setStageExpanded((prev) => !prev);
+                  });
+                }}
+              >
+                <MaximizeIcon size={16} />
+                <span>{stageExpanded ? copy.collapseStageLabel : copy.expandStageLabel}</span>
+              </button>
+            </Tooltip>
+          </div>
         </div>
 
         <div className="proto-stage">
@@ -546,7 +787,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
                 data-psb="proto-preview-iframe"
                 sandbox="allow-scripts"
                 src={previewUrl}
-                title={selected.title}
+                title={selectedDisplayTitle}
               />
             </div>
           )}
@@ -574,7 +815,17 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
         </div>
 
         <div className="proto-lamp-card" data-psb="proto-lamp" data-verdict={verdictKey}>
-          <span className="proto-lamp-dot" data-verdict={verdictKey} aria-hidden="true" />
+          <span className="proto-lamp-icon" data-verdict={verdictKey} aria-hidden="true">
+            {verdictKey === 'green' ? (
+              <CheckCircleIcon size={16} />
+            ) : verdictKey === 'yellow' ? (
+              <AlertTriangleIcon size={16} />
+            ) : verdictKey === 'red' ? (
+              <AlertCircleIcon size={16} />
+            ) : (
+              <CircleIcon size={14} />
+            )}
+          </span>
           <span className="proto-lamp-text">{copy.verdictLabels[verdictKey]}</span>
         </div>
 
@@ -603,7 +854,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
           <div className="proto-actions-primary-group">
             <button
               type="button"
-              className="proto-btn proto-btn--primary"
+              className={selected !== null ? 'proto-btn proto-btn--primary' : 'proto-btn'}
               data-psb="proto-promote-btn"
               disabled={readOnly || selected === null || busy || report?.verdict === 'red'}
               onClick={() => void handlePromote()}
@@ -654,7 +905,11 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               className="proto-btn proto-btn--danger"
               data-psb="proto-delete-btn"
               disabled={readOnly || selected === null || busy}
-              onClick={() => setConfirmDeleteOpen(true)}
+              onClick={() => {
+                if (selected !== null) {
+                  setDeleteTargetId(selected.id);
+                }
+              }}
             >
               <TrashIcon size={14} />
               <span>{copy.deleteButton}</span>
@@ -663,7 +918,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
         </div>
       </aside>
 
-      {confirmDeleteOpen && selected !== null ? (
+      {deleteTarget !== null ? (
         <div
           ref={deleteModalRef}
           aria-labelledby="proto-delete-confirm-title"
@@ -671,9 +926,19 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
           className="psb-safety-backdrop"
           data-psb="proto-delete-confirm-modal"
           onClick={(event) => {
-            if (event.target === event.currentTarget && !busy) {
-              setConfirmDeleteOpen(false);
+            const startedInside = deleteBackdropDownInsideRef.current;
+            deleteBackdropDownInsideRef.current = false;
+            if (
+              !startedInside &&
+              event.target === event.currentTarget &&
+              !busy &&
+              !busyRef.current
+            ) {
+              setDeleteTargetId(null);
             }
+          }}
+          onPointerDown={(event) => {
+            deleteBackdropDownInsideRef.current = event.target !== event.currentTarget;
           }}
           role="dialog"
         >
@@ -682,17 +947,22 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               <h3 className="psb-safety-dialog-title" id="proto-delete-confirm-title">
                 {safetyCopy.confirmTitle}
               </h3>
-              <button
-                className="btn btn-sm"
-                disabled={busy}
-                onClick={() => setConfirmDeleteOpen(false)}
-                type="button"
-              >
-                {safetyCopy.cancelBtn}
-              </button>
+              <Tooltip content={safetyCopy.cancelBtn}>
+                <button
+                  aria-label={safetyCopy.cancelBtn}
+                  className="btn btn-sm"
+                  disabled={busy}
+                  onClick={() => setDeleteTargetId(null)}
+                  type="button"
+                >
+                  <CloseIcon size={16} />
+                </button>
+              </Tooltip>
             </div>
             <div className="psb-safety-dialog-body">
-              <span className="psb-trash-title">{selected.title}</span>
+              <span className="psb-trash-title">
+                {resolvePrototypeTitle(deleteTarget.title, uiLang)}
+              </span>
               <p className="st-hint" style={{ margin: 0 }}>
                 {safetyCopy.confirmBody}
               </p>
@@ -701,7 +971,7 @@ export function PrototypeLabPage(props: PrototypeLabPageProps): ReactElement {
               <button
                 className="btn btn-sm"
                 disabled={busy}
-                onClick={() => setConfirmDeleteOpen(false)}
+                onClick={() => setDeleteTargetId(null)}
                 type="button"
               >
                 {safetyCopy.cancelBtn}

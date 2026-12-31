@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { EyeIcon } from '@psb/ui-kit';
+import { ArrowRightIcon, EyeIcon, Tooltip } from '@psb/ui-kit';
 import { useUiLanguage } from '../../app/messages.js';
 import type { CompositionView } from './block-editor-model.js';
 import { blockText, localizedName } from './block-editor-messages.js';
@@ -20,6 +20,13 @@ export function CompositionPicker(props: {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const disabled = props.disabled === true;
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (disabled && pending !== null) {
+      setPending(null);
+    }
+  }
   useEffect(() => {
     if (pending === null || dialog.current === null) return;
     const element = dialog.current;
@@ -47,16 +54,17 @@ export function CompositionPicker(props: {
               </div>
               <div className="psb-composition-actions">
                 {props.onPreview === undefined ? null : (
-                  <button
-                    aria-label={`${text.previewComposition}: ${localizedName(composition.recipe.name, lang)}`}
-                    className="psb-button psb-button--subtle psb-button--sm psb-composition-preview-btn"
-                    data-psb={`composition-preview-${composition.compositionId}`}
-                    onClick={() => props.onPreview?.(composition)}
-                    title={text.previewComposition}
-                    type="button"
-                  >
-                    <EyeIcon size={14} />
-                  </button>
+                  <Tooltip content={text.previewComposition}>
+                    <button
+                      aria-label={`${text.previewComposition}: ${localizedName(composition.recipe.name, lang)}`}
+                      className="psb-button psb-button--subtle psb-button--sm psb-composition-preview-btn"
+                      data-psb={`composition-preview-${composition.compositionId}`}
+                      onClick={() => props.onPreview?.(composition)}
+                      type="button"
+                    >
+                      <EyeIcon size={14} />
+                    </button>
+                  </Tooltip>
                 )}
                 <button
                   className="psb-button psb-button--secondary psb-button--sm"
@@ -89,15 +97,22 @@ export function CompositionPicker(props: {
           onCancel={() => setPending(null)}
         >
           <p>{text.compositionDiff}</p>
-          <p>
-            {props.blockCount} → {pending.recipe.entries.length} {text.blocks}
+          <p className="psb-composition-diff-count num">
+            <span>{props.blockCount}</span>
+            <ArrowRightIcon size={12} />
+            <span>
+              {pending.recipe.entries.length} {text.blocks}
+            </span>
           </p>
           <div className="psb-composition-dialog-actions">
             <button
               className="psb-button psb-button--primary psb-button--sm"
+              disabled={disabled}
               type="button"
               onClick={() => {
-                props.onInstall(pending, true);
+                if (!disabled) {
+                  props.onInstall(pending, true);
+                }
                 setPending(null);
               }}
             >

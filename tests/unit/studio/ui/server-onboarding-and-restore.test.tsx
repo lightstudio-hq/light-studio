@@ -1,6 +1,8 @@
 /**
  * 自托管第一批 UI 测试（SSR 渲染 + 客户端分片上传与测试夹具闭环）。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { AuthGate } from '../../../../apps/studio/src/ui/app/AuthGate.js';
@@ -31,8 +33,10 @@ describe('自托管第一批 UI：StarterTemplatePicker / AuthGate / ServerOnboa
     for (const id of STARTER_TEMPLATE_IDS) {
       expect(zhHtml).toContain(`data-template="${id}"`);
     }
+    expect(zhHtml).toContain('role="radiogroup"');
+    expect(zhHtml).toContain('role="radio"');
     expect(zhHtml).toContain('data-template="swiss-editorial-portfolio"');
-    expect(zhHtml).toContain('aria-pressed="true"');
+    expect(zhHtml).toContain('aria-checked="true"');
     expect(zhHtml).toContain('瑞士展陈编年');
     expect(zhHtml).toContain('柔弧藏书画册');
 
@@ -70,9 +74,12 @@ describe('自托管第一批 UI：StarterTemplatePicker / AuthGate / ServerOnboa
       }),
     );
     expect(wideHtml).toContain('psb-auth-card--wide');
+    expect(wideHtml).toContain('psb-segmented');
     expect(wideHtml).toContain('data-psb="auth-setup-mode-create"');
     expect(wideHtml).toContain('data-psb="auth-setup-mode-password-only"');
     expect(wideHtml).toContain('data-psb="auth-site-name"');
+    expect(wideHtml).not.toContain('value="我的摄影站"');
+    expect(wideHtml).not.toContain('林晚');
     expect(wideHtml).toContain('data-template="swiss-exhibition-chronicle"');
 
     const compactHtml = renderToStaticMarkup(
@@ -106,10 +113,13 @@ describe('自托管第一批 UI：StarterTemplatePicker / AuthGate / ServerOnboa
       }),
     );
     expect(html).toContain('data-psb="server-onboarding-gate"');
+    expect(html).toContain('psb-segmented');
     expect(html).toContain('data-psb="onboarding-logout"');
     expect(html).toContain('data-psb="onboarding-tab-create"');
     expect(html).toContain('data-psb="onboarding-tab-restore"');
     expect(html).toContain('data-psb="onboarding-create-submit"');
+    expect(html).not.toContain('value="我的摄影站"');
+    expect(html).not.toContain('林晚');
     expect(html).toContain('data-template="soft-minimal-monograph"');
   });
 
@@ -332,5 +342,28 @@ describe('自托管第一批 UI：StarterTemplatePicker / AuthGate / ServerOnboa
         '默认失败',
       ),
     ).toBe('包含危险路径');
+  });
+
+  it('PR 4B 安全防线：AuthGate 提交禁用全输入与 ServerOnboardingGate 清空文件重选修复', () => {
+    const authSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../../../apps/studio/src/ui/app/AuthGate.tsx'),
+      'utf8',
+    );
+    expect(authSrc).toContain('submittingRef');
+    expect(authSrc).toContain('aliveRef');
+    expect(authSrc).toMatch(/data-psb="auth-setup-code"[\s\S]*?disabled=\{submitting\}/u);
+    expect(authSrc).toMatch(/data-psb="auth-setup-password"[\s\S]*?disabled=\{submitting\}/u);
+    expect(authSrc).toMatch(/data-psb="auth-setup-confirm"[\s\S]*?disabled=\{submitting\}/u);
+
+    const onbSrc = fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '../../../../apps/studio/src/ui/app/ServerOnboardingGate.tsx',
+      ),
+      'utf8',
+    );
+    expect(onbSrc).toContain('fileInputRef.current.value =');
+    expect(onbSrc).toContain('event.currentTarget.contains(event.relatedTarget');
+    expect(onbSrc).toContain('submittingRef');
   });
 });

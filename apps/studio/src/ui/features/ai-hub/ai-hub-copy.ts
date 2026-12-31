@@ -493,9 +493,9 @@ const ZH_TW: AiHubCopy = {
   downloadingBundleBtn: '正在下載',
   remoteEndpointLabel: '遠端位址',
   remoteAuthLabel: '驗證標頭',
-  remoteTransportLabel: 'HTTP JSON-RPC',
+  remoteTransportLabel: '遠端安全介面',
   remoteOriginUnsetWarning:
-    '伺服端尚未設定 PSB_ADMIN_ORIGIN，目前已依瀏覽器存取位址自動補全遠端接取位址；若經反向代理存取，請在伺服端環境變數中設定 PSB_ADMIN_ORIGIN。',
+    '伺服端尚未設定公網後台位址，目前已依瀏覽器存取位址自動補全；若經反向代理存取，請在伺服端設定中填寫公網後台位址。',
   remoteConnectorGuide:
     '此用戶端的遠端接取建議在設定中的自訂連接器面板填寫上方遠端位址與權杖，或在設定檔中貼上下方設定。',
   tokenLabelField: '權杖用途',
@@ -725,9 +725,9 @@ const EN: AiHubCopy = {
   downloadingBundleBtn: 'Loading',
   remoteEndpointLabel: 'Endpoint',
   remoteAuthLabel: 'Auth header',
-  remoteTransportLabel: 'HTTP JSON-RPC',
+  remoteTransportLabel: 'Remote HTTPS API',
   remoteOriginUnsetWarning:
-    'PSB_ADMIN_ORIGIN is not configured on the server. The remote endpoint below uses the current browser origin; set PSB_ADMIN_ORIGIN when running behind a reverse proxy.',
+    'Public admin origin is not configured on the server. The remote endpoint below uses the current browser origin; configure the public admin origin when running behind a reverse proxy.',
   remoteConnectorGuide:
     'For this client, add the remote endpoint and bearer token in its custom connector settings panel, or paste the snippet below into the config file.',
   tokenLabelField: 'Token label',
@@ -953,9 +953,9 @@ const JA: AiHubCopy = {
   downloadingBundleBtn: '取得中',
   remoteEndpointLabel: '接続先',
   remoteAuthLabel: '認証ヘッダー',
-  remoteTransportLabel: 'HTTP JSON-RPC',
+  remoteTransportLabel: 'リモート安全API',
   remoteOriginUnsetWarning:
-    'サーバーに PSB_ADMIN_ORIGIN が未設定のため、現在のブラウザー接続元から遠隔接続先を補完しました。リバースプロキシ経由の場合は PSB_ADMIN_ORIGIN を設定してください。',
+    'サーバーに公開管理オリジンが未設定のため、現在のブラウザー接続元から遠隔接続先を補完しました。リバースプロキシ経由の場合はサーバー設定で公開管理オリジンを指定してください。',
   remoteConnectorGuide:
     'このクライアントでは、設定のカスタムコネクタ欄に上記の接続先とトークンを入力するか、下記の設定を設定ファイルへ貼り付けてください。',
   tokenLabelField: 'トークン用途',

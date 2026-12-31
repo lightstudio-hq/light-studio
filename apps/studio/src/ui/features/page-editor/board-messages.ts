@@ -12,7 +12,7 @@ const zh = {
   topbarFlowBoard: '动线白板',
   topbarCreatePage: '新建页面',
   topbarSiteFooter: '全站页脚',
-  topbarTidyBoard: '一键整齐排布',
+  topbarTidyBoard: '自动整齐排布',
   topbarToggleLeft: '收起/展开左侧栏',
   topbarToggleRight: '收起/展开检查器',
 
@@ -44,7 +44,7 @@ const zh = {
   emptyInnerTree: '暂无独立内页',
   detailPresetSummary: '全站作品点开后的统一详情版式。',
   footerSummaryLabel: '页脚版权与补充说明',
-  footerPlaceholder: '例如：© 2026 个人摄影作品集',
+  footerPlaceholder: '输入页脚版权或署名说明',
   footerSave: '保存页脚',
   footerSaved: '全站页脚已保存',
   footerLinksManage: '管理页脚链接（{count}）',
@@ -92,7 +92,7 @@ const zh = {
   previewScaleNote: '画布已按当前窗口比例等比缩放显示（实际宽 {width}px）',
 
   // 动线白板
-  boardHintLine1: '先选起点卡片上的圆点，再点击终点卡片即可连线；点连线中点 × 可取消跳转。',
+  boardHintLine1: '先选起点卡片上的圆点，再点击终点卡片即可连线；悬停连线点取消按钮可断开跳转。',
   boardHintReadOnly: '只读模式：不可拖动连线或改动顶部菜单结构。',
   boardNavHubTitle: '顶部导航',
   boardNavHubSub: '网站顶栏常驻菜单 · 点击左侧图标切回列表调序',
@@ -119,7 +119,7 @@ const zh = {
   boardUnlinkLabel: '取消此连线',
   boardLegendReachable: '可从首页或顶栏访问',
   boardLegendOrphan: '孤立页面 / 未接入主循环',
-  boardEmptyPageHint: '点击左下「新建页面」添加第一个独立页面。',
+  boardEmptyPageHint: '点击上方「新建页面」添加第一个独立页面。',
 };
 
 const zhTW: typeof zh = {
@@ -130,7 +130,7 @@ const zhTW: typeof zh = {
   topbarFlowBoard: '動線白板',
   topbarCreatePage: '新增頁面',
   topbarSiteFooter: '全站頁尾',
-  topbarTidyBoard: '一鍵整齊排布',
+  topbarTidyBoard: '自動整齊排布',
   topbarToggleLeft: '收合/展開左側欄',
   topbarToggleRight: '收合/展開檢查器',
 
@@ -160,7 +160,7 @@ const zhTW: typeof zh = {
   emptyInnerTree: '尚無獨立內頁',
   detailPresetSummary: '全站作品點開後的統一詳情版型。',
   footerSummaryLabel: '頁尾版權與補充說明',
-  footerPlaceholder: '例如：© 2026 個人攝影作品集',
+  footerPlaceholder: '輸入頁尾版權或署名說明',
   footerSave: '儲存頁尾',
   footerSaved: '全站頁尾已儲存',
   footerLinksManage: '管理頁尾連結（{count}）',
@@ -204,7 +204,7 @@ const zhTW: typeof zh = {
   missingTargetPrefix: '原目標不存在',
   previewScaleNote: '畫布已依目前視窗比例等比縮放顯示（實際寬 {width}px）',
 
-  boardHintLine1: '先選起點卡片上的圓點，再點擊終點卡片即可連線；點連線中點 × 可取消跳轉。',
+  boardHintLine1: '先選起點卡片上的圓點，再點擊終點卡片即可連線；懸停連線點取消按鈕可中斷跳轉。',
   boardHintReadOnly: '唯讀模式：不可拖曳連線或改動頂部選單結構。',
   boardNavHubTitle: '頂部導覽',
   boardNavHubSub: '網站頂欄常駐選單 · 點擊左側圖示切回列表調序',
@@ -231,7 +231,7 @@ const zhTW: typeof zh = {
   boardUnlinkLabel: '取消此連線',
   boardLegendReachable: '可從首頁或頂欄存取',
   boardLegendOrphan: '孤立頁面 / 未接入主循環',
-  boardEmptyPageHint: '點擊左下「新增頁面」加入第一個獨立頁面。',
+  boardEmptyPageHint: '點擊上方「新增頁面」加入第一個獨立頁面。',
 };
 
 const en: typeof zh = {
@@ -272,7 +272,7 @@ const en: typeof zh = {
   emptyInnerTree: 'No standalone pages yet',
   detailPresetSummary: 'Shared detail view layout for individual works.',
   footerSummaryLabel: 'Site footer notice',
-  footerPlaceholder: 'e.g. © 2026 Studio Portfolio',
+  footerPlaceholder: 'Enter footer copyright or credit notice',
   footerSave: 'Save Footer',
   footerSaved: 'Footer saved',
   footerLinksManage: 'Manage footer links ({count})',
@@ -316,7 +316,7 @@ const en: typeof zh = {
   previewScaleNote: 'Scaled proportionally to fit stage ({width}px target width)',
 
   boardHintLine1:
-    'Pick an anchor dot on a source card then click any target card to link; click × on a curve to unlink.',
+    'Pick an anchor dot on a source card then click any target card to link; hover a curve to unlink.',
   boardHintReadOnly: 'Read-only lock active: linking and navigation changes are disabled.',
   boardNavHubTitle: 'Top Navigation',
   boardNavHubSub: 'Persistent header menu · switch to Page List to reorder slots',
@@ -343,7 +343,7 @@ const en: typeof zh = {
   boardUnlinkLabel: 'Unlink edge',
   boardLegendReachable: 'Reachable from Home / Top Nav',
   boardLegendOrphan: 'Unreachable orphan or isolated loop',
-  boardEmptyPageHint: 'Create your first standalone page with "New Page".',
+  boardEmptyPageHint: 'Click "New Page" above to create your first standalone page.',
 };
 
 const ja: typeof zh = {
@@ -385,7 +385,7 @@ const ja: typeof zh = {
   emptyInnerTree: '独立ページはまだありません',
   detailPresetSummary: '作品詳細ページ共通のレイアウトです。',
   footerSummaryLabel: 'フッター著作権表示・補足',
-  footerPlaceholder: '例：© 2026 Studio Portfolio',
+  footerPlaceholder: 'フッターの著作権表示やクレジットを入力',
   footerSave: 'フッターを保存',
   footerSaved: 'サイトフッターを保存しました',
   footerLinksManage: 'フッターリンク管理（{count}）',
@@ -431,7 +431,7 @@ const ja: typeof zh = {
   previewScaleNote: 'ステージ幅に合わせて縮小表示しています（実幅 {width}px）',
 
   boardHintLine1:
-    '始点カードの接続点を選び、終点カードをクリックすると接続します。線上の × で解除できます。',
+    '始点カードの接続点を選び、終点カードをクリックすると接続します。線にホバーして解除できます。',
   boardHintReadOnly: '読み取り専用モード：導線やメニュー順序の変更はできません。',
   boardNavHubTitle: '上部ナビゲーション',
   boardNavHubSub: 'ヘッダー常設メニュー · ページ一覧側で並び順を調整できます',
@@ -458,7 +458,7 @@ const ja: typeof zh = {
   boardUnlinkLabel: '接続を解除',
   boardLegendReachable: 'ホームまたは上部ナビから到達可能',
   boardLegendOrphan: '孤立ページ（未接続）',
-  boardEmptyPageHint: '左下の「新規ページ」から最初の独立ページを追加してください。',
+  boardEmptyPageHint: '上部の「新規ページ」から最初の独立ページを追加してください。',
 };
 
 export const BOARD_MESSAGE_TABLES: Readonly<Record<Locale, typeof zh>> = {

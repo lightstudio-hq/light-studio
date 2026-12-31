@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { ProposalOperationKind } from '../../../../packages/project-io/src/index.js';
@@ -93,6 +95,19 @@ describe('ProposalsDrawer 四语本地化与卷帘标签条（R2-B）', () => {
       const frameIdx = html.indexOf('class="psb-wipe-frame"');
       expect(stripIdx).toBeGreaterThan(-1);
       expect(frameIdx).toBeGreaterThan(stripIdx);
+      // C-06: 卷帘模式改前在左、改后在右
+      const stripHtml = html.slice(stripIdx, frameIdx);
+      expect(stripHtml.indexOf(copy.beforeTitle)).toBeLessThan(stripHtml.indexOf(copy.afterTitle));
+      expect(html).toContain('data-psb="diff-wipe-before"');
+      expect(html).toContain('data-psb="diff-wipe-after"');
+      // D-10: 使用工作台统一复选框控件，不暴露裸原生 input checkbox
+      expect(html).toContain('role="checkbox"');
+      expect(html).not.toContain('type="checkbox"');
+      // V2-10: 底部按钮次序为「左次要放弃，右主要应用」
+      const discardIdx = html.indexOf('data-psb="proposal-discard-btn"');
+      const applyIdx = html.indexOf('data-psb="proposal-apply-btn"');
+      expect(discardIdx).toBeGreaterThan(-1);
+      expect(applyIdx).toBeGreaterThan(discardIdx);
       if (locale === 'en') {
         expect(html).not.toMatch(/[\u4e00-\u9fff]/u);
       }
@@ -233,5 +248,26 @@ describe('ProposalsDrawer 四语本地化与卷帘标签条（R2-B）', () => {
       expect(operationTextOf('upsert-page', copy)).toBe(copy.opManagePage);
       expect(operationTextOf('custom', copy)).toBe(copy.opGenericChange);
     }
+  });
+
+  it('PR 4B 安全防线：防并发双提交、异常恢复与列表刷新勾选状态同步', () => {
+    const drawerSrc = fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '../../../../apps/studio/src/ui/features/proposals/ProposalsDrawer.tsx',
+      ),
+      'utf8',
+    );
+    expect(drawerSrc).toContain('submittingRef');
+    expect(drawerSrc).toContain('reconcileProposalSelection');
+    expect(drawerSrc).toMatch(
+      /handleApply[\s\S]*finally\s*\{[\s\S]*submittingRef\.current = false/u,
+    );
+    expect(drawerSrc).toMatch(
+      /handleDiscard[\s\S]*finally\s*\{[\s\S]*submittingRef\.current = false/u,
+    );
+    expect(drawerSrc).toMatch(/useEscapeLayer[\s\S]*!submittingRef\.current/u);
+    expect(drawerSrc).toMatch(/onProposalsChanged[\s\S]*!submittingRef\.current/u);
+    expect(drawerSrc).toMatch(/disabled=\{submitting\}[\s\S]*data-psb="proposals-close"/u);
   });
 });

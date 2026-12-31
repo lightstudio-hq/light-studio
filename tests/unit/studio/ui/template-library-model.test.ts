@@ -102,9 +102,9 @@ describe('masonry-layout calculations', () => {
     expect(resolveMasonryColumns(480)).toBe(1);
     expect(resolveMasonryColumns(820)).toBe(1);
     expect(resolveMasonryColumns(821)).toBe(2);
-    expect(resolveMasonryColumns(1440)).toBe(2);
-    expect(resolveMasonryColumns(1639)).toBe(2);
-    expect(resolveMasonryColumns(1640)).toBe(3);
+    expect(resolveMasonryColumns(1140)).toBe(2);
+    expect(resolveMasonryColumns(1279)).toBe(2);
+    expect(resolveMasonryColumns(1280)).toBe(3);
     expect(resolveMasonryColumns(1920)).toBe(3);
   });
 
@@ -171,6 +171,27 @@ describe('masonry-layout calculations', () => {
     expect(mobileTiny.innerW).toBe(390);
     expect(mobileTiny.innerH).toBe(844);
     expect(mobileTiny.scale).toBe(0.2);
+  });
+
+  it('guards NaN, zero, negative, and empty edge cases across masonry helpers', () => {
+    expect(resolveMasonryColumns(Number.NaN)).toBe(1);
+    expect(resolveMasonryColumns(0)).toBe(1);
+    expect(resolveMasonryColumns(-300)).toBe(1);
+    expect(resolveMasonryColumns(Number.POSITIVE_INFINITY)).toBe(1);
+
+    const badVisual = computeCardVisualHeight(Number.NaN, 0, -100, Number.NaN);
+    expect(badVisual.displayHeight).toBeGreaterThan(0);
+    expect(Number.isFinite(badVisual.naturalRatio)).toBe(true);
+
+    const emptyStack = computeCompositionStackMetrics([], 0, 0);
+    expect(emptyStack.sliceHeights).toEqual([]);
+    expect(emptyStack.displayHeight).toBeGreaterThan(0);
+
+    const zeroCols = distributeShortestColumn([{ id: 'x' }], 0, () => Number.NaN);
+    expect(zeroCols).toEqual([[{ id: 'x' }]]);
+
+    const nanCols = distributeShortestColumn([], Number.NaN, () => -5);
+    expect(nanCols).toEqual([[]]);
   });
 });
 

@@ -3,6 +3,7 @@
  * - `variant="menu"`：用于顶栏与登录门卫（关闭态仅渲染当前语言的母语名称，避免英文模式闭合 DOM 出现非英文字符）；
  * - `variant="cards"`：用于设置页的 4 语卡片选择组，展示母语名称与 BCP-47 标识。
  */
+import { startTransition, useEffect, useState } from 'react';
 import type { ReactElement } from 'react';
 import { CheckIcon, ChevronDownIcon, LanguagesIcon, Menu, useFluidTabIndicator } from '@psb/ui-kit';
 
@@ -21,7 +22,9 @@ export interface LanguageSwitcherProps {
 }
 
 function switchLocale(next: Locale): void {
-  setUiLanguage(next, { persist: true, syncDesktop: true, syncDocument: true });
+  startTransition(() => {
+    setUiLanguage(next, { persist: true, syncDesktop: true, syncDocument: true });
+  });
   if (typeof window !== 'undefined' && typeof window.history?.replaceState === 'function') {
     try {
       const url = new URL(window.location.href);
@@ -38,9 +41,25 @@ function switchLocale(next: Locale): void {
 export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
   const activeLocale = useUiLanguage();
   const label = messages.topbar.languageLabel;
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (props.variant !== 'menu' || typeof window === 'undefined') {
+      return undefined;
+    }
+    const onHashChange = (): void => {
+      setMenuOpen(false);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => {
+      window.removeEventListener('hashchange', onHashChange);
+    };
+  }, [props.variant]);
+
   const cardsFluid = useFluidTabIndicator<HTMLDivElement>({
     mode: 'stretchy-pill',
     activeKey: activeLocale,
+    radius: 8,
     activeSelector: '[aria-pressed="true"]',
     disabled: props.variant !== 'cards',
   });
@@ -84,7 +103,7 @@ export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
     props.className === undefined ? 'psb-lang-trigger' : `psb-lang-trigger ${props.className}`;
 
   return (
-    <Menu.Root>
+    <Menu.Root onOpenChange={setMenuOpen} open={menuOpen}>
       <Menu.Trigger
         aria-label={label}
         className={triggerCls}
@@ -120,6 +139,7 @@ export function LanguageSwitcher(props: LanguageSwitcherProps): ReactElement {
                   data-psb={`language-option-${locale}`}
                   key={locale}
                   onClick={() => {
+                    setMenuOpen(false);
                     switchLocale(locale);
                   }}
                 >

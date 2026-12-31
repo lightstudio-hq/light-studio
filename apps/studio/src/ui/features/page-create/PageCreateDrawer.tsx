@@ -12,7 +12,7 @@
  * 语言默认「未发布此页」。加入导航默认不勾（M05-R02）。
  */
 import type { ChangeEvent, ReactElement } from 'react';
-import { AddressInput, FieldGroup, Select, SideDialog, Steps } from '@psb/ui-kit';
+import { AddressInput, FieldGroup, Select, SideDialog, Steps, Switch } from '@psb/ui-kit';
 
 import { interpolate, messages, useUiLanguage } from '../../app/messages.js';
 import type { CreateFailureTarget, CreatePageKind, PageCreateDraft } from './page-create-model.js';
@@ -89,7 +89,9 @@ export function PageCreateDrawer(props: PageCreateDrawerProps): ReactElement | n
       closeDataPsb="page-create-close"
       closeLabel={messages.pageCreate.cancel}
       dataPsb="page-create-drawer"
-      onClose={callbacks.onCancel}
+      onClose={() => {
+        if (!panel.busy) callbacks.onCancel();
+      }}
       open={open}
       title={messages.pageCreate.heading}
     >
@@ -207,15 +209,18 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
         <div className="psb-page-create-place">
           <FieldGroup htmlFor="page-create-parent" label={text.parentLabel}>
             <Select
+              ariaLabel={text.parentLabel}
+              dataPsb="page-create-parent"
+              disabled={props.busy}
               id="page-create-parent"
-              onValueChange={(nextValue) => {
-                props.callbacks.onParentChange(nextValue === '' ? null : nextValue);
+              onValueChange={(next) => {
+                props.callbacks.onParentChange(next === 'root' ? null : next);
               }}
               options={props.parentOptions.map((option) => ({
-                value: option.id === 'root' ? '' : option.id,
+                value: option.id,
                 label: option.label,
               }))}
-              value={props.draft.parentId ?? ''}
+              value={props.draft.parentId ?? 'root'}
             />
             {props.failureField === 'parentId' ? (
               <p className="psb-form-error" role="alert">
@@ -231,6 +236,7 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
           >
             <input
               className="psb-input"
+              disabled={props.busy}
               id="page-create-order"
               inputMode="numeric"
               value={props.draft.orderText}
@@ -244,16 +250,15 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
               {interpolate(text.addressPrefixInvalid, { prefix: props.parentAddress ?? '' })}
             </p>
           ) : null}
-          <label className="psb-builder-check">
-            <input
+          <div className="psb-builder-check">
+            <Switch
               checked={props.draft.inNavigation}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                props.callbacks.onNavigationChange(event.currentTarget.checked);
-              }}
-              type="checkbox"
+              dataPsb="page-create-navigation"
+              disabled={props.busy}
+              label={text.navigationLabel}
+              onCheckedChange={props.callbacks.onNavigationChange}
             />
-            {text.navigationLabel}
-          </label>
+          </div>
           <p className="psb-editor-muted">{text.navigationHint}</p>
         </div>
       ) : null}
@@ -291,6 +296,7 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
         {props.step > 0 ? (
           <button
             className="psb-button psb-button--ghost"
+            disabled={props.busy}
             onClick={props.callbacks.onBack}
             type="button"
           >
@@ -299,6 +305,7 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
         ) : null}
         <button
           className="psb-button psb-button--ghost"
+          disabled={props.busy}
           onClick={props.callbacks.onCancel}
           type="button"
         >
@@ -316,7 +323,9 @@ export function PageCreatePanel(props: PageCreatePanelProps): ReactElement {
           </button>
         ) : (
           <button
-            className="psb-button psb-button--primary"
+            className={
+              recipePending ? 'psb-button psb-button--secondary' : 'psb-button psb-button--primary'
+            }
             data-psb="page-create-submit"
             disabled={submitDisabled}
             onClick={props.callbacks.onSubmit}

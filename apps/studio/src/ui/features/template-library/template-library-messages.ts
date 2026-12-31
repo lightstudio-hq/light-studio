@@ -19,6 +19,7 @@ export interface TemplateLibraryCopy {
   };
   readonly toneToggleDark: string;
   readonly toneToggleLight: string;
+  readonly staticThumbNotice: string;
   readonly loading: string;
   readonly loadError: string;
   readonly retry: string;
@@ -205,6 +206,7 @@ const zhCN: TemplateLibraryCopy = {
   },
   toneToggleDark: '深色底预览',
   toneToggleLight: '浅色底预览',
+  staticThumbNotice: '',
   loading: '正在加载模板库…',
   loadError: '模板库加载失败',
   retry: '重试',
@@ -449,6 +451,7 @@ const zhTW: TemplateLibraryCopy = {
   },
   toneToggleDark: '深色底預覽',
   toneToggleLight: '淺色底預覽',
+  staticThumbNotice: '',
   loading: '正在載入範本庫…',
   loadError: '範本庫載入失敗',
   retry: '重試',
@@ -694,6 +697,8 @@ const en: TemplateLibraryCopy = {
   },
   toneToggleDark: 'Preview on dark background',
   toneToggleLight: 'Preview on light background',
+  staticThumbNotice:
+    'Static thumbnails show layout structure only; live previews and added blocks render in your site language.',
   loading: 'Loading template library...',
   loadError: 'Failed to load template library',
   retry: 'Retry',
@@ -889,7 +894,7 @@ const en: TemplateLibraryCopy = {
     kindAbout: 'About & Contact',
     kindCustom: 'Custom Page',
     incompatibleKindNotice:
-      'This block or layout only supports system-reserved pages and cannot create a regular page.',
+      'This block or composition is restricted to special pages and cannot create a regular page.',
     placementLabel: 'Menu Placement',
     placementNav: 'Show in top menu',
     placementNavHint: 'Visitors can click straight into this page from the main navigation bar',
@@ -948,6 +953,8 @@ const ja: TemplateLibraryCopy = {
   },
   toneToggleDark: 'ダーク背景でプレビュー',
   toneToggleLight: 'ライト背景でプレビュー',
+  staticThumbNotice:
+    'サムネイルはレイアウト見本です。ライブプレビューと追加後のブロックはサイト言語で表示されます。',
   loading: 'テンプレートを読み込んでいます…',
   loadError: 'テンプレートの読み込みに失敗しました',
   retry: '再試行',

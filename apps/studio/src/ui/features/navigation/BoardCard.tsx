@@ -5,18 +5,15 @@
  * - 主体：页面出边（带 `.anchor-dot` 起点圆点）、作品/外链/页内锚点文本行、追加连线圆点；
  * - 底部：孤岛「放入顶栏」或出入计数 + 一键「编辑此页」。
  */
+import { memo } from 'react';
 import type { PointerEvent as ReactPointerEvent, ReactElement } from 'react';
-import { EditIcon, HomeIcon, Menu, MoreHorizontalIcon } from '@psb/ui-kit';
+import { ArrowRightIcon, EditIcon, HomeIcon, Menu, MoreHorizontalIcon, Tooltip } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import { pageEditorHash } from '../../app/router.js';
 import type { PageSummaryView } from '../../data/types.js';
 import { canOfferDeletePage, canOfferSetHome } from '../../routes/pages-page-model.js';
-import type {
-  BoardCardRect,
-  BoardSourceSlotSpec,
-  PageOutgoingLink,
-} from '../../routes/pages-page-model.js';
+import type { BoardSourceSlotSpec, PageOutgoingLink } from '../../routes/pages-page-model.js';
 import { boardText, formatBoardMsg } from '../page-editor/board-messages.js';
 
 interface BoardCardLocaleCopy {
@@ -56,7 +53,8 @@ const BOARD_CARD_TEXT: Readonly<Record<Locale, BoardCardLocaleCopy>> = {
 export interface BoardCardProps {
   readonly page: PageSummaryView;
   readonly allPages: readonly PageSummaryView[];
-  readonly rect: BoardCardRect;
+  readonly posX: number;
+  readonly posY: number;
   readonly address: string;
   readonly isHome: boolean;
   readonly inNav: boolean;
@@ -71,11 +69,17 @@ export interface BoardCardProps {
   readonly nonPageLinks: readonly PageOutgoingLink[];
   readonly readOnly: boolean;
   readonly busy: boolean;
-  readonly registerCardEl: (el: HTMLElement | null) => void;
-  readonly onStartCardDrag: (event: ReactPointerEvent<HTMLElement>) => void;
+  readonly registerCardEl: (pageId: string, el: HTMLElement | null) => void;
+  readonly onStartCardDrag: (
+    pageId: string,
+    origX: number,
+    origY: number,
+    event: ReactPointerEvent<HTMLElement>,
+  ) => void;
   readonly onCompleteConnect: (pageId: string) => void;
   readonly onSelfLinkAttempt: () => void;
   readonly onStartDot: (
+    page: PageSummaryView,
     event: ReactPointerEvent<HTMLButtonElement>,
     slotKey: string,
     sourceSlot?: BoardSourceSlotSpec,
@@ -84,12 +88,14 @@ export interface BoardCardProps {
   readonly onDuplicate: (page: PageSummaryView) => void;
   readonly onRequestSetHome: (page: PageSummaryView) => void;
   readonly onRequestDelete: (page: PageSummaryView) => void;
+  readonly onLostPointerCapture?: () => void;
 }
 
-export function BoardCard({
+function BoardCardInner({
   page,
   allPages,
-  rect,
+  posX,
+  posY,
   address,
   isHome,
   inNav,
@@ -113,6 +119,7 @@ export function BoardCard({
   onDuplicate,
   onRequestSetHome,
   onRequestDelete,
+  onLostPointerCapture,
 }: BoardCardProps): ReactElement {
   const lang = useUiLanguage();
   const bt = boardText(lang);
@@ -142,7 +149,7 @@ export function BoardCard({
   return (
     <article
       ref={(node) => {
-        registerCardEl(node);
+        registerCardEl(page.id, node);
       }}
       className={[
         'board-card',
@@ -183,9 +190,12 @@ export function BoardCard({
         if (event.button !== 0 || isConnectCandidate) return;
         const target = event.target as HTMLElement;
         if (target.closest('button, a, .anchor-dot, [role="menuitem"]')) return;
-        onStartCardDrag(event);
+        onStartCardDrag(page.id, posX, posY, event);
       }}
-      style={{ left: `${rect.x}px`, top: `${rect.y}px` }}
+      onLostPointerCapture={() => {
+        onLostPointerCapture?.();
+      }}
+      style={{ left: `${posX}px`, top: `${posY}px` }}
     >
       <header className="board-card-head">
         <div className="board-card-head-left">
@@ -299,31 +309,40 @@ export function BoardCard({
               const slotKey = `slot:${page.id}:${idx}:${link.blockInstanceId ?? ''}:${link.slotName ?? ''}`;
               return (
                 <div className="board-blk-row" key={`page-out-${idx}-${link.slotName ?? 'b'}`}>
-                  <span className="board-blk-label" title={`${link.sourceLabel} → ${link.label}`}>
+                  <span className="board-blk-label" title={`${link.sourceLabel} / ${link.label}`}>
                     <span className="board-blk-source">{link.sourceLabel}</span>
-                    <span className="board-blk-arrow"> → {link.label}</span>
+                    <ArrowRightIcon className="board-blk-arrow-icon" size={12} />
+                    <span className="board-blk-arrow">{link.label}</span>
                   </span>
                   {readOnly || page.withdrawn ? null : (
-                    <button
-                      aria-label={`${bt.boardOutgoingTitle} ${link.sourceLabel}`}
-                      className={`anchor-dot${activeSlotKey === slotKey ? ' is-active' : ''}`}
-                      data-psb="board-anchor-dot"
-                      data-slot-origin={link.linkOrigin ?? 'blockLink'}
-                      onPointerDown={(event) =>
-                        onStartDot(event, slotKey, {
-                          ...(link.blockInstanceId === undefined
-                            ? {}
-                            : { blockInstanceId: link.blockInstanceId }),
-                          ...(link.linkOrigin === 'blockLink' || link.linkOrigin === 'links'
-                            ? { linkOrigin: link.linkOrigin }
-                            : {}),
-                          ...(link.slotName === undefined ? {} : { slotName: link.slotName }),
-                          ...(link.entryIndex === undefined ? {} : { entryIndex: link.entryIndex }),
-                        })
-                      }
-                      title={formatBoardMsg(bt.boardSlotSummary, { source: link.sourceLabel })}
-                      type="button"
-                    />
+                    <Tooltip
+                      content={formatBoardMsg(bt.boardSlotSummary, { source: link.sourceLabel })}
+                    >
+                      <button
+                        aria-label={`${bt.boardOutgoingTitle} ${link.sourceLabel}`}
+                        className={`anchor-dot${activeSlotKey === slotKey ? ' is-active' : ''}`}
+                        data-psb="board-anchor-dot"
+                        data-slot-origin={link.linkOrigin ?? 'blockLink'}
+                        onLostPointerCapture={() => {
+                          onLostPointerCapture?.();
+                        }}
+                        onPointerDown={(event) =>
+                          onStartDot(page, event, slotKey, {
+                            ...(link.blockInstanceId === undefined
+                              ? {}
+                              : { blockInstanceId: link.blockInstanceId }),
+                            ...(link.linkOrigin === 'blockLink' || link.linkOrigin === 'links'
+                              ? { linkOrigin: link.linkOrigin }
+                              : {}),
+                            ...(link.slotName === undefined ? {} : { slotName: link.slotName }),
+                            ...(link.entryIndex === undefined
+                              ? {}
+                              : { entryIndex: link.entryIndex }),
+                          })
+                        }
+                        type="button"
+                      />
+                    </Tooltip>
                   )}
                 </div>
               );
@@ -349,14 +368,18 @@ export function BoardCard({
         {readOnly || page.withdrawn ? null : (
           <div className="board-add-dot-row">
             <span className="board-add-dot-label">{ct.linkToPage}</span>
-            <button
-              aria-label={interpolate(ct.linkFromAria, { title: page.title })}
-              className={`anchor-dot is-add${activeSlotKey === `add:${page.id}` ? ' is-active' : ''}`}
-              data-psb="board-anchor-dot-add"
-              onPointerDown={(event) => onStartDot(event, `add:${page.id}`)}
-              title={ct.dragOrClickToLink}
-              type="button"
-            />
+            <Tooltip content={ct.dragOrClickToLink}>
+              <button
+                aria-label={interpolate(ct.linkFromAria, { title: page.title })}
+                className={`anchor-dot is-add${activeSlotKey === `add:${page.id}` ? ' is-active' : ''}`}
+                data-psb="board-anchor-dot-add"
+                onLostPointerCapture={() => {
+                  onLostPointerCapture?.();
+                }}
+                onPointerDown={(event) => onStartDot(page, event, `add:${page.id}`)}
+                type="button"
+              />
+            </Tooltip>
           </div>
         )}
       </div>
@@ -391,3 +414,5 @@ export function BoardCard({
     </article>
   );
 }
+
+export const BoardCard = memo(BoardCardInner);

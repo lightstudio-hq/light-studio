@@ -13,7 +13,7 @@
   border: 0;
   border-radius: var(--psb-radius-md, 8px);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--psb-text-sm, 14px);
   font-weight: var(--psb-weight-medium, 500);
   line-height: 1;
   white-space: nowrap;
@@ -42,8 +42,8 @@
 }
 
 .psb-lang-trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-lang-trigger--gate {
@@ -116,7 +116,6 @@
   transition:
     background-color var(--psb-motion-fast, 160ms)
       var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    box-shadow var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     transform var(--psb-motion-press, 100ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
 }
@@ -134,9 +133,9 @@
 }
 
 .psb-lang-card:focus-visible {
-  outline: none;
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
   border-radius: var(--psb-radius-xs, 4px);
-  box-shadow: var(--psb-focus);
 }
 
 .psb-lang-card[aria-pressed='true'] {
@@ -146,11 +145,9 @@
 }
 
 .psb-lang-card[aria-pressed='true']:focus-visible {
-  outline: none;
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
   border-radius: var(--psb-radius-xs, 4px) var(--psb-radius-xs, 4px) 0 0;
-  box-shadow:
-    inset 0 -2px 0 var(--psb-tab-indicator, var(--psb-accent)),
-    var(--psb-focus);
 }
 
 .psb-lang-card__name {
@@ -172,64 +169,29 @@
   color: var(--psb-accent);
 }
 
-@media (max-width: 1260px) {
-  .psb-lang-trigger {
-    height: 32px;
-    padding: 0 8px;
-    gap: 4px;
-    font-size: 12.5px;
-  }
-
-  .psb-app-shell[data-editor='true'] .psb-lang-trigger {
-    padding: 0 8px;
-    gap: 4px;
-  }
-}
-
-@media (max-width: 1060px) {
-  .psb-app-shell[data-editor='true'] .psb-lang-trigger {
-    padding: 0 6px;
-    gap: 2px;
-  }
-
-  .psb-app-shell[data-editor='true'] .psb-lang-trigger__label {
-    display: none;
-  }
-}
-
-@media (max-width: 720px) {
-  .psb-lang-cards {
-    gap: 12px;
-  }
-}
-
-/* === PR #55 fluid tab & ink-drop transitions === */
-/* 01 | 伸缩标签胶囊（设置页四语切换页签） */
+/* 01 | 柔弧伸缩标签轨道（设置页四语切换页签） */
 .psb-lang-cards[data-fluid-mode='stretchy-pill'] {
   gap: 4px;
-  padding: 2px;
+  padding: 3px;
   border-bottom: 0;
+  border-radius: var(--psb-radius-track, 10px);
 }
 
 .psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card {
   padding: 8px 12px;
-  border-color: transparent;
-  background-color: transparent;
-  border-radius: var(--psb-radius-pill, 9999px);
+  border-radius: var(--psb-radius-md, 8px);
 }
 
 @media (hover: hover) and (pointer: fine) {
   .psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card:hover:not([aria-pressed='true']) {
-    border-radius: var(--psb-radius-pill, 9999px);
-    background-color: var(--psb-hover-subtle);
-    border-color: transparent;
+    border-radius: var(--psb-radius-md, 8px);
+    background-color: var(--psb-action-hover-bg, var(--psb-hover-subtle));
     color: var(--psb-text);
   }
 }
 
 .psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card[aria-pressed='true'] {
   background-color: var(--psb-fluid-stretch-bg);
-  border-color: transparent;
   color: var(--psb-fluid-stretch-fg);
   box-shadow: inset 0 0 0 1px var(--psb-fluid-stretch-border);
 }
@@ -237,7 +199,6 @@
 .psb-lang-cards[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
   .psb-lang-card[data-fluid-active='true'] {
   background-color: transparent;
-  border-color: transparent;
   color: var(--psb-fluid-stretch-fg);
   box-shadow: none;
 }
@@ -246,7 +207,6 @@
   .psb-lang-cards[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
     .psb-lang-card[data-fluid-active='true']:hover {
     background-color: transparent;
-    border-color: transparent;
     color: var(--psb-fluid-stretch-fg);
   }
 }
@@ -262,7 +222,27 @@
 .psb-lang-cards[data-fluid-mode='stretchy-pill'] .psb-lang-card[aria-pressed='true']:focus-visible,
 .psb-lang-cards[data-fluid-mode='stretchy-pill'][data-fluid-ready='true']
   .psb-lang-card[data-fluid-active='true']:focus-visible {
-  outline: none;
-  border-radius: var(--psb-radius-pill, 9999px);
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
+  border-radius: var(--psb-radius-md, 8px);
+}
+
+@media (max-width: 1260px) {
+  .psb-lang-trigger {
+    height: 32px;
+    padding: 0 8px;
+    gap: 4px;
+    font-size: var(--psb-text-xs, 12px);
+  }
+
+  .psb-app-shell[data-editor='true'] .psb-lang-trigger {
+    padding: 0 8px;
+    gap: 4px;
+  }
+}
+
+@media (max-width: 720px) {
+  .psb-lang-cards {
+    gap: 12px;
+  }
 }

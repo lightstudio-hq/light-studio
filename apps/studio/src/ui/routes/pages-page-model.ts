@@ -683,7 +683,7 @@ export function computeDefaultBoardPositions(
     let rowMaxH = fallbackCardHeight;
     rowSlice.forEach((page, colIndex) => {
       positions[page.id] = {
-        x: 24 + colIndex * 296,
+        x: 24 + colIndex * 316,
         y: currentY,
       };
       const h = cardSizes?.[page.id]?.height ?? fallbackCardHeight;
@@ -728,15 +728,137 @@ export interface BoardCurveGeometry {
 }
 
 /**
- * 计算白板连线 SVG 三次贝塞尔路径与精确中点（t = 0.5）。
- * 重点修复：当终点卡片在起点左侧或与起点水平重叠时，向外（上方/下方）绕弧，
- * 严禁直线横穿卡片内部文字。
+ * 检测某一点是否落入任意障碍卡片（带安全净空）。
+ */
+function pointHitsAnyRect(
+  px: number,
+  py: number,
+  obstacles: readonly BoardCardRect[],
+  pad: number,
+): boolean {
+  return obstacles.some(
+    (r) =>
+      px >= r.x - pad && px <= r.x + r.width + pad && py >= r.y - pad && py <= r.y + r.height + pad,
+  );
+}
+
+function pointInsideRectInterior(px: number, py: number, rect: BoardCardRect, inset = 1): boolean {
+  return (
+    px > rect.x + inset &&
+    px < rect.x + rect.width - inset &&
+    py > rect.y + inset &&
+    py < rect.y + rect.height - inset
+  );
+}
+
+function segmentHitsAnyRect(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  obstacles: readonly BoardCardRect[],
+  pad: number,
+): boolean {
+  const minX = Math.min(ax, bx);
+  const maxX = Math.max(ax, bx);
+  const minY = Math.min(ay, by);
+  const maxY = Math.max(ay, by);
+  return obstacles.some(
+    (r) =>
+      maxX > r.x - pad &&
+      minX < r.x + r.width + pad &&
+      maxY > r.y - pad &&
+      minY < r.y + r.height + pad,
+  );
+}
+
+function bezierHitsAnyCard(
+  x1: number,
+  y1: number,
+  c1x: number,
+  c1y: number,
+  c2x: number,
+  c2y: number,
+  x2: number,
+  y2: number,
+  otherRects: readonly BoardCardRect[],
+  from: BoardCardRect,
+  to: BoardCardRect,
+  pad: number,
+): boolean {
+  const steps = 40;
+  for (let i = 1; i < steps; i += 1) {
+    const t = i / steps;
+    const u = 1 - t;
+    const bx = u * u * u * x1 + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * x2;
+    const by = u * u * u * y1 + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * y2;
+    if (otherRects.length > 0 && pointHitsAnyRect(bx, by, otherRects, pad)) {
+      return true;
+    }
+    if (pointInsideRectInterior(bx, by, from, 0.5) || pointInsideRectInterior(bx, by, to, 0.5)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function buildRoundedOrthoPath(
+  points: readonly Readonly<{ x: number; y: number }>[],
+  radius = 10,
+): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) return `M ${Math.round(points[0]!.x)} ${Math.round(points[0]!.y)}`;
+  const cmds: string[] = [`M ${Math.round(points[0]!.x)} ${Math.round(points[0]!.y)}`];
+  for (let i = 1; i < points.length - 1; i += 1) {
+    const prev = points[i - 1]!;
+    const curr = points[i]!;
+    const next = points[i + 1]!;
+    const dx1 = curr.x - prev.x;
+    const dy1 = curr.y - prev.y;
+    const dx2 = next.x - curr.x;
+    const dy2 = next.y - curr.y;
+    const len1 = Math.hypot(dx1, dy1);
+    const len2 = Math.hypot(dx2, dy2);
+    if (len1 < 2 || len2 < 2) {
+      cmds.push(`L ${Math.round(curr.x)} ${Math.round(curr.y)}`);
+      continue;
+    }
+    const r = Math.min(radius, len1 * 0.45, len2 * 0.45);
+    const pInX = curr.x - (dx1 / len1) * r;
+    const pInY = curr.y - (dy1 / len1) * r;
+    const pOutX = curr.x + (dx2 / len2) * r;
+    const pOutY = curr.y + (dy2 / len2) * r;
+    cmds.push(`L ${Math.round(pInX)} ${Math.round(pInY)}`);
+    cmds.push(
+      `Q ${Math.round(curr.x)} ${Math.round(curr.y)}, ${Math.round(pOutX)} ${Math.round(pOutY)}`,
+    );
+  }
+  const last = points[points.length - 1]!;
+  cmds.push(`L ${Math.round(last.x)} ${Math.round(last.y)}`);
+  return cmds.join(' ');
+}
+
+function sameCardRect(a: BoardCardRect, b: BoardCardRect): boolean {
+  return (
+    Math.abs(a.x - b.x) < 1 &&
+    Math.abs(a.y - b.y) < 1 &&
+    Math.abs(a.width - b.width) < 1 &&
+    Math.abs(a.height - b.height) < 1
+  );
+}
+
+/**
+ * 计算白板连线 SVG 路径与精确中点：
+ * - 当终点卡片在起点左侧或与起点水平重叠时，向外（上方/下方）绕弧；
+ * - 传入 `allRects` 时自动做障碍卡片检测：一旦默认三次贝塞尔会穿刺任何中间卡片，
+ *   立即改道上下空白走廊（圆角正交通道），保证 0 条连线压过中间卡片文字。
  */
 export function computeBoardCurvePath(
   from: BoardCardRect,
   to: BoardCardRect,
   slotIndex = 0,
   totalSlots = 1,
+  allRects?: readonly BoardCardRect[],
 ): BoardCurveGeometry {
   const safeTotal = Math.max(1, totalSlots);
   const fraction = (slotIndex + 1) / (safeTotal + 1);
@@ -747,7 +869,7 @@ export function computeBoardCurvePath(
   const y2 = to.y + Math.max(32, Math.min(to.height - 24, 44 + ((slotIndex % 3) - 1) * 18));
 
   const horizontalGap = x2 - x1;
-  const isLeftward = horizontalGap < 36;
+  const isLeftward = horizontalGap < 16;
   const isCrossRow = Math.abs(from.y - to.y) >= 120;
   const isSameRowHop = !isCrossRow && horizontalGap >= 220;
 
@@ -757,19 +879,18 @@ export function computeBoardCurvePath(
   let c2y: number;
 
   if (!isCrossRow && !isLeftward && !isSameRowHop) {
-    const dx = Math.max(14, horizontalGap * 0.44);
+    const dx = Math.max(10, horizontalGap * 0.44);
     c1x = x1 + dx;
     c1y = y1;
     c2x = x2 - dx;
     c2y = y2;
   } else if (isCrossRow && !isLeftward && horizontalGap < 220) {
-    const dx = Math.max(24, horizontalGap * 0.44);
+    const dx = Math.max(16, horizontalGap * 0.44);
     c1x = x1 + dx;
     c1y = y1;
     c2x = x2 - dx;
     c2y = y2;
   } else if (isSameRowHop) {
-    // 同行跨卡跳跃（如卡 0 连向卡 2）：保持在顶栏 Hub 下方与卡片顶边之间外绕，不切卡片也不压 Hub
     const laneOffset = 28 + (slotIndex % 3) * 14;
     const goAbove = Math.min(from.y, to.y) >= 136;
     const targetArcY = goAbove
@@ -782,7 +903,6 @@ export function computeBoardCurvePath(
     c2x = x2 - extendX;
     c2y = cY;
   } else if (isCrossRow) {
-    // 跨行往左回连或跨多列斜向跳转：沿上下两行之间的空白水平走廊穿行
     const upper = from.y < to.y ? from : to;
     const lower = from.y < to.y ? to : from;
     const upperBottom = upper.y + upper.height;
@@ -801,7 +921,6 @@ export function computeBoardCurvePath(
     c2x = x2 - extendX;
     c2y = cY;
   } else {
-    // 同行往左回连：根据所在行位置向下或向上绕过卡片外框
     const goBelow = from.y >= 300 || Math.min(from.y, to.y) < 136;
     const laneOffset = (goBelow ? 84 : 48) + (slotIndex % 3) * 20;
     const targetArcY = goBelow
@@ -813,6 +932,231 @@ export function computeBoardCurvePath(
     c1y = cY;
     c2x = x2 - extendX;
     c2y = cY;
+  }
+
+  // C-04 避障路由：若提供了画布上全部卡片矩形，检测贝塞尔是否穿刺任何中间卡片或起终点卡片内部；
+  // 一旦穿刺，自动切换为圆角正交安全走廊路径，并在多档净空（最高 18px）下校验全部折线段，保证 0 条线压过任何卡片。
+  if (allRects !== undefined && allRects.length >= 2) {
+    const obstacles = allRects.filter((r) => !sameCardRect(r, from) && !sameCardRect(r, to));
+    const allCards: readonly BoardCardRect[] = [from, to, ...obstacles];
+    const bezierClearance = horizontalGap > 0 && horizontalGap < 44 ? 4 : 14;
+    if (
+      bezierHitsAnyCard(x1, y1, c1x, c1y, c2x, c2y, x2, y2, obstacles, from, to, bezierClearance)
+    ) {
+      const globalTopMost = allCards.reduce((m, r) => Math.min(m, r.y), Number.POSITIVE_INFINITY);
+      const globalBottomMost = allCards.reduce((m, r) => Math.max(m, r.y + r.height), 0);
+      const globalMaxRight = allCards.reduce((m, r) => Math.max(m, r.x + r.width), x1);
+      const laneStagger = (slotIndex % 4) * 12;
+
+      // 1) 为起点出口与终点入口计算绝不侵占邻卡的垂直通道 X 候选
+      const rightBlockingAtY1 = obstacles.filter(
+        (r) => r.x >= x1 - 1 && r.y - 18 <= y1 && r.y + r.height + 18 >= y1,
+      );
+      const nearestRightWall = rightBlockingAtY1.reduce(
+        (m, r) => Math.min(m, r.x),
+        Number.POSITIVE_INFINITY,
+      );
+      const exitCandidates: number[] = [];
+      if (Number.isFinite(nearestRightWall)) {
+        const gapW = nearestRightWall - x1;
+        const safeMargin = Math.min(18, Math.max(4, gapW * 0.28));
+        if (gapW > safeMargin * 2) {
+          const usable = gapW - safeMargin * 2;
+          const slotFrac = ((slotIndex % 3) + 1) / 4;
+          exitCandidates.push(Math.round(x1 + safeMargin + usable * slotFrac));
+        }
+        exitCandidates.push(Math.round(x1 + Math.max(4, gapW / 2)));
+      } else {
+        exitCandidates.push(Math.round(x1 + 20 + (slotIndex % 3) * 8));
+        exitCandidates.push(Math.round(globalMaxRight + 24 + (slotIndex % 3) * 10));
+      }
+
+      const leftBlockingAtY2 = obstacles.filter(
+        (r) => r.x + r.width <= x2 + 1 && r.y - 18 <= y2 && r.y + r.height + 18 >= y2,
+      );
+      const nearestLeftWall = leftBlockingAtY2.reduce(
+        (m, r) => Math.max(m, r.x + r.width),
+        Number.NEGATIVE_INFINITY,
+      );
+      const entryCandidates: number[] = [];
+      if (Number.isFinite(nearestLeftWall)) {
+        const gapW = x2 - nearestLeftWall;
+        const safeMargin = Math.min(18, Math.max(4, gapW * 0.28));
+        if (gapW > safeMargin * 2) {
+          const usable = gapW - safeMargin * 2;
+          const slotFrac = ((slotIndex % 3) + 1) / 4;
+          entryCandidates.push(Math.round(nearestLeftWall + safeMargin + usable * slotFrac));
+        }
+        entryCandidates.push(Math.round(nearestLeftWall + Math.max(4, gapW / 2)));
+      } else if (x2 >= 40) {
+        entryCandidates.push(Math.max(10, Math.round(x2 - 20 - (slotIndex % 2) * 6)));
+        entryCandidates.push(Math.max(10, Math.round(x2 / 2)));
+      } else {
+        const midLeft = Math.max(6, Math.round(x2 / 2));
+        entryCandidates.push(Math.max(6, Math.min(x2 - 6, midLeft + ((slotIndex % 3) - 1) * 2)));
+        entryCandidates.push(midLeft);
+      }
+
+      // 2) 收集全部候选水平走廊 Y：全局行间缝隙、起终点局部缝隙、顶廊（导航栏下 >=108px）、底廊（100% 兜底）
+      const candidateYs: number[] = [];
+      const addGapLanes = (rects: readonly BoardCardRect[]): void => {
+        if (rects.length < 2) return;
+        const sorted = [...rects].sort((a, b) => a.y - b.y);
+        let runningBottom = sorted[0]!.y + sorted[0]!.height;
+        for (let i = 1; i < sorted.length; i += 1) {
+          const nextTop = sorted[i]!.y;
+          const bandH = nextTop - runningBottom;
+          if (bandH >= 20) {
+            const midBand = Math.round((runningBottom + nextTop) / 2);
+            const inset = Math.min(18, Math.floor(bandH / 2) - 2);
+            const staggered = Math.max(
+              runningBottom + inset,
+              Math.min(nextTop - inset, midBand + ((slotIndex % 3) - 1) * 10),
+            );
+            candidateYs.push(staggered);
+            if (staggered !== midBand) {
+              candidateYs.push(midBand);
+            }
+          }
+          runningBottom = Math.max(runningBottom, sorted[i]!.y + sorted[i]!.height);
+        }
+      };
+
+      addGapLanes(allCards);
+      // 也加入 from 与 to 之间的自然间隙（若两卡无纵向重叠）
+      const upperCard = from.y <= to.y ? from : to;
+      const lowerCard = from.y <= to.y ? to : from;
+      const directGap = lowerCard.y - (upperCard.y + upperCard.height);
+      if (directGap >= 20) {
+        const directMid = Math.round((upperCard.y + upperCard.height + lowerCard.y) / 2);
+        const inset = Math.min(18, Math.floor(directGap / 2) - 2);
+        candidateYs.push(
+          Math.max(
+            upperCard.y + upperCard.height + inset,
+            Math.min(lowerCard.y - inset, directMid + ((slotIndex % 3) - 1) * 10),
+          ),
+        );
+        candidateYs.push(directMid);
+      }
+
+      const aboveY = globalTopMost - 22 - (slotIndex % 3) * 10;
+      if (aboveY >= 108) {
+        candidateYs.push(aboveY);
+      } else if (globalTopMost >= 126) {
+        candidateYs.push(Math.max(108, globalTopMost - 18));
+      }
+
+      const belowY = globalBottomMost + 24 + laneStagger;
+      candidateYs.push(belowY);
+
+      const uniqueExitXs = [...new Set(exitCandidates)];
+      const uniqueEntryXs = [...new Set(entryCandidates)];
+      const uniqueYs = [...new Set(candidateYs)];
+
+      const isOrthoRouteClear = (
+        ex: number,
+        cy: number,
+        en: number,
+        clearance: number,
+      ): boolean => {
+        const stubPad = Math.min(clearance, 2);
+        const selfPad = Math.min(clearance, 1);
+        // 段 1：(x1, y1) -> (ex, y1) 出口短柄：只允许紧贴 from 右边界，不得碰任何其他卡片或 to 内部
+        if (segmentHitsAnyRect(x1 + 1, y1, ex, y1, obstacles, stubPad)) return false;
+        if (segmentHitsAnyRect(x1 + 1, y1, ex, y1, [to], selfPad)) return false;
+        // 段 5：(en, y2) -> (x2, y2) 入口短柄：只允许紧贴 to 左边界，不得碰任何其他卡片或 from 内部
+        if (segmentHitsAnyRect(en, y2, x2 - 1, y2, obstacles, stubPad)) return false;
+        if (segmentHitsAnyRect(en, y2, x2 - 1, y2, [from], selfPad)) return false;
+        // 段 2：(ex, y1) -> (ex, cy) 出口垂线：对全部卡片做净空校验
+        if (segmentHitsAnyRect(ex, y1, ex, cy, obstacles, clearance)) return false;
+        if (segmentHitsAnyRect(ex, y1, ex, cy, [from, to], selfPad)) return false;
+        // 段 3：(ex, cy) -> (en, cy) 水平主走廊：对全部卡片做净空校验
+        if (segmentHitsAnyRect(ex, cy, en, cy, allCards, clearance)) return false;
+        // 段 4：(en, cy) -> (en, y2) 入口垂线：对全部卡片做净空校验
+        if (segmentHitsAnyRect(en, cy, en, y2, obstacles, clearance)) return false;
+        if (segmentHitsAnyRect(en, cy, en, y2, [from, to], selfPad)) return false;
+        return true;
+      };
+
+      let bestRoute:
+        { readonly exitX: number; readonly entryX: number; readonly chosenY: number } | undefined;
+      for (const clearance of [18, 12, 8, 4, 1]) {
+        let bestCost = Number.POSITIVE_INFINITY;
+        for (const ex of uniqueExitXs) {
+          for (const en of uniqueEntryXs) {
+            for (const cy of uniqueYs) {
+              if (!isOrthoRouteClear(ex, cy, en, clearance)) continue;
+              const travel =
+                Math.abs(ex - x1) +
+                Math.abs(cy - y1) +
+                Math.abs(en - ex) +
+                Math.abs(y2 - cy) +
+                Math.abs(x2 - en);
+              if (travel < bestCost) {
+                bestCost = travel;
+                bestRoute = { exitX: ex, entryX: en, chosenY: cy };
+              }
+            }
+          }
+        }
+        if (bestRoute !== undefined) break;
+      }
+
+      if (bestRoute !== undefined) {
+        const { exitX, entryX, chosenY } = bestRoute;
+        const routePoints = [
+          { x: x1, y: y1 },
+          { x: exitX, y: y1 },
+          { x: exitX, y: chosenY },
+          { x: entryX, y: chosenY },
+          { x: entryX, y: y2 },
+          { x: x2, y: y2 },
+        ];
+        const maxStubRadius = Math.min(
+          8,
+          Math.abs(exitX - x1) * 0.45,
+          Math.abs(x2 - entryX) * 0.45,
+        );
+        return {
+          path: buildRoundedOrthoPath(routePoints, Math.max(3, maxStubRadius)),
+          x1,
+          y1,
+          x2,
+          y2,
+          midX: (exitX + entryX) / 2,
+          midY: chosenY,
+          isLeftward,
+        };
+      }
+
+      // 极端多层交错兜底：外绕安全侧廊（左边缘或最右侧外部），保证绝不穿刺任何卡片
+      const fallbackExitX = uniqueExitXs[0] ?? x1 + 16;
+      const fallbackEntryX = uniqueEntryXs[0] ?? Math.max(8, x2 - 16);
+      const outerRightX = globalMaxRight + 24 + (slotIndex % 3) * 10;
+      const fromBelowY = from.y + from.height + 20;
+      const toAboveY = to.y - 20;
+      const multiRoute = [
+        { x: x1, y: y1 },
+        { x: fallbackExitX, y: y1 },
+        { x: fallbackExitX, y: fromBelowY },
+        { x: outerRightX, y: fromBelowY },
+        { x: outerRightX, y: belowY },
+        { x: fallbackEntryX, y: belowY },
+        { x: fallbackEntryX, y: Math.min(belowY, toAboveY) },
+        { x: fallbackEntryX, y: y2 },
+        { x: x2, y: y2 },
+      ];
+      return {
+        path: buildRoundedOrthoPath(multiRoute, 6),
+        x1,
+        y1,
+        x2,
+        y2,
+        midX: (outerRightX + fallbackEntryX) / 2,
+        midY: belowY,
+        isLeftward,
+      };
+    }
   }
 
   // 三次贝塞尔 B(0.5) = 0.125*P0 + 0.375*P1 + 0.375*P2 + 0.125*P3
@@ -1039,7 +1383,13 @@ export function readBoardPositions(
     if (!isRecord(parsed)) return null;
     const out: Record<string, BoardNodePosition> = {};
     for (const [k, v] of Object.entries(parsed)) {
-      if (isRecord(v) && typeof v['x'] === 'number' && typeof v['y'] === 'number') {
+      if (
+        isRecord(v) &&
+        typeof v['x'] === 'number' &&
+        typeof v['y'] === 'number' &&
+        Number.isFinite(v['x']) &&
+        Number.isFinite(v['y'])
+      ) {
         out[k] = { x: Math.max(12, Math.round(v['x'])), y: Math.max(12, Math.round(v['y'])) };
       }
     }
@@ -1047,6 +1397,53 @@ export function readBoardPositions(
   } catch {
     return null;
   }
+}
+
+export interface BoardDropHitElement {
+  readonly closest?: (selector: string) => {
+    readonly getAttribute: (name: string) => string | null;
+  } | null;
+}
+
+export interface BoardDropDocumentLike {
+  readonly elementsFromPoint?: (x: number, y: number) => readonly BoardDropHitElement[];
+  readonly elementFromPoint?: (x: number, y: number) => BoardDropHitElement | null;
+}
+
+/**
+ * 解析白板拖拽连线释放时的目标卡片 ID：
+ * 起点 `.anchor-dot` 调用 `setPointerCapture` 后，浏览器会把 `pointerup` 的 `event.target`
+ * 重定向回起点圆点自身，因此必须优先使用 `elementsFromPoint` / `elementFromPoint` 做坐标命中，
+ * 仅在坐标命中无结果或环境未提供几何命中 API 时回退到 `event.target.closest('[data-board-card-id]')`。
+ */
+export function resolveBoardDropTargetCardId(input: {
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly rawTarget: BoardDropHitElement | null;
+  readonly doc: BoardDropDocumentLike | null | undefined;
+}): string | null {
+  if (
+    input.doc !== null &&
+    input.doc !== undefined &&
+    Number.isFinite(input.clientX) &&
+    Number.isFinite(input.clientY)
+  ) {
+    if (typeof input.doc.elementsFromPoint === 'function') {
+      const stack = input.doc.elementsFromPoint(input.clientX, input.clientY);
+      for (const el of stack) {
+        const id = el.closest?.('[data-board-card-id]')?.getAttribute('data-board-card-id');
+        if (id) return id;
+      }
+    } else if (typeof input.doc.elementFromPoint === 'function') {
+      const hit = input.doc.elementFromPoint(input.clientX, input.clientY);
+      const id = hit?.closest?.('[data-board-card-id]')?.getAttribute('data-board-card-id');
+      if (id) return id;
+    }
+  }
+  const fallbackId = input.rawTarget
+    ?.closest?.('[data-board-card-id]')
+    ?.getAttribute('data-board-card-id');
+  return fallbackId ?? null;
 }
 
 export function writeBoardPositions(

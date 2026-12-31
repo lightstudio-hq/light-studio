@@ -9,10 +9,10 @@
  * 判定方；界面只能预检契约版本与模块接受度（GET /api/templates 不带 layouts），
  * 缺版式由确认时的服务端诊断兜住（见 `template-swap-model.ts` 与工作树手记）。
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
-import { Badge, ConfirmDialog, Select, SurfaceCard } from '@psb/ui-kit';
+import { Badge, CheckIcon, ConfirmDialog, Select, SurfaceCard } from '@psb/ui-kit';
 import { pickLocalizedText } from '@psb/i18n';
 
 import {
@@ -59,24 +59,44 @@ export function TemplateSwapCard(props: TemplateSwapCardProps): ReactElement {
   const [copyFrom, setCopyFrom] = useState<string>('');
   const [copyTo, setCopyTo] = useState<string>('');
   const [copy, setCopy] = useState<CopyState>({ status: 'idle' });
+  const aliveRef = useRef(true);
+  const reloadSeqRef = useRef(0);
+  const previewSeqRef = useRef(0);
+  const swappingRef = useRef(false);
+  const copyingRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const reload = useCallback((): void => {
-    void client.templates().then((result) => {
-      if (!result.ok) {
-        setLoadFailed(result.errorKind);
-        return;
-      }
-      setPresets(result.value.presets);
-      setCurrent(result.value.current);
-      setSelected(result.value.current);
-      setLoadFailed(null);
-      const builtins = result.value.presets.filter((preset) => preset.source === 'builtin');
-      setCopyFrom((previous) =>
-        builtins.some((preset) => preset.templateId === previous)
-          ? previous
-          : (builtins[0]?.templateId ?? ''),
-      );
-    });
+    const seq = ++reloadSeqRef.current;
+    void client
+      .templates()
+      .then((result) => {
+        if (!aliveRef.current || reloadSeqRef.current !== seq) return;
+        if (!result.ok) {
+          setLoadFailed(result.errorKind);
+          return;
+        }
+        setPresets(result.value.presets);
+        setCurrent(result.value.current);
+        setSelected(result.value.current);
+        setLoadFailed(null);
+        const builtins = result.value.presets.filter((preset) => preset.source === 'builtin');
+        setCopyFrom((previous) =>
+          builtins.some((preset) => preset.templateId === previous)
+            ? previous
+            : (builtins[0]?.templateId ?? ''),
+        );
+      })
+      .catch(() => {
+        if (!aliveRef.current || reloadSeqRef.current !== seq) return;
+        setLoadFailed('internal');
+      });
   }, [client]);
 
   useEffect(() => {
@@ -87,16 +107,17 @@ export function TemplateSwapCard(props: TemplateSwapCardProps): ReactElement {
     if (presets === null) {
       return;
     }
-    setSwap({ status: 'idle' });
-    setRebuildRequested(false);
-    setPreviewOpen(true);
-    setCheck(CHECKING_SWAP);
-
     const next = presets.find((preset) => preset.templateId === selected);
     const previous = presets.find((preset) => preset.templateId === current);
     if (next === undefined) {
       return;
     }
+    const seq = ++previewSeqRef.current;
+    setSwap({ status: 'idle' });
+    setRebuildRequested(false);
+    setPreviewOpen(true);
+    setCheck(CHECKING_SWAP);
+
     if (pages.length === 0) {
       setUsage([]);
       setCheck(analyzeSwap({ current: previous, next, usage: [] }));
@@ -104,8 +125,12 @@ export function TemplateSwapCard(props: TemplateSwapCardProps): ReactElement {
     }
 
     void Promise.all(
-      pages.map(async (page) => ({ page, result: await client.getPageContent(page.id) })),
+      pages.map(async (page) => ({
+        page,
+        result: await client.getPageContent(page.id).catch(() => ({ ok: false as const })),
+      })),
     ).then((entries) => {
+      if (!aliveRef.current || previewSeqRef.current !== seq) return;
       const collected: PageUsage[] = [];
       const unreadPageIds: string[] = [];
       for (const entry of entries) {
@@ -133,40 +158,66 @@ export function TemplateSwapCard(props: TemplateSwapCardProps): ReactElement {
   }, [client, current, pages, presets, selected]);
 
   const closePreview = useCallback((): void => {
+    if (swappingRef.current) {
+      return;
+    }
+    previewSeqRef.current += 1;
     setPreviewOpen(false);
   }, []);
 
   const submit = useCallback((): void => {
-    if (selected === '' || selected === current || check.blocked) {
+    if (swappingRef.current || selected === '' || selected === current || check.blocked) {
       return;
     }
+    swappingRef.current = true;
     setSwap({ status: 'swapping' });
-    void client.swapTemplate(selected).then((result) => {
-      if (!result.ok) {
-        setSwap(failureState(result));
-        return;
-      }
-      setSwap({ status: 'done' });
-      setCurrent(result.value.preset);
-      setSelected(result.value.preset);
-      setPreviewOpen(false);
-      markPreviewStale();
-    });
+    void client
+      .swapTemplate(selected)
+      .then((result) => {
+        if (!aliveRef.current) return;
+        if (!result.ok) {
+          setSwap(failureState(result));
+          return;
+        }
+        setSwap({ status: 'done' });
+        setCurrent(result.value.preset);
+        setSelected(result.value.preset);
+        setPreviewOpen(false);
+        markPreviewStale();
+      })
+      .catch(() => {
+        if (!aliveRef.current) return;
+        setSwap({ status: 'failed', errorKind: 'internal', diagnostics: [] });
+      })
+      .finally(() => {
+        swappingRef.current = false;
+      });
   }, [check.blocked, client, current, selected]);
 
   const submitCopy = useCallback((): void => {
-    if (copyFrom === '' || copyTo === '') {
+    if (copyingRef.current || copyFrom === '' || copyTo === '') {
       return;
     }
+    copyingRef.current = true;
     setCopy({ status: 'copying' });
-    void client.duplicateTemplate({ from: copyFrom, to: copyTo }).then((result) => {
-      if (!result.ok) {
-        setCopy(failureState(result));
-        return;
-      }
-      setCopy({ status: 'done', templateId: result.value.templateId });
-      reload();
-    });
+    void client
+      .duplicateTemplate({ from: copyFrom, to: copyTo })
+      .then((result) => {
+        if (!aliveRef.current) return;
+        if (!result.ok) {
+          setCopy(failureState(result));
+          return;
+        }
+        setCopy({ status: 'done', templateId: result.value.templateId });
+        reload();
+      })
+      .catch(() => {
+        if (!aliveRef.current) return;
+        setCopy({ status: 'failed', errorKind: 'internal', diagnostics: [] });
+      })
+      .finally(() => {
+        copyingRef.current = false;
+      });
   }, [client, copyFrom, copyTo, reload]);
 
   // 桌面壳才有的能力：浏览器 / Playwright / server 模式不渲染。
@@ -489,8 +540,12 @@ export function TemplateSwapCardView(props: TemplateSwapCardViewProps): ReactEle
         <div className="psb-template-copy-grid">
           <label htmlFor="template-copy-from">{text.copyFrom}</label>
           <Select
+            ariaLabel={text.copyFrom}
+            dataPsb="template-copy-from"
             id="template-copy-from"
-            onValueChange={props.onCopyFromChange}
+            onValueChange={(nextFrom) => {
+              props.onCopyFromChange(nextFrom);
+            }}
             options={builtins.map((preset) => ({
               value: preset.templateId,
               label: `${templateName(preset, props.lang)} · ${preset.templateId}`,
@@ -686,7 +741,10 @@ export function SwapPreviewContent(props: SwapPreviewContentProps): ReactElement
         <p className="psb-hint">{text.retentionIntro}</p>
         <ul className="psb-swap-retention">
           {text.retentionItems.map((item) => (
-            <li key={item}>{item}</li>
+            <li key={item}>
+              <CheckIcon className="psb-swap-retention-icon" size={14} />
+              <span>{item}</span>
+            </li>
           ))}
         </ul>
       </section>

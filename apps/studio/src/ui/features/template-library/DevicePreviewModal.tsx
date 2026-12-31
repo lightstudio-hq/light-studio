@@ -1,13 +1,16 @@
-import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CloseIcon,
   DesktopIcon,
+  forwardIframeEscape,
   HeartIcon,
   MobileIcon,
   MoonIcon,
   Select,
   SunIcon,
   TabletIcon,
+  Tooltip,
+  formatDimensions,
   useFluidTabIndicator,
 } from '@psb/ui-kit';
 
@@ -108,28 +111,8 @@ function DevicePreviewBody(
   });
 
   const stageRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (typeof ResizeObserver === 'undefined') return;
-    const node = stageRef.current;
-    if (node === null) return;
-
-    const measure = (): void => {
-      const rect = node.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setStageSize({ width: rect.width - 28, height: rect.height - 24 });
-      }
-    };
-    measure();
-
-    const observer = new ResizeObserver(() => {
-      measure();
-    });
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const iframeEscapeCleanupRef = useRef<(() => void) | null>(null);
 
   const activeVariantId =
     target.kind === 'block'
@@ -164,6 +147,44 @@ function DevicePreviewBody(
     });
   }, [target, activeVariantId, tone, locale, buttonKit, source]);
 
+  const bindIframeEscape = (): void => {
+    iframeEscapeCleanupRef.current?.();
+    iframeEscapeCleanupRef.current = forwardIframeEscape(iframeRef.current);
+  };
+
+  useEffect(() => {
+    bindIframeEscape();
+    return () => {
+      iframeEscapeCleanupRef.current?.();
+      iframeEscapeCleanupRef.current = null;
+    };
+  }, [previewUrl]);
+
+  useEffect(() => {
+    if (typeof ResizeObserver === 'undefined') return;
+    const node = stageRef.current;
+    if (node === null) return;
+
+    const measure = (): void => {
+      const rect = node.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setStageSize({
+          width: Math.max(1, rect.width - 28),
+          height: Math.max(1, rect.height - 24),
+        });
+      }
+    };
+    measure();
+
+    const observer = new ResizeObserver(() => {
+      measure();
+    });
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
   const scaleMetrics = computeDeviceModalScale(device, stageSize.width, stageSize.height);
   const blockVariants = target.kind === 'block' ? target.block.manifest.variants : [];
   const favKey = target.kind !== 'starter' ? target.itemKey : null;
@@ -187,39 +208,42 @@ function DevicePreviewBody(
             aria-label={copy.previewModal.deviceDesktop}
           >
             {deviceFluid.indicator}
-            <button
-              type="button"
-              className={`tl-icon-btn ${device === 'desktop' ? 'is-active' : ''}`}
-              aria-label={copy.previewModal.deviceDesktop}
-              title={copy.previewModal.deviceDesktop}
-              aria-pressed={device === 'desktop'}
-              data-psb="preview-device-desktop"
-              onClick={() => setDevice('desktop')}
-            >
-              <DesktopIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className={`tl-icon-btn ${device === 'tablet' ? 'is-active' : ''}`}
-              aria-label={copy.previewModal.deviceTablet}
-              title={copy.previewModal.deviceTablet}
-              aria-pressed={device === 'tablet'}
-              data-psb="preview-device-tablet"
-              onClick={() => setDevice('tablet')}
-            >
-              <TabletIcon size={18} />
-            </button>
-            <button
-              type="button"
-              className={`tl-icon-btn ${device === 'mobile' ? 'is-active' : ''}`}
-              aria-label={copy.previewModal.deviceMobile}
-              title={copy.previewModal.deviceMobile}
-              aria-pressed={device === 'mobile'}
-              data-psb="preview-device-mobile"
-              onClick={() => setDevice('mobile')}
-            >
-              <MobileIcon size={18} />
-            </button>
+            <Tooltip content={copy.previewModal.deviceDesktop}>
+              <button
+                type="button"
+                className={`tl-icon-btn ${device === 'desktop' ? 'is-active' : ''}`}
+                aria-label={copy.previewModal.deviceDesktop}
+                aria-pressed={device === 'desktop'}
+                data-psb="preview-device-desktop"
+                onClick={() => startTransition(() => setDevice('desktop'))}
+              >
+                <DesktopIcon size={18} />
+              </button>
+            </Tooltip>
+            <Tooltip content={copy.previewModal.deviceTablet}>
+              <button
+                type="button"
+                className={`tl-icon-btn ${device === 'tablet' ? 'is-active' : ''}`}
+                aria-label={copy.previewModal.deviceTablet}
+                aria-pressed={device === 'tablet'}
+                data-psb="preview-device-tablet"
+                onClick={() => startTransition(() => setDevice('tablet'))}
+              >
+                <TabletIcon size={18} />
+              </button>
+            </Tooltip>
+            <Tooltip content={copy.previewModal.deviceMobile}>
+              <button
+                type="button"
+                className={`tl-icon-btn ${device === 'mobile' ? 'is-active' : ''}`}
+                aria-label={copy.previewModal.deviceMobile}
+                aria-pressed={device === 'mobile'}
+                data-psb="preview-device-mobile"
+                onClick={() => startTransition(() => setDevice('mobile'))}
+              >
+                <MobileIcon size={18} />
+              </button>
+            </Tooltip>
           </div>
 
           <div
@@ -229,28 +253,30 @@ function DevicePreviewBody(
             aria-label={copy.previewModal.toneDark}
           >
             {toneFluid.indicator}
-            <button
-              type="button"
-              className={`tl-icon-btn ${tone === 'dark' ? 'is-active' : ''}`}
-              aria-label={copy.previewModal.toneDark}
-              title={copy.previewModal.toneDark}
-              aria-pressed={tone === 'dark'}
-              data-psb="preview-tone-dark"
-              onClick={() => setTone('dark')}
-            >
-              <MoonIcon size={16} />
-            </button>
-            <button
-              type="button"
-              className={`tl-icon-btn ${tone === 'light' ? 'is-active' : ''}`}
-              aria-label={copy.previewModal.toneLight}
-              title={copy.previewModal.toneLight}
-              aria-pressed={tone === 'light'}
-              data-psb="preview-tone-light"
-              onClick={() => setTone('light')}
-            >
-              <SunIcon size={16} />
-            </button>
+            <Tooltip content={copy.previewModal.toneDark}>
+              <button
+                type="button"
+                className={`tl-icon-btn ${tone === 'dark' ? 'is-active' : ''}`}
+                aria-label={copy.previewModal.toneDark}
+                aria-pressed={tone === 'dark'}
+                data-psb="preview-tone-dark"
+                onClick={() => startTransition(() => setTone('dark'))}
+              >
+                <MoonIcon size={16} />
+              </button>
+            </Tooltip>
+            <Tooltip content={copy.previewModal.toneLight}>
+              <button
+                type="button"
+                className={`tl-icon-btn ${tone === 'light' ? 'is-active' : ''}`}
+                aria-label={copy.previewModal.toneLight}
+                aria-pressed={tone === 'light'}
+                data-psb="preview-tone-light"
+                onClick={() => startTransition(() => setTone('light'))}
+              >
+                <SunIcon size={16} />
+              </button>
+            </Tooltip>
           </div>
 
           <div
@@ -265,7 +291,7 @@ function DevicePreviewBody(
               className={`tl-pill-btn ${source === 'sample' ? 'is-active' : ''}`}
               aria-pressed={source === 'sample'}
               data-psb="preview-source-sample"
-              onClick={() => setSource('sample')}
+              onClick={() => startTransition(() => setSource('sample'))}
             >
               {copy.previewModal.sourceSample}
             </button>
@@ -274,54 +300,55 @@ function DevicePreviewBody(
               className={`tl-pill-btn ${source === 'site' ? 'is-active' : ''}`}
               aria-pressed={source === 'site'}
               data-psb="preview-source-site"
-              onClick={() => setSource('site')}
+              onClick={() => startTransition(() => setSource('site'))}
             >
               {copy.previewModal.sourceSite}
             </button>
           </div>
 
           {blockVariants.length > 1 ? (
-            <label className="tl-variant-select-wrap">
-              <span className="psb-sr-only">{copy.previewModal.variantLabel}</span>
+            <div className="tl-variant-select-wrap">
               <Select
+                ariaLabel={copy.previewModal.variantLabel}
+                className="tl-variant-select"
                 dataPsb="preview-variant-select"
-                label={copy.previewModal.variantLabel}
-                onValueChange={setVariantId}
+                onValueChange={(nextVariant) => setVariantId(nextVariant)}
                 options={blockVariants.map((variant) => ({
                   value: variant.id,
                   label: localizedName(variant.name, locale) || variant.id,
                 }))}
                 size="sm"
-                {...(activeVariantId !== undefined ? { value: activeVariantId } : {})}
-                variant="pill"
+                value={activeVariantId ?? ''}
               />
-            </label>
+            </div>
           ) : null}
 
           {favKey !== null && props.onToggleFavorite !== undefined ? (
-            <button
-              type="button"
-              className={`tl-icon-btn ${isFav ? 'is-favorited' : ''}`}
-              aria-label={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
-              title={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
-              aria-pressed={isFav}
-              data-psb="preview-favorite-btn"
-              onClick={() => props.onToggleFavorite?.(favKey)}
-            >
-              <HeartIcon filled={isFav} size={16} />
-            </button>
+            <Tooltip content={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}>
+              <button
+                type="button"
+                className={`tl-icon-btn tl-icon-btn--framed ${isFav ? 'is-favorited' : ''}`}
+                aria-label={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
+                aria-pressed={isFav}
+                data-psb="preview-favorite-btn"
+                onClick={() => props.onToggleFavorite?.(favKey)}
+              >
+                <HeartIcon filled={isFav} size={16} />
+              </button>
+            </Tooltip>
           ) : null}
 
-          <button
-            type="button"
-            className="tl-icon-btn tl-modal-close-btn"
-            aria-label={copy.previewModal.close}
-            title={copy.previewModal.close}
-            data-psb="preview-modal-close"
-            onClick={onClose}
-          >
-            <CloseIcon size={18} />
-          </button>
+          <Tooltip content={copy.previewModal.close}>
+            <button
+              type="button"
+              className="tl-icon-btn tl-icon-btn--framed tl-modal-close-btn"
+              aria-label={copy.previewModal.close}
+              data-psb="preview-modal-close"
+              onClick={onClose}
+            >
+              <CloseIcon size={16} />
+            </button>
+          </Tooltip>
         </div>
       </header>
 
@@ -343,23 +370,21 @@ function DevicePreviewBody(
               transformOrigin: 'top left',
             }}
           >
-            <div className="tl-device-chrome" aria-hidden="true">
-              {device === 'desktop' ? (
-                <div className="tl-chrome-dots">
-                  <span />
-                  <span />
-                  <span />
-                </div>
-              ) : device === 'mobile' ? (
-                <div className="tl-chrome-notch" />
-              ) : (
-                <div className="tl-chrome-cam" />
-              )}
-            </div>
+            {device !== 'desktop' ? (
+              <div className="tl-device-chrome" aria-hidden="true">
+                {device === 'mobile' ? (
+                  <div className="tl-chrome-notch" />
+                ) : (
+                  <div className="tl-chrome-cam" />
+                )}
+              </div>
+            ) : null}
             <iframe
               key={previewUrl}
+              ref={iframeRef}
               className="tl-device-iframe"
               data-psb="preview-iframe"
+              onLoad={bindIframeEscape}
               sandbox="allow-scripts allow-same-origin"
               src={previewUrl}
               title={target.title}
@@ -374,7 +399,7 @@ function DevicePreviewBody(
 
       <footer className="tl-preview-footer">
         <span className="tl-preview-dims">
-          {scaleMetrics.innerW} × {scaleMetrics.innerH}
+          {formatDimensions(scaleMetrics.innerW, scaleMetrics.innerH)}
         </span>
         <div className="tl-preview-footer-actions">
           {(props.primaryActions ?? []).map((action) => (

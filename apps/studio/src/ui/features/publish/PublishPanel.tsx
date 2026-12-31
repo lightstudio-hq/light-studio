@@ -16,6 +16,7 @@ import {
   AlertTriangleIcon,
   CheckCircleIcon,
   CheckIcon,
+  ChevronRightIcon,
   ClipboardCheckIcon,
   ConfirmDialog,
   CopyIcon,
@@ -27,9 +28,18 @@ import {
   PublishIcon,
   SparklesIcon,
   Toast,
+  formatBytes,
+  formatDateTime,
 } from '@psb/ui-kit';
 
-import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
+import {
+  errorKindLabels,
+  interpolate,
+  messages,
+  pickText,
+  useUiLanguage,
+  type Locale,
+} from '../../app/messages.js';
 import type { BuildEvent, BuildViewState } from '../../data/build-events.js';
 import type { StudioClient } from '../../data/client.js';
 import { useRuntimeContext } from '../../data/runtime-context.js';
@@ -93,11 +103,7 @@ export interface PublishPanelProps {
 }
 
 function formatPublishTime(iso: string): string {
-  const trimmed = iso.trim();
-  if (trimmed.length >= 19 && trimmed.includes('T')) {
-    return trimmed.slice(0, 19).replace('T', ' ');
-  }
-  return trimmed;
+  return formatDateTime(iso, { seconds: true }) || iso.trim();
 }
 
 interface PublishStepCopy {
@@ -137,7 +143,7 @@ const PUBLISH_STEP_TEXT: Readonly<Record<Locale, PublishStepCopy>> = {
     precheckIdle: '尚未运行发布前检查',
     readonlyNotice: '当前项目处于只读保护状态，构建、发布、导出与版本切换已禁用。',
     backupHintServer:
-      '静态包仅含成品网页与图片（dist/）；完整备份（.tar.gz）请前往「设置 → 目录与备份」。',
+      '静态包仅含成品网页与图片（dist/）；完整备份（.tar.gz）请前往「设置 / 目录与备份」。',
     outputDirLabel: '输出目录',
     copyPathShort: '复制路径',
     republishNow: '立即正式发布',
@@ -162,7 +168,7 @@ const PUBLISH_STEP_TEXT: Readonly<Record<Locale, PublishStepCopy>> = {
     precheckIdle: '尚未執行發布前檢查',
     readonlyNotice: '目前專案處於唯讀保護狀態，建置、發布、匯出與版本切換已停用。',
     backupHintServer:
-      '靜態包僅含成品網頁與圖片（dist/）；完整備份（.tar.gz）請前往「設定 → 目錄與備份」。',
+      '靜態包僅含成品網頁與圖片（dist/）；完整備份（.tar.gz）請前往「設定 / 目錄與備份」。',
     outputDirLabel: '輸出目錄',
     copyPathShort: '複製路徑',
     republishNow: '立即正式發布',
@@ -188,7 +194,7 @@ const PUBLISH_STEP_TEXT: Readonly<Record<Locale, PublishStepCopy>> = {
     readonlyNotice:
       'Read-only lock active: building, publishing, exporting, and rollback are disabled.',
     backupHintServer:
-      'Static ZIP only contains dist/ output; for full backup (.tar.gz), go to Settings -> Directory & Backup.',
+      'Static ZIP only contains dist/ output; for full backup (.tar.gz), go to Settings / Directory & Backup.',
     outputDirLabel: 'Output path',
     copyPathShort: 'Copy path',
     republishNow: 'Publish now',
@@ -214,7 +220,7 @@ const PUBLISH_STEP_TEXT: Readonly<Record<Locale, PublishStepCopy>> = {
     readonlyNotice:
       '現在読み取り専用保護中のため、ビルド・公開・エクスポート・バージョン切り替えは無効です。',
     backupHintServer:
-      '静的 ZIP には公開用の Web ファイルと画像（dist/）のみ含まれます。完全バックアップ（.tar.gz）は「設定 → ディレクトリとバックアップ」をご利用ください。',
+      '静的 ZIP には公開用の Web ファイルと画像（dist/）のみ含まれます。完全バックアップ（.tar.gz）は「設定 / ディレクトリとバックアップ」をご利用ください。',
     outputDirLabel: '出力フォルダー',
     copyPathShort: 'コピー',
     republishNow: '今すぐ公開',
@@ -259,6 +265,22 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
   );
   const [releases, setReleases] = useState<PublishReleasesPayload | null>(null);
   const [publishEpoch, setPublishEpoch] = useState(0);
+  const aliveRef = useRef(true);
+  const precheckSeqRef = useRef(0);
+  const recordSeqRef = useRef(0);
+  const releasesSeqRef = useRef(0);
+  const publishBusyRef = useRef(false);
+  const rollbackBusyRef = useRef(false);
+  const exportBusyRef = useRef(false);
+  const checkExportBusyRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      task.current = null;
+    };
+  }, []);
 
   const canReveal = !isServer && typeof window !== 'undefined' && window.psbDesktop !== undefined;
 
@@ -266,9 +288,13 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
     if (!isServer) {
       return;
     }
+    const seq = ++releasesSeqRef.current;
     void client
       .publishReleases()
       .then((result) => {
+        if (!aliveRef.current || seq !== releasesSeqRef.current) {
+          return;
+        }
         if (result.ok) {
           setReleases(result.value);
         }
@@ -277,9 +303,13 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
   }, [client, isServer]);
 
   const refreshRecord = useCallback((): void => {
+    const seq = ++recordSeqRef.current;
     void client
       .publishRecord()
       .then((result) => {
+        if (!aliveRef.current || seq !== recordSeqRef.current) {
+          return;
+        }
         setRecord(
           recordFromResult(
             result.ok
@@ -295,14 +325,21 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
         );
       })
       .catch(() => {
+        if (!aliveRef.current || seq !== recordSeqRef.current) {
+          return;
+        }
         setRecord({ status: 'failed', errorKind: 'env' });
       });
   }, [client]);
 
   const refreshPrecheck = useCallback((): void => {
+    const seq = ++precheckSeqRef.current;
     void client
       .runCheck('publish')
       .then((result) => {
+        if (!aliveRef.current || seq !== precheckSeqRef.current) {
+          return;
+        }
         if (result.ok) {
           setPrecheck(precheckFromPayload(result.value));
         } else {
@@ -313,6 +350,9 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
         }
       })
       .catch(() => {
+        if (!aliveRef.current || seq !== precheckSeqRef.current) {
+          return;
+        }
         setPrecheck({ status: 'failed', errorKind: 'env' });
       });
   }, [client]);
@@ -349,9 +389,10 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
   }, [action, precheck, props.readOnly]);
 
   const publish = useCallback((): void => {
-    if (props.readOnly === true || !canPublish(precheck, action)) {
+    if (props.readOnly === true || publishBusyRef.current || !canPublish(precheck, action)) {
       return;
     }
+    publishBusyRef.current = true;
     setConfirmOpen(false);
     setRollbackState(initialRollbackState);
     const started: NonNullable<typeof task.current> = { id: null, events: [] };
@@ -361,8 +402,13 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
     void client
       .publish()
       .then((result) => {
+        if (!aliveRef.current || task.current !== started) {
+          publishBusyRef.current = false;
+          return;
+        }
         if (!result.ok) {
           task.current = null;
+          publishBusyRef.current = false;
           setAction({
             status: 'failed',
             errorKind: result.errorKind,
@@ -378,17 +424,22 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
           queued,
         );
         setAction(resolved);
-        if (resolved.status === 'done') {
+        if (resolved.status !== 'running') {
           task.current = null;
+          publishBusyRef.current = false;
+        }
+        if (resolved.status === 'done') {
           setCheckExport(initialCheckExportState);
           setExportState(initialExportState);
           setRollbackState(initialRollbackState);
           setPublishEpoch((n) => n + 1);
-        } else if (resolved.status === 'failed') {
-          task.current = null;
         }
       })
       .catch(() => {
+        publishBusyRef.current = false;
+        if (!aliveRef.current || task.current !== started) {
+          return;
+        }
         task.current = null;
         setAction({ status: 'failed', errorKind: 'env' });
       });
@@ -410,6 +461,7 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
           setAction((previous) => reducePublishEvent(previous, id, event));
           if (event.type === 'task.done' && event.taskId === id) {
             task.current = null;
+            publishBusyRef.current = false;
             if (event.ok) {
               setCheckExport(initialCheckExportState);
               setExportState(initialExportState);
@@ -442,6 +494,7 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
                   (res.precondition?.reason === 'not-found' || res.reason === 'not-found')
                 ) {
                   task.current = null;
+                  publishBusyRef.current = false;
                   setAction(initialPublishAction);
                 }
                 return;
@@ -449,6 +502,7 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
               const info = res.value;
               if (info.status === 'done' && info.ok !== false) {
                 task.current = null;
+                publishBusyRef.current = false;
                 setAction({ status: 'done' });
                 setCheckExport(initialCheckExportState);
                 setExportState(initialExportState);
@@ -456,6 +510,7 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
                 setPublishEpoch((n) => n + 1);
               } else if (info.status === 'failed' || info.ok === false) {
                 task.current = null;
+                publishBusyRef.current = false;
                 setAction({ status: 'failed', errorKind: info.errorKind ?? 'internal' });
               } else if (info.status === 'running' || info.status === 'queued') {
                 setAction({
@@ -490,7 +545,9 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
     }
     void clipboard.writeText(path).then(
       () => {
-        setCopiedPath(path);
+        if (aliveRef.current) {
+          setCopiedPath(path);
+        }
       },
       () => undefined,
     );
@@ -512,14 +569,19 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
     if (
       props.readOnly === true ||
       action.status === 'running' ||
-      exportState.status === 'running'
+      exportState.status === 'running' ||
+      exportBusyRef.current
     ) {
       return;
     }
+    exportBusyRef.current = true;
     setExportState({ status: 'running' });
     void client
       .exportZip()
       .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
         const next = exportStateFromResult(result);
         setExportState(next);
         if (next.status === 'done') {
@@ -527,20 +589,42 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
         }
       })
       .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
         setExportState({ status: 'failed', errorKind: 'env' });
+      })
+      .finally(() => {
+        exportBusyRef.current = false;
       });
   }, [action.status, client, exportState.status, props.readOnly]);
 
   const runCheckExport = useCallback((): void => {
-    if (action.status === 'running' || checkExport.status === 'running') return;
+    if (
+      action.status === 'running' ||
+      checkExport.status === 'running' ||
+      checkExportBusyRef.current
+    ) {
+      return;
+    }
+    checkExportBusyRef.current = true;
     setCheckExport({ status: 'running' });
     void client
       .checkExportedSite()
       .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
         setCheckExport(checkExportStateFromResult(result));
       })
       .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
         setCheckExport({ status: 'failed', errorKind: 'env' });
+      })
+      .finally(() => {
+        checkExportBusyRef.current = false;
       });
   }, [action.status, checkExport.status, client]);
 
@@ -582,10 +666,12 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
     if (
       props.readOnly === true ||
       action.status === 'running' ||
-      rollbackState.status === 'running'
+      rollbackState.status === 'running' ||
+      rollbackBusyRef.current
     ) {
       return;
     }
+    rollbackBusyRef.current = true;
     setRollbackConfirmOpen(false);
     setRollbackState({ status: 'running' });
     const req =
@@ -593,6 +679,9 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
     void client
       .publishRollback(req)
       .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
         const next = rollbackStateFromResult(result);
         setRollbackState(next);
         setSelectedRollbackTarget(undefined);
@@ -602,7 +691,13 @@ export function PublishPanel(props: PublishPanelProps): ReactElement {
         }
       })
       .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
         setRollbackState({ status: 'failed', errorKind: 'env' });
+      })
+      .finally(() => {
+        rollbackBusyRef.current = false;
       });
   }, [
     action.status,
@@ -855,7 +950,11 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
 
             <div className="pub-step-actions">
               <button
-                className="btn btn-primary btn-with-icon"
+                className={
+                  props.previewReady === false
+                    ? 'btn btn-with-icon'
+                    : 'btn btn-primary btn-with-icon'
+                }
                 data-testid="publish-button"
                 disabled={!publishable}
                 onClick={props.onOpenConfirm}
@@ -956,7 +1055,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                   onClick={props.onCheckExport}
                   type="button"
                 >
-                  <CheckCircleIcon size={16} />
+                  <CheckCircleIcon size={14} />
                   <span>
                     {props.checkExport.status === 'running'
                       ? text.checkingExport
@@ -971,7 +1070,7 @@ export function PublishPanelView(props: PublishPanelViewProps): ReactElement {
                   onClick={props.onExport}
                   type="button"
                 >
-                  <PackageIcon size={16} />
+                  <PackageIcon size={14} />
                   {props.exportState.status === 'running'
                     ? exportText.exporting
                     : exportText.exportZip}
@@ -1134,7 +1233,7 @@ function RollbackPanel(props: {
           }}
           type="button"
         >
-          <HistoryRestoreIcon size={16} />
+          <HistoryRestoreIcon size={14} />
           <span>{rollbackRunning ? text.rollbackRunning : props.actionLabel}</span>
         </button>
       </div>
@@ -1260,13 +1359,7 @@ function exportGuideText(lang?: Locale): {
 }
 
 function formatExportBytes(bytes: number | undefined): string {
-  if (bytes === undefined || bytes < 1024) {
-    return `${String(bytes ?? 0)} B`;
-  }
-  if (bytes < 1024 * 1024) {
-    return `${(bytes / 1024).toFixed(1)} KB`;
-  }
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return formatBytes(bytes ?? 0) || '0 B';
 }
 
 function ExportResult(props: {
@@ -1293,7 +1386,7 @@ function ExportResult(props: {
             onClick={props.onPublish}
             type="button"
           >
-            <PublishIcon size={16} />
+            <PublishIcon size={14} />
             <span>{props.republishLabel}</span>
           </button>
         </div>
@@ -1317,7 +1410,7 @@ function ExportResult(props: {
               onClick={props.onPublish}
               type="button"
             >
-              <PublishIcon size={16} />
+              <PublishIcon size={14} />
               <span>{props.republishLabel}</span>
             </button>
           ) : null}
@@ -1436,7 +1529,7 @@ function CheckExportResult(props: {
             onClick={props.onPublish}
             type="button"
           >
-            <PublishIcon size={16} />
+            <PublishIcon size={14} />
             <span>{props.republishLabel}</span>
           </button>
         </div>
@@ -1514,7 +1607,63 @@ function CheckExportResult(props: {
   }
 }
 
+interface PublishStatusErrorCopy {
+  readonly precheckPrecondition: string;
+  readonly recordPrecondition: string;
+  readonly unknownKind: string;
+}
+
+const PUBLISH_STATUS_ERROR_COPY: Readonly<Record<Locale, PublishStatusErrorCopy>> = {
+  'zh-CN': {
+    precheckPrecondition: '发布前检查尚未全部通过',
+    recordPrecondition: '当前无法读取发布记录，请稍后重试。',
+    unknownKind: '未知原因',
+  },
+  'zh-TW': {
+    precheckPrecondition: '發布前檢查尚未全部通過',
+    recordPrecondition: '目前無法讀取發布紀錄，請稍後重試。',
+    unknownKind: '未知原因',
+  },
+  en: {
+    precheckPrecondition: 'Pre-publish checks incomplete',
+    recordPrecondition: 'Could not read the publish record yet. Try again shortly.',
+    unknownKind: 'unknown reason',
+  },
+  ja: {
+    precheckPrecondition: '公開前チェックがまだ完了していません',
+    recordPrecondition: '公開履歴を読み込めませんでした。しばらくしてから再度お試しください。',
+    unknownKind: '原因不明',
+  },
+};
+
+function localizedPublishErrorKind(errorKind: string, lang?: Locale): string {
+  const known = (errorKindLabels as Readonly<Record<string, string>>)[errorKind];
+  if (known !== undefined && known.trim() !== '') {
+    return known;
+  }
+  return pickText(PUBLISH_STATUS_ERROR_COPY, lang).unknownKind;
+}
+
+function formatPrecheckFailure(errorKind: string, lang?: Locale): string {
+  if (errorKind === 'precondition') {
+    return pickText(PUBLISH_STATUS_ERROR_COPY, lang).precheckPrecondition;
+  }
+  return interpolate(messages.publish.precheckFailed, {
+    kind: localizedPublishErrorKind(errorKind, lang),
+  });
+}
+
+function formatRecordFailure(errorKind: string, lang?: Locale): string {
+  if (errorKind === 'precondition') {
+    return pickText(PUBLISH_STATUS_ERROR_COPY, lang).recordPrecondition;
+  }
+  return interpolate(messages.publish.recordFailed, {
+    kind: localizedPublishErrorKind(errorKind, lang),
+  });
+}
+
 function PrecheckBlock(props: { state: PrecheckState; idleText: string }): ReactElement {
+  const lang = useUiLanguage();
   const text = messages.publish;
   switch (props.state.status) {
     case 'idle':
@@ -1532,7 +1681,7 @@ function PrecheckBlock(props: { state: PrecheckState; idleText: string }): React
     case 'failed':
       return (
         <p className="pub-status-line" data-tone="danger" role="alert">
-          {interpolate(text.precheckFailed, { kind: props.state.errorKind })}
+          {formatPrecheckFailure(props.state.errorKind, lang)}
         </p>
       );
     case 'ready': {
@@ -1662,7 +1811,7 @@ function SuccessCard(props: PublishPanelViewProps): ReactElement {
             <code>{props.record.record.publishId}</code>
           </dd>
           <dt>{text.publishedAtLabel}</dt>
-          <dd>{props.record.record.publishedAt}</dd>
+          <dd>{formatPublishTime(props.record.record.publishedAt)}</dd>
           <dt>{text.previousLabel}</dt>
           <dd>{props.record.record.previousPublishId ?? text.previousNone}</dd>
           <dt>{text.confirmOutput}</dt>
@@ -1700,6 +1849,7 @@ function RecordBlock(props: {
   hideFacts: boolean;
   stepText: ReturnType<typeof publishStepText>;
 }): ReactElement | null {
+  const lang = useUiLanguage();
   const text = messages.publish;
   switch (props.state.status) {
     case 'idle':
@@ -1710,7 +1860,7 @@ function RecordBlock(props: {
     case 'failed':
       return (
         <p className="pub-muted-note" role="alert">
-          {interpolate(text.recordFailed, { kind: props.state.errorKind })}
+          {formatRecordFailure(props.state.errorKind, lang)}
         </p>
       );
     case 'ready': {
@@ -1729,7 +1879,10 @@ function RecordBlock(props: {
                 })}
               </p>
               <details className="pub-details" data-testid="publish-record-details">
-                <summary>{props.stepText.versionDetails}</summary>
+                <summary>
+                  <ChevronRightIcon className="pub-details-chevron" size={14} />
+                  <span>{props.stepText.versionDetails}</span>
+                </summary>
                 <dl className="pub-facts">
                   <dt>{props.stepText.publishIdLabel}</dt>
                   <dd>
@@ -1742,7 +1895,7 @@ function RecordBlock(props: {
                   <dt>{text.previousLabel}</dt>
                   <dd>{record.previousPublishId ?? text.previousNone}</dd>
                   <dt>{text.publishedAtLabel}</dt>
-                  <dd>{record.publishedAt}</dd>
+                  <dd>{formatPublishTime(record.publishedAt)}</dd>
                 </dl>
               </details>
             </>
@@ -1769,7 +1922,7 @@ function RecordBlock(props: {
               <ul className="pub-record-list" data-testid="publish-blocking-archive">
                 {record.blocking.map((item) => (
                   <li key={`${item.target}:${item.pageId}`}>
-                    <code>{item.code}</code> {item.target}:{item.pageId} →{' '}
+                    <code>{item.code}</code> {item.target}:{item.pageId} ·{' '}
                     {interpolate(
                       item.origin === 'rule' ? text.decisionRule : text.decisionExclude,
                       { decision: item.decision },
@@ -1798,7 +1951,7 @@ export function PublishConfirmContent(props: PublishConfirmContentProps): ReactE
   const site = props.siteName.trim() === '' ? text.siteFallback : props.siteName;
   const previous =
     props.record.status === 'ready'
-      ? `${props.record.record.publishId} · ${props.record.record.publishedAt}`
+      ? `${props.record.record.publishId} · ${formatPublishTime(props.record.record.publishedAt)}`
       : props.record.status === 'missing'
         ? text.confirmFirst
         : text.confirmUnknown;

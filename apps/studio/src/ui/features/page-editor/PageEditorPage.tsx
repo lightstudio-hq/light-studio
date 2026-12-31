@@ -60,9 +60,12 @@ import {
   addCatalogEntry,
   addFixedWork,
   addFixedWorks,
+  advancePageSession,
+  beginPageSaveAttempt,
   buildPagePatch,
   duplicateModule,
   extractPageAddresses,
+  finishPageSaveAttempt,
   insertModule,
   insertModuleGroup,
   isPageDirty,
@@ -88,6 +91,7 @@ import type {
   NewModuleKind,
   PageDraft,
   PageModuleDraft,
+  PageSaveSessionState,
 } from './page-editor-model.js';
 
 export interface PageEditorPageProps {
@@ -127,9 +131,71 @@ export interface PageEditorPageProps {
   readonly navigation?: ProjectView['navigation'];
   readonly schemaVersion?: number;
   readonly lock?: LockSnapshotView | null;
+  /** Wave 2B 常驻顶栏集成口：外层 StudioApp 托管统一 Edit↔Board 页签时隐藏内嵌副本。 */
+  readonly hideModeTabsInCenterPortal?: boolean;
 }
 
 type ReadyState = Extract<PageEditorViewState, { status: 'ready' }>;
+
+interface CachedPageEntry {
+  readonly saved: PageDraft;
+  readonly introAll: Readonly<Record<string, unknown>>;
+  readonly fallbackDigests: Readonly<Record<string, Readonly<Record<string, string>>>>;
+}
+
+// A-03：客户端按 StudioClient 实例与 pageId 热缓存最近打开的页面内容，跨路由再进入编辑器瞬时就绪，
+// 并在后台静默重校验；SSR 下严禁读缓存以维持首渲 loading 契约。
+const warmPageDraftCache = new WeakMap<object, Map<string, CachedPageEntry>>();
+
+function warmPageCacheKey(
+  projectRoot: string | undefined,
+  pageId: string,
+  sourceLocale: string,
+): string {
+  return `${projectRoot ?? ''}::${pageId}::${sourceLocale}`;
+}
+
+function readWarmPageDraft(
+  client: object,
+  projectRoot: string | undefined,
+  pageId: string,
+  sourceLocale: string,
+): CachedPageEntry | null {
+  if (typeof window === 'undefined') return null;
+  return (
+    warmPageDraftCache.get(client)?.get(warmPageCacheKey(projectRoot, pageId, sourceLocale)) ?? null
+  );
+}
+
+function writeWarmPageDraft(
+  client: object,
+  projectRoot: string | undefined,
+  pageId: string,
+  sourceLocale: string,
+  entry: CachedPageEntry,
+): void {
+  if (typeof window === 'undefined') return;
+  let bucket = warmPageDraftCache.get(client);
+  if (bucket === undefined) {
+    bucket = new Map<string, CachedPageEntry>();
+    warmPageDraftCache.set(client, bucket);
+  }
+  bucket.set(warmPageCacheKey(projectRoot, pageId, sourceLocale), entry);
+}
+
+function deleteWarmPageDraft(
+  client: object,
+  projectRoot: string | undefined,
+  pageId: string,
+  sourceLocale: string,
+): void {
+  if (typeof window === 'undefined') return;
+  warmPageDraftCache.get(client)?.delete(warmPageCacheKey(projectRoot, pageId, sourceLocale));
+}
+
+function clearWarmPageDrafts(client: object): void {
+  warmPageDraftCache.delete(client);
+}
 
 const NO_COLLECTIONS: readonly CollectionSummaryView[] = [];
 const MAX_UNDO_STEPS = 50;
@@ -164,11 +230,43 @@ function pruneSavedFooterOverrides(
 export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   const uiLang = useUiLanguage();
   const client = useStudioClient();
-  const [state, setState] = useState<PageEditorViewState>({ status: 'loading' });
+  const initialWarmEntry = useMemo(
+    () => readWarmPageDraft(client, props.projectRoot, props.pageId, props.sourceLocale),
+    // 仅在首次挂载读取一次热缓存；换 pageId 由外层 key 重挂载。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+  const currentPageKey = warmPageCacheKey(props.projectRoot, props.pageId, props.sourceLocale);
+  const [trackedPageKey, setTrackedPageKey] = useState(currentPageKey);
+  const [state, setState] = useState<PageEditorViewState>(() =>
+    initialWarmEntry !== null
+      ? {
+          status: 'ready',
+          draft: initialWarmEntry.saved,
+          saved: initialWarmEntry.saved,
+          saving: false,
+          outcome: null,
+        }
+      : { status: 'loading' },
+  );
   const [history, setHistory] = useState<{
     readonly past: readonly PageDraft[];
     readonly future: readonly PageDraft[];
   }>({ past: [], future: [] });
+  const stateRef = useRef<PageEditorViewState>(state);
+  const historyRef = useRef(history);
+  const loadedPageKeyRef = useRef(currentPageKey);
+  const saveSessionRef = useRef<PageSaveSessionState>({
+    session: 0,
+    activeSaveToken: 0,
+    saving: false,
+  });
+  useEffect(() => {
+    stateRef.current = state;
+  }, [state]);
+  useEffect(() => {
+    historyRef.current = history;
+  }, [history]);
   const lastTextEditAtRef = useRef(0);
   const [loadedSiteTheme, setLoadedSiteTheme] = useState<SiteThemeView | undefined>(undefined);
   const [savedSiteThemeOverride, setSavedSiteThemeOverride] = useState<SiteThemeView | undefined>(
@@ -180,9 +278,10 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   const [siteFooterOverrides, setSiteFooterOverrides] = useState<Record<string, string>>({});
   const siteThemeSaved = savedSiteThemeOverride ?? props.siteTheme ?? loadedSiteTheme;
   const siteThemeDraft = siteThemeDraftState ?? siteThemeSaved;
-  const isDirtyRef = useRef(false);
   // 读盘时的 intro 完整映射：保存补丁要整对象替换，其它语言键从这里带回。
-  const [introAll, setIntroAll] = useState<Readonly<Record<string, unknown>>>({});
+  const [introAll, setIntroAll] = useState<Readonly<Record<string, unknown>>>(
+    () => initialWarmEntry?.introAll ?? {},
+  );
   // 预览是旁路信息：探测失败/没有构建不影响编辑；undefined = 还没探过。
   const [preview, setPreview] = useState<PagePreviewState | undefined>(undefined);
   // S5 预览深化：预览语言（只影响预览地址）与自动构建的进行态。
@@ -196,7 +295,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   const [blockDiagnostics, setBlockDiagnostics] = useState<readonly AppDiagnostic[]>([]);
   const [fallbackDigests, setFallbackDigests] = useState<
     Readonly<Record<string, Readonly<Record<string, string>>>>
-  >({});
+  >(() => initialWarmEntry?.fallbackDigests ?? {});
   const initialLoadedLayoutRef = useRef<unknown>(undefined);
   const initialDigestsLoadedRef = useRef(false);
   const fallbackDigestSeqRef = useRef(0);
@@ -284,18 +383,45 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       ),
     [effectiveSite?.footer, siteFooterOverrides],
   );
-  useEffect(() => {
-    isDirtyRef.current =
-      (state.status === 'ready' && isPageDirty(state.draft, state.saved)) ||
-      !sameSiteTheme(siteThemeDraft, siteThemeSaved) ||
-      footerDirty;
-  }, [footerDirty, siteThemeDraft, siteThemeSaved, state]);
+
+  const [selectedModule, setSelectedModule] = useState<number | null>(null);
+  const [builderMode, setBuilderMode] = useState<'edit' | 'preview'>('edit');
+
+  if (trackedPageKey !== currentPageKey) {
+    setTrackedPageKey(currentPageKey);
+    const nextWarm = readWarmPageDraft(client, props.projectRoot, props.pageId, props.sourceLocale);
+    setState(
+      nextWarm !== null
+        ? {
+            status: 'ready',
+            draft: nextWarm.saved,
+            saved: nextWarm.saved,
+            saving: false,
+            outcome: null,
+          }
+        : { status: 'loading' },
+    );
+    setHistory({ past: [], future: [] });
+    setIntroAll(nextWarm?.introAll ?? {});
+    setFallbackDigests(nextWarm?.fallbackDigests ?? {});
+    setSiteFooterOverrides({});
+    setBlockDiagnostics([]);
+    setSelectedModule(null);
+  }
 
   // 首屏优先：先发出页面内容请求（跳过耗时的 fallbackDigests 计算），让编辑器尽早进入就绪态。
   useEffect(() => {
     let alive = true;
-    // 复位到读取中不在这里同步做（react-hooks/set-state-in-effect）：
-    // StudioApp 用 key=<pageId> 渲染本组件，换页面就是重挂载，初始态自然是 loading。
+    const switchedPage = loadedPageKeyRef.current !== currentPageKey;
+    loadedPageKeyRef.current = currentPageKey;
+    if (switchedPage) {
+      advancePageSession(saveSessionRef.current);
+      lastTextEditAtRef.current = 0;
+      historyRef.current = { past: [], future: [] };
+      initialLoadedLayoutRef.current = undefined;
+      initialDigestsLoadedRef.current = false;
+    }
+    const warmForPage = readWarmPageDraft(client, projectRoot, props.pageId, props.sourceLocale);
     void client
       .getPageContent(props.pageId, { includeFallbackDigests: false })
       .then((result) => {
@@ -303,47 +429,73 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
           return; // 路由已切走 / 换了页面：过期响应不落地
         }
         if (!result.ok) {
-          setState({
+          const failedState: PageEditorViewState = {
             status: 'loadFailed',
             errorKind: result.errorKind,
             ...(result.precondition?.path === undefined ? {} : { path: result.precondition.path }),
-          });
+          };
+          stateRef.current = failedState;
+          setState(failedState);
           return;
         }
         let saved: PageDraft;
         try {
           saved = readPageDraft(result.value.frontmatter, props.sourceLocale);
         } catch {
-          setState({ status: 'loadFailed', errorKind: 'schema' });
+          const schemaFailed: PageEditorViewState = { status: 'loadFailed', errorKind: 'schema' };
+          stateRef.current = schemaFailed;
+          setState(schemaFailed);
           return;
         }
-        setIntroAll(readIntroAll(result.value.frontmatter));
+        const nextIntroAll = readIntroAll(result.value.frontmatter);
+        const nextDigests = result.value.fallbackDigests ?? {};
+        writeWarmPageDraft(client, projectRoot, props.pageId, props.sourceLocale, {
+          saved,
+          introAll: nextIntroAll,
+          fallbackDigests: nextDigests,
+        });
+        const currentState = stateRef.current;
+        if (
+          currentState.status === 'ready' &&
+          isPageDirty(currentState.draft, currentState.saved)
+        ) {
+          return;
+        }
+        setIntroAll(nextIntroAll);
         initialLoadedLayoutRef.current = saved.layout;
         initialDigestsLoadedRef.current = result.value.fallbackDigests !== undefined;
-        setFallbackDigests(result.value.fallbackDigests ?? {});
+        setFallbackDigests(nextDigests);
         lastTextEditAtRef.current = 0;
-        setHistory({ past: [], future: [] });
-        setState({
+        const emptyHistory = { past: [], future: [] };
+        const readyState: ReadyState = {
           status: 'ready',
           draft: saved,
           saved,
           saving: false,
           outcome: null,
-        });
+        };
+        historyRef.current = emptyHistory;
+        stateRef.current = readyState;
+        setHistory(emptyHistory);
+        setState(readyState);
       })
       .catch(() => {
-        if (alive) setState({ status: 'loadFailed', errorKind: 'env' });
+        if (alive && warmForPage === null) {
+          const envFailed: PageEditorViewState = { status: 'loadFailed', errorKind: 'env' };
+          stateRef.current = envFailed;
+          setState(envFailed);
+        }
       });
     return () => {
       alive = false;
     };
-  }, [client, props.pageId, props.sourceLocale]);
+  }, [client, currentPageKey, projectRoot, props.pageId, props.sourceLocale]);
 
   const refreshProjectMeta = useCallback(() => {
     return client
       .state()
       .then((result) => {
-        if (!result.ok) return;
+        if (!pageAliveRef.current || !result.ok) return;
         if (props.siteTheme === undefined) {
           setLoadedSiteTheme(result.value.project.site.theme);
         }
@@ -384,6 +536,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     }
     const handleStateChanged = (): void => {
       if (!alive) return;
+      clearWarmPageDrafts(client);
       invalidateEditorCatalog(client, projectRoot);
       queueMicrotask(() => {
         if (!alive) return;
@@ -399,11 +552,25 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         });
       });
       void refreshProjectMeta();
-      if (isDirtyRef.current) return;
+      const beforeLoad = stateRef.current;
+      if (
+        saveSessionRef.current.saving ||
+        (beforeLoad.status === 'ready' && isPageDirty(beforeLoad.draft, beforeLoad.saved))
+      ) {
+        return;
+      }
       void client
         .getPageContent(props.pageId, { includeFallbackDigests: false })
         .then((result) => {
-          if (!alive || !result.ok || isDirtyRef.current) return;
+          const afterLoad = stateRef.current;
+          if (
+            !alive ||
+            !result.ok ||
+            saveSessionRef.current.saving ||
+            (afterLoad.status === 'ready' && isPageDirty(afterLoad.draft, afterLoad.saved))
+          ) {
+            return;
+          }
           let saved: PageDraft;
           try {
             saved = readPageDraft(result.value.frontmatter, props.sourceLocale);
@@ -417,14 +584,18 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
             setFallbackDigests(result.value.fallbackDigests);
           }
           lastTextEditAtRef.current = 0;
-          setHistory({ past: [], future: [] });
-          setState({
+          const emptyHistory = { past: [], future: [] };
+          const readyState: ReadyState = {
             status: 'ready',
             draft: saved,
             saved,
             saving: false,
             outcome: null,
-          });
+          };
+          historyRef.current = emptyHistory;
+          stateRef.current = readyState;
+          setHistory(emptyHistory);
+          setState(readyState);
         })
         .catch(() => undefined);
     };
@@ -474,22 +645,25 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       void Promise.all([
         client.probePreview(locale, previewAddressRef.current),
         client.previewBuild(locale),
-      ]).then(([probe, build]) => {
-        if (
-          request !== previewRequest.current ||
-          (expectedBuildId !== undefined && build?.buildId !== expectedBuildId)
-        )
-          return;
-        const buildId = build?.buildId ?? null;
-        const builtAt = build?.builtAt ?? null;
-        setPreview({
-          probe,
-          buildId,
-          builtAt,
-          // 保存 / 换版留下的时间戳跨页面共享；构建比它新时自然恢复最新。
-          stale: build === null ? false : previewStaleSince(builtAt),
-        });
-      });
+      ])
+        .then(([probe, build]) => {
+          if (
+            !pageAliveRef.current ||
+            request !== previewRequest.current ||
+            (expectedBuildId !== undefined && build?.buildId !== expectedBuildId)
+          )
+            return;
+          const buildId = build?.buildId ?? null;
+          const builtAt = build?.builtAt ?? null;
+          setPreview({
+            probe,
+            buildId,
+            builtAt,
+            // 保存 / 换版留下的时间戳跨页面共享；构建比它新时自然恢复最新。
+            stale: build === null ? false : previewStaleSince(builtAt),
+          });
+        })
+        .catch(() => undefined);
     },
     [client],
   );
@@ -609,91 +783,105 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       patchReady((current) => ({ ...current, draft: { ...current.draft, intro } })),
     [patchReady],
   );
-  const applyDraftWithHistory = useCallback(
-    (nextDraft: PageDraft): void => {
-      if (state.status !== 'ready' || nextDraft === state.draft) {
-        return;
-      }
-      const prevDraft = state.draft;
-      const isTextOnlyChange =
-        prevDraft.layout === nextDraft.layout &&
-        prevDraft.withdrawn === nextDraft.withdrawn &&
-        prevDraft.modules === nextDraft.modules &&
-        (prevDraft.title !== nextDraft.title ||
-          prevDraft.intro !== nextDraft.intro ||
-          prevDraft.introLocales !== nextDraft.introLocales);
-      const now = Date.now();
-      const coalesce =
-        isTextOnlyChange &&
-        history.past.length > 0 &&
-        now - lastTextEditAtRef.current < TEXT_COALESCE_MS;
-      lastTextEditAtRef.current = isTextOnlyChange ? now : 0;
-      if (!coalesce) {
-        setHistory((current) => ({
-          past: [...current.past.slice(-(MAX_UNDO_STEPS - 1)), prevDraft],
+  const applyDraftWithHistory = useCallback((nextDraft: PageDraft): void => {
+    const currentState = stateRef.current;
+    if (currentState.status !== 'ready' || nextDraft === currentState.draft) {
+      return;
+    }
+    const prevDraft = currentState.draft;
+    const currentHistory = historyRef.current;
+    const isTextOnlyChange =
+      prevDraft.layout === nextDraft.layout &&
+      prevDraft.withdrawn === nextDraft.withdrawn &&
+      prevDraft.modules === nextDraft.modules &&
+      (prevDraft.title !== nextDraft.title ||
+        prevDraft.intro !== nextDraft.intro ||
+        prevDraft.introLocales !== nextDraft.introLocales);
+    const now = Date.now();
+    const coalesce =
+      isTextOnlyChange &&
+      currentHistory.past.length > 0 &&
+      now - lastTextEditAtRef.current < TEXT_COALESCE_MS;
+    lastTextEditAtRef.current = isTextOnlyChange ? now : 0;
+    const nextHistory = !coalesce
+      ? {
+          past: [...currentHistory.past.slice(-(MAX_UNDO_STEPS - 1)), prevDraft],
           future: [],
-        }));
-      } else {
-        setHistory((current) =>
-          current.future.length === 0 ? current : { ...current, future: [] },
-        );
-      }
-      setState((current) =>
-        current.status === 'ready' ? { ...current, draft: nextDraft } : current,
-      );
-    },
-    [history.past.length, state],
-  );
+        }
+      : currentHistory.future.length === 0
+        ? currentHistory
+        : { ...currentHistory, future: [] };
+    const nextState: ReadyState = { ...currentState, draft: nextDraft };
+    historyRef.current = nextHistory;
+    stateRef.current = nextState;
+    setHistory(nextHistory);
+    setState((current) =>
+      current.status === 'ready' ? { ...current, draft: nextDraft } : current,
+    );
+  }, []);
 
   const canUndo = state.status === 'ready' && history.past.length > 0;
   const canRedo = state.status === 'ready' && history.future.length > 0;
 
   const undoDraft = useCallback((): void => {
-    if (state.status !== 'ready' || history.past.length === 0) {
+    const currentState = stateRef.current;
+    const currentHistory = historyRef.current;
+    if (currentState.status !== 'ready' || currentHistory.past.length === 0) {
       return;
     }
-    const previous = history.past[history.past.length - 1];
+    const previous = currentHistory.past[currentHistory.past.length - 1];
     if (previous === undefined) {
       return;
     }
-    const currentDraft = state.draft;
+    const currentDraft = currentState.draft;
     lastTextEditAtRef.current = 0;
-    setHistory((current) => ({
-      past: current.past.slice(0, -1),
-      future: [currentDraft, ...current.future.slice(0, MAX_UNDO_STEPS - 1)],
-    }));
+    const nextHistory = {
+      past: currentHistory.past.slice(0, -1),
+      future: [currentDraft, ...currentHistory.future.slice(0, MAX_UNDO_STEPS - 1)],
+    };
+    const nextState: ReadyState = { ...currentState, draft: previous };
+    historyRef.current = nextHistory;
+    stateRef.current = nextState;
+    setHistory(nextHistory);
     setState((current) => (current.status === 'ready' ? { ...current, draft: previous } : current));
-  }, [history.past, state]);
+  }, []);
 
   const redoDraft = useCallback((): void => {
-    if (state.status !== 'ready' || history.future.length === 0) {
+    const currentState = stateRef.current;
+    const currentHistory = historyRef.current;
+    if (currentState.status !== 'ready' || currentHistory.future.length === 0) {
       return;
     }
-    const next = history.future[0];
+    const next = currentHistory.future[0];
     if (next === undefined) {
       return;
     }
-    const currentDraft = state.draft;
+    const currentDraft = currentState.draft;
     lastTextEditAtRef.current = 0;
-    setHistory((current) => ({
-      past: [...current.past.slice(-(MAX_UNDO_STEPS - 1)), currentDraft],
-      future: current.future.slice(1),
-    }));
+    const nextHistory = {
+      past: [...currentHistory.past.slice(-(MAX_UNDO_STEPS - 1)), currentDraft],
+      future: currentHistory.future.slice(1),
+    };
+    const nextState: ReadyState = { ...currentState, draft: next };
+    historyRef.current = nextHistory;
+    stateRef.current = nextState;
+    setHistory(nextHistory);
     setState((current) => (current.status === 'ready' ? { ...current, draft: next } : current));
-  }, [history.future, state]);
+  }, []);
 
   // S9 多语言填充：非源语言的 intro 键逐语言改（源语言那条走 onIntroChange）。
   const onIntroLocaleChange = useCallback(
     (locale: string, text: string): void => {
-      if (state.status !== 'ready') {
+      const currentState = stateRef.current;
+      if (currentState.status !== 'ready') {
         return;
       }
       applyDraftWithHistory({
-        ...state.draft,
-        introLocales: { ...state.draft.introLocales, [locale]: text },
+        ...currentState.draft,
+        introLocales: { ...currentState.draft.introLocales, [locale]: text },
       });
     },
-    [applyDraftWithHistory, state],
+    [applyDraftWithHistory],
   );
   const onWithdrawnChange = useCallback(
     (withdrawn: boolean): void =>
@@ -711,11 +899,6 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     (index: number): void => patchModules((modules) => removeModule(modules, index)),
     [patchModules],
   );
-  // 模块编排（Wave 12 S3）：任意位移（拖拽落点）、新建与复制——目标重映射都在
-  // 模型层。画布 / 结构栏共用的选中态与编辑/预览双模式也归容器（SSR 单测可
-  // 直接注入初值；预览模式的语言/地址深化在 S5）。
-  const [selectedModule, setSelectedModule] = useState<number | null>(null);
-  const [builderMode, setBuilderMode] = useState<'edit' | 'preview'>('edit');
   const onModuleSelect = useCallback((index: number | null): void => setSelectedModule(index), []);
   const onModuleMoveTo = useCallback(
     (from: number, to: number): void => patchModules((modules) => moveModuleTo(modules, from, to)),
@@ -825,27 +1008,43 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     async (
       input: Readonly<{ parentId?: string | null; order?: number }>,
     ): Promise<PageSettingsWriteResult> => {
-      const result = await client.updatePageStructure(props.pageId, input);
-      if (result.ok) {
-        markPreviewStale();
-        setPreview((current) => (current === undefined ? current : { ...current, stale: true }));
-        onSaved?.();
-        return { ok: true };
+      try {
+        const result = await client.updatePageStructure(props.pageId, input);
+        if (result.ok) {
+          markPreviewStale();
+          if (pageAliveRef.current) {
+            setPreview((current) =>
+              current === undefined ? current : { ...current, stale: true },
+            );
+            onSaved?.();
+          }
+          return { ok: true };
+        }
+        return settingsFailureOf(result);
+      } catch {
+        return { ok: false, errorKind: 'internal' };
       }
-      return settingsFailureOf(result);
     },
     [client, onSaved, props.pageId],
   );
   const onPageAddressSave = useCallback(
     async (locale: string, address: string): Promise<PageSettingsWriteResult> => {
-      const result = await client.updatePageAddress(props.pageId, { locale, address });
-      if (result.ok) {
-        markPreviewStale();
-        setPreview((current) => (current === undefined ? current : { ...current, stale: true }));
-        onSaved?.();
-        return { ok: true };
+      try {
+        const result = await client.updatePageAddress(props.pageId, { locale, address });
+        if (result.ok) {
+          markPreviewStale();
+          if (pageAliveRef.current) {
+            setPreview((current) =>
+              current === undefined ? current : { ...current, stale: true },
+            );
+            onSaved?.();
+          }
+          return { ok: true };
+        }
+        return settingsFailureOf(result);
+      } catch {
+        return { ok: false, errorKind: 'internal' };
       }
-      return settingsFailureOf(result);
     },
     [client, onSaved, props.pageId],
   );
@@ -855,153 +1054,216 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     readonly id?: string;
     readonly errorKind?: ErrorKind;
   }> => {
-    const res = await client.duplicatePage(props.pageId);
-    if (res.ok) {
-      await refreshProjectMeta();
-      onSaved?.();
-      return { ok: true, id: res.value.id };
+    try {
+      const res = await client.duplicatePage(props.pageId);
+      if (res.ok) {
+        await refreshProjectMeta();
+        if (pageAliveRef.current) {
+          onSaved?.();
+        }
+        return { ok: true, id: res.value.id };
+      }
+      return { ok: false, errorKind: res.errorKind };
+    } catch {
+      return { ok: false, errorKind: 'internal' };
     }
-    return { ok: false, errorKind: res.errorKind };
   }, [client, onSaved, props.pageId, refreshProjectMeta]);
 
   const pageReadOnly = props.readOnly === true || effectiveLock !== null;
 
   const onSave = useCallback((): void => {
-    if (pageReadOnly || state.status !== 'ready' || state.saving) {
+    const currentState = stateRef.current;
+    if (
+      pageReadOnly ||
+      saveSessionRef.current.saving ||
+      currentState.status !== 'ready' ||
+      currentState.saving
+    ) {
       return;
     }
-    const pageDirty = isPageDirty(state.draft, state.saved);
+    const pageDirty = isPageDirty(currentState.draft, currentState.saved);
     const themeDirty = !sameSiteTheme(siteThemeDraft, siteThemeSaved);
     if (!pageDirty && !themeDirty && !footerDirty) {
       return; // 与视图的禁用同口径：不脏不发请求
     }
-    const draft: PageDraft = state.draft;
+    const attempt = beginPageSaveAttempt(saveSessionRef.current);
+    if (attempt === null) {
+      return;
+    }
+    const draft: PageDraft = currentState.draft;
     const submittedTheme = siteThemeDraft;
     const submittedFooterOverrides = { ...siteFooterOverrides };
+    const savePageId = props.pageId;
+    const saveSourceLocale = props.sourceLocale;
+    const isSaveSessionCurrent = (): boolean =>
+      pageAliveRef.current && saveSessionRef.current.session === attempt.saveSession;
     patchReady((current) => ({ ...current, saving: true }));
     void (async () => {
-      let pageOk = true;
-      if (pageDirty) {
-        const result = await client.savePage(
-          props.pageId,
-          buildPagePatch(draft, introAll, props.sourceLocale),
-        );
-        if (!result.ok) {
-          pageOk = false;
-          patchReady((current) => ({
-            ...current,
-            saving: false,
-            outcome: {
-              kind: 'failed',
-              errorKind: result.errorKind,
-              ...(result.precondition?.path === undefined
-                ? {}
-                : { path: result.precondition.path }),
-              ...(result.issues === undefined ? {} : { issues: result.issues }),
-              ...(result.diagnostics === undefined ? {} : { diagnostics: result.diagnostics }),
-            },
-          }));
-          return;
+      let pageSaved = false;
+      try {
+        if (pageDirty) {
+          const result = await client.savePage(
+            savePageId,
+            buildPagePatch(draft, introAll, saveSourceLocale),
+          );
+          if (!isSaveSessionCurrent()) {
+            if (result.ok) {
+              deleteWarmPageDraft(client, projectRoot, savePageId, saveSourceLocale);
+            }
+            return;
+          }
+          if (!result.ok) {
+            patchReady((current) => ({
+              ...current,
+              saving: false,
+              outcome: {
+                kind: 'failed',
+                errorKind: result.errorKind,
+                ...(result.precondition?.path === undefined
+                  ? {}
+                  : { path: result.precondition.path }),
+                ...(result.issues === undefined ? {} : { issues: result.issues }),
+                ...(result.diagnostics === undefined ? {} : { diagnostics: result.diagnostics }),
+              },
+            }));
+            return;
+          }
+          pageSaved = true;
         }
-      }
-      if (themeDirty || footerDirty) {
-        const sitePatch: Record<string, unknown> = {};
-        if (themeDirty && submittedTheme !== undefined) {
-          sitePatch['theme'] = submittedTheme;
-        }
-        if (footerDirty) {
-          const mergedFooter = {
-            ...(effectiveSite?.footer ?? {}),
-            ...submittedFooterOverrides,
-          };
-          const cleanedFooter: Record<string, string> = {};
-          for (const [loc, val] of Object.entries(mergedFooter)) {
-            if (typeof val === 'string' && val.trim() !== '') {
-              cleanedFooter[loc] = val;
+        if (themeDirty || footerDirty) {
+          const sitePatch: Record<string, unknown> = {};
+          if (themeDirty && submittedTheme !== undefined) {
+            sitePatch['theme'] = submittedTheme;
+          }
+          if (footerDirty) {
+            const mergedFooter = {
+              ...(effectiveSite?.footer ?? {}),
+              ...submittedFooterOverrides,
+            };
+            const cleanedFooter: Record<string, string> = {};
+            for (const [loc, val] of Object.entries(mergedFooter)) {
+              if (typeof val === 'string' && val.trim() !== '') {
+                cleanedFooter[loc] = val;
+              }
+            }
+            sitePatch['footer'] = cleanedFooter;
+          }
+          const siteResult = await client.save({
+            kind: 'project',
+            id: 'project.json',
+            patch: { site: sitePatch },
+          });
+          if (!isSaveSessionCurrent()) {
+            if (pageSaved) {
+              deleteWarmPageDraft(client, projectRoot, savePageId, saveSourceLocale);
+            }
+            return;
+          }
+          if (!siteResult.ok) {
+            patchReady((current) => ({
+              ...current,
+              saving: false,
+              ...(pageDirty && pageSaved ? { saved: draft } : {}),
+              outcome: {
+                kind: 'failed',
+                errorKind: siteResult.errorKind,
+                ...(siteResult.precondition?.path === undefined
+                  ? {}
+                  : { path: siteResult.precondition.path }),
+                ...(siteResult.issues === undefined ? {} : { issues: siteResult.issues }),
+                ...(siteResult.diagnostics === undefined
+                  ? {}
+                  : { diagnostics: siteResult.diagnostics }),
+              },
+            }));
+            return;
+          }
+          if (themeDirty && submittedTheme !== undefined) {
+            setSavedSiteThemeOverride(submittedTheme);
+            setSiteThemeDraftState((curr) =>
+              curr === undefined || sameSiteTheme(curr, submittedTheme) ? submittedTheme : curr,
+            );
+          }
+          if (footerDirty) {
+            setSiteFooterOverrides((curr) =>
+              pruneSavedFooterOverrides(curr, submittedFooterOverrides),
+            );
+            await refreshProjectMeta();
+            if (!isSaveSessionCurrent()) {
+              if (pageSaved) {
+                deleteWarmPageDraft(client, projectRoot, savePageId, saveSourceLocale);
+              }
+              return;
             }
           }
-          sitePatch['footer'] = cleanedFooter;
         }
-        const siteResult = await client.save({
-          kind: 'project',
-          id: 'project.json',
-          patch: { site: sitePatch },
+        writeWarmPageDraft(client, projectRoot, savePageId, saveSourceLocale, {
+          saved: draft,
+          introAll,
+          fallbackDigests,
         });
-        if (!siteResult.ok) {
+        patchReady((current) => ({
+          ...current,
+          saving: false,
+          saved: draft,
+          outcome: { kind: 'saved' },
+        }));
+        // 落盘了但 .preview/ 还是旧的：标过期，构建完成后再探测会清掉。
+        markPreviewStale();
+        setPreview((current) => (current === undefined ? current : { ...current, stale: true }));
+        if (draft.layout !== undefined) {
+          const seq = ++fallbackDigestSeqRef.current;
+          void client
+            .pageFallbackDigests(savePageId, { locale: saveSourceLocale })
+            .then((digestResult) => {
+              if (
+                isSaveSessionCurrent() &&
+                fallbackDigestSeqRef.current === seq &&
+                digestResult.ok
+              ) {
+                setFallbackDigests(digestResult.value.digests);
+              }
+            })
+            .catch(() => undefined);
+        }
+        props.onSaved?.();
+        // S5 保存后自动构建：只要当前有可看的预览产物就补一次——保存必然使
+        // 产物过期（上面的 markPreviewStale）；probe missing（从未构建）保持
+        // 「去构建」引导。进度走 SSE；失败不回滚保存。
+        if (draft.layout !== undefined || preview?.probe.state === 'ready') {
+          startAutoBuild();
+        }
+      } catch {
+        if (isSaveSessionCurrent()) {
           patchReady((current) => ({
             ...current,
             saving: false,
-            ...(pageDirty && pageOk ? { saved: draft } : {}),
-            outcome: {
-              kind: 'failed',
-              errorKind: siteResult.errorKind,
-              ...(siteResult.precondition?.path === undefined
-                ? {}
-                : { path: siteResult.precondition.path }),
-              ...(siteResult.issues === undefined ? {} : { issues: siteResult.issues }),
-              ...(siteResult.diagnostics === undefined
-                ? {}
-                : { diagnostics: siteResult.diagnostics }),
-            },
+            ...(pageDirty && pageSaved ? { saved: draft } : {}),
+            outcome: { kind: 'failed', errorKind: 'internal' },
           }));
-          return;
+        } else if (pageSaved) {
+          deleteWarmPageDraft(client, projectRoot, savePageId, saveSourceLocale);
         }
-        if (themeDirty && submittedTheme !== undefined) {
-          setSavedSiteThemeOverride(submittedTheme);
-          setSiteThemeDraftState((curr) =>
-            curr === undefined || sameSiteTheme(curr, submittedTheme) ? submittedTheme : curr,
-          );
-        }
-        if (footerDirty) {
-          setSiteFooterOverrides((curr) =>
-            pruneSavedFooterOverrides(curr, submittedFooterOverrides),
-          );
-          await refreshProjectMeta();
-        }
-      }
-      patchReady((current) => ({
-        ...current,
-        saving: false,
-        saved: draft,
-        outcome: { kind: 'saved' },
-      }));
-      // 落盘了但 .preview/ 还是旧的：标过期，构建完成后再探测会清掉。
-      markPreviewStale();
-      setPreview((current) => (current === undefined ? current : { ...current, stale: true }));
-      if (draft.layout !== undefined) {
-        const seq = ++fallbackDigestSeqRef.current;
-        void client
-          .pageFallbackDigests(props.pageId, { locale: props.sourceLocale })
-          .then((digestResult) => {
-            if (pageAliveRef.current && fallbackDigestSeqRef.current === seq && digestResult.ok) {
-              setFallbackDigests(digestResult.value.digests);
-            }
-          })
-          .catch(() => undefined);
-      }
-      props.onSaved?.();
-      // S5 保存后自动构建：只要当前有可看的预览产物就补一次——保存必然使
-      // 产物过期（上面的 markPreviewStale）；probe missing（从未构建）保持
-      // 「去构建」引导。进度走 SSE；失败不回滚保存。
-      if (draft.layout !== undefined || preview?.probe.state === 'ready') {
-        startAutoBuild();
+      } finally {
+        finishPageSaveAttempt(saveSessionRef.current, attempt.saveToken);
       }
     })();
   }, [
     client,
+    fallbackDigests,
     footerDirty,
     introAll,
     pageReadOnly,
     patchReady,
     preview,
-    effectiveSite?.footer,
+    projectRoot,
+    effectiveSite,
     props,
     refreshProjectMeta,
     siteFooterOverrides,
     siteThemeDraft,
     siteThemeSaved,
     startAutoBuild,
-    state,
   ]);
 
   const memoBlocks = useMemo(
@@ -1069,7 +1331,9 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       const res = await client.deletePage(targetId);
       if (res.ok) {
         await refreshProjectMeta();
-        onSaved?.();
+        if (pageAliveRef.current) {
+          onSaved?.();
+        }
         return true;
       }
       if (res.precondition?.reason === 'home-protected') {
@@ -1093,7 +1357,9 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       if (res.ok) {
         markPreviewStale();
         await refreshProjectMeta();
-        onSaved?.();
+        if (pageAliveRef.current) {
+          onSaved?.();
+        }
         return true;
       }
       if (res.precondition?.reason === 'not-found') {
@@ -1133,7 +1399,9 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
       if (res.ok) {
         markPreviewStale();
         await refreshProjectMeta();
-        onSaved?.();
+        if (pageAliveRef.current) {
+          onSaved?.();
+        }
         return undefined;
       }
       if (res.precondition?.reason === 'not-found') {
@@ -1167,10 +1435,14 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         patch: { site: { footer: cleaned } },
       });
       if (res.ok) {
-        setSiteFooterOverrides((curr) => pruneSavedFooterOverrides(curr, submittedFooter));
         markPreviewStale();
+        if (pageAliveRef.current) {
+          setSiteFooterOverrides((curr) => pruneSavedFooterOverrides(curr, submittedFooter));
+        }
         await refreshProjectMeta();
-        onSaved?.();
+        if (pageAliveRef.current) {
+          onSaved?.();
+        }
       }
       return res.ok;
     },
@@ -1178,21 +1450,28 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   );
   const handleExportComposition = useCallback(
     async (name: string) => {
-      if (state.status !== 'ready' || state.draft.layout === undefined) return false;
-      const result = await client.saveComposition({
-        pageId: props.pageId,
-        name,
-        layout: state.draft.layout,
-      });
-      if (!result.ok) return false;
-      const recipes = await client.compositions();
-      if (recipes.ok) {
-        updateCachedEditorCompositions(client, recipes.value, projectRoot);
-        setCatalog((current) => ({ ...current, compositions: recipes.value }));
+      const currentState = stateRef.current;
+      if (currentState.status !== 'ready' || currentState.draft.layout === undefined) return false;
+      try {
+        const result = await client.saveComposition({
+          pageId: props.pageId,
+          name,
+          layout: currentState.draft.layout,
+        });
+        if (!result.ok) return false;
+        const recipes = await client.compositions();
+        if (recipes.ok) {
+          updateCachedEditorCompositions(client, recipes.value, projectRoot);
+          if (pageAliveRef.current) {
+            setCatalog((current) => ({ ...current, compositions: recipes.value }));
+          }
+        }
+        return true;
+      } catch {
+        return false;
       }
-      return true;
     },
-    [client, projectRoot, props.pageId, state],
+    [client, projectRoot, props.pageId],
   );
 
   if (state.status === 'ready' && state.draft.layout === undefined)
@@ -1258,6 +1537,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         onToggleNav={handleToggleNav}
         onSiteFooterSave={handleSiteFooterSave}
         onExport={handleExportComposition}
+        {...(props.hideModeTabsInCenterPortal === true ? { hideModeTabsInCenterPortal: true } : {})}
       />
     );
   }

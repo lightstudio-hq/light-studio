@@ -22,6 +22,7 @@ import {
   blockMatchesSearchQuery,
   buildBlockPreviewUrl,
   buildFineCategoryOptions,
+  buildFineCategorySelectOptions,
   classifyBlockMajorCategory,
   countMajorBlockCategories,
   fineCategoryDisplayLabel,
@@ -510,6 +511,142 @@ describe('深浅配色映射、鉴权安全缩略图缓存与实时预览 URL', 
     vi.useRealTimers();
     clearBlockThumbCache();
   });
+
+  it('失败 null 条目不占用引用计数，过期重试转正后不会被前序 null 消费者误释放', async () => {
+    clearBlockThumbCache();
+    vi.useFakeTimers();
+    const created: string[] = [];
+    const revoked: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:retry-${String(created.length + 1)}`;
+      created.push(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
+      revoked.push(String(url));
+    });
+
+    const flaky = vi
+      .fn<() => Promise<Blob | null>>()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(new Blob([new Uint8Array([7, 8, 9])], { type: 'image/webp' }));
+    const client = { blockThumb: flaky } as unknown as StudioClient;
+    const req = blockThumbRequestFor(
+      makeBlock({ blockId: 'se-retry-ref', familyId: 'swiss-editorial', category: 'hero' }),
+      'dark',
+    );
+    const key = blockThumbCacheKey(req);
+
+    // 首次失败返回 null，即使多次命中也不持有 ObjectURL 引用
+    await expect(acquireBlockThumbUrl(client, req)).resolves.toBeNull();
+    await expect(acquireBlockThumbUrl(client, req)).resolves.toBeNull();
+    expect(flaky).toHaveBeenCalledTimes(1);
+
+    // 超过失败缓存 TTL 后重试拿到真实 blob URL（refCount = 1）
+    vi.advanceTimersByTime(16_000);
+    await expect(acquireBlockThumbUrl(client, req)).resolves.toBe('blob:retry-1');
+    expect(flaky).toHaveBeenCalledTimes(2);
+
+    // 填充足够多空闲条目触发 LRU 检查：正在持有的 blob:retry-1 不得被回收
+    const fillClient = {
+      blockThumb: vi.fn(() =>
+        Promise.resolve(new Blob([new Uint8Array([1])], { type: 'image/webp' })),
+      ),
+    } as unknown as StudioClient;
+    for (let i = 0; i < 165; i += 1) {
+      const fillReq = blockThumbRequestFor(
+        makeBlock({
+          blockId: `se-fill-${String(i)}`,
+          familyId: 'swiss-editorial',
+          category: 'hero',
+        }),
+        'dark',
+      );
+      await acquireBlockThumbUrl(fillClient, fillReq);
+      releaseBlockThumbUrl(blockThumbCacheKey(fillReq));
+    }
+    expect(revoked).not.toContain('blob:retry-1');
+
+    // 真正释放后清理才会回收 blob:retry-1
+    releaseBlockThumbUrl(key);
+    clearBlockThumbCache();
+    expect(revoked).toContain('blob:retry-1');
+    vi.useRealTimers();
+  });
+
+  it('超过 160 张并发持有时不会在待唤醒消费者的 refCount 递增前提前回收其新生成的 blob URL', async () => {
+    clearBlockThumbCache();
+    const created: string[] = [];
+    const revoked: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:cap-${String(created.length + 1)}`;
+      created.push(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url) => {
+      revoked.push(String(url));
+    });
+
+    const instantClient = {
+      blockThumb: vi.fn(() =>
+        Promise.resolve(new Blob([new Uint8Array([1, 2])], { type: 'image/webp' })),
+      ),
+    } as unknown as StudioClient;
+
+    // 先挂载并持有 160 张活跃缩略图（全部 refCount = 1，缓存已满）
+    const activeKeys: string[] = [];
+    for (let i = 0; i < 160; i += 1) {
+      const req = blockThumbRequestFor(
+        makeBlock({
+          blockId: `se-mounted-${String(i)}`,
+          familyId: 'swiss-editorial',
+          category: 'hero',
+        }),
+        'dark',
+      );
+      await acquireBlockThumbUrl(instantClient, req);
+      activeKeys.push(blockThumbCacheKey(req));
+    }
+
+    // 紧接着并发加载第 161、162 张缩略图：两者在同一微任务批先后写入缓存并递增 refCount，
+    // 第 161 张触发 LRU 检查时不得提前吊销正在等待唤醒的第 162 张 blob URL
+    let resolve161!: (blob: Blob | null) => void;
+    let resolve162!: (blob: Blob | null) => void;
+    const req161 = blockThumbRequestFor(
+      makeBlock({ blockId: 'se-mounted-161', familyId: 'swiss-editorial', category: 'hero' }),
+      'dark',
+    );
+    const req162 = blockThumbRequestFor(
+      makeBlock({ blockId: 'se-mounted-162', familyId: 'swiss-editorial', category: 'hero' }),
+      'dark',
+    );
+    const p161 = acquireBlockThumbUrl(
+      {
+        blockThumb: () => new Promise<Blob | null>((r) => (resolve161 = r)),
+      } as unknown as StudioClient,
+      req161,
+    );
+    const p162 = acquireBlockThumbUrl(
+      {
+        blockThumb: () => new Promise<Blob | null>((r) => (resolve162 = r)),
+      } as unknown as StudioClient,
+      req162,
+    );
+
+    resolve161(new Blob([new Uint8Array([3])], { type: 'image/webp' }));
+    resolve162(new Blob([new Uint8Array([4])], { type: 'image/webp' }));
+    const [url161, url162] = await Promise.all([p161, p162]);
+
+    expect(url161).not.toBeNull();
+    expect(url162).not.toBeNull();
+    expect(revoked).not.toContain(url161);
+    expect(revoked).not.toContain(url162);
+
+    for (const k of activeKeys) releaseBlockThumbUrl(k);
+    releaseBlockThumbUrl(blockThumbCacheKey(req161));
+    releaseBlockThumbUrl(blockThumbCacheKey(req162));
+    clearBlockThumbCache();
+  });
 });
 
 describe('BlockEditorView SSR 渲染 5 大类胶囊、细分下拉与深浅缩略图容器', () => {
@@ -577,10 +714,24 @@ describe('BlockEditorView SSR 渲染 5 大类胶囊、细分下拉与深浅缩�
     expect(html).toContain('data-tone="light"');
     // SSR 无浏览器 fetch 时优雅展示回落线框 SVG
     expect(html).toContain('psb-block-schematic');
-    // Base UI Select 关闭态 SSR 只输出触发器按钮，不展开弹层 optgroup 节点
-    expect(html).toContain('role="combobox"');
-    expect(html).toContain('data-variant="ghost"');
-    expect(html).toContain(zhCNMessages.blockPicker.fineCategoryAll);
+    // 首页应把推荐品类归入推荐分组（@psb/ui-kit <Select> BaseSelect.GroupLabel）
+    const fineOpts = buildFineCategoryOptions(
+      blocks,
+      'all',
+      'home',
+      zhCNMessages.blockPicker.fineCategories,
+    );
+    const selectOpts = buildFineCategorySelectOptions(fineOpts, blocks.length, {
+      allLabel: zhCNMessages.blockPicker.fineCategoryAll,
+      recommendedGroup: zhCNMessages.blockPicker.fineCategoryRecommended,
+      otherGroup: zhCNMessages.blockPicker.fineCategoryLabel,
+    });
+    expect(
+      selectOpts.some((opt) => opt.group === zhCNMessages.blockPicker.fineCategoryRecommended),
+    ).toBe(true);
+    expect(selectOpts.some((opt) => opt.group === zhCNMessages.blockPicker.fineCategoryLabel)).toBe(
+      true,
+    );
   });
 
   it('在 darkroom 配色与 en 语种下渲染 dark 缩略图口径且零中日文泄漏', () => {
@@ -637,9 +788,20 @@ describe('BlockEditorView SSR 渲染 5 大类胶囊、细分下拉与深浅缩�
     expect(html).toContain(enMessages.blockPicker.majorCategories.opening);
     expect(html).toContain('Detail &amp; About');
     expect(html).toContain(enMessages.blockPicker.fineCategories.detail);
-    expect(html).toContain('role="combobox"');
-    expect(html).toContain('data-variant="ghost"');
-    expect(html).toContain(enMessages.blockPicker.fineCategoryAll);
+    const enFineOpts = buildFineCategoryOptions(
+      blocks,
+      'all',
+      'detail-preset',
+      enMessages.blockPicker.fineCategories,
+    );
+    const enSelectOpts = buildFineCategorySelectOptions(enFineOpts, blocks.length, {
+      allLabel: enMessages.blockPicker.fineCategoryAll,
+      recommendedGroup: enMessages.blockPicker.fineCategoryRecommended,
+      otherGroup: enMessages.blockPicker.fineCategoryLabel,
+    });
+    expect(
+      enSelectOpts.some((opt) => opt.group === enMessages.blockPicker.fineCategoryRecommended),
+    ).toBe(true);
     expect(html).not.toMatch(/[\u4e00-\u9fff\u3040-\u30ff]/u);
   });
 });

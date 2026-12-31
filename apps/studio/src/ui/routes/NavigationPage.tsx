@@ -25,6 +25,7 @@ export interface NavigationPageProps {
   readonly lock?: LockSnapshotView | null;
   readonly readOnly?: boolean;
   readonly preloadedOutgoingByPageId?: Readonly<Record<string, readonly PageOutgoingLink[]>>;
+  readonly hideModeTabsInCenterPortal?: boolean;
   readonly onSaved?: () => void;
 }
 
@@ -36,6 +37,9 @@ export function NavigationPage(props: NavigationPageProps): ReactElement {
         addresses={props.addresses}
         client={props.client}
         currentView="board"
+        {...(props.hideModeTabsInCenterPortal === undefined
+          ? {}
+          : { hideModeTabsInCenterPortal: props.hideModeTabsInCenterPortal })}
         locales={props.locales}
         {...(props.lock === undefined ? {} : { lock: props.lock })}
         navigation={props.navigation}

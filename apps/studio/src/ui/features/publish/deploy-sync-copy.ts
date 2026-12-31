@@ -14,6 +14,7 @@ export interface DeploySyncCopy {
     readonly cfAccountId: string;
     readonly cfAccountIdPlaceholder: string;
     readonly cfProjectName: string;
+    readonly cfProjectNamePlaceholder: string;
     readonly cfBranch: string;
     readonly cfEnvironment: string;
     readonly cfEnvProd: string;
@@ -27,12 +28,14 @@ export interface DeploySyncCopy {
     readonly ghDirDocs: string;
     readonly ghToken: string;
     readonly ossRegion: string;
+    readonly ossRegionPlaceholder: string;
     readonly ossBucket: string;
     readonly ossPrefix: string;
     readonly ossCustomDomain: string;
     readonly ossAkId: string;
     readonly ossAkSecret: string;
     readonly customDomainOptional: string;
+    readonly customDomainPlaceholder: string;
   };
   readonly vault: {
     readonly title: string;
@@ -124,11 +127,11 @@ export interface DeploySyncCopy {
 
 const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
   'zh-CN': {
-    heading: '一键同步上线',
+    heading: '同步上线',
     rootDirLabel: '网站根目录（包含 index.html）',
     rootDirHint: '自动封装单语言根入口或多语言大门页及托管配置文件，直接对应正式导出的外层文件夹。',
     desktopOnlyHint:
-      '平台密钥安全保险箱与一键加密同步仅在桌面端软件中可用；网页模式下请改用导出 ZIP 手动上传。',
+      '平台密钥安全保险箱与加密同步仅在桌面端软件中可用；网页模式下请改用导出 ZIP 手动上传。',
     vaultUnavailableWarning: '当前系统未启用加密凭证保险箱，为保障账号安全已禁止保存密钥。',
     readOnlyNotice: '当前站点处于只读保护中，保存平台配置与同步操作已暂停。',
     platformLabels: {
@@ -143,8 +146,9 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: '账号 ID',
-      cfAccountIdPlaceholder: '例如 9f2a…',
+      cfAccountIdPlaceholder: '填写 Cloudflare 账号 ID',
       cfProjectName: 'Pages 项目名',
+      cfProjectNamePlaceholder: '填写 Pages 项目名',
       cfBranch: '生产分支',
       cfEnvironment: '发布环境',
       cfEnvProd: '正式站',
@@ -157,13 +161,15 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ghDirRoot: '/（根目录）',
       ghDirDocs: '/docs 目录',
       ghToken: '访问令牌',
-      ossRegion: '地域（如 cn-hongkong）',
+      ossRegion: '地域标识',
+      ossRegionPlaceholder: '填写阿里云 OSS 地域标识',
       ossBucket: '存储桶名称',
       ossPrefix: '子目录前缀（可选）',
       ossCustomDomain: '自定义域名（建议填写）',
       ossAkId: '访问密钥编号（AccessKey ID）',
       ossAkSecret: '访问密钥（AccessKey Secret）',
       customDomainOptional: '自定义域名（可选）',
+      customDomainPlaceholder: '填写自定义域名（可选）',
     },
     vault: {
       title: '平台凭证',
@@ -259,12 +265,12 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
   },
   'zh-TW': {
-    heading: '一鍵同步上線',
+    heading: '同步上線',
     rootDirLabel: '網站根目錄（包含 index.html）',
     rootDirHint:
       '自動封裝單語根入口或多語入口頁、.nojekyll 與 _headers，對應正式匯出的外層資料夾。',
     desktopOnlyHint:
-      '平台金鑰保險箱與一鍵加密同步僅在桌面端軟體中可用；網頁模式請改為匯出 ZIP 手動上傳。',
+      '平台金鑰保險箱與加密同步僅在桌面端軟體中可用；網頁模式請改為匯出 ZIP 手動上傳。',
     vaultUnavailableWarning: '目前系統未啟用加密憑證保險箱，為保障帳號安全已禁止儲存金鑰。',
     readOnlyNotice: '目前網站處於唯讀保護中，儲存配置與同步操作已停用。',
     platformLabels: {
@@ -279,8 +285,9 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: '帳號 ID',
-      cfAccountIdPlaceholder: '例如 9f2a…',
+      cfAccountIdPlaceholder: '填寫 Cloudflare 帳號 ID',
       cfProjectName: 'Pages 專案名稱',
+      cfProjectNamePlaceholder: '填寫 Pages 專案名稱',
       cfBranch: '生產分支',
       cfEnvironment: '發布環境',
       cfEnvProd: '正式站',
@@ -293,13 +300,15 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ghDirRoot: '/（根目錄）',
       ghDirDocs: '/docs 目錄',
       ghToken: '存取權杖',
-      ossRegion: '地域（如 cn-hongkong）',
+      ossRegion: '地域代碼',
+      ossRegionPlaceholder: '填寫阿里雲 OSS 地域代碼',
       ossBucket: '儲存桶名稱',
       ossPrefix: '子目錄前綴（可選）',
       ossCustomDomain: '自訂網域（建議填寫）',
       ossAkId: '存取金鑰編號（AccessKey ID）',
       ossAkSecret: '存取金鑰（AccessKey Secret）',
       customDomainOptional: '自訂網域（可選）',
+      customDomainPlaceholder: '填寫自訂網域（可選）',
     },
     vault: {
       title: '平台憑證',
@@ -395,12 +404,12 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
   },
   en: {
-    heading: 'One-Click Sync',
+    heading: 'Cloud Sync',
     rootDirLabel: 'Site root folder (contains index.html)',
     rootDirHint:
       'Packages single-locale root or multi-locale gateway index.html, .nojekyll, and _headers automatically.',
     desktopOnlyHint:
-      'Encrypted credential vault and one-click sync are only available in the desktop app. Use ZIP export in browser mode.',
+      'Encrypted credential vault and cloud sync are only available in the desktop app. Use ZIP export in browser mode.',
     vaultUnavailableWarning:
       'OS credential encryption is unavailable here; saving secrets is blocked to prevent plaintext storage.',
     readOnlyNotice: 'Read-only lock active: saving targets and syncing are disabled.',
@@ -416,8 +425,9 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: 'Account ID',
-      cfAccountIdPlaceholder: 'e.g. 9f2a…',
+      cfAccountIdPlaceholder: 'Enter Cloudflare Account ID',
       cfProjectName: 'Pages project name',
+      cfProjectNamePlaceholder: 'Enter Pages project name',
       cfBranch: 'Production branch',
       cfEnvironment: 'Environment',
       cfEnvProd: 'Production',
@@ -430,13 +440,15 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ghDirRoot: '/ (root)',
       ghDirDocs: '/docs folder',
       ghToken: 'Access token',
-      ossRegion: 'Region (e.g. cn-hongkong)',
+      ossRegion: 'Region ID',
+      ossRegionPlaceholder: 'Enter Alibaba Cloud OSS region ID',
       ossBucket: 'Bucket name',
       ossPrefix: 'Key prefix (optional)',
       ossCustomDomain: 'Custom domain (recommended)',
       ossAkId: 'AccessKey ID',
       ossAkSecret: 'AccessKey Secret',
       customDomainOptional: 'Custom domain (optional)',
+      customDomainPlaceholder: 'Enter custom domain (optional)',
     },
     vault: {
       title: 'Credentials',
@@ -533,12 +545,12 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
   },
   ja: {
-    heading: 'ワンクリック同期公開',
+    heading: 'クラウド同期公開',
     rootDirLabel: 'サイトルートフォルダー（index.html を含む層）',
     rootDirHint:
       '単言語ルートまたは多言語入口ページ・.nojekyll・_headers を自動構成して同期します。',
     desktopOnlyHint:
-      '認証金庫とワンクリック同期はデスクトップアプリ専用です。ブラウザーモードでは ZIP 出力をご利用ください。',
+      '認証金庫とクラウド同期はデスクトップアプリ専用です。ブラウザーモードでは ZIP 出力をご利用ください。',
     vaultUnavailableWarning:
       'OS の暗号化キーストアが利用できないため、平文保存を防ぐため認証情報の保存は無効です。',
     readOnlyNotice: '読み取り専用ロック中のため、設定保存と同期は無効です。',
@@ -554,8 +566,9 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     },
     fields: {
       cfAccountId: 'アカウント ID',
-      cfAccountIdPlaceholder: '例: 9f2a…',
+      cfAccountIdPlaceholder: 'Cloudflare アカウント ID を入力',
       cfProjectName: 'Pages プロジェクト名',
+      cfProjectNamePlaceholder: 'Pages プロジェクト名を入力',
       cfBranch: '本番ブランチ',
       cfEnvironment: '公開環境',
       cfEnvProd: '本番サイト',
@@ -568,13 +581,15 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
       ghDirRoot: '/（ルート）',
       ghDirDocs: '/docs フォルダー',
       ghToken: 'アクセストークン',
-      ossRegion: 'リージョン（例: cn-hongkong）',
+      ossRegion: 'リージョン ID',
+      ossRegionPlaceholder: 'Alibaba Cloud OSS リージョン ID を入力',
       ossBucket: 'バケット名',
       ossPrefix: 'パスプレフィックス（任意）',
       ossCustomDomain: 'カスタムドメイン（推奨）',
       ossAkId: 'アクセスキー ID（AccessKey ID）',
       ossAkSecret: 'アクセスキーシークレット（AccessKey Secret）',
       customDomainOptional: 'カスタムドメイン（任意）',
+      customDomainPlaceholder: 'カスタムドメインを入力（任意）',
     },
     vault: {
       title: '認証情報',
@@ -599,7 +614,7 @@ const DEPLOY_SYNC_COPY: Readonly<Record<Locale, DeploySyncCopy>> = {
     actions: {
       checkPlanBtn: '権限と差分を確認',
       checkingPlan: '権限と差分を確認中…',
-      syncNowBtn: 'ワンクリック同期',
+      syncNowBtn: '同期して公開',
       syncingBtn: '同期中…',
       clearSnapshotsBtn: 'ローカルスナップショット削除',
       rollbackBtn: 'この版へ戻す',

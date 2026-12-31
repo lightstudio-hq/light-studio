@@ -25,10 +25,11 @@ import {
   InlineAlert,
   PanelBottomIcon,
   PlusIcon,
-  UnlinkIcon,
+  Tooltip,
   ZoomInIcon,
   ZoomOutIcon,
   useFluidTabIndicator,
+  useScrollEdgeFade,
 } from '@psb/ui-kit';
 
 import {
@@ -64,6 +65,7 @@ import {
   linkPageFrontmatterTarget,
   partitionPages1Plus2,
   readBoardPositions,
+  resolveBoardDropTargetCardId,
   unlinkPageFrontmatterTarget,
   writeBoardPositions,
 } from '../../routes/pages-page-model.js';
@@ -93,6 +95,7 @@ export interface FlowWhiteboardProps {
   readonly readOnly?: boolean;
   readonly preloadedOutgoingByPageId?: Readonly<Record<string, readonly PageOutgoingLink[]>>;
   readonly currentView?: 'board' | 'tree';
+  readonly hideModeTabsInCenterPortal?: boolean;
   readonly onSwitchToTree?: () => void;
   readonly onSaved?: () => void;
 }
@@ -307,8 +310,15 @@ const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 1.6;
 const ZOOM_STEP = 0.15;
 
+const EMPTY_OUTGOING_LINKS: readonly PageOutgoingLink[] = [];
+
 function clampZoom(value: number): number {
+  if (!Number.isFinite(value)) return 1;
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, Math.round(value * 100) / 100));
+}
+
+function safeZoomDivisor(value: number): number {
+  return Number.isFinite(value) && value > 0 ? value : 1;
 }
 
 /**
@@ -676,13 +686,10 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     },
     [siteStorageKey],
   );
-  const [cardDrag, setCardDrag] = useState<CardDragPending | null>(null);
+  const [activePointerMode, setActivePointerMode] = useState<'none' | 'card' | 'dot'>('none');
   const [connecting, setConnecting] = useState<ConnectingState | null>(null);
-  const [dotPointerStart, setDotPointerStart] = useState<{
-    readonly clientX: number;
-    readonly clientY: number;
-    readonly dragged: boolean;
-  } | null>(null);
+  const [hoveredEdgeKey, setHoveredEdgeKey] = useState<string | null>(null);
+  const [selectedEdgeKey, setSelectedEdgeKey] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
   const [focusedOrphanId, setFocusedOrphanId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -700,21 +707,49 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const cardElMap = useRef<Map<string, HTMLElement>>(new Map());
-  const aliveRef = useRef(true);
-  const refreshSeqRef = useRef(0);
-  const busyRef = useRef(false);
+  const boardPositionsRef = useRef<Readonly<Record<string, BoardNodePosition>> | null>(
+    boardPositions,
+  );
+  const cardDragRef = useRef<CardDragPending | null>(null);
+  const dotPointerStartRef = useRef<{
+    readonly clientX: number;
+    readonly clientY: number;
+    dragged: boolean;
+  } | null>(null);
+  const connectingRef = useRef<ConnectingState | null>(connecting);
+  const capturedElRef = useRef<HTMLElement | null>(null);
+  const capturedPointerIdRef = useRef<number | null>(null);
+  const dragRafRef = useRef<number | null>(null);
+  const pendingCardPosRef = useRef<{
+    readonly pageId: string;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
+  const pendingWirePosRef = useRef<{ readonly x: number; readonly y: number } | null>(null);
+  const zoomRef = useRef<number>(zoom);
+  const busyRef = useRef<boolean>(busy);
+  const aliveRef = useRef<boolean>(true);
+  const refreshSeqRef = useRef<number>(0);
+
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
     };
   }, []);
-  const boardPositionsRef = useRef<Readonly<Record<string, BoardNodePosition>> | null>(
-    boardPositions,
-  );
+
   useEffect(() => {
     boardPositionsRef.current = boardPositions;
   }, [boardPositions]);
+  useEffect(() => {
+    connectingRef.current = connecting;
+  }, [connecting]);
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+  useEffect(() => {
+    busyRef.current = busy;
+  }, [busy]);
 
   const refreshAllContent = useCallback(async () => {
     const seq = ++refreshSeqRef.current;
@@ -723,18 +758,16 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         ? props.client.blocks().catch(() => ({ ok: false as const }))
         : Promise.resolve({ ok: false as const });
     const [stateRes, blocksRes, ...contentResults] = await Promise.all([
-      props.client.state(),
+      props.client.state().catch(() => ({ ok: false as const })),
       blocksPromise,
       ...props.pages
         .filter((p) => p.kind !== 'detail-preset')
         .map(async (page) => ({
           id: page.id,
-          res: await props.client.getPageContent(page.id),
+          res: await props.client.getPageContent(page.id).catch(() => ({ ok: false as const })),
         })),
     ]);
-    if (!aliveRef.current || refreshSeqRef.current !== seq) {
-      return;
-    }
+    if (!aliveRef.current || refreshSeqRef.current !== seq) return;
     if (stateRes.ok) {
       setLiveState({
         lock: stateRes.value.lock,
@@ -758,16 +791,19 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
 
   useEffect(() => {
     let active = true;
-    void props.client.state().then((stateRes) => {
-      if (!active || !stateRes.ok) return;
-      setLiveState({
-        lock: stateRes.value.lock,
-        site: stateRes.value.project.site,
-        navigation: stateRes.value.project.navigation,
-        addresses: stateRes.value.project.addresses,
-        works: stateRes.value.works ?? [],
+    void props.client
+      .state()
+      .catch(() => ({ ok: false as const }))
+      .then((stateRes) => {
+        if (!active || !stateRes.ok) return;
+        setLiveState({
+          lock: stateRes.value.lock,
+          site: stateRes.value.project.site,
+          navigation: stateRes.value.project.navigation,
+          addresses: stateRes.value.project.addresses,
+          works: stateRes.value.works ?? [],
+        });
       });
-    });
 
     if (typeof props.client.blocks === 'function') {
       void props.client
@@ -783,7 +819,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     void Promise.all(
       boardPages.map(async (page) => ({
         id: page.id,
-        res: await props.client.getPageContent(page.id),
+        res: await props.client.getPageContent(page.id).catch(() => ({ ok: false as const })),
       })),
     ).then((items) => {
       if (!active) return;
@@ -917,6 +953,42 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     [resolvedPositions, cardSizes],
   );
 
+  const cardLinksByPageId = useMemo(() => {
+    const out: Record<
+      string,
+      {
+        readonly outgoing: readonly PageOutgoingLink[];
+        readonly pageEdges: readonly PageOutgoingLink[];
+        readonly nonPageLinks: readonly PageOutgoingLink[];
+      }
+    > = {};
+    for (const page of boardCards) {
+      const outgoing = outgoingByPageId[page.id] ?? EMPTY_OUTGOING_LINKS;
+      const pageEdges = outgoing.filter((link) =>
+        isEdgeBetweenBoardCards(page.id, link, boardCards),
+      );
+      const nonPageLinks = outgoing.filter(
+        (link) =>
+          link.targetType === 'work' ||
+          link.targetType === 'external' ||
+          (link.targetType === 'block-anchor' && link.targetId === page.id),
+      );
+      out[page.id] = { outgoing, pageEdges, nonPageLinks };
+    }
+    return out;
+  }, [boardCards, outgoingByPageId]);
+
+  const activeConnecting = useMemo(() => {
+    if (connecting === null || readOnly) return null;
+    const sourceExists = boardCards.some(
+      (page) => page.id === connecting.fromPageId && !page.withdrawn,
+    );
+    return sourceExists ? connecting : null;
+  }, [connecting, readOnly, boardCards]);
+  if (connecting !== null && activeConnecting === null) {
+    setConnecting(null);
+  }
+
   // 保存页面前端跳转变更
   const commitPageLayout = useCallback(
     async (
@@ -924,12 +996,13 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
       nextLayout: Record<string, unknown>,
       successMsg: string,
     ): Promise<void> => {
-      if (readOnly || busy || busyRef.current) return;
+      if (readOnly || busyRef.current) return;
       busyRef.current = true;
       setBusy(true);
       setStatusNotice(null);
       try {
         const res = await props.client.savePage(fromPageId, { layout: nextLayout });
+        if (!aliveRef.current) return;
         if (!res.ok) {
           setStatusNotice({
             tone: 'danger',
@@ -940,56 +1013,73 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         }
         setStatusNotice({ tone: 'info', message: successMsg });
         await refreshAllContent();
-        props.onSaved?.();
+        if (aliveRef.current) {
+          props.onSaved?.();
+        }
+      } catch {
+        if (aliveRef.current) {
+          setStatusNotice({ tone: 'danger', message: bt.boardSaveFailAlert });
+        }
       } finally {
         busyRef.current = false;
-        setBusy(false);
+        if (aliveRef.current) {
+          setBusy(false);
+        }
       }
     },
-    [readOnly, busy, props, bt.boardSaveFailAlert, refreshAllContent],
+    [readOnly, props, bt.boardSaveFailAlert, refreshAllContent],
   );
 
   const completeConnectionTo = useCallback(
     async (targetPageId: string) => {
-      if (busy || busyRef.current) {
-        return;
-      }
-      if (!connecting || readOnly) {
+      const current = connectingRef.current;
+      if (!current || readOnly || busyRef.current) {
+        connectingRef.current = null;
         setConnecting(null);
         return;
       }
-      if (connecting.fromPageId === targetPageId) {
+      if (current.fromPageId === targetPageId) {
         setStatusNotice({ tone: 'danger', message: bt.boardSameTargetAlert });
+        connectingRef.current = null;
         setConnecting(null);
         return;
       }
-      const fromPage = props.pages.find((p) => p.id === connecting.fromPageId);
+      const fromPage = props.pages.find((p) => p.id === current.fromPageId);
       const targetPage = props.pages.find((p) => p.id === targetPageId);
-      if (targetPage === undefined || targetPage.withdrawn) {
-        setConnecting(null);
+      connectingRef.current = null;
+      setConnecting(null);
+      if (
+        fromPage === undefined ||
+        fromPage.withdrawn ||
+        targetPage === undefined ||
+        targetPage.withdrawn
+      ) {
         return;
       }
-      let fm = frontmatterByPageId[connecting.fromPageId];
+      let fm = frontmatterByPageId[current.fromPageId];
       if (fm === undefined) {
-        const res = await props.client.getPageContent(connecting.fromPageId);
-        if (res.ok) {
-          fm = res.value.frontmatter;
+        try {
+          const res = await props.client.getPageContent(current.fromPageId);
+          if (res.ok) {
+            fm = res.value.frontmatter;
+          }
+        } catch {
+          fm = undefined;
         }
       }
+      if (!aliveRef.current) return;
       if (fm === undefined) {
         setStatusNotice({ tone: 'danger', message: bt.boardSaveFailAlert });
-        setConnecting(null);
         return;
       }
       const mutated = linkPageFrontmatterTarget(
         fm,
-        connecting.fromPageId,
+        current.fromPageId,
         targetPageId,
         targetPage.title,
         props.sourceLocale,
-        connecting.sourceSlot,
+        current.sourceSlot,
       );
-      setConnecting(null);
       if (!mutated.ok) {
         setStatusNotice({
           tone: 'danger',
@@ -1001,16 +1091,15 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
         return;
       }
       await commitPageLayout(
-        connecting.fromPageId,
+        current.fromPageId,
         mutated.layout,
         formatBoardMsg(bt.boardLinkCreatedNote, {
-          from: fromPage?.title ?? '',
+          from: fromPage.title,
           to: targetPage.title,
         }),
       );
     },
     [
-      connecting,
       readOnly,
       props.pages,
       props.client,
@@ -1021,23 +1110,26 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
       bt.boardLinkCreatedNote,
       ft.nonPageSlotProtected,
       ft.noAvailableLinkSlot,
-      busy,
       commitPageLayout,
     ],
   );
 
   const handleUnlinkEdge = useCallback(
     async (fromPageId: string, link: PageOutgoingLink) => {
-      if (readOnly || busy) return;
+      if (readOnly || busyRef.current) return;
       const fromPage = props.pages.find((p) => p.id === fromPageId);
       let fm = frontmatterByPageId[fromPageId];
       if (fm === undefined) {
-        const res = await props.client.getPageContent(fromPageId);
-        if (res.ok) {
-          fm = res.value.frontmatter;
+        try {
+          const res = await props.client.getPageContent(fromPageId);
+          if (res.ok) {
+            fm = res.value.frontmatter;
+          }
+        } catch {
+          fm = undefined;
         }
       }
-      if (fm === undefined) return;
+      if (!aliveRef.current || fm === undefined) return;
       const mutated = unlinkPageFrontmatterTarget(fm, link);
       if (!mutated.ok) return;
       await commitPageLayout(
@@ -1048,7 +1140,6 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     },
     [
       readOnly,
-      busy,
       props.pages,
       props.client,
       frontmatterByPageId,
@@ -1059,35 +1150,48 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
 
   const handlePutInNav = useCallback(
     async (page: PageSummaryView, putIn: boolean) => {
-      if (readOnly || busy) return;
+      if (readOnly || busyRef.current) return;
+      busyRef.current = true;
       setBusy(true);
       setStatusNotice(null);
-      const nextNav = buildToggledNavigation(effectiveNav, page, putIn, props.sourceLocale);
-      const res = await props.client.save({
-        kind: 'project',
-        id: 'project.json',
-        patch: { navigation: nextNav },
-      });
-      setBusy(false);
-      if (!res.ok) {
-        setStatusNotice({
-          tone: 'danger',
-          message: `${bt.boardSaveFailAlert} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
+      try {
+        const nextNav = buildToggledNavigation(effectiveNav, page, putIn, props.sourceLocale);
+        const res = await props.client.save({
+          kind: 'project',
+          id: 'project.json',
+          patch: { navigation: nextNav },
         });
-        return;
+        if (!aliveRef.current) return;
+        if (!res.ok) {
+          setStatusNotice({
+            tone: 'danger',
+            message: `${bt.boardSaveFailAlert} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
+          });
+          return;
+        }
+        setStatusNotice({
+          tone: 'info',
+          message: interpolate(putIn ? ft.addedToTopNav : ft.removedFromTopNav, {
+            title: page.title,
+          }),
+        });
+        await refreshAllContent();
+        if (aliveRef.current) {
+          props.onSaved?.();
+        }
+      } catch {
+        if (aliveRef.current) {
+          setStatusNotice({ tone: 'danger', message: bt.boardSaveFailAlert });
+        }
+      } finally {
+        busyRef.current = false;
+        if (aliveRef.current) {
+          setBusy(false);
+        }
       }
-      setStatusNotice({
-        tone: 'info',
-        message: interpolate(putIn ? ft.addedToTopNav : ft.removedFromTopNav, {
-          title: page.title,
-        }),
-      });
-      await refreshAllContent();
-      props.onSaved?.();
     },
     [
       readOnly,
-      busy,
       effectiveNav,
       props,
       bt.boardSaveFailAlert,
@@ -1099,71 +1203,99 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
 
   const handleDuplicatePage = useCallback(
     async (page: PageSummaryView) => {
-      if (readOnly || busy) return;
+      if (readOnly || busyRef.current) return;
+      busyRef.current = true;
       setBusy(true);
       setStatusNotice(null);
-      const res = await props.client.duplicatePage(page.id);
-      setBusy(false);
-      if (!res.ok) {
+      try {
+        const res = await props.client.duplicatePage(page.id);
+        if (!aliveRef.current) return;
+        if (!res.ok) {
+          setStatusNotice({
+            tone: 'danger',
+            message: `${text.duplicateFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
+          });
+          return;
+        }
         setStatusNotice({
-          tone: 'danger',
-          message: `${text.duplicateFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
+          tone: 'info',
+          message: interpolate(ft.duplicatedPage, { title: page.title }),
         });
-        return;
+        await refreshAllContent();
+        if (aliveRef.current) {
+          props.onSaved?.();
+        }
+      } catch {
+        if (aliveRef.current) {
+          setStatusNotice({ tone: 'danger', message: text.duplicateFailed });
+        }
+      } finally {
+        busyRef.current = false;
+        if (aliveRef.current) {
+          setBusy(false);
+        }
       }
-      setStatusNotice({
-        tone: 'info',
-        message: interpolate(ft.duplicatedPage, { title: page.title }),
-      });
-      await refreshAllContent();
-      props.onSaved?.();
     },
-    [readOnly, busy, props, text.duplicateFailed, ft.duplicatedPage, refreshAllContent],
+    [readOnly, props, text.duplicateFailed, ft.duplicatedPage, refreshAllContent],
   );
 
   const handleConfirmSetHome = useCallback(async () => {
     const target = confirmHomeTarget;
-    if (target === null || readOnly || busy) return;
+    if (target === null || readOnly || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setStatusNotice(null);
-    const res = await props.client.setHomePage(target.id);
-    setBusy(false);
-    setConfirmHomeTarget(null);
-    if (!res.ok) {
-      const pageMap = new Map(props.pages.map((p) => [p.id, p.title] as const));
-      let detail = `${text.setHomeFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`;
-      if (res.children !== undefined && res.children.length > 0) {
-        detail = interpolate(text.setHomeBlockedChildren, {
-          titles: formatLocaleList(
-            res.children.map((id) => pageMap.get(id) ?? id),
-            lang,
-          ),
-        });
-      } else if (res.incompatible !== undefined && res.incompatible.length > 0) {
-        detail = interpolate(text.setHomeBlockedBlocks, {
-          details: res.incompatible
-            .map((entry) =>
-              interpolate(ft.incompatibleEntry, {
-                title: pageMap.get(entry.pageId) ?? entry.pageId,
-                blocks: formatLocaleList(entry.blocks, lang),
-              }),
-            )
-            .join(ft.semicolon),
-        });
+    try {
+      const res = await props.client.setHomePage(target.id);
+      if (!aliveRef.current) return;
+      setConfirmHomeTarget(null);
+      if (!res.ok) {
+        const pageMap = new Map(props.pages.map((p) => [p.id, p.title] as const));
+        let detail = `${text.setHomeFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`;
+        if (res.children !== undefined && res.children.length > 0) {
+          detail = interpolate(text.setHomeBlockedChildren, {
+            titles: formatLocaleList(
+              res.children.map((id) => pageMap.get(id) ?? id),
+              lang,
+            ),
+          });
+        } else if (res.incompatible !== undefined && res.incompatible.length > 0) {
+          detail = interpolate(text.setHomeBlockedBlocks, {
+            details: res.incompatible
+              .map((entry) =>
+                interpolate(ft.incompatibleEntry, {
+                  title: pageMap.get(entry.pageId) ?? entry.pageId,
+                  blocks: formatLocaleList(entry.blocks, lang),
+                }),
+              )
+              .join(ft.semicolon),
+          });
+        }
+        setStatusNotice({ tone: 'danger', message: detail });
+        return;
       }
-      setStatusNotice({ tone: 'danger', message: detail });
-      return;
+      setStatusNotice({
+        tone: 'info',
+        message: interpolate(ft.setHomeDone, { title: target.title }),
+      });
+      await refreshAllContent();
+      if (aliveRef.current) {
+        props.onSaved?.();
+      }
+    } catch {
+      if (aliveRef.current) {
+        setConfirmHomeTarget(null);
+        setStatusNotice({ tone: 'danger', message: text.setHomeFailed });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    setStatusNotice({
-      tone: 'info',
-      message: interpolate(ft.setHomeDone, { title: target.title }),
-    });
-    await refreshAllContent();
-    props.onSaved?.();
   }, [
     confirmHomeTarget,
     readOnly,
-    busy,
     props,
     text,
     lang,
@@ -1175,48 +1307,66 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
 
   const handleConfirmDelete = useCallback(async () => {
     const target = confirmDeleteTarget;
-    if (target === null || readOnly || busy) return;
+    if (target === null || readOnly || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     setStatusNotice(null);
-    const res = await props.client.deletePage(target.id);
-    setBusy(false);
-    setConfirmDeleteTarget(null);
-    if (!res.ok) {
-      const pageMap = new Map(props.pages.map((p) => [p.id, p.title] as const));
-      let detail = `${text.deleteFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`;
-      if (res.precondition?.reason === 'home-protected') {
-        detail = text.deleteBlockedHome;
-      } else if (
-        res.precondition?.reason === 'has-children' ||
-        (res.children !== undefined && res.children.length > 0)
-      ) {
-        detail = interpolate(text.deleteBlockedChildren, {
-          titles: formatLocaleList(
-            (res.children ?? []).map((id) => pageMap.get(id) ?? id),
-            lang,
-          ),
-        });
+    try {
+      const res = await props.client.deletePage(target.id);
+      if (!aliveRef.current) return;
+      setConfirmDeleteTarget(null);
+      if (!res.ok) {
+        const pageMap = new Map(props.pages.map((p) => [p.id, p.title] as const));
+        let detail = `${text.deleteFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`;
+        if (res.precondition?.reason === 'home-protected') {
+          detail = text.deleteBlockedHome;
+        } else if (
+          res.precondition?.reason === 'has-children' ||
+          (res.children !== undefined && res.children.length > 0)
+        ) {
+          detail = interpolate(text.deleteBlockedChildren, {
+            titles: formatLocaleList(
+              (res.children ?? []).map((id) => pageMap.get(id) ?? id),
+              lang,
+            ),
+          });
+        }
+        setStatusNotice({ tone: 'danger', message: detail });
+        return;
       }
-      setStatusNotice({ tone: 'danger', message: detail });
-      return;
+      if (connectingRef.current?.fromPageId === target.id) {
+        connectingRef.current = null;
+        setConnecting(null);
+      }
+      setBoardPositions((prev) => {
+        if (prev === null || prev[target.id] === undefined) return prev;
+        const next = { ...prev };
+        delete next[target.id];
+        writeBoardPositions(siteStorageKey, next);
+        return next;
+      });
+      setStatusNotice({
+        tone: 'info',
+        message: interpolate(ft.deletedPage, { title: target.title }),
+      });
+      await refreshAllContent();
+      if (aliveRef.current) {
+        props.onSaved?.();
+      }
+    } catch {
+      if (aliveRef.current) {
+        setConfirmDeleteTarget(null);
+        setStatusNotice({ tone: 'danger', message: text.deleteFailed });
+      }
+    } finally {
+      busyRef.current = false;
+      if (aliveRef.current) {
+        setBusy(false);
+      }
     }
-    setBoardPositions((prev) => {
-      if (prev === null || prev[target.id] === undefined) return prev;
-      const next = { ...prev };
-      delete next[target.id];
-      writeBoardPositions(siteStorageKey, next);
-      return next;
-    });
-    setStatusNotice({
-      tone: 'info',
-      message: interpolate(ft.deletedPage, { title: target.title }),
-    });
-    await refreshAllContent();
-    props.onSaved?.();
   }, [
     confirmDeleteTarget,
     readOnly,
-    busy,
     props,
     text,
     siteStorageKey,
@@ -1275,151 +1425,359 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     }
   }, [linkGraph.orphanPageIds, focusedOrphanId, cardRects, zoom]);
 
-  // 全局指针移动 / 抬起：处理卡片拖动（6px 死区）与圆点连线拖放（含 elementFromPoint 兜底）
+  const defaultPositionsRef = useRef<Readonly<Record<string, BoardNodePosition>>>(defaultPositions);
+  const completeConnectionToRef =
+    useRef<(targetPageId: string) => Promise<void>>(completeConnectionTo);
   useEffect(() => {
-    if (cardDrag === null && dotPointerStart === null) {
+    defaultPositionsRef.current = defaultPositions;
+  }, [defaultPositions]);
+  useEffect(() => {
+    completeConnectionToRef.current = completeConnectionTo;
+  }, [completeConnectionTo]);
+
+  const releasePointerCaptureSafely = useCallback(() => {
+    const el = capturedElRef.current;
+    const pid = capturedPointerIdRef.current;
+    if (el !== null && pid !== null && typeof el.releasePointerCapture === 'function') {
+      try {
+        if (typeof el.hasPointerCapture !== 'function' || el.hasPointerCapture(pid)) {
+          el.releasePointerCapture(pid);
+        }
+      } catch {
+        // Ignore if capture has already been released by the browser.
+      }
+    }
+    capturedElRef.current = null;
+    capturedPointerIdRef.current = null;
+  }, []);
+
+  const cancelActivePointer = useCallback(() => {
+    if (dragRafRef.current !== null && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(dragRafRef.current);
+      dragRafRef.current = null;
+    }
+    if (cardDragRef.current?.moved === true && boardPositionsRef.current !== null) {
+      writeBoardPositions(siteStorageKey, boardPositionsRef.current);
+    }
+    const hadActiveDot = dotPointerStartRef.current !== null;
+    pendingCardPosRef.current = null;
+    pendingWirePosRef.current = null;
+    cardDragRef.current = null;
+    dotPointerStartRef.current = null;
+    if (hadActiveDot || connectingRef.current?.dragPointer !== undefined) {
+      connectingRef.current = null;
+      setConnecting(null);
+    }
+    releasePointerCaptureSafely();
+    setActivePointerMode('none');
+  }, [releasePointerCaptureSafely, siteStorageKey]);
+
+  // 全局指针移动 / 抬起（A-05）：ref + 60fps rAF 节流 + pointer capture + blur/lostpointercapture/cancel 完整清理
+  useEffect(() => {
+    if (activePointerMode === 'none') {
       return;
     }
 
+    const flushDragFrame = (): void => {
+      dragRafRef.current = null;
+      const pendingPos = pendingCardPosRef.current;
+      if (pendingPos !== null) {
+        pendingCardPosRef.current = null;
+        setBoardPositions((prev) => {
+          const next = {
+            ...(prev ?? defaultPositionsRef.current),
+            [pendingPos.pageId]: { x: pendingPos.x, y: pendingPos.y },
+          };
+          boardPositionsRef.current = next;
+          return next;
+        });
+      }
+      const pendingWire = pendingWirePosRef.current;
+      if (pendingWire !== null) {
+        pendingWirePosRef.current = null;
+        setConnecting((prev) => (prev === null ? null : { ...prev, dragPointer: pendingWire }));
+      }
+    };
+
+    const scheduleFrame = (): void => {
+      if (dragRafRef.current !== null || typeof window === 'undefined') return;
+      dragRafRef.current = window.requestAnimationFrame(flushDragFrame);
+    };
+
     const onPointerMove = (event: PointerEvent): void => {
-      if (cardDrag !== null) {
-        const rawDx = event.clientX - cardDrag.startClientX;
-        const rawDy = event.clientY - cardDrag.startClientY;
-        if (!cardDrag.moved && Math.hypot(rawDx, rawDy) < CARD_DRAG_DEADZONE_PX) {
+      // 鼠标在窗口或 iframe 外释放后再次移入时 buttons===0，立即终止悬空拖拽
+      if (event.buttons === 0 && event.pointerType !== 'touch') {
+        cancelActivePointer();
+        return;
+      }
+      const drag = cardDragRef.current;
+      if (drag !== null) {
+        const rawDx = event.clientX - drag.startClientX;
+        const rawDy = event.clientY - drag.startClientY;
+        if (!drag.moved && Math.hypot(rawDx, rawDy) < CARD_DRAG_DEADZONE_PX) {
           return;
         }
-        if (!cardDrag.moved) {
-          setCardDrag((cur) => (cur === null ? null : { ...cur, moved: true }));
+        if (!drag.moved) {
+          cardDragRef.current = { ...drag, moved: true };
         }
-        const nextX = Math.max(16, Math.round(cardDrag.origX + rawDx / zoom));
-        const nextY = Math.max(96, Math.round(cardDrag.origY + rawDy / zoom));
-        setBoardPositions((prev) => ({
-          ...(prev ?? defaultPositions),
-          [cardDrag.pageId]: { x: nextX, y: nextY },
-        }));
-      } else if (dotPointerStart !== null && connecting !== null && canvasRef.current !== null) {
-        const dist = Math.hypot(
-          event.clientX - dotPointerStart.clientX,
-          event.clientY - dotPointerStart.clientY,
-        );
-        if (!dotPointerStart.dragged && dist >= DOT_DRAG_THRESHOLD_PX) {
-          setDotPointerStart((prev) => (prev === null ? null : { ...prev, dragged: true }));
+        const curZoom = safeZoomDivisor(zoomRef.current);
+        const nextX = Math.max(16, Math.round(drag.origX + rawDx / curZoom));
+        const nextY = Math.max(96, Math.round(drag.origY + rawDy / curZoom));
+        pendingCardPosRef.current = { pageId: drag.pageId, x: nextX, y: nextY };
+        scheduleFrame();
+        return;
+      }
+
+      const dotStart = dotPointerStartRef.current;
+      const curConnecting = connectingRef.current;
+      if (dotStart !== null && curConnecting !== null && canvasRef.current !== null) {
+        const dist = Math.hypot(event.clientX - dotStart.clientX, event.clientY - dotStart.clientY);
+        if (!dotStart.dragged && dist >= DOT_DRAG_THRESHOLD_PX) {
+          dotStart.dragged = true;
         }
-        if (dist >= DOT_DRAG_THRESHOLD_PX || dotPointerStart.dragged) {
+        if (dotStart.dragged) {
           const rect = canvasRef.current.getBoundingClientRect();
-          setConnecting((prev) =>
-            prev === null
-              ? null
-              : {
-                  ...prev,
-                  dragPointer: {
-                    x: (event.clientX - rect.left) / zoom,
-                    y: (event.clientY - rect.top) / zoom,
-                  },
-                },
-          );
+          const curZoom = safeZoomDivisor(zoomRef.current);
+          pendingWirePosRef.current = {
+            x: (event.clientX - rect.left) / curZoom,
+            y: (event.clientY - rect.top) / curZoom,
+          };
+          scheduleFrame();
         }
       }
     };
 
     const onPointerUp = (event: PointerEvent): void => {
-      if (cardDrag !== null) {
-        if (cardDrag.moved && boardPositionsRef.current !== null) {
+      if (dragRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      const pendingPos = pendingCardPosRef.current;
+      pendingCardPosRef.current = null;
+      pendingWirePosRef.current = null;
+
+      const drag = cardDragRef.current;
+      cardDragRef.current = null;
+      if (drag !== null) {
+        if (pendingPos !== null) {
+          const finalMap = {
+            ...(boardPositionsRef.current ?? defaultPositionsRef.current),
+            [pendingPos.pageId]: { x: pendingPos.x, y: pendingPos.y },
+          };
+          boardPositionsRef.current = finalMap;
+          setBoardPositions(finalMap);
+          writeBoardPositions(siteStorageKey, finalMap);
+        } else if (drag.moved && boardPositionsRef.current !== null) {
           writeBoardPositions(siteStorageKey, boardPositionsRef.current);
         }
-        setCardDrag(null);
       }
-      if (dotPointerStart !== null) {
-        const wasDragged = dotPointerStart.dragged;
-        setDotPointerStart(null);
-        if (wasDragged && connecting !== null) {
-          // 优先 event.target，失败则用 document.elementFromPoint 兜底识别终点卡片
-          const rawTarget = event.target as HTMLElement | null;
-          let targetCardEl = rawTarget?.closest?.('[data-board-card-id]') as HTMLElement | null;
-          if (targetCardEl === null && typeof document !== 'undefined') {
-            const under = document.elementFromPoint(event.clientX, event.clientY);
-            targetCardEl = under?.closest?.('[data-board-card-id]') as HTMLElement | null;
-          }
-          const targetId = targetCardEl?.getAttribute('data-board-card-id');
-          if (targetId && targetId !== connecting.fromPageId) {
-            void completeConnectionTo(targetId);
+
+      const dotStart = dotPointerStartRef.current;
+      dotPointerStartRef.current = null;
+      const curConnecting = connectingRef.current;
+      if (dotStart !== null) {
+        const wasDragged = dotStart.dragged;
+        if (wasDragged && curConnecting !== null) {
+          const targetId = resolveBoardDropTargetCardId({
+            clientX: event.clientX,
+            clientY: event.clientY,
+            rawTarget: event.target as HTMLElement | null,
+            doc: typeof document === 'undefined' ? null : document,
+          });
+          if (targetId && targetId !== curConnecting.fromPageId) {
+            void completeConnectionToRef.current(targetId);
           } else {
+            const cleared = { ...curConnecting, dragPointer: undefined };
+            connectingRef.current = cleared;
             setConnecting((prev) => (prev === null ? null : { ...prev, dragPointer: undefined }));
           }
         }
       }
+
+      releasePointerCaptureSafely();
+      setActivePointerMode('none');
     };
 
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
-    window.addEventListener('pointercancel', onPointerUp);
+    window.addEventListener('pointercancel', cancelActivePointer);
+    window.addEventListener('blur', cancelActivePointer);
     return () => {
+      if (dragRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
-      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('pointercancel', cancelActivePointer);
+      window.removeEventListener('blur', cancelActivePointer);
     };
   }, [
-    cardDrag,
-    dotPointerStart,
-    connecting,
-    defaultPositions,
-    siteStorageKey,
-    zoom,
-    completeConnectionTo,
+    activePointerMode,
+    cancelActivePointer,
+    releasePointerCaptureSafely,
     setBoardPositions,
+    siteStorageKey,
   ]);
 
+  // 卸载时强制清理 rAF、指针捕获与连线状态
   useEffect(() => {
-    if (connecting === null || typeof window === 'undefined') return;
+    return () => {
+      if (dragRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(dragRafRef.current);
+        dragRafRef.current = null;
+      }
+      connectingRef.current = null;
+      releasePointerCaptureSafely();
+    };
+  }, [releasePointerCaptureSafely]);
+
+  // 源卡片被删除/撤回或进入只读态时，立即清理外部指针捕获与悬空引用（展示层已由 activeConnecting 同步归零）
+  useEffect(() => {
+    if (activeConnecting === null) {
+      connectingRef.current = null;
+      dotPointerStartRef.current = null;
+      pendingWirePosRef.current = null;
+      releasePointerCaptureSafely();
+    } else {
+      connectingRef.current = activeConnecting;
+    }
+  }, [activeConnecting, releasePointerCaptureSafely]);
+
+  const isConnecting = activeConnecting !== null;
+  useEffect(() => {
+    if ((!isConnecting && selectedEdgeKey === null) || typeof window === 'undefined') return;
+    const clearConnectingState = (): void => {
+      connectingRef.current = null;
+      setConnecting(null);
+      setSelectedEdgeKey(null);
+      cancelActivePointer();
+    };
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        setConnecting(null);
-        setDotPointerStart(null);
+        clearConnectingState();
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [connecting]);
-
-  const startDotInteraction = (
-    event: ReactPointerEvent<HTMLButtonElement>,
-    page: PageSummaryView,
-    slotKey: string,
-    sourceSlot?: BoardSourceSlotSpec,
-  ): void => {
-    event.stopPropagation();
-    event.preventDefault();
-    if (readOnly || busy || page.withdrawn) return;
-    // 再次点击同一个起点圆点则退出连线状态
-    if (
-      connecting !== null &&
-      connecting.slotKey === slotKey &&
-      connecting.dragPointer === undefined
-    ) {
-      setConnecting(null);
-      setDotPointerStart(null);
-      return;
+    if (isConnecting) {
+      window.addEventListener('blur', clearConnectingState);
     }
-    const rect = canvasRef.current?.getBoundingClientRect();
-    const dotRect = event.currentTarget.getBoundingClientRect();
-    const dotOffsetX =
-      rect === undefined ? 0 : (dotRect.left - rect.left + dotRect.width / 2) / zoom;
-    const dotOffsetY =
-      rect === undefined ? 0 : (dotRect.top - rect.top + dotRect.height / 2) / zoom;
-    setConnecting({
-      fromPageId: page.id,
-      fromTitle: page.title,
-      slotKey,
-      ...(sourceSlot === undefined ? {} : { sourceSlot }),
-      dotOffsetX,
-      dotOffsetY,
-    });
-    setDotPointerStart({
-      clientX: event.clientX,
-      clientY: event.clientY,
-      dragged: false,
-    });
-  };
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (isConnecting) {
+        window.removeEventListener('blur', clearConnectingState);
+      }
+    };
+  }, [isConnecting, selectedEdgeKey, cancelActivePointer]);
+
+  const startDotInteraction = useCallback(
+    (
+      page: PageSummaryView,
+      event: ReactPointerEvent<HTMLButtonElement>,
+      slotKey: string,
+      sourceSlot?: BoardSourceSlotSpec,
+    ): void => {
+      event.stopPropagation();
+      event.preventDefault();
+      if (readOnly || busyRef.current || page.withdrawn) return;
+      // 再次点击同一个起点圆点则退出连线状态
+      const curConnecting = connectingRef.current;
+      if (
+        curConnecting !== null &&
+        curConnecting.slotKey === slotKey &&
+        curConnecting.dragPointer === undefined
+      ) {
+        connectingRef.current = null;
+        setConnecting(null);
+        cancelActivePointer();
+        return;
+      }
+      const rect = canvasRef.current?.getBoundingClientRect();
+      const dotRect = event.currentTarget.getBoundingClientRect();
+      const curZoom = safeZoomDivisor(zoomRef.current);
+      const dotOffsetX =
+        rect === undefined ? 0 : (dotRect.left - rect.left + dotRect.width / 2) / curZoom;
+      const dotOffsetY =
+        rect === undefined ? 0 : (dotRect.top - rect.top + dotRect.height / 2) / curZoom;
+      const nextConnecting: ConnectingState = {
+        fromPageId: page.id,
+        fromTitle: page.title,
+        slotKey,
+        ...(sourceSlot === undefined ? {} : { sourceSlot }),
+        dotOffsetX,
+        dotOffsetY,
+      };
+      connectingRef.current = nextConnecting;
+      setConnecting(nextConnecting);
+      dotPointerStartRef.current = {
+        clientX: event.clientX,
+        clientY: event.clientY,
+        dragged: false,
+      };
+      if (typeof event.currentTarget.setPointerCapture === 'function') {
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          capturedElRef.current = event.currentTarget;
+          capturedPointerIdRef.current = event.pointerId;
+        } catch {
+          // Ignore synthetic pointer events in unit tests.
+        }
+      }
+      setActivePointerMode('dot');
+    },
+    [readOnly, cancelActivePointer],
+  );
+
+  const handleCardCompleteConnect = useCallback((targetId: string) => {
+    void completeConnectionToRef.current(targetId);
+  }, []);
+
+  const handleCardDuplicate = useCallback(
+    (targetPage: PageSummaryView) => {
+      void handleDuplicatePage(targetPage);
+    },
+    [handleDuplicatePage],
+  );
+
+  const handleCardPutInNav = useCallback(
+    (targetPage: PageSummaryView, putIn: boolean) => {
+      void handlePutInNav(targetPage, putIn);
+    },
+    [handlePutInNav],
+  );
+
+  const handleCardSelfLinkAttempt = useCallback(() => {
+    setStatusNotice({ tone: 'danger', message: bt.boardSameTargetAlert });
+  }, [bt.boardSameTargetAlert]);
+
+  const handleCardStartDrag = useCallback(
+    (pageId: string, origX: number, origY: number, event: ReactPointerEvent<HTMLElement>) => {
+      cardDragRef.current = {
+        pageId,
+        startClientX: event.clientX,
+        startClientY: event.clientY,
+        origX,
+        origY,
+        moved: false,
+      };
+      if (typeof event.currentTarget.setPointerCapture === 'function') {
+        try {
+          event.currentTarget.setPointerCapture(event.pointerId);
+          capturedElRef.current = event.currentTarget;
+          capturedPointerIdRef.current = event.pointerId;
+        } catch {
+          // Ignore synthetic pointer events in unit tests.
+        }
+      }
+      setActivePointerMode('card');
+    },
+    [],
+  );
+
+  const handleRegisterCardEl = useCallback((pageId: string, el: HTMLElement | null) => {
+    if (el !== null) cardElMap.current.set(pageId, el);
+    else cardElMap.current.delete(pageId);
+  }, []);
 
   // 顶部 Portal 左区：← 退出编辑 + 画布身份/页面数提示（与页面编辑器统一顶栏）
   const pageCountLabel = interpolate(ft.pageCount, { count: boardCards.length });
@@ -1447,9 +1805,15 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
     activeKey: props.currentView === 'tree' ? 'tree' : 'board',
     layoutKey: lang,
   });
+  const navPillsRef = useRef<HTMLDivElement | null>(null);
+  useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: navPillsRef,
+    layoutKey: `${hubPages.length}:${lang}`,
+  });
 
   // 顶部 Portal 中区：原型 .ed-mode-tabs 分段切换（编辑视图 | 动线白板）
-  const portalCenter = (
+  const portalCenter = props.hideModeTabsInCenterPortal ? null : (
     <div
       {...modeTabsFluid.railProps}
       aria-label={ft.viewModeAria}
@@ -1503,8 +1867,9 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
       </span>
     ) : null;
 
-  // 预计算页面间出边曲线几何
+  // 预计算页面间出边曲线几何（C-04：传入全量卡片矩形自动绕行中间卡片走廊）
   const renderedEdges = useMemo(() => {
+    const allCardRects = Object.values(cardRects);
     const items: Array<{
       readonly key: string;
       readonly fromPageId: string;
@@ -1524,7 +1889,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
           key: `edge-${fromPage.id}-${link.targetId}-${idx}-${link.slotName ?? 'b'}`,
           fromPageId: fromPage.id,
           link,
-          geometry: computeBoardCurvePath(fromRect, toRect, idx, validLinks.length),
+          geometry: computeBoardCurvePath(fromRect, toRect, idx, validLinks.length, allCardRects),
         });
       });
     }
@@ -1557,18 +1922,19 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
       {/* 原型 .board-toolbar：将全部画布工具、孤岛排查、缩放与建页操作收归白板内部 */}
       <div className="board-toolbar" data-psb="board-toolbar">
         <div className="board-toolbar-left">
-          {connecting !== null ? (
+          {activeConnecting !== null ? (
             <span className="board-mode-badge is-linking" data-psb="board-mode-badge">
-              {formatBoardMsg(bt.boardConnectingFrom, { title: connecting.fromTitle })}
+              {formatBoardMsg(bt.boardConnectingFrom, { title: activeConnecting.fromTitle })}
             </span>
           ) : null}
-          {connecting !== null ? (
+          {activeConnecting !== null ? (
             <button
               className="btn btn-sm"
               data-psb="board-cancel-link"
               onClick={() => {
+                connectingRef.current = null;
                 setConnecting(null);
-                setDotPointerStart(null);
+                cancelActivePointer();
               }}
               type="button"
             >
@@ -1591,37 +1957,43 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
 
         <div className="board-toolbar-right">
           <div aria-label={ft.canvasZoomAria} className="board-zoom-group" role="group">
-            <button
-              aria-label={ft.zoomOutAria}
-              className="icon-btn icon-btn-sm"
-              data-psb="board-zoom-out"
-              disabled={zoom <= MIN_ZOOM}
-              onClick={() => setZoom((cur) => clampZoom(cur - ZOOM_STEP))}
-              title={ft.zoomOut}
-              type="button"
-            >
-              <ZoomOutIcon size={14} />
-            </button>
-            <button
-              className="board-zoom-readout"
-              data-psb="board-zoom-reset"
-              onClick={() => setZoom(1)}
-              title={ft.zoomReset}
-              type="button"
-            >
-              {Math.round(zoom * 100)}%
-            </button>
-            <button
-              aria-label={ft.zoomInAria}
-              className="icon-btn icon-btn-sm"
-              data-psb="board-zoom-in"
-              disabled={zoom >= MAX_ZOOM}
-              onClick={() => setZoom((cur) => clampZoom(cur + ZOOM_STEP))}
-              title={ft.zoomIn}
-              type="button"
-            >
-              <ZoomInIcon size={14} />
-            </button>
+            <Tooltip content={ft.zoomOut}>
+              <button
+                aria-label={ft.zoomOutAria}
+                className="icon-btn icon-btn-sm"
+                data-psb="board-zoom-out"
+                disabled={zoom <= MIN_ZOOM}
+                onClick={() => setZoom((cur) => clampZoom(cur - ZOOM_STEP))}
+                title={ft.zoomOut}
+                type="button"
+              >
+                <ZoomOutIcon size={14} />
+              </button>
+            </Tooltip>
+            <Tooltip content={ft.zoomReset}>
+              <button
+                className="board-zoom-readout"
+                data-psb="board-zoom-reset"
+                onClick={() => setZoom(1)}
+                title={ft.zoomReset}
+                type="button"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+            </Tooltip>
+            <Tooltip content={ft.zoomIn}>
+              <button
+                aria-label={ft.zoomInAria}
+                className="icon-btn icon-btn-sm"
+                data-psb="board-zoom-in"
+                disabled={zoom >= MAX_ZOOM}
+                onClick={() => setZoom((cur) => clampZoom(cur + ZOOM_STEP))}
+                title={ft.zoomIn}
+                type="button"
+              >
+                <ZoomInIcon size={14} />
+              </button>
+            </Tooltip>
           </div>
           <button
             className="btn btn-sm btn-with-icon"
@@ -1656,7 +2028,11 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             <span>{bt.topbarTidyBoard}</span>
           </button>
           <button
-            className="btn btn-primary btn-sm btn-with-icon"
+            className={
+              boardCards.length === 0
+                ? 'btn btn-sm btn-with-icon'
+                : 'btn btn-primary btn-sm btn-with-icon'
+            }
             data-psb="board-create-page"
             disabled={readOnly}
             onClick={() => setCreateOpen(true)}
@@ -1682,14 +2058,16 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
             title={statusNotice.message}
             tone={statusNotice.tone === 'danger' ? 'danger' : 'info'}
           />
-          <button
-            aria-label={ft.dismissNotice}
-            className="icon-btn icon-btn-sm board-alert-dismiss"
-            onClick={() => setStatusNotice(null)}
-            type="button"
-          >
-            <CloseIcon size={12} />
-          </button>
+          <Tooltip content={ft.dismissNotice}>
+            <button
+              aria-label={ft.dismissNotice}
+              className="icon-btn icon-btn-sm board-alert-dismiss"
+              onClick={() => setStatusNotice(null)}
+              type="button"
+            >
+              <CloseIcon size={12} />
+            </button>
+          </Tooltip>
         </div>
       ) : null}
 
@@ -1719,11 +2097,16 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
               className="board-canvas"
               data-psb="board-canvas"
               onClick={(event) => {
-                if (connecting === null) return;
                 const target = event.target as HTMLElement;
-                if (!target.closest('[data-board-card-id], button, a')) {
-                  setConnecting(null);
-                  setDotPointerStart(null);
+                if (!target.closest('[data-board-card-id], button, a, .psb-board-edge-hit')) {
+                  if (connectingRef.current !== null || connecting !== null) {
+                    connectingRef.current = null;
+                    setConnecting(null);
+                    cancelActivePointer();
+                  }
+                  if (selectedEdgeKey !== null) {
+                    setSelectedEdgeKey(null);
+                  }
                 }
               }}
               style={{
@@ -1792,41 +2175,61 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
                   );
                 })}
 
-                {renderedEdges.map((item) => (
-                  <g key={item.key}>
-                    <path
-                      className={`psb-board-edge-path${item.geometry.isLeftward ? ' is-loopback' : ''}`}
-                      d={item.geometry.path}
-                      fill="none"
-                      markerEnd="url(#psb-board-arrow)"
-                      stroke="var(--psb-accent)"
-                      strokeWidth="1.9"
-                    />
-                    <circle
-                      className="psb-board-edge-origin"
-                      cx={Math.round(item.geometry.x1)}
-                      cy={Math.round(item.geometry.y1)}
-                      fill="var(--psb-accent)"
-                      r="3.5"
-                    />
-                  </g>
-                ))}
+                {renderedEdges.map((item) => {
+                  const isEdgeActive = hoveredEdgeKey === item.key || selectedEdgeKey === item.key;
+                  return (
+                    <g key={item.key}>
+                      <path
+                        className={`psb-board-edge-path${item.geometry.isLeftward ? ' is-loopback' : ''}${isEdgeActive ? ' is-active' : ''}`}
+                        d={item.geometry.path}
+                        fill="none"
+                        markerEnd="url(#psb-board-arrow)"
+                        stroke="var(--psb-accent)"
+                        strokeWidth={isEdgeActive ? '2.4' : '1.9'}
+                      />
+                      {readOnly ? null : (
+                        <path
+                          className="psb-board-edge-hit"
+                          d={item.geometry.path}
+                          fill="none"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedEdgeKey((cur) => (cur === item.key ? null : item.key));
+                          }}
+                          onMouseEnter={() => setHoveredEdgeKey(item.key)}
+                          onMouseLeave={() =>
+                            setHoveredEdgeKey((cur) => (cur === item.key ? null : cur))
+                          }
+                          stroke="transparent"
+                          strokeWidth="16"
+                        />
+                      )}
+                      <circle
+                        className="psb-board-edge-origin"
+                        cx={Math.round(item.geometry.x1)}
+                        cy={Math.round(item.geometry.y1)}
+                        fill="var(--psb-accent)"
+                        r="3.5"
+                      />
+                    </g>
+                  );
+                })}
 
-                {connecting?.dragPointer !== undefined ? (
+                {activeConnecting?.dragPointer !== undefined ? (
                   <g>
                     <circle
-                      cx={Math.round(connecting.dotOffsetX)}
-                      cy={Math.round(connecting.dotOffsetY)}
+                      cx={Math.round(activeConnecting.dotOffsetX)}
+                      cy={Math.round(activeConnecting.dotOffsetY)}
                       fill="var(--psb-accent)"
                       r="4"
                     />
                     <path
                       className="psb-board-edge-preview"
                       d={(() => {
-                        const x1 = Math.round(connecting.dotOffsetX);
-                        const y1 = Math.round(connecting.dotOffsetY);
-                        const x2 = Math.round(connecting.dragPointer.x);
-                        const y2 = Math.round(connecting.dragPointer.y);
+                        const x1 = Math.round(activeConnecting.dotOffsetX);
+                        const y1 = Math.round(activeConnecting.dotOffsetY);
+                        const x2 = Math.round(activeConnecting.dragPointer.x);
+                        const y2 = Math.round(activeConnecting.dragPointer.y);
                         const dx = Math.max(40, Math.round(Math.abs(x2 - x1) * 0.45));
                         return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
                       })()}
@@ -1847,7 +2250,7 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
                   style={{ width: `${navHubWidth}px` }}
                 >
                   <strong className="board-nav-hub-title">{bt.boardNavHubTitle}</strong>
-                  <div className="board-nav-pills">
+                  <div className="board-nav-pills psb-scroll-fade-x" ref={navPillsRef}>
                     {hubPages.map((page) => (
                       <a className="board-nav-chip" href={pageEditorHash(page.id)} key={page.id}>
                         {page.kind === 'home' ? (
@@ -1876,94 +2279,88 @@ export function FlowWhiteboard(props: FlowWhiteboardProps): ReactElement {
                     width: DEFAULT_CARD_WIDTH,
                     height: DEFAULT_CARD_HEIGHT,
                   };
-                  const outgoing = outgoingByPageId[page.id] ?? [];
-                  const pageEdges = outgoing.filter((link) =>
-                    isEdgeBetweenBoardCards(page.id, link, boardCards),
-                  );
-                  const nonPageLinks = outgoing.filter(
-                    (link) =>
-                      link.targetType === 'work' ||
-                      link.targetType === 'external' ||
-                      (link.targetType === 'block-anchor' && link.targetId === page.id),
-                  );
+                  const cardLinks = cardLinksByPageId[page.id];
+                  const outgoing = cardLinks?.outgoing ?? EMPTY_OUTGOING_LINKS;
+                  const pageEdges = cardLinks?.pageEdges ?? EMPTY_OUTGOING_LINKS;
+                  const nonPageLinks = cardLinks?.nonPageLinks ?? EMPTY_OUTGOING_LINKS;
                   const incomingCount = (linkGraph.incomingByPageId[page.id] ?? []).length;
 
                   return (
                     <BoardCard
-                      activeSlotKey={connecting?.fromPageId === page.id ? connecting.slotKey : null}
+                      activeSlotKey={
+                        activeConnecting?.fromPageId === page.id ? activeConnecting.slotKey : null
+                      }
                       address={effectiveAddresses[props.sourceLocale]?.[page.id] ?? ''}
                       allPages={props.pages}
                       busy={busy}
                       inNav={navSet.has(page.id)}
                       incomingCount={incomingCount}
                       isConnectCandidate={
-                        connecting !== null && connecting.fromPageId !== page.id && !page.withdrawn
+                        activeConnecting !== null &&
+                        activeConnecting.fromPageId !== page.id &&
+                        !page.withdrawn
                       }
-                      isConnectSource={connecting?.fromPageId === page.id}
+                      isConnectSource={activeConnecting?.fromPageId === page.id}
                       isHome={page.kind === 'home'}
                       isOrphan={orphanSet.has(page.id)}
                       isOrphanFocused={focusedOrphanId === page.id}
                       key={page.id}
                       nonPageLinks={nonPageLinks}
-                      onCompleteConnect={(targetId) => void completeConnectionTo(targetId)}
-                      onDuplicate={(targetPage) => void handleDuplicatePage(targetPage)}
-                      onPutInNav={(targetPage, putIn) => void handlePutInNav(targetPage, putIn)}
-                      onRequestDelete={(targetPage) => setConfirmDeleteTarget(targetPage)}
-                      onRequestSetHome={(targetPage) => setConfirmHomeTarget(targetPage)}
-                      onSelfLinkAttempt={() =>
-                        setStatusNotice({ tone: 'danger', message: bt.boardSameTargetAlert })
-                      }
-                      onStartCardDrag={(event) => {
-                        setCardDrag({
-                          pageId: page.id,
-                          startClientX: event.clientX,
-                          startClientY: event.clientY,
-                          origX: rect.x,
-                          origY: rect.y,
-                          moved: false,
-                        });
-                      }}
-                      onStartDot={(event, slotKey, sourceSlot) =>
-                        startDotInteraction(event, page, slotKey, sourceSlot)
-                      }
+                      onCompleteConnect={handleCardCompleteConnect}
+                      onDuplicate={handleCardDuplicate}
+                      onLostPointerCapture={cancelActivePointer}
+                      onPutInNav={handleCardPutInNav}
+                      onRequestDelete={setConfirmDeleteTarget}
+                      onRequestSetHome={setConfirmHomeTarget}
+                      onSelfLinkAttempt={handleCardSelfLinkAttempt}
+                      onStartCardDrag={handleCardStartDrag}
+                      onStartDot={startDotInteraction}
                       outgoing={outgoing}
                       page={page}
                       pageEdges={pageEdges}
+                      posX={rect.x}
+                      posY={rect.y}
                       readOnly={readOnly}
-                      rect={rect}
-                      registerCardEl={(el) => {
-                        if (el !== null) cardElMap.current.set(page.id, el);
-                        else cardElMap.current.delete(page.id);
-                      }}
+                      registerCardEl={handleRegisterCardEl}
                     />
                   );
                 })}
               </div>
 
-              {/* 曲线中点 `×` 取消连线浮层 (z-index: 5) */}
+              {/* 曲线中点 `×` 取消连线浮层 (z-index: 5，仅悬停/选中/键盘聚焦时显影) */}
               {readOnly ? null : (
                 <div className="psb-board-unlink-layer">
-                  {renderedEdges.map((item) => (
-                    <button
-                      aria-label={bt.boardUnlinkLabel}
-                      className="psb-board-edge-unlink"
-                      data-psb="board-edge-unlink"
-                      disabled={busy}
-                      key={`unlink-${item.key}`}
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        void handleUnlinkEdge(item.fromPageId, item.link);
-                      }}
-                      style={{
-                        left: `${Math.round(item.geometry.midX)}px`,
-                        top: `${Math.round(item.geometry.midY)}px`,
-                      }}
-                      title={bt.boardUnlinkLabel}
-                      type="button"
-                    >
-                      <UnlinkIcon size={12} />
-                    </button>
-                  ))}
+                  {renderedEdges.map((item) => {
+                    const visible = hoveredEdgeKey === item.key || selectedEdgeKey === item.key;
+                    return (
+                      <Tooltip content={bt.boardUnlinkLabel} key={`unlink-${item.key}`}>
+                        <button
+                          aria-label={bt.boardUnlinkLabel}
+                          className={`psb-board-edge-unlink${visible ? ' is-visible' : ''}`}
+                          data-psb="board-edge-unlink"
+                          disabled={busy}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedEdgeKey(null);
+                            setHoveredEdgeKey(null);
+                            void handleUnlinkEdge(item.fromPageId, item.link);
+                          }}
+                          onMouseEnter={() => setHoveredEdgeKey(item.key)}
+                          onMouseLeave={() =>
+                            setHoveredEdgeKey((cur) => (cur === item.key ? null : cur))
+                          }
+                          style={{
+                            left: `${Math.round(item.geometry.midX)}px`,
+                            top: `${Math.round(item.geometry.midY)}px`,
+                          }}
+                          title={bt.boardUnlinkLabel}
+                          type="button"
+                        >
+                          <CloseIcon size={12} />
+                        </button>
+                      </Tooltip>
+                    );
+                  })}
                 </div>
               )}
             </div>

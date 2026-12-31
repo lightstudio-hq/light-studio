@@ -59,10 +59,14 @@ export function BlockThumbImage(props: BlockThumbImageProps): ReactElement {
 
     void acquireBlockThumbUrl(props.client, request).then((url) => {
       if (!active) {
-        releaseBlockThumbUrl(key);
+        if (url !== null) {
+          releaseBlockThumbUrl(key);
+        }
         return;
       }
-      acquired = true;
+      if (url !== null) {
+        acquired = true;
+      }
       setResolved({ key, url });
     });
 

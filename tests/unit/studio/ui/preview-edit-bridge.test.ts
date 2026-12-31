@@ -207,6 +207,7 @@ describe('mountPreviewTextBridge CSSOM (CSP safe)', () => {
         }
       },
     };
+    section.setAttribute('data-block-instance', 'I1');
     const createdTags: string[] = [];
     const docListeners = new Map<string, Set<EventListener>>();
     const doc = {
@@ -225,6 +226,9 @@ describe('mountPreviewTextBridge CSSOM (CSP safe)', () => {
       },
       querySelector: (sel: string) => (sel === '[data-block-instance="I1"]' ? section : null),
       querySelectorAll: (sel: string) => {
+        if (sel === '[data-block-instance]') {
+          return [section];
+        }
         if (sel === '[data-psb-edit-input]') {
           return heading.hasAttribute('data-psb-edit-input') ? [heading] : [];
         }

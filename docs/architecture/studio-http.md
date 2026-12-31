@@ -149,7 +149,7 @@
 
 | 方法 | 路径 | 请求 | 成功载荷 / 语义 |
 | --- | --- | --- | --- |
-| `GET` | `/api/auth/status` | — | `{ runtimeMode, authMode, initialized, projectInitialized?, authenticated, setupCodeRequired, lockRetryAfterSec? }`（`runtimeMode === 'server'` 时附带 `projectInitialized: boolean`，桌面模式省略以保持既有契约） |
+| `GET` | `/api/auth/status` | — | `{ runtimeMode, authMode, initialized, projectInitialized?, projectCorrupt?, authenticated, setupCodeRequired, lockRetryAfterSec? }`（`runtimeMode === 'server'` 时附带 `projectInitialized: boolean`，当钉死根目录含损坏站点时额外附带 `projectCorrupt: true`，桌面模式省略以保持既有契约） |
 | `POST` | `/api/auth/setup` | `{ password: string, setupCode?: string, siteInit?: { name, author?, siteTemplate? } }` | `{ authenticated: true }`（仅 `.studio/auth.json` 未初始化且未预设口令哈希时一次性有效；若携带 `siteInit`，在写 `.studio/auth.json` 之前先于隔离 staging 执行 `runInit` 原子建站并提交 Git 首提交，失败则不写入口令凭证；成功后签发 Cookie，已初始化后永久拒绝） |
 | `POST` | `/api/auth/login` | `{ password: string }` | `{ authenticated: true }`（校验可信 `X-Real-IP`：单 IP 连续失败 `5` 次或全局连续失败 `15` 次均锁定 `15` 分钟，触发限流返回 `lockRetryAfterSec`；比对使用 `crypto.timingSafeEqual`） |
 | `POST` | `/api/auth/logout` | `{}` | `{ authenticated: false }`（立即吊销服务端会话并下发 `Max-Age=0` 清除 `psb_session`） |
@@ -194,6 +194,7 @@
 | `GET` | `/api/mcp/tokens` | `psb_session` Cookie | 列出脱敏令牌摘要（`tokenId`、`label`、`prefix`、`scope`、`expiresAt?`、`expired?`、`active`、`createdAt`、`lastUsedAt?`、`revokedAt?`）。 |
 | `POST` | `/api/mcp/tokens` | `psb_session` Cookie | 请求体允许 `{ label, scope?, expiresAt? }`（缺省 `scope: 'read-write'`）；活跃令牌上限 `20`（超限回 `precondition / token-limit`）；仅签发当次返回明文令牌，盘面仅存加盐 SHA-256（`0600`）。 |
 | `POST` | `/api/mcp/tokens/:tokenId/revoke` | `psb_session` Cookie | 吊销指定令牌并立即失效（不占活跃名额）。 |
+| `GET` | `/api/mcp/audit` | `psb_session` Cookie | 只读查询远程 MCP 审计日志（query 可选 `?limit=1..200&filter=all\|blocked&tokenId=...`），返回 `{ events, total }`；桌面模式返回 `403 server-only`。 |
 
 ## 7. 第 2 期桌面端多平台一键同步上线接口（ADR-0106 / D-307）
 

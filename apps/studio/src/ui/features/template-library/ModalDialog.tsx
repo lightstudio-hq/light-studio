@@ -7,6 +7,7 @@ export interface ModalDialogProps {
   readonly open: boolean;
   readonly onClose: () => void;
   readonly dismissDisabled?: boolean;
+  readonly id?: string;
   readonly titleId?: string;
   readonly ariaLabel?: string;
   readonly className?: string;
@@ -17,6 +18,7 @@ export interface ModalDialogProps {
 export function ModalDialog(props: ModalDialogProps): ReactElement | null {
   const { open, onClose, dismissDisabled = false } = props;
   const surfaceRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownOnBackdropRef = useRef(false);
   const [docTheme, setDocTheme] = useState<'dark' | 'light'>(() =>
     typeof document !== 'undefined' &&
     document.documentElement.getAttribute('data-theme') === 'light'
@@ -27,21 +29,40 @@ export function ModalDialog(props: ModalDialogProps): ReactElement | null {
   useDialogFocus(surfaceRef, open);
 
   useEffect(() => {
-    if (!open || typeof document === 'undefined') return;
+    if (!open) {
+      pointerDownOnBackdropRef.current = false;
+      return;
+    }
+    const clearBackdropPress = (): void => {
+      pointerDownOnBackdropRef.current = false;
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('blur', clearBackdropPress);
+    }
+    if (typeof document === 'undefined') {
+      return () => {
+        if (typeof window !== 'undefined') {
+          window.removeEventListener('blur', clearBackdropPress);
+        }
+      };
+    }
     const syncTheme = (): void => {
       setDocTheme(
         document.documentElement.getAttribute('data-theme') === 'light' ? 'light' : 'dark',
       );
     };
     syncTheme();
-    if (typeof MutationObserver === 'undefined') return;
-    const observer = new MutationObserver(syncTheme);
-    observer.observe(document.documentElement, {
+    const observer =
+      typeof MutationObserver === 'undefined' ? null : new MutationObserver(syncTheme);
+    observer?.observe(document.documentElement, {
       attributes: true,
       attributeFilter: ['data-theme'],
     });
     return () => {
-      observer.disconnect();
+      observer?.disconnect();
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('blur', clearBackdropPress);
+      }
     };
   }, [open]);
 
@@ -58,8 +79,16 @@ export function ModalDialog(props: ModalDialogProps): ReactElement | null {
     <div className="psb-dialog-portal tl-dialog-portal" data-theme={docTheme}>
       <div
         className="tl-modal-backdrop"
+        onPointerDown={(event) => {
+          pointerDownOnBackdropRef.current = event.target === event.currentTarget;
+        }}
+        onPointerCancel={() => {
+          pointerDownOnBackdropRef.current = false;
+        }}
         onClick={(event) => {
-          if (!dismissDisabled && event.target === event.currentTarget) {
+          const startedOnBackdrop = pointerDownOnBackdropRef.current;
+          pointerDownOnBackdropRef.current = false;
+          if (!dismissDisabled && startedOnBackdrop && event.target === event.currentTarget) {
             onClose();
           }
         }}
@@ -68,6 +97,7 @@ export function ModalDialog(props: ModalDialogProps): ReactElement | null {
           ref={surfaceRef}
           role="dialog"
           aria-modal="true"
+          {...(props.id !== undefined ? { id: props.id } : {})}
           {...(props.titleId !== undefined ? { 'aria-labelledby': props.titleId } : {})}
           {...(props.ariaLabel !== undefined ? { 'aria-label': props.ariaLabel } : {})}
           {...(props.dataPsb !== undefined ? { 'data-psb': props.dataPsb } : {})}

@@ -137,7 +137,19 @@ export async function readProductionCatalog(
       }
     }
     families.sort((left, right) =>
-      left.id !== right.id ? (left.id < right.id ? -1 : 1) : left.version < right.version ? -1 : 1,
+      left.id !== right.id
+        ? left.id < right.id
+          ? -1
+          : 1
+        : left.version !== right.version
+          ? left.version < right.version
+            ? -1
+            : 1
+          : left.digest < right.digest
+            ? -1
+            : left.digest > right.digest
+              ? 1
+              : 0,
     );
     return { ok: true, value: { families } };
   })().finally(() => {
@@ -279,10 +291,16 @@ export async function withProjectBlocks(
     officialBlockIds,
   });
   const blocksBoundary = join(root, 'blocks');
+  const resolvedBoundaryRoot = await realpath(blocksBoundary).catch(() => undefined);
   const enrichedProjectBlocks = await Promise.all(
     projectCatalog.blocks.map(async (block): Promise<StudioCatalogProjectBlock> => {
       const versionDir = join(blocksBoundary, block.blockId, block.version);
-      const thumbSizes = await collectBlockThumbSizes(blocksBoundary, versionDir, block.manifest);
+      const thumbSizes = await collectBlockThumbSizes(
+        blocksBoundary,
+        versionDir,
+        block.manifest,
+        resolvedBoundaryRoot,
+      );
       return thumbSizes === undefined ? block : { ...block, thumbSizes };
     }),
   );

@@ -3,7 +3,7 @@
  * 配色（palette）/ 字体组合（fontPair）/ 圆角阶梯（radiusTier）/ 按钮家族（buttonKit）/ 字阶比例（scalePreset）。
  * 供页面编辑器的「全站外观」页签（M3）与设置页（M5）共享复用。
  */
-import { type ReactElement, useState } from 'react';
+import { startTransition, type ReactElement, useRef, useState } from 'react';
 import {
   SITE_BUTTON_KIT_IDS,
   SITE_FONT_PAIR_IDS,
@@ -11,7 +11,12 @@ import {
   SITE_RADIUS_TIER_IDS,
   SITE_SCALE_PRESET_IDS,
 } from '@psb/core-schema';
-import { SegmentedControl, useFluidTabIndicator } from '@psb/ui-kit';
+import {
+  SegmentedControl,
+  useFluidTabIndicator,
+  useScrollEdgeFade,
+  useTablistKeyboard,
+} from '@psb/ui-kit';
 
 import { messages, useUiLanguage } from '../app/messages.js';
 import type {
@@ -110,11 +115,27 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
   const lang = useUiLanguage();
   const text = messages.siteTheme;
   const [activeKitGroup, setActiveKitGroup] = useState<ButtonKitFilterKey>('all');
+  const radiusGroupRef = useRef<HTMLDivElement | null>(null);
+  const kitScrollRef = useRef<HTMLDivElement | null>(null);
   const kitTabsFluid = useFluidTabIndicator<HTMLDivElement>({
     mode: 'stretchy-pill',
     activeKey: activeKitGroup,
     activeSelector: '[aria-pressed="true"]',
     layoutKey: `${lang}:${props.compact === true ? '1' : '0'}`,
+  });
+  const kitTabsFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: kitTabsFluid.containerRef,
+    layoutKey: `${lang}:${props.compact === true ? '1' : '0'}`,
+  });
+  const kitScrollFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'y',
+    ref: kitScrollRef,
+    layoutKey: `${activeKitGroup}:${props.compact === true ? '1' : '0'}`,
+  });
+  useTablistKeyboard(radiusGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: '[role="radio"]',
   });
   const current: Required<SiteThemeView> = {
     palette: props.value?.palette ?? 'darkroom',
@@ -128,9 +149,11 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
     if (props.disabled === true) {
       return;
     }
-    props.onChange({
-      ...props.value,
-      [key]: nextValue,
+    startTransition(() => {
+      props.onChange({
+        ...props.value,
+        [key]: nextValue,
+      });
     });
   };
 
@@ -239,6 +262,7 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
           aria-label={text.radiusTierLabel}
           className="psb-theme-radius-grid"
           data-psb="site-theme-radius"
+          ref={radiusGroupRef}
           role="radiogroup"
         >
           {SITE_RADIUS_TIER_IDS.map((id) => {
@@ -255,6 +279,7 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
                   update('radiusTier', id);
                 }}
                 role="radio"
+                tabIndex={selected ? 0 : -1}
                 type="button"
               >
                 <span aria-hidden="true" className="psb-theme-radius-glyph" data-radius-tier={id} />
@@ -274,7 +299,7 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
         </div>
         <div
           {...kitTabsFluid.railProps}
-          className="psb-theme-kit-tabs"
+          className={`psb-theme-kit-tabs ${kitTabsFade.className}`}
           data-psb="site-theme-kit-groups"
           role="group"
           aria-label={text.buttonKitLabel}
@@ -293,7 +318,9 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
                 data-psb={`site-theme-kit-group-${groupKey}`}
                 key={groupKey}
                 onClick={() => {
-                  setActiveKitGroup(groupKey);
+                  startTransition(() => {
+                    setActiveKitGroup(groupKey);
+                  });
                 }}
                 type="button"
               >
@@ -303,7 +330,7 @@ export function SiteThemePanel(props: SiteThemePanelProps): ReactElement {
             );
           })}
         </div>
-        <div className="psb-theme-kit-scroll">
+        <div ref={kitScrollRef} className={`psb-theme-kit-scroll ${kitScrollFade.className}`}>
           {visibleGroups.map((groupKey) => (
             <div className="psb-theme-kit-section" key={groupKey}>
               {activeKitGroup === 'all' ? (

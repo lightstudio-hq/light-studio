@@ -6,7 +6,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
-import { ESCAPE_LAYER_PRIORITY, HistoryRestoreIcon, useEscapeLayer } from '@psb/ui-kit';
+import {
+  CloseIcon,
+  ESCAPE_LAYER_PRIORITY,
+  HistoryRestoreIcon,
+  formatDateTime,
+  useEscapeLayer,
+} from '@psb/ui-kit';
 
 import { pickText, useUiLanguage, type Locale } from '../app/messages.js';
 import { useDialogFocus } from '../hooks/use-dialog-focus.js';
@@ -129,7 +135,9 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
     copyRef.current = copy;
   }, [copy]);
   const modalRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownInsideRef = useRef(false);
   const aliveRef = useRef(true);
+  const restoringRef = useRef(false);
   useEffect(() => {
     aliveRef.current = true;
     return () => {
@@ -162,16 +170,24 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
   useEffect(() => {
     let alive = true;
     const targetCommitId = props.commitId;
-    void client.getTimelineCommitDiff(targetCommitId).then((res) => {
-      if (!alive) {
-        return;
-      }
-      if (!res.ok) {
+    void client
+      .getTimelineCommitDiff(targetCommitId)
+      .then((res) => {
+        if (!alive) {
+          return;
+        }
+        if (!res.ok) {
+          setDiffState({ commitId: targetCommitId, error: copyRef.current.diffError, data: null });
+          return;
+        }
+        setDiffState({ commitId: targetCommitId, error: null, data: res.value });
+      })
+      .catch(() => {
+        if (!alive) {
+          return;
+        }
         setDiffState({ commitId: targetCommitId, error: copyRef.current.diffError, data: null });
-        return;
-      }
-      setDiffState({ commitId: targetCommitId, error: null, data: res.value });
-    });
+      });
     return () => {
       alive = false;
     };
@@ -186,27 +202,42 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
   });
 
   const handleRestore = async (): Promise<void> => {
-    if (props.readOnly === true || props.isCurrent === true || restoring) {
+    if (props.readOnly === true || props.isCurrent === true || restoring || restoringRef.current) {
       return;
     }
     const targetCommitId = props.commitId;
+    restoringRef.current = true;
     setRestoring(true);
     setRestoreOutcome({ commitId: targetCommitId, error: null, result: null });
-    const res = await client.restoreTimelineCommit(targetCommitId);
-    if (!aliveRef.current) {
-      return;
+    try {
+      const res = await client.restoreTimelineCommit(targetCommitId);
+      if (!aliveRef.current) {
+        return;
+      }
+      if (!res.ok) {
+        setRestoreOutcome({
+          commitId: targetCommitId,
+          error: copyRef.current.restoreError,
+          result: null,
+        });
+        return;
+      }
+      setRestoreOutcome({ commitId: targetCommitId, error: null, result: res.value });
+      props.onRestored(res.value);
+    } catch {
+      if (aliveRef.current) {
+        setRestoreOutcome({
+          commitId: targetCommitId,
+          error: copyRef.current.restoreError,
+          result: null,
+        });
+      }
+    } finally {
+      restoringRef.current = false;
+      if (aliveRef.current) {
+        setRestoring(false);
+      }
     }
-    setRestoring(false);
-    if (!res.ok) {
-      setRestoreOutcome({
-        commitId: targetCommitId,
-        error: copyRef.current.restoreError,
-        result: null,
-      });
-      return;
-    }
-    setRestoreOutcome({ commitId: targetCommitId, error: null, result: res.value });
-    props.onRestored(res.value);
   };
 
   return (
@@ -217,9 +248,14 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
       className="psb-safety-backdrop"
       data-psb="timeline-restore-modal"
       onClick={(event) => {
-        if (event.target === event.currentTarget && !restoring) {
+        const startedInside = pointerDownInsideRef.current;
+        pointerDownInsideRef.current = false;
+        if (!startedInside && event.target === event.currentTarget && !restoring) {
           props.onClose();
         }
+      }}
+      onPointerDown={(event) => {
+        pointerDownInsideRef.current = event.target !== event.currentTarget;
       }}
       role="dialog"
     >
@@ -229,13 +265,15 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
             {copy.title}
           </h3>
           <button
-            className="btn btn-sm"
+            aria-label={copy.closeBtn}
+            className="psb-dialog-close"
             data-psb="timeline-restore-close"
             disabled={restoring}
             onClick={props.onClose}
+            title={copy.closeBtn}
             type="button"
           >
-            {copy.closeBtn}
+            <CloseIcon size={16} />
           </button>
         </div>
 
@@ -243,7 +281,7 @@ export function TimelineRestoreModal(props: TimelineRestoreModalProps): ReactEle
           <div className="psb-trash-meta">
             <span className="psb-trash-title">{props.commitSummary}</span>
             <span className="psb-trash-sub num">
-              {props.commitId.slice(0, 7)} · {props.commitDate.slice(0, 16).replace('T', ' ')}
+              {props.commitId.slice(0, 7)} · {formatDateTime(props.commitDate) || props.commitDate}
             </span>
           </div>
 

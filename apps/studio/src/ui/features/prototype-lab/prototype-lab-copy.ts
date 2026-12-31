@@ -19,6 +19,8 @@ export interface PrototypeLabCopy {
   readonly normalMotionLabel: string;
   readonly reducedMotionLabel: string;
   readonly swapPhotoLabel: string;
+  readonly expandStageLabel: string;
+  readonly collapseStageLabel: string;
   readonly checkHeading: string;
   readonly runCheckLabel: string;
   readonly autoFixLabel: string;
@@ -55,6 +57,8 @@ const ZH_CN: PrototypeLabCopy = {
   normalMotionLabel: '正常动效',
   reducedMotionLabel: '减弱动效',
   swapPhotoLabel: '换图',
+  expandStageLabel: '全宽预览',
+  collapseStageLabel: '恢复分栏',
   checkHeading: '规范检查',
   runCheckLabel: '运行检查',
   autoFixLabel: '自动修复',
@@ -105,6 +109,8 @@ const ZH_TW: PrototypeLabCopy = {
   normalMotionLabel: '正常動效',
   reducedMotionLabel: '減弱動效',
   swapPhotoLabel: '換圖',
+  expandStageLabel: '全寬預覽',
+  collapseStageLabel: '恢復分欄',
   checkHeading: '規範檢查',
   runCheckLabel: '執行檢查',
   autoFixLabel: '自動修復',
@@ -155,6 +161,8 @@ const EN: PrototypeLabCopy = {
   normalMotionLabel: 'Motion',
   reducedMotionLabel: 'Reduced',
   swapPhotoLabel: 'Swap',
+  expandStageLabel: 'Expand Stage',
+  collapseStageLabel: 'Show Panels',
   checkHeading: 'Audit',
   runCheckLabel: 'Check',
   autoFixLabel: 'Auto Fix',
@@ -205,6 +213,8 @@ const JA: PrototypeLabCopy = {
   normalMotionLabel: '通常動き',
   reducedMotionLabel: '動き抑制',
   swapPhotoLabel: '画像切替',
+  expandStageLabel: '全幅プレビュー',
+  collapseStageLabel: 'パネル表示',
   checkHeading: '規範監査',
   runCheckLabel: '監査実行',
   autoFixLabel: '自動修復',
@@ -252,4 +262,37 @@ const COPY_MAP: Readonly<Record<StudioLang, PrototypeLabCopy>> = {
 
 export function getPrototypeLabCopy(lang: StudioLang): PrototypeLabCopy {
   return COPY_MAP[lang] ?? ZH_CN;
+}
+
+const CJK_CHAR_RE = /[\u3040-\u30ff\u3400-\u9fff]/u;
+const KANA_CHAR_RE = /[\u3040-\u30ff]/u;
+
+/**
+ * Resolve bilingual draft titles (e.g. "交互组件草案 1 / Interactive gallery prototype")
+ * so only the active locale's title is displayed without ZH+EN double-stacking.
+ */
+export function resolvePrototypeTitle(rawTitle: string, lang: StudioLang): string {
+  const trimmed = rawTitle.trim();
+  if (trimmed.length === 0) {
+    return trimmed;
+  }
+  const parts = trimmed
+    .split(/\s*(?:\/|\||｜|\r?\n)\s*/u)
+    .map((part) => part.trim())
+    .filter((part) => part.length > 0);
+  if (parts.length < 2) {
+    return trimmed;
+  }
+  const cjkParts = parts.filter((part) => CJK_CHAR_RE.test(part));
+  const latinParts = parts.filter((part) => !CJK_CHAR_RE.test(part));
+  if (cjkParts.length === 0 || latinParts.length === 0) {
+    return trimmed;
+  }
+  if (lang === 'en') {
+    return latinParts[0]!;
+  }
+  if (lang === 'ja') {
+    return cjkParts.find((part) => KANA_CHAR_RE.test(part)) ?? cjkParts[0]!;
+  }
+  return cjkParts[0]!;
 }

@@ -75,6 +75,13 @@ export function HeaderPresetPicker(props: {
   const lang = props.uiLang ?? resolveLocale(props.locale);
   const pt = pickText(HEADER_PICKER_TEXT, lang);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (disabled && dialogOpen) {
+      setDialogOpen(false);
+    }
+  }
   const [activeGroup, setActiveGroup] = useState<HeadingGroupId | 'all'>('all');
 
   const allowedSet =
@@ -192,6 +199,7 @@ export function HeaderPresetPicker(props: {
                 aria-pressed={selected}
                 data-psb={`header-preset-option-${preset.id}`}
                 onClick={() => {
+                  if (disabled) return;
                   props.onChange(preset.id);
                   setDialogOpen(false);
                 }}

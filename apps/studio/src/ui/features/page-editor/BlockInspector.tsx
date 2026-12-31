@@ -1,6 +1,6 @@
 import './block-inspector-stage4.css';
 import '../../styles/culling-protection.css';
-import { useContext, useRef, useState } from 'react';
+import { memo, useContext, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
   BLOCK_CLICK_ACTIONS,
@@ -26,7 +26,15 @@ import {
   type SurfaceWidthId,
 } from '@psb/core-schema';
 import { pickLocalizedText } from '@psb/i18n';
-import { SegmentedControl, Select, SideDialog, Switch, Tabs } from '@psb/ui-kit';
+import {
+  Checkbox,
+  ChevronRightIcon,
+  SegmentedControl,
+  Select,
+  SideDialog,
+  Switch,
+  Tabs,
+} from '@psb/ui-kit';
 import { messages, pickText, useUiLanguage, type Locale } from '../../app/messages.js';
 import type { StudioClient } from '../../data/client.js';
 import { StudioClientContext } from '../../data/context.js';
@@ -49,6 +57,7 @@ import {
   catalogBlockForInstance,
   replaceBlock,
   resolveCollectionWorkIds,
+  resolveEnumControlState,
   switchBindingToWorksFromCollection,
   updateBlockBinding,
   updateBlockClickAction,
@@ -61,7 +70,13 @@ import {
   type EditableBlockInstance,
   type ParamsNodeView,
 } from './block-editor-model.js';
-import { blockText, friendlyFieldLabel, localizedName } from './block-editor-messages.js';
+import {
+  blockText,
+  friendlyEnumLabel,
+  friendlyFieldLabel,
+  friendlyGroupLabel,
+  localizedName,
+} from './block-editor-messages.js';
 import { boardText } from './board-messages.js';
 import { HeaderPresetPicker } from './header-presets.js';
 import { resolveBindingText } from './preview-edit-bridge.js';
@@ -186,20 +201,15 @@ function renderParamScalarControl(props: {
   }
 
   if (widget === 'segmented' && schema.type === 'enum') {
-    const currentIndex = Math.max(
-      0,
-      schema.values.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(value)),
+    const enumState = resolveEnumControlState(schema.values, value, (raw) =>
+      friendlyEnumLabel(raw, uiLang),
     );
-    const currentKey = String(currentIndex);
     return (
       <SegmentedControl<string>
         disabled={disabled}
         label={labelText}
-        value={currentKey}
-        options={schema.values.map((entry, index) => ({
-          value: String(index),
-          label: typeof entry === 'string' ? entry : JSON.stringify(entry),
-        }))}
+        value={enumState.segmentedValue}
+        options={enumState.baseOptions}
         onChange={(nextIndex) => {
           if (disabled) return;
           const chosen = schema.values[Number(nextIndex)];
@@ -210,9 +220,8 @@ function renderParamScalarControl(props: {
   }
 
   if (widget === 'select' && schema.type === 'enum') {
-    const currentIndex = Math.max(
-      0,
-      schema.values.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(value)),
+    const enumState = resolveEnumControlState(schema.values, value, (raw) =>
+      friendlyEnumLabel(raw, uiLang),
     );
     return (
       <Select
@@ -220,11 +229,8 @@ function renderParamScalarControl(props: {
         disabled={disabled}
         label={labelText}
         size="sm"
-        value={String(currentIndex)}
-        options={schema.values.map((entry, index) => ({
-          value: String(index),
-          label: typeof entry === 'string' ? entry : JSON.stringify(entry),
-        }))}
+        value={enumState.selectValue}
+        options={enumState.selectOptions}
         onValueChange={(nextIndex) => {
           if (disabled) return;
           const chosen = schema.values[Number(nextIndex)];
@@ -238,7 +244,7 @@ function renderParamScalarControl(props: {
     const min = schema.minimum ?? 0;
     const max = schema.maximum ?? 100;
     const step = schema.step ?? (schema.type === 'integer' ? 1 : 0.1);
-    const num = typeof value === 'number' ? value : min;
+    const num = typeof value === 'number' && Number.isFinite(value) ? value : min;
     return (
       <div className="psb-bi-slider-row">
         <input
@@ -250,7 +256,9 @@ function renderParamScalarControl(props: {
           step={step}
           value={num}
           onChange={(event) => {
-            if (!disabled) props.onChange(Number(event.target.value));
+            if (disabled) return;
+            const parsed = Number(event.target.value);
+            if (Number.isFinite(parsed)) props.onChange(parsed);
           }}
         />
         <span className="psb-bi-slider-val">
@@ -263,36 +271,52 @@ function renderParamScalarControl(props: {
 
   if (schema.type === 'boolean') {
     return (
-      <input
+      <Switch
         id={props.id}
         disabled={disabled}
-        type="checkbox"
         checked={value === true}
-        onChange={(event) => {
-          if (!disabled) props.onChange(event.target.checked);
+        ariaLabel={labelText}
+        onCheckedChange={(checked) => {
+          if (!disabled) props.onChange(checked);
         }}
       />
     );
   }
 
   if (schema.type === 'enum') {
-    const currentIndex = Math.max(
-      0,
-      schema.values.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(value)),
+    const enumState = resolveEnumControlState(schema.values, value, (raw) =>
+      friendlyEnumLabel(raw, uiLang),
     );
+    if (enumState.baseOptions.length >= 2 && enumState.baseOptions.length <= 3) {
+      return (
+        <SegmentedControl<string>
+          disabled={disabled}
+          fullWidth
+          label={labelText}
+          onChange={(nextIndex) => {
+            if (disabled) return;
+            const chosen = schema.values[Number(nextIndex)];
+            if (chosen !== undefined) props.onChange(chosen);
+          }}
+          options={enumState.baseOptions}
+          size="sm"
+          value={enumState.segmentedValue}
+        />
+      );
+    }
     return (
       <Select
         disabled={disabled}
         id={props.id}
+        label={labelText}
         onValueChange={(nextIndex) => {
-          if (!disabled) props.onChange(schema.values[Number(nextIndex)]);
+          if (disabled) return;
+          const chosen = schema.values[Number(nextIndex)];
+          if (chosen !== undefined) props.onChange(chosen);
         }}
-        options={schema.values.map((entry, index) => ({
-          value: String(index),
-          label: typeof entry === 'string' ? entry : JSON.stringify(entry),
-        }))}
+        options={enumState.selectOptions}
         size="sm"
-        value={String(currentIndex)}
+        value={enumState.selectValue}
       />
     );
   }
@@ -322,7 +346,7 @@ function renderParamScalarControl(props: {
       step={schema.step ?? (schema.type === 'integer' ? 1 : 'any')}
       min={isNumeric ? schema.minimum : undefined}
       max={isNumeric ? schema.maximum : undefined}
-      value={typeof value === 'number' ? value : ''}
+      value={typeof value === 'number' && Number.isFinite(value) ? value : ''}
       onChange={(event) => {
         if (disabled) return;
         if (event.target.value === '') {
@@ -330,9 +354,7 @@ function renderParamScalarControl(props: {
           return;
         }
         const parsed = Number(event.target.value);
-        if (Number.isFinite(parsed)) {
-          props.onChange(parsed);
-        }
+        if (Number.isFinite(parsed)) props.onChange(parsed);
       }}
     />
   );
@@ -458,7 +480,7 @@ export function ParamsFields(props: {
         {Array.from(groups.entries()).map(([groupKey, groupEntries]) => (
           <div key={groupKey || '_default'} className="psb-bi-param-group">
             {groupKey !== '' ? (
-              <h4 className="psb-bi-param-group-title">{text.groupLabels[groupKey] ?? groupKey}</h4>
+              <h4 className="psb-bi-param-group-title">{friendlyGroupLabel(groupKey, uiLang)}</h4>
             ) : null}
             {groupEntries.map(([key, child]) => (
               <ParamsFields
@@ -776,9 +798,9 @@ function MediaPickerModal(props: {
         />
         <div className="psb-picker-filters">
           <Select
+            ariaLabel={messages.culling.ratingLabel}
             dataPsb="picker-filter-rating"
-            label={messages.culling.ratingLabel}
-            onValueChange={(nextValue) => setMinRating(Number(nextValue) as 0 | 3 | 4 | 5)}
+            onValueChange={(val) => setMinRating(Number(val) as 0 | 3 | 4 | 5)}
             options={[
               { value: '0', label: messages.culling.filterRatingAll },
               { value: '3', label: messages.culling.filterRating3Plus },
@@ -787,14 +809,11 @@ function MediaPickerModal(props: {
             ]}
             size="sm"
             value={String(minRating)}
-            variant="pill"
           />
           <Select
+            ariaLabel={messages.culling.pickLabel}
             dataPsb="picker-filter-flag"
-            label={messages.culling.pickLabel}
-            onValueChange={(nextValue) =>
-              setPickFilter(nextValue as 'all' | 'picked' | 'not-rejected')
-            }
+            onValueChange={(val) => setPickFilter(val as 'all' | 'picked' | 'not-rejected')}
             options={[
               { value: 'all', label: messages.culling.filterFlagAll },
               { value: 'picked', label: messages.culling.filterFlagPicked },
@@ -802,7 +821,6 @@ function MediaPickerModal(props: {
             ]}
             size="sm"
             value={pickFilter}
-            variant="pill"
           />
         </div>
       </div>
@@ -868,6 +886,13 @@ function BindingField(props: {
   const [lastTextByLocale, setLastTextByLocale] = useState<Readonly<Record<string, string>>>({});
   const lastText = lastTextByLocale[options.locale];
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [prevDisabled, setPrevDisabled] = useState(disabled);
+  if (prevDisabled !== disabled) {
+    setPrevDisabled(disabled);
+    if (disabled && pickerOpen) {
+      setPickerOpen(false);
+    }
+  }
   const [expandedOverrides, setExpandedOverrides] = useState<ReadonlySet<string>>(new Set());
   const [dragFrom, setDragFrom] = useState<number | null>(null);
   const [linkFormOpen, setLinkFormOpen] = useState(false);
@@ -881,6 +906,7 @@ function BindingField(props: {
   const maxItemsCap = requirement?.allowUserLimit === false ? requirement.maxItems : undefined;
 
   const chooseType = (type: string): void => {
+    if (disabled) return;
     if (type === 'collection' && options.collections[0]) {
       const prevExpand = binding?.type === 'works' ? binding.expand : undefined;
       const prevOverrides = binding?.type === 'works' ? binding.itemOverrides : undefined;
@@ -1015,7 +1041,7 @@ function BindingField(props: {
     customLabel?: string,
     customUrl?: string,
   ): void => {
-    if (binding?.type !== 'text') return;
+    if (disabled || binding?.type !== 'text') return;
     const current = binding.value[options.locale] ?? '';
     const el = textareaRef.current;
     const start = el?.selectionStart ?? current.length;
@@ -1042,6 +1068,7 @@ function BindingField(props: {
   };
 
   const toggleMediaSelection = (id: string): void => {
+    if (disabled) return;
     if (binding?.type === 'works') {
       const exists = binding.workIds.includes(id);
       const nextIds = exists
@@ -1062,7 +1089,7 @@ function BindingField(props: {
   };
 
   const moveMediaItem = (from: number, to: number): void => {
-    if (binding?.type !== 'works' && binding?.type !== 'assets') return;
+    if (disabled || (binding?.type !== 'works' && binding?.type !== 'assets')) return;
     const list = binding.type === 'works' ? binding.workIds : binding.assetIds;
     if (from < 0 || to < 0 || from >= list.length || to >= list.length || from === to) return;
     const next = [...list];
@@ -1075,6 +1102,7 @@ function BindingField(props: {
   };
 
   const removeMediaItem = (id: string): void => {
+    if (disabled) return;
     if (binding?.type === 'works') {
       props.onChange({ ...binding, workIds: binding.workIds.filter((item) => item !== id) });
     } else if (binding?.type === 'assets') {
@@ -1127,15 +1155,16 @@ function BindingField(props: {
         </p>
       ) : null}
 
-      <label className="psb-bi-select-row">
-        {text.bindingSource}
-        <Select
+      <div className="psb-bi-select-row">
+        <span className="psb-bi-select-label">{text.bindingSource}</span>
+        <SegmentedControl<string>
+          dataPsb={`binding-source-${input.name}`}
+          disabled={disabled}
+          fullWidth
           label={text.bindingSource}
-          onValueChange={(nextValue) =>
-            nextValue === '' ? props.onChange(null) : chooseType(nextValue)
-          }
+          onChange={(next) => (next === '__unbound__' ? props.onChange(null) : chooseType(next))}
           options={[
-            { value: '', label: text.unbound },
+            { value: '__unbound__', label: text.unbound },
             ...types.map((type) => ({
               value: type,
               label:
@@ -1147,9 +1176,9 @@ function BindingField(props: {
             })),
           ]}
           size="sm"
-          value={binding === undefined ? '' : selectedType}
+          value={binding === undefined ? '__unbound__' : selectedType}
         />
-      </label>
+      </div>
 
       {binding?.type === 'text' ? (
         <div className="psb-bi-richtext-wrap">
@@ -1212,7 +1241,7 @@ function BindingField(props: {
                   <div className="psb-inline-row">
                     <button
                       type="button"
-                      className="psb-button psb-button--sm psb-button--primary"
+                      className="psb-button psb-button--sm psb-button--secondary"
                       data-psb="richtext-link-insert"
                       onClick={() => {
                         if (!isSafeExternalUrl(linkUrl)) {
@@ -1299,27 +1328,40 @@ function BindingField(props: {
 
       {binding?.type === 'entity-field' ? (
         <div className="psb-bi-param-group">
-          <label className="psb-bi-select-row">
-            {text.field}
-            {input.fields === undefined ? (
+          {input.fields === undefined ? (
+            <label className="psb-bi-select-row">
+              {text.field}
               <input
                 value={binding.field}
                 onChange={(event) => props.onChange({ ...binding, field: event.target.value })}
               />
-            ) : (
+            </label>
+          ) : (
+            <div className="psb-bi-select-row">
+              <span className="psb-bi-select-label">{text.field}</span>
               <Select
-                label={text.field}
-                onValueChange={(nextField) => props.onChange({ ...binding, field: nextField })}
-                options={input.fields.map((field) => ({ value: field, label: field }))}
+                ariaLabel={text.field}
+                dataPsb={`binding-entity-field-${input.name}`}
+                disabled={disabled}
+                onValueChange={(next) => props.onChange({ ...binding, field: next })}
+                options={[
+                  ...(binding.field !== '' && !input.fields.includes(binding.field)
+                    ? [{ value: binding.field, label: binding.field, disabled: true }]
+                    : []),
+                  ...input.fields.map((field) => ({ value: field, label: field })),
+                ]}
+                placeholder={text.choose}
                 size="sm"
-                value={binding.field}
+                value={binding.field === '' ? null : binding.field}
               />
-            )}
-          </label>
+            </div>
+          )}
           <Select
-            label={text.linkTarget}
-            onValueChange={(nextValue) => {
-              const entity = nextValue as 'site' | 'page' | 'work' | 'asset';
+            ariaLabel={text.linkTarget}
+            dataPsb={`binding-entity-kind-${input.name}`}
+            disabled={disabled}
+            onValueChange={(nextEntity) => {
+              const entity = nextEntity as 'site' | 'page' | 'work' | 'asset';
               const id =
                 entity === 'page'
                   ? options.pageId
@@ -1337,35 +1379,44 @@ function BindingField(props: {
             }}
             options={['page', 'site', 'work', 'asset'].map((entity) => ({
               value: entity,
-              label: boardText().entityLabels[entity] ?? entity,
+              label: boardText(uiLang).entityLabels[entity] ?? entity,
             }))}
             size="sm"
             value={binding.entity}
           />
-          {binding.entity === 'site' ? null : (
-            <Select
-              label={text.choose}
-              onValueChange={(nextId) => props.onChange({ ...binding, id: nextId })}
-              options={[
-                binding.id === undefined
-                  ? { value: '', label: text.choose }
-                  : { value: binding.id, label: binding.id },
-                ...(binding.entity === 'page'
-                  ? options.pages
-                  : binding.entity === 'work'
-                    ? options.works
-                    : options.assets
-                )
-                  .filter((entry) => entry.id !== binding.id)
-                  .map((entry) => ({
+          {binding.entity === 'site'
+            ? null
+            : (() => {
+                const targetEntries =
+                  binding.entity === 'page'
+                    ? options.pages
+                    : binding.entity === 'work'
+                      ? options.works
+                      : options.assets;
+                const currentId = binding.id ?? (binding.entity === 'page' ? options.pageId : '');
+                const entityIdOptions = [
+                  ...(binding.id !== undefined &&
+                  !targetEntries.some((entry) => entry.id === binding.id)
+                    ? [{ value: binding.id, label: binding.id }]
+                    : []),
+                  ...targetEntries.map((entry) => ({
                     value: entry.id,
                     label: entry.title || entry.id,
                   })),
-              ]}
-              size="sm"
-              value={binding.id ?? (binding.entity === 'page' ? options.pageId : '')}
-            />
-          )}
+                ];
+                return (
+                  <Select
+                    ariaLabel={text.choose}
+                    dataPsb={`binding-entity-id-${input.name}`}
+                    disabled={disabled}
+                    onValueChange={(next) => props.onChange({ ...binding, id: next })}
+                    options={entityIdOptions}
+                    placeholder={text.choose}
+                    size="sm"
+                    value={currentId === '' ? null : currentId}
+                  />
+                );
+              })()}
           {resolved.shared ? (
             <div className="psb-block-text-source">
               <p role="status">
@@ -1392,40 +1443,38 @@ function BindingField(props: {
       {binding?.type === 'collection' ? (
         <div className="psb-bi-param-group">
           <Select
-            label={text.collection}
-            onValueChange={(nextId) => props.onChange({ ...binding, collectionId: nextId })}
-            options={[
-              ...(binding.collectionId === '' || options.collections.length === 0
-                ? [{ value: '', label: text.choose }]
-                : []),
-              ...options.collections.map((item) => ({
-                value: item.id,
-                label: item.name,
-              })),
-            ]}
+            ariaLabel={text.collection}
+            dataPsb="binding-collection"
+            disabled={disabled}
+            onValueChange={(next) => props.onChange({ ...binding, collectionId: next })}
+            options={options.collections.map((item) => ({ value: item.id, label: item.name }))}
+            placeholder={text.choose}
             size="sm"
-            value={binding.collectionId}
+            value={binding.collectionId === '' ? null : binding.collectionId}
           />
-          <label className="psb-builder-check">
-            <input
-              type="checkbox"
+          <div className="psb-builder-check">
+            <Switch
               checked={binding.includeDescendants}
-              onChange={(event) =>
-                props.onChange({ ...binding, includeDescendants: event.target.checked })
+              dataPsb={`binding-descendants-${input.name}`}
+              disabled={disabled}
+              label={text.includeDescendants}
+              onCheckedChange={(checked) =>
+                props.onChange({ ...binding, includeDescendants: checked })
               }
             />
-            {text.includeDescendants}
-          </label>
-          <label className="psb-bi-select-row">
-            {text.sortByLabel}
+          </div>
+          <div className="psb-bi-select-row">
+            <span className="psb-bi-select-label">{text.sortByLabel}</span>
             <Select
-              label={text.sortByLabel}
-              onValueChange={(nextValue) => {
-                const sortBy = nextValue as CollectionSortBy;
+              ariaLabel={text.sortByLabel}
+              dataPsb={`binding-sort-${input.name}`}
+              disabled={disabled}
+              onValueChange={(next) => {
+                const sortBy = next as CollectionSortBy;
                 if (sortBy === 'collection') {
-                  const next = { ...binding };
-                  delete next.sortBy;
-                  props.onChange(next);
+                  const updated = { ...binding };
+                  delete updated.sortBy;
+                  props.onChange(updated);
                 } else {
                   props.onChange({ ...binding, sortBy });
                 }
@@ -1439,15 +1488,18 @@ function BindingField(props: {
               size="sm"
               value={binding.sortBy ?? 'collection'}
             />
-          </label>
-          <label className="psb-bi-select-row">
-            {text.expandLabel}
-            <Select
+          </div>
+          <div className="psb-bi-select-row">
+            <span className="psb-bi-select-label">{text.expandLabel}</span>
+            <SegmentedControl<'cover' | 'members'>
+              dataPsb={`binding-expand-${input.name}`}
+              disabled={disabled}
+              fullWidth
               label={text.expandLabel}
-              onValueChange={(nextValue) =>
+              onChange={(next) =>
                 props.onChange({
                   ...binding,
-                  expand: nextValue as 'cover' | 'members',
+                  expand: next,
                 })
               }
               options={[
@@ -1457,11 +1509,12 @@ function BindingField(props: {
               size="sm"
               value={binding.expand ?? input.expand ?? 'cover'}
             />
-          </label>
+          </div>
           {requirement?.allowUserLimit !== false ? (
             <div className="psb-block-field">
               <label htmlFor={`${props.id}-limit`}>{text.limitLabel}</label>
               <input
+                disabled={disabled}
                 id={`${props.id}-limit`}
                 type="number"
                 min={1}
@@ -1469,6 +1522,7 @@ function BindingField(props: {
                 placeholder={text.limitUnlimited}
                 value={binding.limit ?? ''}
                 onChange={(event) => {
+                  if (disabled) return;
                   const raw = event.target.value;
                   if (raw === '') {
                     const next = { ...binding };
@@ -1477,9 +1531,7 @@ function BindingField(props: {
                     return;
                   }
                   const numeric = Number(raw);
-                  if (!Number.isFinite(numeric)) {
-                    return;
-                  }
+                  if (!Number.isFinite(numeric)) return;
                   const parsed = Math.max(1, Math.floor(numeric));
                   const capped =
                     requirement?.maxItems !== undefined
@@ -1507,7 +1559,10 @@ function BindingField(props: {
                     type="button"
                     className="psb-button psb-button--sm"
                     data-psb={`open-picker-${input.name}`}
-                    onClick={() => setPickerOpen(true)}
+                    disabled={disabled}
+                    onClick={() => {
+                      if (!disabled) setPickerOpen(true);
+                    }}
                   >
                     {binding.type === 'works' ? text.pickWorks : text.pickAssets}
                   </button>
@@ -1539,14 +1594,17 @@ function BindingField(props: {
                         <li
                           key={itemId}
                           className="psb-bi-selected-item"
-                          draggable
-                          onDragStart={() => setDragFrom(index)}
+                          draggable={!disabled}
+                          onDragStart={() => {
+                            if (disabled) return;
+                            setDragFrom(index);
+                          }}
                           onDragOver={(event) => {
-                            if (dragFrom !== null) event.preventDefault();
+                            if (!disabled && dragFrom !== null) event.preventDefault();
                           }}
                           onDrop={(event) => {
                             event.preventDefault();
-                            if (dragFrom !== null) moveMediaItem(dragFrom, index);
+                            if (!disabled && dragFrom !== null) moveMediaItem(dragFrom, index);
                             setDragFrom(null);
                           }}
                           onDragEnd={() => setDragFrom(null)}
@@ -1563,7 +1621,7 @@ function BindingField(props: {
                             <button
                               type="button"
                               className="psb-button psb-button--sm"
-                              disabled={index === 0}
+                              disabled={disabled || index === 0}
                               aria-label={`${text.up} ${title}`}
                               onClick={() => moveMediaItem(index, index - 1)}
                             >
@@ -1572,7 +1630,7 @@ function BindingField(props: {
                             <button
                               type="button"
                               className="psb-button psb-button--sm"
-                              disabled={index === ids.length - 1}
+                              disabled={disabled || index === ids.length - 1}
                               aria-label={`${text.down} ${title}`}
                               onClick={() => moveMediaItem(index, index + 1)}
                             >
@@ -1597,6 +1655,7 @@ function BindingField(props: {
                             <button
                               type="button"
                               className="psb-button psb-button--sm"
+                              disabled={disabled}
                               aria-label={`${text.remove} ${title}`}
                               onClick={() => removeMediaItem(itemId)}
                             >
@@ -1709,14 +1768,17 @@ function BindingField(props: {
                   </ul>
                 ) : null}
                 {binding.type === 'works' ? (
-                  <label className="psb-bi-select-row">
-                    {text.expandLabel}
-                    <Select
+                  <div className="psb-bi-select-row">
+                    <span className="psb-bi-select-label">{text.expandLabel}</span>
+                    <SegmentedControl<'cover' | 'members'>
+                      dataPsb={`binding-works-expand-${input.name}`}
+                      disabled={disabled}
+                      fullWidth
                       label={text.expandLabel}
-                      onValueChange={(nextValue) =>
+                      onChange={(next) =>
                         props.onChange({
                           ...binding,
-                          expand: nextValue as 'cover' | 'members',
+                          expand: next,
                         })
                       }
                       options={[
@@ -1726,10 +1788,10 @@ function BindingField(props: {
                       size="sm"
                       value={binding.expand ?? input.expand ?? 'cover'}
                     />
-                  </label>
+                  </div>
                 ) : null}
                 <MediaPickerModal
-                  open={pickerOpen}
+                  open={pickerOpen && !disabled}
                   kind={binding.type}
                   selectedIds={ids}
                   maxItems={maxItemsCap}
@@ -1772,28 +1834,26 @@ function BindingField(props: {
                   props.serverAckDigest !== undefined &&
                   props.fallback.acknowledgedDigest === props.serverAckDigest;
                 return (
-                  <label>
-                    <input
-                      type="checkbox"
-                      data-psb={`fallback-confirm-${input.name}`}
-                      checked={isConfirmed}
-                      disabled={props.serverAckDigest === undefined}
-                      onChange={(event) => {
-                        if (event.target.checked) {
-                          if (props.serverAckDigest === undefined) {
-                            return;
-                          }
-                          props.onFallbackChange({
-                            mode: 'neutral-insufficient',
-                            acknowledgedDigest: props.serverAckDigest,
-                          });
-                        } else {
-                          props.onFallbackChange(null);
+                  <Checkbox
+                    checked={isConfirmed}
+                    dataPsb={`fallback-confirm-${input.name}`}
+                    disabled={disabled || props.serverAckDigest === undefined}
+                    label={isConfirmed ? text.fallbackConfirmed : text.fallbackConfirm}
+                    onCheckedChange={(checked) => {
+                      if (disabled) return;
+                      if (checked) {
+                        if (props.serverAckDigest === undefined) {
+                          return;
                         }
-                      }}
-                    />
-                    <span>{isConfirmed ? text.fallbackConfirmed : text.fallbackConfirm}</span>
-                  </label>
+                        props.onFallbackChange({
+                          mode: 'neutral-insufficient',
+                          acknowledgedDigest: props.serverAckDigest,
+                        });
+                      } else {
+                        props.onFallbackChange(null);
+                      }
+                    }}
+                  />
                 );
               })()}
             </div>
@@ -1845,9 +1905,11 @@ function BindingField(props: {
                   </span>
                 ) : null}
                 <Select
-                  label={text.linkTarget}
-                  onValueChange={(val) => {
-                    if (val === 'external') {
+                  ariaLabel={text.linkTarget}
+                  dataPsb={`binding-link-target-${index}`}
+                  disabled={disabled}
+                  onValueChange={(nextVal) => {
+                    if (nextVal === 'external') {
                       props.onChange({
                         ...binding,
                         entries: binding.entries.map((item, position) =>
@@ -1864,7 +1926,7 @@ function BindingField(props: {
                       });
                       return;
                     }
-                    const [type, id, instanceId] = val.split(':');
+                    const [type, id, instanceId] = nextVal.split(':');
                     if (id === undefined) return;
                     const next =
                       type === 'page'
@@ -1936,7 +1998,7 @@ function BindingField(props: {
                     }),
                   ]}
                   size="sm"
-                  value={key}
+                  value={key === '' ? null : key}
                 />
                 {target.type === 'external' ? (
                   <>
@@ -1962,15 +2024,18 @@ function BindingField(props: {
                     {externalInvalid ? <p role="alert">{text.invalidExternalUrl}</p> : null}
                   </>
                 ) : null}
-                <label className="psb-bi-select-row">
-                  {text.linkRoleLabel}
-                  <Select
+                <div className="psb-bi-select-row">
+                  <span className="psb-bi-select-label">{text.linkRoleLabel}</span>
+                  <SegmentedControl<LinkRole>
+                    dataPsb={`binding-link-role-${index}`}
+                    disabled={disabled}
+                    fullWidth
                     label={text.linkRoleLabel}
-                    onValueChange={(nextValue) =>
+                    onChange={(nextRole) =>
                       props.onChange({
                         ...binding,
                         entries: binding.entries.map((item, position) =>
-                          position === index ? { ...item, role: nextValue as LinkRole } : item,
+                          position === index ? { ...item, role: nextRole } : item,
                         ),
                       })
                     }
@@ -1982,7 +2047,7 @@ function BindingField(props: {
                     size="sm"
                     value={entry.role ?? 'primary'}
                   />
-                </label>
+                </div>
                 <button
                   className="psb-button psb-button--sm"
                   type="button"
@@ -2161,7 +2226,7 @@ function transitionPreviewTransform(
   }
 }
 
-export function BlockInspector(props: {
+function BlockInspectorInner(props: {
   readonly block: EditableBlockInstance;
   readonly manifest: BlockManifestView | undefined;
   readonly manifests: readonly BlockManifestView[];
@@ -2361,7 +2426,10 @@ export function BlockInspector(props: {
       ) : null}
 
       <details className="psb-bi-details" open data-psb="block-surface-section">
-        <summary>{text.surfaceHeading}</summary>
+        <summary>
+          <ChevronRightIcon aria-hidden="true" className="psb-details-chevron" size={14} />
+          <span>{text.surfaceHeading}</span>
+        </summary>
         <div className="psb-bi-details-body">
           <div className="psb-bi-surface-row">
             <div className="psb-bi-surface-head">
@@ -2534,12 +2602,12 @@ export function BlockInspector(props: {
         />
         {clickActionVal === 'link' ? (
           <div className="psb-bi-param-group">
-            <label className="psb-bi-select-row">
-              {text.blockLinkTargetType}
+            <div className="psb-bi-select-row">
+              <span className="psb-bi-select-label">{text.blockLinkTargetType}</span>
               <Select
+                ariaLabel={text.blockLinkTargetType}
                 dataPsb="block-link-target"
                 disabled={isDisabled}
-                label={text.blockLinkTargetType}
                 onValueChange={(val) => {
                   if (val === 'external') {
                     emitChange(
@@ -2569,7 +2637,7 @@ export function BlockInspector(props: {
                       text.anchor,
                     );
                     if (blockLinkKey === '') {
-                      return [{ value: '', label: text.choose }];
+                      return [];
                     }
                     if (
                       blockLink?.type === 'external' ||
@@ -2614,10 +2682,11 @@ export function BlockInspector(props: {
                     };
                   }),
                 ]}
+                placeholder={text.choose}
                 size="sm"
-                value={blockLinkKey}
+                value={blockLinkKey === '' ? null : blockLinkKey}
               />
-            </label>
+            </div>
             {blockLink?.type === 'external' ? (
               <div className="psb-block-field">
                 <label htmlFor={'block-link-url-' + props.block.instanceId}>
@@ -2667,42 +2736,43 @@ export function BlockInspector(props: {
             </span>
           ) : null}
         </div>
-        <label className="psb-bi-select-row">
-          {text.replace}
+        <div className="psb-bi-select-row">
+          <span className="psb-bi-select-label">{text.replace}</span>
           <Select
+            ariaLabel={text.replace}
+            dataPsb="inspector-replace-block"
             disabled={isDisabled}
-            label={text.replace}
             onValueChange={(nextKey) => {
               const block = props.manifests.find((entry) => blockCatalogKey(entry) === nextKey);
               const first = block?.manifest.variants[0];
               if (block && first) emitChange(replaceBlock(props.block, block, first.id));
             }}
-            options={[
-              { value: '', label: text.choose },
-              ...props.manifests.map((entry) => {
-                const label = localizedName(entry.manifest.name, uiLang);
-                return {
-                  value: blockCatalogKey(entry),
-                  label: entry.origin === 'project' ? `${label} (${text.originProject})` : label,
-                };
-              }),
-            ]}
+            options={props.manifests.map((entry) => {
+              const label = localizedName(entry.manifest.name, uiLang);
+              return {
+                value: blockCatalogKey(entry),
+                label: entry.origin === 'project' ? `${label} (${text.originProject})` : label,
+              };
+            })}
+            placeholder={text.choose}
             size="sm"
-            value={props.manifest === undefined ? '' : blockCatalogKey(props.manifest)}
+            value={props.manifest === undefined ? null : blockCatalogKey(props.manifest)}
           />
-        </label>
+        </div>
         {props.manifest === undefined ? (
           <p>{text.unavailable}</p>
         ) : (
           <>
-            <label className="psb-bi-select-row">
-              {text.variant}
+            <div className="psb-bi-select-row">
+              <span className="psb-bi-select-label">{text.variant}</span>
               <Select
+                ariaLabel={text.variant}
+                dataPsb="inspector-variant"
                 disabled={isDisabled}
-                label={text.variant}
                 onValueChange={(nextVariant) => {
-                  if (props.manifest)
+                  if (props.manifest) {
                     emitChange(replaceBlock(props.block, props.manifest, nextVariant));
+                  }
                 }}
                 options={props.manifest.manifest.variants.map((entry) => ({
                   value: entry.id,
@@ -2711,7 +2781,7 @@ export function BlockInspector(props: {
                 size="sm"
                 value={props.block.variantId}
               />
-            </label>
+            </div>
             {variantDescription !== '' ? (
               <p className="psb-bi-variant-desc" data-psb="inspector-variant-description">
                 {variantDescription}
@@ -2758,3 +2828,5 @@ export function BlockInspector(props: {
     </section>
   );
 }
+
+export const BlockInspector = memo(BlockInspectorInner);

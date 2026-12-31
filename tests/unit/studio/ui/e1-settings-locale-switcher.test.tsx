@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { setUiLanguage, type Locale } from '../../../../apps/studio/src/ui/app/messages.js';
 import { resolveLocaleSwitcher } from '../../../../apps/studio/src/ui/data/mapping.js';
@@ -128,5 +130,58 @@ describe('E1 Studio SettingsPage 4-mode locale switcher UI & client-fixture', ()
     expect(after.ok).toBe(true);
     if (!after.ok) return;
     expect(after.value.project.settings.localeSwitcher).toBe('hidden');
+  });
+
+  it('uses wide full-row layout for storage path & footer copyright and widens EN nav (B-07 & D-15)', () => {
+    const html = renderToStaticMarkup(
+      createElement(SettingsPage, {
+        site: SITE,
+        schemaVersion: 2,
+        projectRoot:
+          'D:\\projects\\code\\phoptography-site-builder\\_local\\deploy-practice-demo-src-v2',
+        client: createClientFixture(),
+        onSave: () => Promise.resolve({ ok: true as const, value: { savedAt: '', revision: 1 } }),
+      }),
+    );
+    expect(html).toContain('class="st-row st-row--wide"');
+    expect(html).toContain('class="field-input num psb-st-dir-input"');
+    expect(html).toContain('data-psb="settings-footer-input"');
+
+    const settingsCss = fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '../../../../apps/studio/src/ui/styles/settings-preview.css',
+      ),
+      'utf8',
+    );
+    expect(settingsCss).toMatch(
+      /:lang\(en\)\s+\.settings-layout\s+\.settings-nav\s*\{[^}]*width:\s*284px/s,
+    );
+    expect(settingsCss).toMatch(
+      /:lang\(ja\)\s+\.settings-layout\s+\.settings-nav\s*\{[^}]*width:\s*284px/s,
+    );
+    expect(settingsCss).toMatch(
+      /\.settings-layout\s+\.st-row\.st-row--wide\s*\{[^}]*flex-direction:\s*column/s,
+    );
+    expect(settingsCss).toMatch(
+      /\.st-dir-actions\s*>\s*\.field-input\.psb-st-dir-input\s*\{[^}]*max-width:\s*680px/s,
+    );
+
+    // PR 4B R2：save-state 带 data-state，工作台主题单选组带 roving tabIndex，跨保存通道与备份具备同步防重锁
+    expect(html).toContain('data-psb="settings-save-state" data-state="idle"');
+    expect(html).toMatch(/data-psb="settings-theme-dark"[^>]*tabindex="0"/u);
+    expect(html).toMatch(/data-psb="settings-theme-light"[^>]*tabindex="-1"/u);
+
+    const settingsSrc = fs.readFileSync(
+      path.resolve(import.meta.dirname, '../../../../apps/studio/src/ui/routes/SettingsPage.tsx'),
+      'utf8',
+    );
+    expect(settingsSrc).toMatch(/handleSave = \(\): void => \{[\s\S]*?savingThemeRef\.current/u);
+    expect(settingsSrc).toMatch(
+      /handleSaveAndReapplyProtection = async[\s\S]*?savingThemeRef\.current/u,
+    );
+    expect(settingsSrc).toContain('downloadBusyRef');
+    expect(settingsSrc).toContain('restoreBusyRef');
+    expect(settingsSrc).toContain('checkingRef');
   });
 });

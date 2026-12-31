@@ -1,4 +1,6 @@
 import {
+  memo,
+  startTransition,
   type ReactElement,
   type ReactNode,
   useCallback,
@@ -10,17 +12,20 @@ import {
 import { pickLocalizedText } from '@psb/i18n';
 import {
   ArrowUpIcon,
+  CheckIcon,
   ChevronDownIcon,
   CloseIcon,
   ConfirmDialog,
   EyeIcon,
+  FilterIcon,
   FluidTabIndicator,
   HeartIcon,
   MoonIcon,
   SearchIcon,
   SunIcon,
+  Tooltip,
   useFluidTabIndicator,
-  type FluidTabIndicatorProps,
+  useScrollEdgeFade,
 } from '@psb/ui-kit';
 
 import type { BlocksPayload, CompositionsPayload, StudioClient } from '../../data/client.js';
@@ -114,10 +119,428 @@ export interface TemplateLibraryPageProps {
   readonly initialData?: TemplateLibraryInitialData;
 }
 
-const BATCH_SIZE = 36;
+const INITIAL_BATCH_SIZE = 24;
+const BATCH_STEP_SIZE = 6;
 const MASONRY_GAP_PX = 24;
 const BLOCK_CHROME_ESTIMATE_PX = 128;
 const COMP_CHROME_ESTIMATE_PX = 136;
+
+interface TemplateBlockCardProps {
+  readonly block: BlockManifestView;
+  readonly itemKey: string;
+  readonly columnWidth: number;
+  readonly tone: BlockPreviewTone;
+  readonly uiLang: string;
+  readonly isFav: boolean;
+  readonly isEffectiveReadOnly: boolean;
+  readonly client: StudioClient;
+  readonly copy: ReturnType<typeof getTemplateLibraryCopy>;
+  readonly onPreview: (block: BlockManifestView) => void;
+  readonly onToggleFavorite: (itemKey: string) => void;
+  readonly onAddBlock: (
+    block: BlockManifestView,
+    itemKey: string,
+    title: string,
+    variantId: string,
+  ) => void;
+}
+
+/**
+ * 单个板块卡片（React.memo 隔离，避免滚动分批挂载或返回顶部按钮切换时重渲染已挂载卡片；A-08）。
+ *
+ * 注（B-10 预烘焙缩略图边界）：官方 `apps/site-runtime/style-families/<family>/blocks/<id>/<ver>/thumb-{dark,light}.webp`
+ * 为单语预烘焙静态样张，`/api/blocks/thumb/...` 无多语位图；点开「预览」后 DevicePreviewModal 会走
+ * `/api/blocks/preview/...?locale=<uiLang>` 实时渲染当前界面语言的完整页面。
+ */
+const TemplateBlockCard = memo(function TemplateBlockCard(
+  props: TemplateBlockCardProps,
+): ReactElement {
+  const {
+    block,
+    itemKey,
+    columnWidth,
+    tone,
+    uiLang,
+    isFav,
+    isEffectiveReadOnly,
+    client,
+    copy,
+    onPreview,
+    onToggleFavorite,
+    onAddBlock,
+  } = props;
+  const defaultVariant = block.manifest.variants[0]?.id;
+  const title = localizedName(block.manifest.name, uiLang) || block.blockId;
+  const fam = resolveBlockFamilyId(block);
+  const famLabel =
+    block.origin === 'project' ? copy.blocksTab.customFamily : formatFamilyDisplayName(fam, copy);
+  const fineLabel = fineCategoryDisplayLabel(normalizeBlockFineCategory(block), copy.fines);
+  const dims = getBlockThumbDimensions(block, defaultVariant, tone);
+  const metrics = computeCardVisualHeight(dims.width, dims.height, columnWidth, 1.3);
+  const interactive = blockHasInteractiveScript(block);
+  const isNonZhThumb = uiLang === 'en' || uiLang === 'ja';
+  const fallback = useMemo(() => <div className="tl-thumb-fallback">{title}</div>, [title]);
+
+  return (
+    <article className="tl-card tl-block-card" data-psb={`tpl-block-card-${block.blockId}`}>
+      <div
+        className={`tl-thumb-stage is-${tone}`}
+        data-locale={uiLang}
+        data-thumb-source={isNonZhThumb ? 'prebaked-static' : undefined}
+        style={{
+          height: `${metrics.displayHeight}px`,
+          maxHeight: `${Math.round(columnWidth * 1.3)}px`,
+        }}
+      >
+        <button
+          type="button"
+          className="tl-stage-trigger"
+          aria-label={`${copy.blocksTab.previewButton} ${title}`}
+          onClick={() => onPreview(block)}
+        >
+          <BlockThumbImage
+            block={block}
+            {...(defaultVariant === undefined ? {} : { variantId: defaultVariant })}
+            tone={tone}
+            client={client}
+            fallback={fallback}
+          />
+          {metrics.clamped ? (
+            <div className="tl-clamp-fade">
+              <span className="tl-clamp-pill">{copy.blocksTab.clampedHint}</span>
+            </div>
+          ) : null}
+        </button>
+        <Tooltip content={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}>
+          <button
+            type="button"
+            className={`tl-fav-float ${isFav ? 'is-favorited' : ''}`}
+            aria-label={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
+            aria-pressed={isFav}
+            data-psb={`tpl-block-fav-${block.blockId}`}
+            onClick={() => onToggleFavorite(itemKey)}
+          >
+            <HeartIcon filled={isFav} size={16} />
+          </button>
+        </Tooltip>
+      </div>
+
+      <div className="tl-card-body">
+        <div className="tl-card-title-row">
+          <h3 className="tl-card-title">{title}</h3>
+        </div>
+        <div className="tl-card-meta-row">
+          <span className="tl-card-meta">{`${famLabel} · ${fineLabel}`}</span>
+          {interactive ? (
+            <span className="tl-badge-accent">{copy.blocksTab.interactiveBadge}</span>
+          ) : null}
+        </div>
+        <div className="tl-card-actions">
+          <button
+            type="button"
+            className="tl-btn tl-btn-ghost tl-btn-icon"
+            aria-label={`${copy.blocksTab.previewButton} ${title}`}
+            data-psb={`tpl-block-preview-${block.blockId}`}
+            onClick={() => onPreview(block)}
+          >
+            <EyeIcon size={16} />
+            <span>{copy.blocksTab.previewButton}</span>
+          </button>
+          <button
+            type="button"
+            className="tl-btn tl-btn-secondary tl-btn-card-action"
+            disabled={isEffectiveReadOnly}
+            data-psb={`tpl-block-add-${block.blockId}`}
+            onClick={() => onAddBlock(block, itemKey, title, defaultVariant ?? 'default')}
+          >
+            {copy.blocksTab.addToPage}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+});
+
+interface TemplateBlocksMasonryProps {
+  readonly filteredBlocks: readonly BlockManifestView[];
+  readonly resetKey: string;
+  readonly tone: BlockPreviewTone;
+  readonly uiLang: string;
+  readonly favoriteSet: ReadonlySet<string>;
+  readonly isEffectiveReadOnly: boolean;
+  readonly client: StudioClient;
+  readonly copy: ReturnType<typeof getTemplateLibraryCopy>;
+  readonly onPreview: (block: BlockManifestView) => void;
+  readonly onToggleFavorite: (itemKey: string) => void;
+  readonly onAddBlock: (
+    block: BlockManifestView,
+    itemKey: string,
+    title: string,
+    variantId: string,
+  ) => void;
+}
+
+/**
+ * 板块瀑布流独立分批挂载容器（A-08）：
+ * - 将 `visibleCount` 局域化在此 memo 子树内，滚动追加每批 6 张卡片时不重渲染顶栏、筛选条与弹窗；
+ * - 隐藏哨兵提前 1200px 触发，并在 rAF + idle/宏任务切分后于 `startTransition` 内递增 6 张，控制单帧 LoAF < 50ms；
+ * - 自动追加时递增 `autoEpoch` 重建 `.tl-load-more-wrap` 节点 + `overflow-anchor: none`，杜绝视口内底部按钮下移引发的 CLS。
+ */
+const TemplateBlocksMasonry = memo(function TemplateBlocksMasonry(
+  props: TemplateBlocksMasonryProps,
+): ReactElement {
+  const {
+    filteredBlocks,
+    resetKey,
+    tone,
+    uiLang,
+    favoriteSet,
+    isEffectiveReadOnly,
+    client,
+    copy,
+    onPreview,
+    onToggleFavorite,
+    onAddBlock,
+  } = props;
+
+  const blocksMasonryRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const sentinelInViewRef = useRef<boolean>(false);
+  const [batchState, setBatchState] = useState<{
+    readonly resetKey: string;
+    readonly count: number;
+    readonly autoEpoch: number;
+  }>({ resetKey, count: INITIAL_BATCH_SIZE, autoEpoch: 0 });
+
+  const visibleCount = batchState.resetKey === resetKey ? batchState.count : INITIAL_BATCH_SIZE;
+  const autoBatchEpoch = batchState.resetKey === resetKey ? batchState.autoEpoch : 0;
+  const hasMore = visibleCount < filteredBlocks.length;
+
+  const visibleCountRef = useRef(visibleCount);
+  const totalCountRef = useRef(filteredBlocks.length);
+  const resetKeyRef = useRef(resetKey);
+  useEffect(() => {
+    visibleCountRef.current = visibleCount;
+    totalCountRef.current = filteredBlocks.length;
+    resetKeyRef.current = resetKey;
+  }, [visibleCount, filteredBlocks.length, resetKey]);
+
+  const blockGeometry = useContainerMasonryGeometry(blocksMasonryRef, true);
+
+  const visibleBlocks = useMemo(
+    () => filteredBlocks.slice(0, visibleCount),
+    [filteredBlocks, visibleCount],
+  );
+
+  const blockColumns = useMemo(
+    () =>
+      distributeShortestColumn(visibleBlocks, blockGeometry.columns, (block) => {
+        const defaultVariant = block.manifest.variants[0]?.id;
+        const dims = getBlockThumbDimensions(block, defaultVariant, tone);
+        const metrics = computeCardVisualHeight(
+          dims.width,
+          dims.height,
+          blockGeometry.columnWidth,
+          1.3,
+        );
+        return metrics.displayHeight + BLOCK_CHROME_ESTIMATE_PX;
+      }),
+    [visibleBlocks, blockGeometry.columns, blockGeometry.columnWidth, tone],
+  );
+
+  const scheduledRef = useRef<boolean>(false);
+  const rafHandleRef = useRef<number | null>(null);
+  const idleHandleRef = useRef<number | null>(null);
+  const timerHandleRef = useRef<number | null>(null);
+
+  const cancelPendingBatch = useCallback((): void => {
+    scheduledRef.current = false;
+    if (typeof window === 'undefined') return;
+    if (rafHandleRef.current !== null) {
+      window.cancelAnimationFrame(rafHandleRef.current);
+      rafHandleRef.current = null;
+    }
+    if (idleHandleRef.current !== null && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(idleHandleRef.current);
+      idleHandleRef.current = null;
+    }
+    if (timerHandleRef.current !== null) {
+      window.clearTimeout(timerHandleRef.current);
+      timerHandleRef.current = null;
+    }
+  }, []);
+
+  const scheduleNextBatch = useCallback((): void => {
+    if (scheduledRef.current || visibleCountRef.current >= totalCountRef.current) {
+      return;
+    }
+    scheduledRef.current = true;
+    const commitStep = (): void => {
+      scheduledRef.current = false;
+      rafHandleRef.current = null;
+      idleHandleRef.current = null;
+      timerHandleRef.current = null;
+      if (!sentinelInViewRef.current || visibleCountRef.current >= totalCountRef.current) {
+        return;
+      }
+      const activeResetKey = resetKeyRef.current;
+      const total = totalCountRef.current;
+      startTransition(() => {
+        setBatchState((prev) => {
+          if (resetKeyRef.current !== activeResetKey) {
+            return prev;
+          }
+          const baseCount = prev.resetKey === activeResetKey ? prev.count : INITIAL_BATCH_SIZE;
+          const baseEpoch = prev.resetKey === activeResetKey ? prev.autoEpoch : 0;
+          const nextCount = Math.min(total, baseCount + BATCH_STEP_SIZE);
+          if (nextCount === baseCount && prev.resetKey === activeResetKey) {
+            return prev;
+          }
+          return {
+            resetKey: activeResetKey,
+            count: nextCount,
+            autoEpoch: baseEpoch + 1,
+          };
+        });
+      });
+    };
+
+    if (typeof window === 'undefined') {
+      commitStep();
+      return;
+    }
+    if (typeof window.requestAnimationFrame === 'function') {
+      rafHandleRef.current = window.requestAnimationFrame(() => {
+        rafHandleRef.current = null;
+        if (typeof window.requestIdleCallback === 'function') {
+          idleHandleRef.current = window.requestIdleCallback(commitStep, { timeout: 48 });
+        } else {
+          timerHandleRef.current = window.setTimeout(commitStep, 0);
+        }
+      });
+    } else {
+      timerHandleRef.current = window.setTimeout(commitStep, 16);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasMore || typeof IntersectionObserver === 'undefined') {
+      sentinelInViewRef.current = false;
+      cancelPendingBatch();
+      return;
+    }
+    const sentinel = loadMoreSentinelRef.current;
+    if (sentinel === null) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const intersecting = entries.some((entry) => entry.isIntersecting);
+        sentinelInViewRef.current = intersecting;
+        if (intersecting) {
+          scheduleNextBatch();
+        }
+      },
+      { rootMargin: '1200px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => {
+      observer.disconnect();
+      sentinelInViewRef.current = false;
+      cancelPendingBatch();
+    };
+  }, [hasMore, resetKey, scheduleNextBatch, cancelPendingBatch]);
+
+  // 上一批 6 张提交后若哨兵仍在视口预载区内，让出一帧后继续下一批 6 张
+  useEffect(() => {
+    if (hasMore && sentinelInViewRef.current) {
+      scheduleNextBatch();
+    }
+  }, [hasMore, visibleCount, scheduleNextBatch]);
+
+  const handleManualLoadMore = useCallback((): void => {
+    const activeResetKey = resetKey;
+    const total = filteredBlocks.length;
+    startTransition(() => {
+      setBatchState((prev) => {
+        if (resetKeyRef.current !== activeResetKey) {
+          return prev;
+        }
+        const baseCount = prev.resetKey === activeResetKey ? prev.count : INITIAL_BATCH_SIZE;
+        const baseEpoch = prev.resetKey === activeResetKey ? prev.autoEpoch : 0;
+        return {
+          resetKey: activeResetKey,
+          count: Math.min(total, baseCount + BATCH_STEP_SIZE),
+          autoEpoch: baseEpoch,
+        };
+      });
+    });
+  }, [filteredBlocks.length, resetKey]);
+
+  return (
+    <>
+      <div
+        ref={blocksMasonryRef}
+        className="tl-masonry"
+        data-psb="tpl-blocks-masonry"
+        data-cols={blockGeometry.columns}
+      >
+        {blockColumns.map((col, colIdx) => (
+          <div key={colIdx} className="tl-masonry-col">
+            {col.map((block) => {
+              const itemKey = resolveBlockItemKey(block);
+              return (
+                <TemplateBlockCard
+                  key={itemKey}
+                  block={block}
+                  itemKey={itemKey}
+                  columnWidth={blockGeometry.columnWidth}
+                  tone={tone}
+                  uiLang={uiLang}
+                  isFav={favoriteSet.has(itemKey)}
+                  isEffectiveReadOnly={isEffectiveReadOnly}
+                  client={client}
+                  copy={copy}
+                  onPreview={onPreview}
+                  onToggleFavorite={onToggleFavorite}
+                  onAddBlock={onAddBlock}
+                />
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      {hasMore ? (
+        <>
+          <div ref={loadMoreSentinelRef} className="tl-load-sentinel" aria-hidden="true" />
+          <div key={`load-more-${autoBatchEpoch}`} className="tl-load-more-wrap">
+            <button
+              type="button"
+              className="tl-btn tl-btn-secondary"
+              data-psb="tpl-load-more"
+              onClick={handleManualLoadMore}
+            >
+              {copy.blocksTab.loadMore} ({visibleCount}/{filteredBlocks.length})
+            </button>
+          </div>
+        </>
+      ) : null}
+    </>
+  );
+});
+
+function findVerticalScrollContainer(node: HTMLElement | null): HTMLElement | null {
+  if (node === null || typeof window === 'undefined') return null;
+  let cur: HTMLElement | null = node.parentElement;
+  while (cur !== null && cur !== document.body && cur !== document.documentElement) {
+    const style = window.getComputedStyle(cur);
+    const overflowY = style.overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
 
 function formatFamilyDisplayName(
   familyId: string,
@@ -256,8 +679,8 @@ interface ExpandableFacetRowProps {
   readonly toggleDataPsb: string;
   readonly measureKey: string;
   readonly activeKey: string;
+  readonly fluidActiveKey?: string;
   readonly activeSelector?: string;
-  readonly fluidIndicator?: Omit<FluidTabIndicatorProps, 'containerRef'>;
   readonly children: ReactNode;
 }
 
@@ -270,8 +693,8 @@ function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
     toggleDataPsb,
     measureKey,
     activeKey,
+    fluidActiveKey,
     activeSelector,
-    fluidIndicator,
     children,
   } = props;
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -296,7 +719,7 @@ function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
     }
 
     const style = window.getComputedStyle(row);
-    const colGap = Number.parseFloat(style.columnGap || style.gap || '6') || 6;
+    const colGap = Number.parseFloat(style.columnGap || style.gap || '14') || 14;
     let totalWidth = 0;
     for (const child of items) {
       totalWidth += child.getBoundingClientRect().width;
@@ -359,6 +782,12 @@ function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
   }, [expanded, hasOverflow, activeKey, resolvedActiveSelector]);
 
   const showExpanded = expanded && hasOverflow;
+  const rowFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: rowRef,
+    disabled: showExpanded,
+    layoutKey: `${measureKey}:${showExpanded ? '1' : '0'}`,
+  });
   const rowClassName = [
     'tl-facet-row',
     'tl-facet-row--expandable',
@@ -372,14 +801,18 @@ function ExpandableFacetRow(props: ExpandableFacetRowProps): ReactElement {
     <div className={rowClassName} data-psb={rowDataPsb}>
       <span className="tl-facet-label">{label}</span>
       <div ref={wrapRef} className="tl-facet-track-wrap">
-        <div ref={rowRef} className="tl-pill-row" data-fluid-mode={fluidIndicator?.mode}>
-          {fluidIndicator !== undefined ? (
-            <FluidTabIndicator
-              containerRef={rowRef}
-              {...fluidIndicator}
-              layoutKey={`${fluidIndicator.layoutKey ?? ''}:${showExpanded ? '1' : '0'}`}
-            />
-          ) : null}
+        <div
+          ref={rowRef}
+          className={`tl-pill-row ${rowFade.className}`}
+          data-fluid-mode="stretchy-pill"
+        >
+          <FluidTabIndicator
+            containerRef={rowRef}
+            mode="stretchy-pill"
+            activeKey={fluidActiveKey ?? activeKey}
+            activeSelector={resolvedActiveSelector}
+            layoutKey={`${measureKey}:${showExpanded ? '1' : '0'}`}
+          />
           {children}
         </div>
         {hasOverflow ? (
@@ -475,7 +908,6 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
   const [blockQuery, setBlockQuery] = useState<string>('');
   const [onlyFavorites, setOnlyFavorites] = useState<boolean>(false);
   const [onlyRecent, setOnlyRecent] = useState<boolean>(false);
-  const [visibleCount, setVisibleCount] = useState<number>(BATCH_SIZE);
 
   // Filters (Pages / Compositions tab)
   const [compFamilyFilter, setCompFamilyFilter] = useState<string>('all');
@@ -490,65 +922,100 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
   // Scroll-to-top tracking
   const pageRootRef = useRef<HTMLElement | null>(null);
   const [showBackToTop, setShowBackToTop] = useState<boolean>(false);
+  const aliveRef = useRef<boolean>(true);
+  const restoringRef = useRef<boolean>(false);
 
-  // Masonry container refs
-  const blocksMasonryRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
+
+  // Masonry container ref (Pages / Compositions tab)
   const compsMasonryRef = useRef<HTMLDivElement | null>(null);
-  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const loadCatalog = useCallback(async (): Promise<void> => {
     setLoading(true);
     setLoadError(null);
-    try {
-      const [blocksRes, compsRes, startersRes, snapRes] = await Promise.all([
-        client.blocks(),
-        client.compositions(),
-        client.siteTemplates(),
-        client.styleSwapSnapshot(),
-      ]);
+    const [blocksSettled, compsSettled, startersSettled, snapSettled] = await Promise.allSettled([
+      client.blocks(),
+      client.compositions(),
+      client.siteTemplates(),
+      client.styleSwapSnapshot(),
+    ]);
+    if (!aliveRef.current) return;
+    if (blocksSettled.status === 'rejected') {
+      const reason: unknown = blocksSettled.reason;
+      setLoadError(reason instanceof Error ? reason.message : copyRef.current.loadError);
+      setLoading(false);
+      return;
+    }
+    const blocksRes = blocksSettled.value;
+    if (!blocksRes.ok) {
+      setLoadError(errorKindLabels[blocksRes.errorKind] ?? blocksRes.errorKind);
+      setLoading(false);
+      return;
+    }
+    setBlocksPayload(blocksRes.value);
+    setCompositionsPayload(
+      compsSettled.status === 'fulfilled' && compsSettled.value.ok
+        ? compsSettled.value.value
+        : { families: [] },
+    );
+    setStartersPayload(
+      startersSettled.status === 'fulfilled' && startersSettled.value.ok
+        ? startersSettled.value.value
+        : { templates: [] },
+    );
+    setSnapshot(
+      snapSettled.status === 'fulfilled' && snapSettled.value.ok
+        ? snapSettled.value.value
+        : { available: false },
+    );
+    setLoading(false);
+  }, [client]);
+
+  useEffect(() => {
+    if (initialData !== undefined) return;
+    let alive = true;
+    void Promise.allSettled([
+      client.blocks(),
+      client.compositions(),
+      client.siteTemplates(),
+      client.styleSwapSnapshot(),
+    ]).then(([blocksSettled, compsSettled, startersSettled, snapSettled]) => {
+      if (!alive) return;
+      if (blocksSettled.status === 'rejected') {
+        const reason: unknown = blocksSettled.reason;
+        setLoadError(reason instanceof Error ? reason.message : copyRef.current.loadError);
+        setLoading(false);
+        return;
+      }
+      const blocksRes = blocksSettled.value;
       if (!blocksRes.ok) {
         setLoadError(errorKindLabels[blocksRes.errorKind] ?? blocksRes.errorKind);
         setLoading(false);
         return;
       }
       setBlocksPayload(blocksRes.value);
-      setCompositionsPayload(compsRes.ok ? compsRes.value : { families: [] });
-      setStartersPayload(startersRes.ok ? startersRes.value : { templates: [] });
-      setSnapshot(snapRes.ok ? snapRes.value : { available: false });
+      setCompositionsPayload(
+        compsSettled.status === 'fulfilled' && compsSettled.value.ok
+          ? compsSettled.value.value
+          : { families: [] },
+      );
+      setStartersPayload(
+        startersSettled.status === 'fulfilled' && startersSettled.value.ok
+          ? startersSettled.value.value
+          : { templates: [] },
+      );
+      setSnapshot(
+        snapSettled.status === 'fulfilled' && snapSettled.value.ok
+          ? snapSettled.value.value
+          : { available: false },
+      );
       setLoading(false);
-    } catch (err) {
-      setLoadError(err instanceof Error ? err.message : copy.loadError);
-      setLoading(false);
-    }
-  }, [client, copy.loadError]);
-
-  useEffect(() => {
-    if (initialData !== undefined) return;
-    let alive = true;
-    void Promise.all([
-      client.blocks(),
-      client.compositions(),
-      client.siteTemplates(),
-      client.styleSwapSnapshot(),
-    ])
-      .then(([blocksRes, compsRes, startersRes, snapRes]) => {
-        if (!alive) return;
-        if (!blocksRes.ok) {
-          setLoadError(errorKindLabels[blocksRes.errorKind] ?? blocksRes.errorKind);
-          setLoading(false);
-          return;
-        }
-        setBlocksPayload(blocksRes.value);
-        setCompositionsPayload(compsRes.ok ? compsRes.value : { families: [] });
-        setStartersPayload(startersRes.ok ? startersRes.value : { templates: [] });
-        setSnapshot(snapRes.ok ? snapRes.value : { available: false });
-        setLoading(false);
-      })
-      .catch((err: unknown) => {
-        if (!alive) return;
-        setLoadError(err instanceof Error ? err.message : copyRef.current.loadError);
-        setLoading(false);
-      });
+    });
     return () => {
       alive = false;
     };
@@ -559,7 +1026,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     void client
       .styleSwapSnapshot()
       .then((res) => {
-        if (res.ok) setSnapshot(res.value);
+        if (aliveRef.current && res.ok) setSnapshot(res.value);
       })
       .catch(() => undefined);
   }, [client, onRefreshState]);
@@ -639,10 +1106,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     ],
   );
 
-  const visibleBlocks = useMemo(
-    () => filteredBlocks.slice(0, visibleCount),
-    [filteredBlocks, visibleCount],
-  );
+  const blocksResetKey = `${familyFilter}|${majorCategory}|${fineCategory}|${photoTrait}|${blockQuery}|${onlyFavorites ? '1' : '0'}|${onlyRecent ? '1' : '0'}`;
 
   const filteredCompositions = useMemo(
     () => filterTemplateCompositions(officialCompositions, compFamilyFilter, compQuery),
@@ -655,6 +1119,11 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     mode: 'stretchy-pill',
     activeKey: activeTab,
     activeSelector: '[aria-selected="true"]',
+    layoutKey: `${uiLang}:${startersPayload.templates.length}:${officialCompositions.length}:${allBlocks.length}:${customCount}`,
+  });
+  const topTabsFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: topTabsFluid.containerRef,
     layoutKey: `${uiLang}:${startersPayload.templates.length}:${officialCompositions.length}:${allBlocks.length}:${customCount}`,
   });
 
@@ -682,29 +1151,18 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     disabled: loading || loadError !== null || activeTab !== 'blocks' || !facetsExpanded,
   });
 
-  const blockGeometry = useContainerMasonryGeometry(
-    blocksMasonryRef,
-    !loading && activeTab === 'blocks',
+  const handleSelectTab = useCallback(
+    (nextTab: TemplateLibraryTab): void => {
+      startTransition(() => {
+        onTabChange(nextTab);
+      });
+    },
+    [onTabChange],
   );
+
   const compGeometry = useContainerMasonryGeometry(
     compsMasonryRef,
     !loading && activeTab === 'pages',
-  );
-
-  const blockColumns = useMemo(
-    () =>
-      distributeShortestColumn(visibleBlocks, blockGeometry.columns, (block) => {
-        const defaultVariant = block.manifest.variants[0]?.id;
-        const dims = getBlockThumbDimensions(block, defaultVariant, tone);
-        const metrics = computeCardVisualHeight(
-          dims.width,
-          dims.height,
-          blockGeometry.columnWidth,
-          1.3,
-        );
-        return metrics.displayHeight + BLOCK_CHROME_ESTIMATE_PX;
-      }),
-    [visibleBlocks, blockGeometry.columns, blockGeometry.columnWidth, tone],
   );
 
   const compColumns = useMemo(
@@ -717,68 +1175,51 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     [filteredCompositions, compGeometry.columns, compGeometry.columnWidth, blockLookup, tone],
   );
 
-  // Auto-load next batch on scroll sentinel
-  useEffect(() => {
-    if (
-      activeTab !== 'blocks' ||
-      visibleCount >= filteredBlocks.length ||
-      typeof IntersectionObserver === 'undefined'
-    ) {
-      return;
-    }
-    const sentinel = loadMoreSentinelRef.current;
-    if (sentinel === null) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) {
-          setVisibleCount((prev) => prev + BATCH_SIZE);
-        }
-      },
-      { rootMargin: '280px' },
-    );
-    observer.observe(sentinel);
-    return () => {
-      observer.disconnect();
-    };
-  }, [activeTab, visibleCount, filteredBlocks.length]);
-
-  // Back-to-top scroll tracking (capture listener handles any scrollable shell container)
+  // Back-to-top scroll tracking scoped strictly to the template scroll container with rAF throttle (A-16)
   useEffect(() => {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
 
-    const handleScroll = (event?: Event): void => {
-      let containerTop = 0;
-      const target = event?.target;
-      if (target instanceof HTMLElement) {
-        containerTop = target.scrollTop;
-      } else {
-        let cur: HTMLElement | null = pageRootRef.current;
-        while (cur !== null) {
-          if (cur.scrollTop > containerTop) containerTop = cur.scrollTop;
-          cur = cur.parentElement;
-        }
-      }
+    const scrollContainer = findVerticalScrollContainer(pageRootRef.current);
+    let rafId: number | null = null;
+
+    const readScroll = (): void => {
+      rafId = null;
+      const containerTop = scrollContainer !== null ? scrollContainer.scrollTop : 0;
       const winTop = window.scrollY || document.documentElement.scrollTop || 0;
-      setShowBackToTop(Math.max(containerTop, winTop) > 260);
+      const nextVisible = Math.max(containerTop, winTop) > 260;
+      setShowBackToTop((prev) => (prev === nextVisible ? prev : nextVisible));
     };
 
-    handleScroll();
+    const handleScroll = (): void => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(readScroll);
+    };
+
+    readScroll();
+    if (scrollContainer !== null) {
+      scrollContainer.addEventListener('scroll', handleScroll, { passive: true });
+    }
     window.addEventListener('scroll', handleScroll, { passive: true });
-    document.addEventListener('scroll', handleScroll, { capture: true, passive: true });
 
     return () => {
+      if (scrollContainer !== null) {
+        scrollContainer.removeEventListener('scroll', handleScroll);
+      }
       window.removeEventListener('scroll', handleScroll);
-      document.removeEventListener('scroll', handleScroll, { capture: true });
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+      }
     };
   }, []);
 
   const scrollToTop = (): void => {
-    let cur: HTMLElement | null = pageRootRef.current;
-    while (cur !== null) {
-      if (cur.scrollTop > 0 && typeof cur.scrollTo === 'function') {
-        cur.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-      cur = cur.parentElement;
+    const scrollContainer = findVerticalScrollContainer(pageRootRef.current);
+    if (
+      scrollContainer !== null &&
+      scrollContainer.scrollTop > 0 &&
+      typeof scrollContainer.scrollTo === 'function'
+    ) {
+      scrollContainer.scrollTo({ top: 0, behavior: 'smooth' });
     }
     if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -786,37 +1227,46 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
   };
 
   const resetBlockFilters = (): void => {
-    setFamilyFilter('all');
-    setMajorCategory('all');
-    setFineCategory('all');
-    setPhotoTrait('any');
-    setBlockQuery('');
-    setOnlyFavorites(false);
-    setOnlyRecent(false);
-    setVisibleCount(BATCH_SIZE);
+    startTransition(() => {
+      setFamilyFilter('all');
+      setMajorCategory('all');
+      setFineCategory('all');
+      setPhotoTrait('any');
+      setBlockQuery('');
+      setOnlyFavorites(false);
+      setOnlyRecent(false);
+    });
   };
 
   const executeRestore = async (): Promise<void> => {
-    if (restoring || isEffectiveReadOnly) return;
+    if (restoringRef.current || restoring || isEffectiveReadOnly) return;
+    restoringRef.current = true;
     setRestoring(true);
     setRestoreError(null);
     try {
       const res = await client.styleSwapRestore();
+      if (!aliveRef.current) return;
       if (!res.ok) {
         setRestoreError(errorKindLabels[res.errorKind] ?? res.errorKind);
-        setRestoring(false);
         setConfirmRestoreOpen(false);
         return;
       }
       setConfirmRestoreOpen(false);
-      setRestoring(false);
       setStatusNotice(copy.restoreBanner.restoredNotice);
       await loadCatalog();
-      onRefreshState();
+      if (aliveRef.current) {
+        onRefreshState();
+      }
     } catch (err) {
-      setRestoreError(err instanceof Error ? err.message : copy.loadError);
-      setRestoring(false);
-      setConfirmRestoreOpen(false);
+      if (aliveRef.current) {
+        setRestoreError(err instanceof Error ? err.message : copy.loadError);
+        setConfirmRestoreOpen(false);
+      }
+    } finally {
+      restoringRef.current = false;
+      if (aliveRef.current) {
+        setRestoring(false);
+      }
     }
   };
 
@@ -924,23 +1374,46 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     ];
   }, [previewTarget, copy.previewModal, isEffectiveReadOnly]);
 
-  const openBlockPreview = (block: BlockManifestView): void => {
-    const title = localizedName(block.manifest.name, uiLang) || block.blockId;
-    const fam = resolveBlockFamilyId(block);
-    const famLabel =
-      block.origin === 'project' ? copy.blocksTab.customFamily : formatFamilyDisplayName(fam, copy);
-    const fineLabel = fineCategoryDisplayLabel(normalizeBlockFineCategory(block), copy.fines);
-    setPreviewTarget({
-      kind: 'block',
-      block,
-      ...(block.manifest.variants[0]?.id === undefined
-        ? {}
-        : { initialVariantId: block.manifest.variants[0].id }),
-      itemKey: resolveBlockItemKey(block),
-      title,
-      subtitle: `${famLabel} · ${fineLabel}`,
-    });
-  };
+  const openBlockPreview = useCallback(
+    (block: BlockManifestView): void => {
+      const currentCopy = copyRef.current;
+      const title = localizedName(block.manifest.name, uiLang) || block.blockId;
+      const fam = resolveBlockFamilyId(block);
+      const famLabel =
+        block.origin === 'project'
+          ? currentCopy.blocksTab.customFamily
+          : formatFamilyDisplayName(fam, currentCopy);
+      const fineLabel = fineCategoryDisplayLabel(
+        normalizeBlockFineCategory(block),
+        currentCopy.fines,
+      );
+      setPreviewTarget({
+        kind: 'block',
+        block,
+        ...(block.manifest.variants[0]?.id === undefined
+          ? {}
+          : { initialVariantId: block.manifest.variants[0].id }),
+        itemKey: resolveBlockItemKey(block),
+        title,
+        subtitle: `${famLabel} · ${fineLabel}`,
+      });
+    },
+    [uiLang],
+  );
+
+  const handleAddBlockToPage = useCallback(
+    (block: BlockManifestView, itemKey: string, title: string, variantId: string): void => {
+      setPickerState({
+        open: true,
+        mode: 'add-block',
+        itemKey,
+        targetName: title,
+        block,
+        variantId,
+      });
+    },
+    [],
+  );
 
   const openCompositionPreview = (comp: CompositionView): void => {
     const title = localizedName(comp.recipe.name, uiLang) || comp.compositionId;
@@ -972,112 +1445,24 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     });
   };
 
-  const renderBlockCard = (block: BlockManifestView): ReactElement => {
+  const renderBlockCard = (block: BlockManifestView, colWidth = 420): ReactElement => {
     const itemKey = resolveBlockItemKey(block);
-    const defaultVariant = block.manifest.variants[0]?.id;
-    const title = localizedName(block.manifest.name, uiLang) || block.blockId;
-    const fam = resolveBlockFamilyId(block);
-    const famLabel =
-      block.origin === 'project' ? copy.blocksTab.customFamily : formatFamilyDisplayName(fam, copy);
-    const fineLabel = fineCategoryDisplayLabel(normalizeBlockFineCategory(block), copy.fines);
-    const dims = getBlockThumbDimensions(block, defaultVariant, tone);
-    const metrics = computeCardVisualHeight(
-      dims.width,
-      dims.height,
-      blockGeometry.columnWidth,
-      1.3,
-    );
-    const isFav = favoriteSet.has(itemKey);
-    const interactive = blockHasInteractiveScript(block);
-
     return (
-      <article
+      <TemplateBlockCard
         key={itemKey}
-        className="tl-card tl-block-card"
-        data-psb={`tpl-block-card-${block.blockId}`}
-      >
-        <div
-          className={`tl-thumb-stage is-${tone}`}
-          style={{
-            height: `${metrics.displayHeight}px`,
-            maxHeight: `${Math.round(blockGeometry.columnWidth * 1.3)}px`,
-          }}
-        >
-          <button
-            type="button"
-            className="tl-stage-trigger"
-            aria-label={`${copy.blocksTab.previewButton} ${title}`}
-            onClick={() => openBlockPreview(block)}
-          >
-            <BlockThumbImage
-              block={block}
-              {...(defaultVariant === undefined ? {} : { variantId: defaultVariant })}
-              tone={tone}
-              client={client}
-              fallback={<div className="tl-thumb-fallback">{title}</div>}
-            />
-            {metrics.clamped ? (
-              <div className="tl-clamp-fade">
-                <span className="tl-clamp-pill">{copy.blocksTab.clampedHint}</span>
-              </div>
-            ) : null}
-          </button>
-          <button
-            type="button"
-            className={`tl-fav-float ${isFav ? 'is-favorited' : ''}`}
-            aria-label={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
-            title={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
-            aria-pressed={isFav}
-            data-psb={`tpl-block-fav-${block.blockId}`}
-            onClick={() => handleToggleFavorite(itemKey)}
-          >
-            <HeartIcon filled={isFav} size={16} />
-          </button>
-        </div>
-
-        <div className="tl-card-body">
-          <div className="tl-card-title-row">
-            <h3 className="tl-card-title">{title}</h3>
-          </div>
-          <div className="tl-card-meta-row">
-            <span className="tl-card-meta">{`${famLabel} · ${fineLabel}`}</span>
-            {interactive ? (
-              <span className="tl-badge-accent">{copy.blocksTab.interactiveBadge}</span>
-            ) : null}
-          </div>
-          <div className="tl-card-actions">
-            <button
-              type="button"
-              className="tl-btn tl-btn-ghost tl-btn-icon"
-              aria-label={`${copy.blocksTab.previewButton} ${title}`}
-              title={copy.blocksTab.previewButton}
-              data-psb={`tpl-block-preview-${block.blockId}`}
-              onClick={() => openBlockPreview(block)}
-            >
-              <EyeIcon size={16} />
-              <span>{copy.blocksTab.previewButton}</span>
-            </button>
-            <button
-              type="button"
-              className="tl-btn tl-btn-secondary tl-btn-card-action"
-              disabled={isEffectiveReadOnly}
-              data-psb={`tpl-block-add-${block.blockId}`}
-              onClick={() =>
-                setPickerState({
-                  open: true,
-                  mode: 'add-block',
-                  itemKey,
-                  targetName: title,
-                  block,
-                  variantId: defaultVariant ?? 'default',
-                })
-              }
-            >
-              {copy.blocksTab.addToPage}
-            </button>
-          </div>
-        </div>
-      </article>
+        block={block}
+        itemKey={itemKey}
+        columnWidth={colWidth}
+        tone={tone}
+        uiLang={uiLang}
+        isFav={favoriteSet.has(itemKey)}
+        isEffectiveReadOnly={isEffectiveReadOnly}
+        client={client}
+        copy={copy}
+        onPreview={openBlockPreview}
+        onToggleFavorite={handleToggleFavorite}
+        onAddBlock={handleAddBlockToPage}
+      />
     );
   };
 
@@ -1085,10 +1470,11 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
     const itemKey = resolveCompositionItemKey(comp);
     const title = localizedName(comp.recipe.name, uiLang) || comp.compositionId;
     const fam = comp.family?.id ?? 'swiss-editorial';
-    const famLabel = copy.families[fam]?.name ?? fam;
+    const famLabel = formatFamilyDisplayName(fam, copy);
     const sizes = getCompositionStackSizes(comp, blockLookup, tone);
     const metrics = computeCompositionStackMetrics(sizes, colWidth, 1.3);
     const isFav = favoriteSet.has(itemKey);
+    const isNonZhThumb = uiLang === 'en' || uiLang === 'ja';
 
     return (
       <article
@@ -1098,6 +1484,8 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
       >
         <div
           className={`tl-comp-stage is-${tone}`}
+          data-locale={uiLang}
+          data-thumb-source={isNonZhThumb ? 'prebaked-static' : undefined}
           style={{
             height: `${metrics.displayHeight}px`,
             maxHeight: `${Math.round(colWidth * 1.3)}px`,
@@ -1114,6 +1502,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                 const block =
                   blockLookup.get(`${fam}:${entry.blockId}`) ?? blockLookup.get(entry.blockId);
                 if (block === undefined) return null;
+                const entryLabel = localizedName(block.manifest.name, uiLang) || entry.blockId;
                 return (
                   <div key={`${entry.blockId}-${idx}`} className="tl-comp-slice">
                     <BlockThumbImage
@@ -1121,7 +1510,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       variantId={entry.variantId}
                       tone={tone}
                       client={client}
-                      fallback={<div className="tl-thumb-fallback">{entry.blockId}</div>}
+                      fallback={<div className="tl-thumb-fallback">{entryLabel}</div>}
                     />
                   </div>
                 );
@@ -1133,17 +1522,18 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
               </div>
             ) : null}
           </button>
-          <button
-            type="button"
-            className={`tl-fav-float ${isFav ? 'is-favorited' : ''}`}
-            aria-label={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
-            title={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
-            aria-pressed={isFav}
-            data-psb={`tpl-comp-fav-${comp.compositionId}`}
-            onClick={() => handleToggleFavorite(itemKey)}
-          >
-            <HeartIcon filled={isFav} size={16} />
-          </button>
+          <Tooltip content={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}>
+            <button
+              type="button"
+              className={`tl-fav-float ${isFav ? 'is-favorited' : ''}`}
+              aria-label={isFav ? copy.blocksTab.favoriteRemove : copy.blocksTab.favoriteAdd}
+              aria-pressed={isFav}
+              data-psb={`tpl-comp-fav-${comp.compositionId}`}
+              onClick={() => handleToggleFavorite(itemKey)}
+            >
+              <HeartIcon filled={isFav} size={16} />
+            </button>
+          </Tooltip>
         </div>
 
         <div className="tl-card-body">
@@ -1160,7 +1550,6 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
               type="button"
               className="tl-btn tl-btn-ghost tl-btn-icon"
               aria-label={`${copy.pagesTab.previewButton} ${title}`}
-              title={copy.pagesTab.previewButton}
               data-psb={`tpl-comp-preview-${comp.compositionId}`}
               onClick={() => openCompositionPreview(comp)}
             >
@@ -1263,13 +1652,16 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
       {statusNotice !== null ? (
         <div className="tl-notice tl-notice-success" data-psb="tpl-status-notice" role="status">
           <span>{statusNotice}</span>
-          <button
-            type="button"
-            className="tl-btn tl-btn-ghost"
-            onClick={() => setStatusNotice(null)}
-          >
-            <CloseIcon size={14} />
-          </button>
+          <Tooltip content={copy.pagePicker.close}>
+            <button
+              type="button"
+              className="tl-btn tl-btn-ghost"
+              aria-label={copy.pagePicker.close}
+              onClick={() => setStatusNotice(null)}
+            >
+              <CloseIcon size={14} />
+            </button>
+          </Tooltip>
         </div>
       ) : null}
 
@@ -1309,7 +1701,12 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
       ) : null}
 
       <div className="tl-tabbar-row">
-        <div {...topTabsFluid.railProps} className="tl-tabs" role="tablist" data-psb="tpl-lib-tabs">
+        <div
+          {...topTabsFluid.railProps}
+          className={`tl-tabs ${topTabsFade.className}`}
+          role="tablist"
+          data-psb="tpl-lib-tabs"
+        >
           {topTabsFluid.indicator}
           <button
             type="button"
@@ -1317,7 +1714,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             aria-selected={activeTab === 'sites'}
             data-psb="tpl-lib-tab-sites"
             className={`tl-tab-btn ${activeTab === 'sites' ? 'is-active' : ''}`}
-            onClick={() => onTabChange('sites')}
+            onClick={() => handleSelectTab('sites')}
           >
             <span>{copy.tabs.sites}</span>
             <span className="tl-tab-count">{startersPayload.templates.length}</span>
@@ -1328,7 +1725,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             aria-selected={activeTab === 'pages'}
             data-psb="tpl-lib-tab-pages"
             className={`tl-tab-btn ${activeTab === 'pages' ? 'is-active' : ''}`}
-            onClick={() => onTabChange('pages')}
+            onClick={() => handleSelectTab('pages')}
           >
             <span>{copy.tabs.pages}</span>
             <span className="tl-tab-count">{officialCompositions.length}</span>
@@ -1339,7 +1736,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             aria-selected={activeTab === 'blocks'}
             data-psb="tpl-lib-tab-blocks"
             className={`tl-tab-btn ${activeTab === 'blocks' ? 'is-active' : ''}`}
-            onClick={() => onTabChange('blocks')}
+            onClick={() => handleSelectTab('blocks')}
           >
             <span>{copy.tabs.blocks}</span>
             <span className="tl-tab-count">{allBlocks.length}</span>
@@ -1350,25 +1747,36 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
             aria-selected={activeTab === 'custom'}
             data-psb="tpl-lib-tab-custom"
             className={`tl-tab-btn ${activeTab === 'custom' ? 'is-active' : ''}`}
-            onClick={() => onTabChange('custom')}
+            onClick={() => handleSelectTab('custom')}
           >
             <span>{copy.tabs.custom}</span>
             <span className="tl-tab-count">{customCount}</span>
           </button>
         </div>
 
-        <button
-          type="button"
-          className="tl-icon-btn tl-tone-toggle-btn"
-          data-psb="tpl-tone-toggle"
-          aria-label={tone === 'dark' ? copy.toneToggleLight : copy.toneToggleDark}
-          title={tone === 'dark' ? copy.toneToggleLight : copy.toneToggleDark}
-          aria-pressed={tone === 'dark'}
-          onClick={() => setToneOverride(tone === 'dark' ? 'light' : 'dark')}
-        >
-          {tone === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-        </button>
+        <Tooltip content={tone === 'dark' ? copy.toneToggleLight : copy.toneToggleDark}>
+          <button
+            type="button"
+            className="tl-icon-btn tl-icon-btn--framed tl-tone-toggle-btn"
+            data-psb="tpl-tone-toggle"
+            aria-label={tone === 'dark' ? copy.toneToggleLight : copy.toneToggleDark}
+            aria-pressed={tone === 'dark'}
+            onClick={() =>
+              startTransition(() => {
+                setToneOverride(tone === 'dark' ? 'light' : 'dark');
+              })
+            }
+          >
+            {tone === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+          </button>
+        </Tooltip>
       </div>
+
+      {copy.staticThumbNotice !== '' && activeTab !== 'custom' ? (
+        <p className="tl-thumb-locale-note" data-psb="tpl-thumb-locale-note">
+          {copy.staticThumbNotice}
+        </p>
+      ) : null}
 
       {loading ? (
         <div className="tl-loading" data-psb="tpl-loading" role="status">
@@ -1409,31 +1817,37 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                         <div className="tl-family-content">
                           <div className="tl-family-card-top">
                             <h3>{formatFamilyDisplayName(familyId, copy)}</h3>
-                            {isCurrent ? (
-                              <span className="tl-badge tl-badge-accent">
-                                {copy.sitesTab.currentStyleBadge}
-                              </span>
-                            ) : null}
                           </div>
                           {famCopy?.summary ? (
                             <p className="tl-family-summary">{famCopy.summary}</p>
                           ) : null}
                           <div className="tl-card-actions tl-family-actions">
-                            <button
-                              type="button"
-                              className="tl-btn tl-btn-secondary tl-btn-card-action"
-                              disabled={isEffectiveReadOnly}
-                              data-psb={`tpl-swap-family-${familyId}`}
-                              onClick={() =>
-                                setSwapState({
-                                  open: true,
-                                  initialTier: isCurrent ? 'theme-only' : 'remap-blocks',
-                                  initialFamilyId: familyId,
-                                })
-                              }
-                            >
-                              {copy.sitesTab.swapStyleButton}
-                            </button>
+                            {isCurrent ? (
+                              <span
+                                className="tl-applied-state"
+                                data-psb={`tpl-swap-family-${familyId}`}
+                                aria-current="true"
+                              >
+                                <CheckIcon size={14} />
+                                <span>{copy.sitesTab.currentStyleBadge}</span>
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                className="tl-btn tl-btn-secondary tl-btn-card-action"
+                                disabled={isEffectiveReadOnly}
+                                data-psb={`tpl-swap-family-${familyId}`}
+                                onClick={() =>
+                                  setSwapState({
+                                    open: true,
+                                    initialTier: 'remap-blocks',
+                                    initialFamilyId: familyId,
+                                  })
+                                }
+                              >
+                                {copy.sitesTab.swapStyleButton}
+                              </button>
+                            )}
                           </div>
                         </div>
                       </article>
@@ -1479,13 +1893,17 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                                   blockLookup.get(`${starter.styleFamilyId}:${blockId}`) ??
                                   blockLookup.get(blockId);
                                 if (block === undefined) return null;
+                                const entryLabel =
+                                  localizedName(block.manifest.name, uiLang) || blockId;
                                 return (
                                   <div key={`${blockId}-${idx}`} className="tl-comp-slice">
                                     <BlockThumbImage
                                       block={block}
                                       tone={starterTone}
                                       client={client}
-                                      fallback={<div className="tl-thumb-fallback">{blockId}</div>}
+                                      fallback={
+                                        <div className="tl-thumb-fallback">{entryLabel}</div>
+                                      }
                                     />
                                   </div>
                                 );
@@ -1552,7 +1970,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                     <button
                       type="button"
                       className={`tl-facet-pill ${compFamilyFilter === 'all' ? 'is-active' : ''}`}
-                      onClick={() => setCompFamilyFilter('all')}
+                      onClick={() => startTransition(() => setCompFamilyFilter('all'))}
                     >
                       {copy.blocksTab.allFamilies}
                     </button>
@@ -1561,7 +1979,7 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                         key={famId}
                         type="button"
                         className={`tl-facet-pill ${compFamilyFilter === famId ? 'is-active' : ''}`}
-                        onClick={() => setCompFamilyFilter(famId)}
+                        onClick={() => startTransition(() => setCompFamilyFilter(famId))}
                       >
                         {formatFamilyDisplayName(famId, copy)}
                       </button>
@@ -1642,7 +2060,6 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       value={blockQuery}
                       onChange={(event) => {
                         setBlockQuery(event.target.value);
-                        setVisibleCount(BATCH_SIZE);
                       }}
                     />
                     <div className="tl-hot-terms">
@@ -1653,8 +2070,9 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                           type="button"
                           className={`tl-facet-pill ${blockQuery === term ? 'is-active' : ''}`}
                           onClick={() => {
-                            setBlockQuery(blockQuery === term ? '' : term);
-                            setVisibleCount(BATCH_SIZE);
+                            startTransition(() => {
+                              setBlockQuery(blockQuery === term ? '' : term);
+                            });
                           }}
                         >
                           {term}
@@ -1683,9 +2101,12 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       aria-expanded={facetsExpanded}
                       onClick={() => setFacetsExpanded((prev) => !prev)}
                     >
-                      {facetsExpanded
-                        ? copy.blocksTab.collapseFilters
-                        : copy.blocksTab.expandFilters}
+                      <FilterIcon size={14} />
+                      <span>
+                        {facetsExpanded
+                          ? copy.blocksTab.collapseFilters
+                          : copy.blocksTab.expandFilters}
+                      </span>
                     </button>
                   </div>
                 </div>
@@ -1701,9 +2122,10 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                           className={`tl-facet-pill ${familyFilter === 'all' ? 'is-active' : ''}`}
                           data-psb="tpl-family-all"
                           onClick={() => {
-                            setFamilyFilter('all');
-                            setFineCategory('all');
-                            setVisibleCount(BATCH_SIZE);
+                            startTransition(() => {
+                              setFamilyFilter('all');
+                              setFineCategory('all');
+                            });
                           }}
                         >
                           {copy.blocksTab.allFamilies}
@@ -1715,9 +2137,10 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                             className={`tl-facet-pill ${familyFilter === famId ? 'is-active' : ''}`}
                             data-psb={`tpl-family-${famId}`}
                             onClick={() => {
-                              setFamilyFilter(famId);
-                              setFineCategory('all');
-                              setVisibleCount(BATCH_SIZE);
+                              startTransition(() => {
+                                setFamilyFilter(famId);
+                                setFineCategory('all');
+                              });
                             }}
                           >
                             {formatFamilyDisplayName(famId, copy)}
@@ -1729,9 +2152,10 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                             className={`tl-facet-pill ${familyFilter === 'custom' ? 'is-active' : ''}`}
                             data-psb="tpl-family-custom"
                             onClick={() => {
-                              setFamilyFilter('custom');
-                              setFineCategory('all');
-                              setVisibleCount(BATCH_SIZE);
+                              startTransition(() => {
+                                setFamilyFilter('custom');
+                                setFineCategory('all');
+                              });
                             }}
                           >
                             {copy.blocksTab.customFamily} ({projectBlocks.length})
@@ -1751,9 +2175,10 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                             className={`tl-facet-pill ${majorCategory === cat ? 'is-active' : ''}`}
                             data-psb={`tpl-major-${cat}`}
                             onClick={() => {
-                              setMajorCategory(cat);
-                              setFineCategory('all');
-                              setVisibleCount(BATCH_SIZE);
+                              startTransition(() => {
+                                setMajorCategory(cat);
+                                setFineCategory('all');
+                              });
                             }}
                           >
                             <span>{copy.majors[cat]}</span>
@@ -1771,25 +2196,15 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       toggleDataPsb="tpl-fine-expand-toggle"
                       measureKey={`${uiLang}:${familyFilter}:${majorCategory}:${fineOptions.length}`}
                       activeKey={fineCategory}
-                      fluidIndicator={{
-                        mode: 'stretchy-pill',
-                        activeKey: fineCategory,
-                        activeSelector: '.tl-facet-pill.is-active',
-                        layoutKey: `${uiLang}:${familyFilter}:${majorCategory}:${fineOptions.length}`,
-                        disabled:
-                          loading ||
-                          loadError !== null ||
-                          activeTab !== 'blocks' ||
-                          !facetsExpanded,
-                      }}
                     >
                       <button
                         type="button"
                         className={`tl-facet-pill ${fineCategory === 'all' ? 'is-active' : ''}`}
                         data-psb="tpl-fine-all"
                         onClick={() => {
-                          setFineCategory('all');
-                          setVisibleCount(BATCH_SIZE);
+                          startTransition(() => {
+                            setFineCategory('all');
+                          });
                         }}
                       >
                         {copy.majors.all}
@@ -1801,8 +2216,9 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                           className={`tl-facet-pill ${fineCategory === opt.id ? 'is-active' : ''}`}
                           data-psb={`tpl-fine-${opt.id}`}
                           onClick={() => {
-                            setFineCategory(opt.id);
-                            setVisibleCount(BATCH_SIZE);
+                            startTransition(() => {
+                              setFineCategory(opt.id);
+                            });
                           }}
                         >
                           <span>{opt.label}</span>
@@ -1819,18 +2235,8 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                       toggleDataPsb="tpl-trait-expand-toggle"
                       measureKey={`${uiLang}:${prefs.favoriteIds.length}:${prefs.recentIds.length}`}
                       activeKey={`${photoTrait}:${onlyFavorites ? '1' : '0'}:${onlyRecent ? '1' : '0'}`}
+                      fluidActiveKey={photoTrait}
                       activeSelector='[data-psb^="tpl-trait-"].is-active'
-                      fluidIndicator={{
-                        mode: 'stretchy-pill',
-                        activeKey: photoTrait,
-                        activeSelector: '[data-psb^="tpl-trait-"].is-active',
-                        layoutKey: `${uiLang}:${prefs.favoriteIds.length}:${prefs.recentIds.length}`,
-                        disabled:
-                          loading ||
-                          loadError !== null ||
-                          activeTab !== 'blocks' ||
-                          !facetsExpanded,
-                      }}
                     >
                       {PHOTO_TRAITS.map((trait) => (
                         <button
@@ -1839,8 +2245,9 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                           className={`tl-facet-pill ${photoTrait === trait ? 'is-active' : ''}`}
                           data-psb={`tpl-trait-${trait}`}
                           onClick={() => {
-                            setPhotoTrait(trait);
-                            setVisibleCount(BATCH_SIZE);
+                            startTransition(() => {
+                              setPhotoTrait(trait);
+                            });
                           }}
                         >
                           {copy.traits[trait]}
@@ -1851,8 +2258,9 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                         className={`tl-facet-pill ${onlyFavorites ? 'is-active' : ''}`}
                         data-psb="tpl-filter-favorites"
                         onClick={() => {
-                          setOnlyFavorites((prev) => !prev);
-                          setVisibleCount(BATCH_SIZE);
+                          startTransition(() => {
+                            setOnlyFavorites((prev) => !prev);
+                          });
                         }}
                       >
                         {copy.blocksTab.favoritesChip} ({prefs.favoriteIds.length})
@@ -1862,8 +2270,9 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                         className={`tl-facet-pill ${onlyRecent ? 'is-active' : ''}`}
                         data-psb="tpl-filter-recent"
                         onClick={() => {
-                          setOnlyRecent((prev) => !prev);
-                          setVisibleCount(BATCH_SIZE);
+                          startTransition(() => {
+                            setOnlyRecent((prev) => !prev);
+                          });
                         }}
                       >
                         {copy.blocksTab.recentChip} ({prefs.recentIds.length})
@@ -1885,32 +2294,19 @@ export function TemplateLibraryPage(props: TemplateLibraryPageProps): ReactEleme
                   </button>
                 </div>
               ) : (
-                <>
-                  <div
-                    ref={blocksMasonryRef}
-                    className="tl-masonry"
-                    data-psb="tpl-blocks-masonry"
-                    data-cols={blockGeometry.columns}
-                  >
-                    {blockColumns.map((col, colIdx) => (
-                      <div key={colIdx} className="tl-masonry-col">
-                        {col.map((block) => renderBlockCard(block))}
-                      </div>
-                    ))}
-                  </div>
-                  {visibleCount < filteredBlocks.length ? (
-                    <div ref={loadMoreSentinelRef} className="tl-load-more-wrap">
-                      <button
-                        type="button"
-                        className="tl-btn tl-btn-secondary"
-                        data-psb="tpl-load-more"
-                        onClick={() => setVisibleCount((prev) => prev + BATCH_SIZE)}
-                      >
-                        {copy.blocksTab.loadMore} ({visibleCount}/{filteredBlocks.length})
-                      </button>
-                    </div>
-                  ) : null}
-                </>
+                <TemplateBlocksMasonry
+                  filteredBlocks={filteredBlocks}
+                  resetKey={blocksResetKey}
+                  tone={tone}
+                  uiLang={uiLang}
+                  favoriteSet={favoriteSet}
+                  isEffectiveReadOnly={isEffectiveReadOnly}
+                  client={client}
+                  copy={copy}
+                  onPreview={openBlockPreview}
+                  onToggleFavorite={handleToggleFavorite}
+                  onAddBlock={handleAddBlockToPage}
+                />
               )}
             </div>
           ) : null}

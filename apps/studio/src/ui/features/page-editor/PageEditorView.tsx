@@ -28,8 +28,10 @@ import type { ChangeEvent, MouseEvent, ReactElement } from 'react';
 import {
   AddressInput,
   Badge,
+  Checkbox,
   ChevronDownIcon,
   ConfirmDialog,
+  GripIcon,
   Menu,
   MoreHorizontalIcon,
   PageHeader,
@@ -38,7 +40,9 @@ import {
   SegmentedControl,
   Select,
   SideDialog,
+  Switch,
   Toast,
+  formatDateTime,
 } from '@psb/ui-kit';
 import type { PageHeaderBreadcrumb, SaveDockState } from '@psb/ui-kit';
 
@@ -479,10 +483,28 @@ export function PageEditorView(props: PageEditorViewProps): ReactElement {
 
   const exitPortal = (
     <TopbarPortal
+      center={
+        props.state.status === 'loading' ? (
+          <div
+            aria-hidden="true"
+            className="psb-editor-top-center psb-editor-top-placeholder"
+            data-psb="editor-loading-center-placeholder"
+          />
+        ) : undefined
+      }
       left={
         <a className="btn btn-sm" data-psb="editor-exit" href={routeToHash('project')}>
           {messages.app.exitEdit}
         </a>
+      }
+      rightSave={
+        props.state.status === 'loading' ? (
+          <div
+            aria-hidden="true"
+            className="psb-editor-top-save psb-editor-top-placeholder"
+            data-psb="editor-loading-save-placeholder"
+          />
+        ) : undefined
       }
     />
   );
@@ -1266,7 +1288,7 @@ function ModuleCanvas(props: {
                   setDragFrom(index);
                 }}
               >
-                ⠿
+                <GripIcon size={14} />
               </span>
               <span className="psb-builder-card-type">
                 {text.modulesSection.typeLabels[module.display.type]}
@@ -1603,7 +1625,7 @@ export function PreviewPane(props: {
         <div className="psb-builder-pending" data-testid="builder-preview-pending">
           <p className="psb-builder-pending-title">{text.pendingTitle}</p>
           <p className="psb-builder-pending-description">{text.pendingDescription}</p>
-          <a className="psb-button psb-button--primary" href={routeToHash('preview')}>
+          <a className="psb-button psb-button--secondary" href={routeToHash('preview')}>
             {text.goBuild}
           </a>
         </div>
@@ -1657,6 +1679,14 @@ function PageFields(props: {
 
   // —— S7 结构：父级 + 同级换位（直发路由）——
   const [settingsBusy, setSettingsBusy] = useState(false);
+  const settingsBusyRef = useRef(false);
+  const aliveRef = useRef(true);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
   const [structureError, setStructureError] = useState<PageSettingsWriteResult | null>(null);
   const [addressErrors, setAddressErrors] = useState<
     Readonly<Record<string, PageSettingsWriteResult>>
@@ -1690,42 +1720,69 @@ function PageFields(props: {
   const runStructure = async (
     input: Readonly<{ parentId?: string | null; order?: number }>,
   ): Promise<void> => {
-    if (settingsBusy) {
+    if (settingsBusyRef.current || settingsBusy) {
       return;
     }
+    settingsBusyRef.current = true;
     setSettingsBusy(true);
     setStructureError(null);
-    const result = await props.handlers.onPageStructureChange(input);
-    setSettingsBusy(false);
-    if (result.ok) {
-      setSavedNote(settings.structureSaved);
-    } else {
-      setStructureError(result);
+    try {
+      const result = await props.handlers.onPageStructureChange(input);
+      if (!aliveRef.current) return;
+      if (result.ok) {
+        setSavedNote(settings.structureSaved);
+      } else {
+        setStructureError(result);
+      }
+    } catch {
+      if (aliveRef.current) {
+        setStructureError({ ok: false, errorKind: 'internal' });
+      }
+    } finally {
+      settingsBusyRef.current = false;
+      if (aliveRef.current) {
+        setSettingsBusy(false);
+      }
     }
   };
 
   const runAddressSave = async (locale: string): Promise<void> => {
     const value = addressValueOf(locale);
-    if (settingsBusy) {
+    if (settingsBusyRef.current || settingsBusy) {
       return;
     }
+    settingsBusyRef.current = true;
     setSettingsBusy(true);
     setAddressErrors((current) => {
       const next = { ...current };
       delete next[locale];
       return next;
     });
-    const result = await props.handlers.onPageAddressSave(locale, value);
-    setSettingsBusy(false);
-    if (result.ok) {
-      setAddressDrafts((current) => {
-        const next = { ...current };
-        delete next[locale];
-        return next;
-      });
-      setSavedNote(settings.addressSaved);
-    } else {
-      setAddressErrors((current) => ({ ...current, [locale]: result }));
+    try {
+      const result = await props.handlers.onPageAddressSave(locale, value);
+      if (!aliveRef.current) return;
+      if (result.ok) {
+        setAddressDrafts((current) => {
+          const next = { ...current };
+          delete next[locale];
+          return next;
+        });
+        setSavedNote(settings.addressSaved);
+      } else {
+        setAddressErrors((current) => ({ ...current, [locale]: result }));
+      }
+    } catch {
+      if (aliveRef.current) {
+        setAddressErrors((current) => ({
+          ...current,
+          [locale]: { ok: false, errorKind: 'internal' },
+        }));
+      }
+    } finally {
+      settingsBusyRef.current = false;
+      if (aliveRef.current) {
+        setSettingsBusy(false);
+      }
     }
   };
 
@@ -1869,21 +1926,22 @@ function PageFields(props: {
       <div className="psb-builder-field" data-testid="page-settings-structure">
         <label htmlFor="page-settings-parent">{settings.parentLabel}</label>
         <Select
-          dataTestId="page-settings-parent"
+          ariaLabel={settings.parentLabel}
+          dataPsb="page-settings-parent"
           disabled={settingsBusy}
           id="page-settings-parent"
           onValueChange={(value) => {
-            void runStructure({ parentId: value === '' ? null : value });
+            void runStructure({ parentId: value === '__root__' ? null : value });
           }}
           options={[
-            { value: '', label: settings.parentRoot },
+            { value: '__root__', label: settings.parentRoot },
             ...parentOptions.map((page) => ({
               value: page.id,
               label: page.title.trim() || text.untitled,
             })),
           ]}
-          size="sm"
-          value={currentParentId === null ? '' : currentParentId}
+          testId="page-settings-parent"
+          value={currentParentId === null ? '__root__' : currentParentId}
         />
         <div className="psb-inline-row">
           <button
@@ -1932,16 +1990,14 @@ function PageFields(props: {
           </a>
         </span>
       </div>
-      <label className="psb-builder-check">
-        <input
-          type="checkbox"
+      <div className="psb-builder-check">
+        <Switch
           checked={props.draft.withdrawn}
-          onChange={(event: ChangeEvent<HTMLInputElement>) => {
-            props.handlers.onWithdrawnChange(event.currentTarget.checked);
-          }}
+          dataPsb="page-settings-withdrawn"
+          label={text.withdrawnLabel}
+          onCheckedChange={props.handlers.onWithdrawnChange}
         />
-        {text.withdrawnLabel}
-      </label>
+      </div>
       <p className="psb-builder-hint">{text.withdrawnHint}</p>
       <div className="psb-builder-field" data-testid="page-settings-addresses">
         <span className="psb-builder-field-label">{settings.addressSection}</span>
@@ -2173,7 +2229,8 @@ function SourceEditor(props: {
       <div className="psb-builder-field">
         <label htmlFor={`module-${props.index}-source-mode`}>{fields.source}</label>
         <Select
-          dataTestId={`module-${props.index}-source-mode`}
+          ariaLabel={fields.source}
+          dataPsb={`module-${props.index}-source-mode`}
           id={`module-${props.index}-source-mode`}
           onValueChange={(mode) => {
             if (mode === 'follow' || mode === 'fixed') {
@@ -2189,8 +2246,8 @@ function SourceEditor(props: {
             { value: 'fixed', label: text.sourceLabels.fixed },
           ]}
           placeholder={fields.chooseSource}
-          size="sm"
-          value={props.source?.mode ?? ''}
+          testId={`module-${props.index}-source-mode`}
+          value={props.source?.mode ?? null}
         />
       </div>
       {props.source?.mode === 'follow' ? (
@@ -2274,19 +2331,18 @@ function FollowSourceEditor(props: {
           </p>
         ) : null}
       </div>
-      <label className="psb-builder-check">
-        <input
-          type="checkbox"
-          data-testid={`module-${props.index}-follow-descendants`}
+      <div className="psb-builder-check">
+        <Switch
           checked={props.source.includeDescendants}
-          onChange={(event: ChangeEvent<HTMLInputElement>) => {
+          label={fields.includeDescendants}
+          onCheckedChange={(checked) => {
             props.handlers.onFollowSourceChange(props.index, {
-              includeDescendants: event.currentTarget.checked,
+              includeDescendants: checked,
             });
           }}
+          testId={`module-${props.index}-follow-descendants`}
         />
-        {fields.includeDescendants}
-      </label>
+      </div>
       <CollectionPickerDrawer
         open={pickerOpen}
         moduleIndex={props.index}
@@ -2433,7 +2489,7 @@ function WorkEntryRow(props: {
           props.onDragStart();
         }}
       >
-        ⠿
+        <GripIcon size={14} />
       </span>
       <button
         type="button"
@@ -2606,7 +2662,7 @@ function CatalogEntryEditor(props: {
             props.onEntryDragStart(entryIndex);
           }}
         >
-          ⠿
+          <GripIcon size={14} />
         </span>
         <button
           type="button"
@@ -2712,7 +2768,8 @@ function CatalogEntryEditor(props: {
       <div className="psb-builder-field">
         <label htmlFor={`${testPrefix}-target-kind`}>{fields.target}</label>
         <Select
-          dataTestId={`${testPrefix}-target-kind`}
+          ariaLabel={fields.target}
+          dataPsb={`${testPrefix}-target-kind`}
           id={`${testPrefix}-target-kind`}
           onValueChange={(kind) => {
             patch({
@@ -2732,7 +2789,7 @@ function CatalogEntryEditor(props: {
             },
             { value: 'missing', label: fields.targetKinds.missing },
           ]}
-          size="sm"
+          testId={`${testPrefix}-target-kind`}
           value={entry.target.kind}
         />
       </div>
@@ -2757,17 +2814,16 @@ function CatalogEntryEditor(props: {
           }}
         />
       ) : null}
-      <label className="psb-builder-check">
-        <input
-          type="checkbox"
-          data-testid={`${testPrefix}-show-count`}
+      <div className="psb-builder-check">
+        <Switch
           checked={entry.showCount}
-          onChange={(event: ChangeEvent<HTMLInputElement>) => {
-            patch({ showCount: event.currentTarget.checked });
+          label={fields.showCount}
+          onCheckedChange={(checked) => {
+            patch({ showCount: checked });
           }}
+          testId={`${testPrefix}-show-count`}
         />
-        {fields.showCount}
-      </label>
+      </div>
       <AssetPickerDrawer
         open={assetPickerOpen}
         testPrefix={testPrefix}
@@ -2798,9 +2854,13 @@ function PageTargetSelect(props: {
     <div className="psb-builder-field">
       <label htmlFor={`${props.testPrefix}-target-page`}>{fields.targetPage}</label>
       <Select
-        dataTestId={`${props.testPrefix}-target-page`}
+        ariaLabel={fields.targetPage}
+        dataPsb={`${props.testPrefix}-target-page`}
         id={`${props.testPrefix}-target-page`}
-        onValueChange={props.onChange}
+        invalid={!known}
+        onValueChange={(pageId) => {
+          props.onChange(pageId);
+        }}
         options={[
           ...(known
             ? []
@@ -2816,7 +2876,7 @@ function PageTargetSelect(props: {
             label: page.title === '' ? page.id : page.title,
           })),
         ]}
-        size="sm"
+        testId={`${props.testPrefix}-target-page`}
         value={props.target.pageId}
       />
     </div>
@@ -2835,10 +2895,12 @@ function SectionTargetSelect(props: {
     <div className="psb-builder-field">
       <label htmlFor={`${props.testPrefix}-target-section`}>{fields.targetSection}</label>
       <Select
-        dataTestId={`${props.testPrefix}-target-section`}
+        ariaLabel={fields.targetSection}
+        dataPsb={`${props.testPrefix}-target-section`}
         id={`${props.testPrefix}-target-section`}
-        onValueChange={(nextValue) => {
-          props.onChange(Number(nextValue));
+        invalid={!known}
+        onValueChange={(next) => {
+          props.onChange(Number(next));
         }}
         options={[
           ...(known
@@ -2857,7 +2919,7 @@ function SectionTargetSelect(props: {
             }),
           })),
         ]}
-        size="sm"
+        testId={`${props.testPrefix}-target-section`}
         value={String(props.target.index)}
       />
       {known ? null : (
@@ -2956,14 +3018,13 @@ export function WorkPickerGrid(props: {
                   data-in-list={inList ? 'true' : undefined}
                   aria-pressed={picked.includes(work.id)}
                 >
-                  <input
-                    type="checkbox"
-                    disabled={inList}
+                  <Checkbox
+                    ariaLabel={title}
                     checked={inList || picked.includes(work.id)}
-                    onChange={() => {
+                    disabled={inList}
+                    onCheckedChange={() => {
                       toggle(work.id);
                     }}
-                    aria-label={title}
                   />
                   <WorkThumb assetId={work.coverAssetId} size="grid" />
                   <span className="psb-picker-item-title">{title}</span>
@@ -2998,30 +3059,29 @@ export function WorkPickerGrid(props: {
         <div className="psb-builder-field" data-testid="picker-work-by-collection">
           <span className="psb-builder-field-label">{pickers.byCollection}</span>
           <Select
-            dataTestId="picker-work-collection"
-            label={pickers.byCollection}
-            onValueChange={setCollectionId}
+            ariaLabel={pickers.byCollection}
+            dataPsb="picker-work-collection"
+            onValueChange={(next) => {
+              setCollectionId(next === '__none__' ? '' : next);
+            }}
             options={[
-              { value: '', label: '—' },
+              { value: '__none__', label: '—' },
               ...props.collections.map((collection) => ({
                 value: collection.id,
                 label: collection.name,
               })),
             ]}
-            size="sm"
-            value={collectionId}
+            testId="picker-work-collection"
+            value={collectionId === '' ? '__none__' : collectionId}
           />
-          <label className="psb-builder-check">
-            <input
-              type="checkbox"
-              data-testid="picker-work-collection-descendants"
+          <div className="psb-builder-check">
+            <Switch
               checked={includeDescendants}
-              onChange={(event: ChangeEvent<HTMLInputElement>) => {
-                setIncludeDescendants(event.currentTarget.checked);
-              }}
+              label={text.fields.includeDescendants}
+              onCheckedChange={setIncludeDescendants}
+              testId="picker-work-collection-descendants"
             />
-            {text.fields.includeDescendants}
-          </label>
+          </div>
           <button
             type="button"
             className="psb-button psb-button--ghost"
@@ -3541,20 +3601,10 @@ function moduleMeta(module: PageModuleDraft): string {
   return parts.join(' · ');
 }
 
-/** 构建时间的本地展示（`YYYY-MM-DD HH:mm`）；解析不了就明说未知。 */
+/** 构建时间的本地展示（统一走 `@psb/ui-kit` `formatDateTime`，`YYYY-MM-DD HH:mm`）；解析不了就明说未知。 */
 function formatBuiltAt(value: string | null): string {
-  if (value === null) {
-    return messages.pages.preview.builtAtUnknown;
-  }
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    return messages.pages.preview.builtAtUnknown;
-  }
-  const pad = (part: number): string => String(part).padStart(2, '0');
-  return (
-    `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
-    `${pad(date.getHours())}:${pad(date.getMinutes())}`
-  );
+  const formatted = formatDateTime(value);
+  return formatted === '' ? messages.pages.preview.builtAtUnknown : formatted;
 }
 
 function BackLink(props: { label: string }): ReactElement {

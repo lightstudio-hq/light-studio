@@ -742,7 +742,7 @@ describe('SettingsPage', () => {
     );
     expect(html).toContain('data-psb="settings-page"');
     expect(html).toContain('class="settings-layout"');
-    expect(html).toContain('class="settings-nav"');
+    expect(html).toMatch(/class="settings-nav(?:\s|")/u);
     expect(html).toContain('id="settings-nav"');
     expect(html).toContain(messages.settings.siteCardTitle);
     expect(html).toContain('data-psb="blocks-style-section"');

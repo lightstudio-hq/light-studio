@@ -6,15 +6,29 @@
  * - Node/SSR 环境（单测）没有 window，`readCurrentRoute` 回默认入口；副作用都在 effect 里，
  *   初渲保持完整 `AppShell` + 加载态文案。
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactElement } from 'react';
 import {
+  AlertCircleIcon,
   AppShell,
   ArrowLeftIcon,
   BrandMark,
   ChevronDownIcon,
   ConfirmDialog,
+  EditViewIcon,
+  ESCAPE_LAYER_PRIORITY,
   EyeIcon,
+  FlowBoardIcon,
+  hasActiveEscapeLayers,
   InboxIcon,
   LogOutIcon,
   Menu,
@@ -22,11 +36,14 @@ import {
   NavIcon,
   PanelLeftIcon,
   ReadOnlyBanner,
+  RefreshIcon,
   SearchIcon,
   SunIcon,
   ThemeProvider,
+  Tooltip,
   TooltipProvider,
   readStoredTheme,
+  useEscapeLayer,
   useFluidTabIndicator,
 } from '@psb/ui-kit';
 import type { ThemeName } from '@psb/ui-kit';
@@ -38,6 +55,10 @@ import { DiagnosticsPanel, DiagnosticsTrigger } from './DiagnosticsPanel.js';
 import { neighborIdAfterDelete } from './focus-after-delete.js';
 import { LanguageSwitcher } from '../components/LanguageSwitcher.js';
 import { CommandPalette } from '../components/CommandPalette.js';
+import {
+  hasBlockingOverlayForCommandPalette,
+  hasOpenNativeDialog,
+} from '../components/command-palette-model.js';
 import {
   errorKindLabels,
   interpolate,
@@ -57,6 +78,7 @@ import {
   BEFORE_ROUTE_CHANGE,
   mediaRouteHash,
   pageEditorHash,
+  pagesBoardHash,
   readCurrentRoute,
   routeToHash,
   templateLibraryHash,
@@ -96,6 +118,7 @@ import { AiHubPage } from '../features/ai-hub/AiHubPage.js';
 import { getAiHubCopy } from '../features/ai-hub/ai-hub-copy.js';
 import { ImportPage } from '../features/import/ImportPage.js';
 import { PageEditorPage } from '../features/page-editor/PageEditorPage.js';
+import { EDITOR_COPY } from '../features/page-editor/block-editor-copy.js';
 import {
   attachEditorCatalogStateInvalidation,
   invalidateEditorCatalog,
@@ -277,7 +300,12 @@ interface CollabCopy {
   readonly unlockErrorPidAlive: string;
   readonly sseReconnecting: string;
   readonly sseDisconnected: string;
+  readonly networkOffline: string;
+  readonly loadErrorFallback: string;
   readonly retryBtn: string;
+  readonly retryNowBtn: string;
+  readonly openNavMenu: string;
+  readonly closeNavMenu: string;
 }
 
 const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
@@ -299,7 +327,12 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     unlockErrorPidAlive: '对应进程仍在运行，暂不能强制解除锁定',
     sseReconnecting: '实时连接已断开，正在重连…',
     sseDisconnected: '实时连接暂不可用',
+    networkOffline: '网络连接已断开，恢复在线后将自动重新同步',
+    loadErrorFallback: '服务暂时无响应或返回了异常状态，请检查服务后重试。',
     retryBtn: '重试',
+    retryNowBtn: '立即重试',
+    openNavMenu: '展开导航菜单',
+    closeNavMenu: '收起导航菜单',
   },
   'zh-TW': {
     pillIdle: '可編輯',
@@ -318,7 +351,12 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     unlockErrorPidAlive: '對應程序仍在執行，暫時無法強制解除鎖定',
     sseReconnecting: '即時連線已中斷，正在重新連線…',
     sseDisconnected: '即時連線暫時無法使用',
+    networkOffline: '網路連線已中斷，恢復連線後將自動重新同步',
+    loadErrorFallback: '服務暫時沒有回應或回傳異常狀態，請確認服務後重試。',
     retryBtn: '重試',
+    retryNowBtn: '立即重試',
+    openNavMenu: '展開導覽選單',
+    closeNavMenu: '收合導覽選單',
   },
   en: {
     pillIdle: 'Editable',
@@ -338,7 +376,12 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     unlockErrorPidAlive: 'The owning process is still running; cannot force unlock.',
     sseReconnecting: 'Live connection lost, reconnecting…',
     sseDisconnected: 'Live connection unavailable',
+    networkOffline: 'Network connection is offline. Changes will sync once back online.',
+    loadErrorFallback: 'The studio server returned an unexpected response. Please try again.',
     retryBtn: 'Retry',
+    retryNowBtn: 'Retry now',
+    openNavMenu: 'Open navigation menu',
+    closeNavMenu: 'Close navigation menu',
   },
   ja: {
     pillIdle: '編集可能',
@@ -358,9 +401,25 @@ const COLLAB_TEXT: Readonly<Record<Locale, CollabCopy>> = {
     unlockErrorPidAlive: '対象プロセスがまだ実行中のため、強制解除できません',
     sseReconnecting: 'リアルタイム接続が切断されました。再接続中…',
     sseDisconnected: 'リアルタイム接続を利用できません',
+    networkOffline: 'ネットワーク接続がオフラインです。再接続後に自動で同期されます',
+    loadErrorFallback:
+      'サーバーから応答がないか予期しないエラーが発生しました。再試行してください。',
     retryBtn: '再試行',
+    retryNowBtn: '今すぐ再試行',
+    openNavMenu: 'ナビゲーションメニューを開く',
+    closeNavMenu: 'ナビゲーションメニューを閉じる',
   },
 };
+
+function resolveErrorReason(errorKind: ErrorKind | undefined, lang: Locale): string {
+  if (errorKind !== undefined) {
+    const mapped = (errorKindLabels as Readonly<Record<string, string | undefined>>)[errorKind];
+    if (typeof mapped === 'string' && mapped.trim().length > 0) {
+      return mapped;
+    }
+  }
+  return pickText(COLLAB_TEXT, lang).loadErrorFallback;
+}
 
 const INITIAL_COLLAB_STATUS: CollabStatusView = {
   state: 'idle',
@@ -461,6 +520,16 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const [route, setRoute] = useState<AppRoute>(readCurrentRoute);
   const [theme, setTheme] = useState<ThemeName>(readStoredTheme);
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(readStoredSidebarCollapsed);
+  const [isNarrowViewport, setIsNarrowViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(max-width: 899.98px)').matches
+      : false,
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+  const [siteMenuOpen, setSiteMenuOpen] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+  );
   const [snapshot, setSnapshot] = useState<SnapshotState>({ status: 'loading' });
   const [timeline, setTimeline] = useState<TimelineBlock>({ status: 'loading' });
   const [diagnosticsRaw, setDiagnosticsRaw] = useState<readonly AppDiagnostic[]>([]);
@@ -481,6 +550,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const [siteMenuDesktopOnly, setSiteMenuDesktopOnly] = useState(false);
   const [collabStatus, setCollabStatus] = useState<CollabStatusView>(INITIAL_COLLAB_STATUS);
   const [collabRecovering, setCollabRecovering] = useState(false);
+  const collabRecoveringRef = useRef(false);
+  const buildStartingRef = useRef(false);
   const [collabRecoverError, setCollabRecoverError] = useState<string | null>(null);
   const [unlockConfirmOpen, setUnlockConfirmOpen] = useState(false);
   const [sseStatus, setSseStatus] = useState<'connected' | 'reconnecting' | 'disconnected'>(
@@ -495,6 +566,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const snapshotSeqRef = useRef(0);
   const collabSeqRef = useRef(0);
   const proposalSeqRef = useRef(0);
+  const checkSeqRef = useRef(0);
+  const previewSeqRef = useRef(0);
   const prevSseStatusRef = useRef<'connected' | 'reconnecting' | 'disconnected'>('connected');
   useEffect(() => {
     aliveRef.current = true;
@@ -507,7 +580,18 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState<boolean>(false);
   const [restoreRevision, setRestoreRevision] = useState<number>(0);
   const canOpenCommandPaletteRef = useRef<boolean>(false);
+  const commandPaletteOpenRef = useRef<boolean>(false);
   const proposalsClient = useMemo(() => createProposalsClient(), []);
+
+  useEffect(() => {
+    if (typeof document !== 'undefined') {
+      document.documentElement.lang = uiLang;
+    }
+  }, [uiLang]);
+
+  useEffect(() => {
+    commandPaletteOpenRef.current = commandPaletteOpen;
+  }, [commandPaletteOpen]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -517,7 +601,16 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       if (event.isComposing || !canOpenCommandPaletteRef.current) {
         return;
       }
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        if (hasOpenNativeDialog()) {
+          return;
+        }
+        if (
+          !commandPaletteOpenRef.current &&
+          (hasActiveEscapeLayers() || hasBlockingOverlayForCommandPalette())
+        ) {
+          return;
+        }
         event.preventDefault();
         setCommandPaletteOpen((prev) => !prev);
       }
@@ -527,6 +620,34 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       window.removeEventListener('keydown', onGlobalKeyDown);
     };
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const query = window.matchMedia('(max-width: 899.98px)');
+    const syncNarrow = (matches: boolean): void => {
+      setIsNarrowViewport(matches);
+      setMobileNavOpen(false);
+    };
+    syncNarrow(query.matches);
+    const onChange = (event: MediaQueryListEvent): void => {
+      syncNarrow(event.matches);
+    };
+    query.addEventListener('change', onChange);
+    return () => {
+      query.removeEventListener('change', onChange);
+    };
+  }, []);
+
+  useEscapeLayer(
+    isNarrowViewport && mobileNavOpen && route.page !== 'pages',
+    ESCAPE_LAYER_PRIORITY.drawer,
+    () => {
+      setMobileNavOpen(false);
+      return true;
+    },
+  );
 
   const imageStoreRef = useRef<ReturnType<typeof createImageStore> | null>(null);
   const clientRef = useRef<StudioClient | null>(null);
@@ -549,12 +670,17 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     snapshotSeqRef.current += 1;
     collabSeqRef.current += 1;
     proposalSeqRef.current += 1;
+    checkSeqRef.current += 1;
+    previewSeqRef.current += 1;
     buildTaskRef.current = null;
+    buildStartingRef.current = false;
+    collabRecoveringRef.current = false;
     setSnapshot({ status: 'loading' });
     setTimeline({ status: 'loading' });
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
+    setChecking(false);
     setProposalCount(0);
     setProposalsDrawerOpen(false);
     setCommandPaletteOpen(false);
@@ -644,9 +770,18 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         window.history.replaceState(window.history.state, '', event.oldURL);
         return;
       }
-      const next = readCurrentRoute();
-      setRoute(next);
+      setCommandPaletteOpen(false);
       setProposalsDrawerOpen(false);
+      setSiteMenuOpen(false);
+      setMobileNavOpen(false);
+      const next = readCurrentRoute();
+      if (next.page === 'media' && next.workId === null) {
+        startTransition(() => {
+          setRoute(next);
+        });
+      } else {
+        setRoute(next);
+      }
       if (next.page === 'pages' && next.pageId !== null) {
         setLastPageId(next.pageId);
       } else if (next.page !== 'pages') {
@@ -849,6 +984,33 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     return statePromise;
   }, [client, refreshCollabStatus, refreshProposalCount]);
 
+  const handleRetrySnapshot = useCallback((): void => {
+    setSnapshot({ status: 'loading' });
+    setTimeline({ status: 'loading' });
+    void fetchSnapshot();
+  }, [fetchSnapshot]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleOffline = (): void => {
+      setIsOnline(false);
+    };
+    const handleOnline = (): void => {
+      setIsOnline(true);
+      if (canAccessWorkspace) {
+        void fetchSnapshot();
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [canAccessWorkspace, fetchSnapshot]);
+
   const scheduleHotRefresh = useCallback(
     (dispatchLockEvent: boolean): void => {
       if (dispatchLockEvent && typeof window !== 'undefined') {
@@ -938,10 +1100,11 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   );
 
   const executeRecoverCollab = useCallback((): void => {
-    if (collabRecovering || !collabStatus.safeToForceUnlock) {
+    if (collabRecovering || collabRecoveringRef.current || !collabStatus.safeToForceUnlock) {
       return;
     }
     const copy = pickText(COLLAB_TEXT, uiLang);
+    collabRecoveringRef.current = true;
     setCollabRecoverError(null);
     setCollabRecovering(true);
     void forceUnlockCollab()
@@ -979,6 +1142,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         refreshCollabStatus();
       })
       .finally(() => {
+        collabRecoveringRef.current = false;
         if (aliveRef.current) {
           setCollabRecovering(false);
         }
@@ -1058,7 +1222,16 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   }, [client, isV2ProjectReady, projectRoot]);
 
   const refreshPreview = useCallback((): void => {
-    void client.probePreview(previewLocale).then(setPreview);
+    const seq = ++previewSeqRef.current;
+    void client
+      .probePreview(previewLocale)
+      .then((result) => {
+        if (!aliveRef.current || seq !== previewSeqRef.current) {
+          return;
+        }
+        setPreview(result);
+      })
+      .catch(() => undefined);
   }, [client, previewLocale]);
 
   const hasTransientProcessLock =
@@ -1092,16 +1265,28 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     if (!canAccessWorkspace) {
       return;
     }
+    let effectAlive = true;
     if (authBoot.runtimeMode === 'desktop') {
       const autoOpenRoot: string = import.meta.env.VITE_STUDIO_PROJECT ?? '';
       if (autoOpenRoot.length > 0) {
-        void client.open(autoOpenRoot).then((result) => {
-          if (result.ok) {
-            void fetchSnapshot();
-          } else {
-            setSnapshot({ status: 'error', errorKind: result.errorKind });
-          }
-        });
+        void client
+          .open(autoOpenRoot)
+          .then((result) => {
+            if (!effectAlive || !aliveRef.current) {
+              return;
+            }
+            if (result.ok) {
+              void fetchSnapshot();
+            } else {
+              setSnapshot({ status: 'error', errorKind: result.errorKind });
+            }
+          })
+          .catch(() => {
+            if (!effectAlive || !aliveRef.current) {
+              return;
+            }
+            setSnapshot({ status: 'error', errorKind: 'env' });
+          });
       } else {
         void fetchSnapshot();
       }
@@ -1169,6 +1354,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         }
         if (event.type === 'task.done' || event.type === 'preview.ready') {
           buildTaskRef.current = null;
+          buildStartingRef.current = false;
         }
         setBuild((previous) => reduceBuildEvent(previous, event));
       },
@@ -1199,6 +1385,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       (res.precondition?.reason === 'not-found' || res.reason === 'not-found')
                     ) {
                       buildTaskRef.current = null;
+                      buildStartingRef.current = false;
                       setBuild(initialBuildView);
                     }
                     return;
@@ -1206,10 +1393,12 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                   const info = res.value;
                   if (info.status === 'done' && info.ok !== false) {
                     buildTaskRef.current = null;
+                    buildStartingRef.current = false;
                     setBuild({ status: 'done', buildId: info.buildId ?? null });
                     refreshPreview();
                   } else if (info.status === 'failed' || info.ok === false) {
                     buildTaskRef.current = null;
+                    buildStartingRef.current = false;
                     setBuild({ status: 'failed', errorKind: info.errorKind ?? 'internal' });
                   } else if (info.status === 'running' || info.status === 'queued') {
                     setBuild({
@@ -1228,6 +1417,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     );
 
     return () => {
+      effectAlive = false;
       unsubscribe();
     };
   }, [
@@ -1411,9 +1601,10 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   }, [lastPageId, snapshot]);
 
   const buildPreview = useCallback(() => {
-    if (!canStartBuild(build)) {
+    if (!canStartBuild(build) || buildStartingRef.current) {
       return;
     }
+    buildStartingRef.current = true;
     const started: NonNullable<typeof buildTaskRef.current> = { id: null, events: [] };
     buildTaskRef.current = started;
     const queued: BuildViewState = { status: 'running', phase: 'queued', done: 0, total: 1 };
@@ -1421,8 +1612,13 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     void client
       .buildPreview()
       .then((result) => {
+        if (!aliveRef.current || buildTaskRef.current !== started) {
+          buildStartingRef.current = false;
+          return;
+        }
         if (!result.ok) {
           buildTaskRef.current = null;
+          buildStartingRef.current = false;
           setBuild({ status: 'failed', errorKind: result.errorKind });
           return;
         }
@@ -1441,29 +1637,48 @@ export function StudioApp(props: StudioAppProps): ReactElement {
             buffered.some((event) => event.type === 'task.done' && event.taskId === id))
         ) {
           buildTaskRef.current = null;
+          buildStartingRef.current = false;
         }
         setBuild(resolved);
         refreshPreview();
       })
       .catch(() => {
+        if (!aliveRef.current || buildTaskRef.current !== started) {
+          buildStartingRef.current = false;
+          return;
+        }
         buildTaskRef.current = null;
+        buildStartingRef.current = false;
         setBuild({ status: 'failed', errorKind: 'env' });
       });
   }, [build, client, refreshPreview]);
 
   const runCheck = useCallback(() => {
+    const seq = ++checkSeqRef.current;
     setChecking(true);
-    void client.runCheck('save').then((result) => {
-      setChecking(false);
-      if (result.ok) {
-        setCheckError(null);
-        setHasChecked(true);
-        const diagnostics: readonly AppDiagnostic[] = result.value.report.diagnostics ?? [];
-        setDiagnosticsRaw(diagnostics);
-      } else {
-        setCheckError(result.errorKind);
-      }
-    });
+    void client
+      .runCheck('save')
+      .then((result) => {
+        if (!aliveRef.current || seq !== checkSeqRef.current) {
+          return;
+        }
+        setChecking(false);
+        if (result.ok) {
+          setCheckError(null);
+          setHasChecked(true);
+          const diagnostics: readonly AppDiagnostic[] = result.value.report.diagnostics ?? [];
+          setDiagnosticsRaw(diagnostics);
+        } else {
+          setCheckError(result.errorKind);
+        }
+      })
+      .catch(() => {
+        if (!aliveRef.current || seq !== checkSeqRef.current) {
+          return;
+        }
+        setChecking(false);
+        setCheckError('env');
+      });
   }, [client]);
 
   const saveProject = useCallback(
@@ -1487,19 +1702,33 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const handleMediaTabChange = useCallback((tab: MediaTab): void => {
     navigateHash(mediaRouteHash(tab));
   }, []);
+  const handleWorkSaved = useCallback((): void => {
+    void fetchSnapshot();
+  }, [fetchSnapshot]);
+  const handleOpenProposals = useCallback((): void => {
+    setProposalsDrawerOpen(true);
+  }, []);
+  const deferredSidebarCollapsed = useDeferredValue(sidebarCollapsed);
+  const mainAreaSidebarCollapsed = route.page === 'settings' ? deferredSidebarCollapsed : false;
   const toggleTheme = useCallback((): void => {
     setTheme((previous) => (previous === 'dark' ? 'light' : 'dark'));
   }, []);
   const toggleSidebar = useCallback((): void => {
+    if (isNarrowViewport) {
+      setMobileNavOpen((previous) => !previous);
+      return;
+    }
     setSidebarCollapsed((previous) => {
       const next = !previous;
       writeStoredSidebarCollapsed(next);
       return next;
     });
-  }, []);
+  }, [isNarrowViewport]);
 
   useEffect(() => {
-    void desktopBridge()?.setWindowTheme?.(theme);
+    void desktopBridge()
+      ?.setWindowTheme?.(theme)
+      .catch(() => undefined);
   }, [theme]);
 
   useEffect(() => {
@@ -1517,6 +1746,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   }, []);
 
   const [worksFocusId, setWorksFocusId] = useState<string | null | undefined>(undefined);
+  const handleWorksFocused = useCallback((): void => {
+    setWorksFocusId(undefined);
+  }, []);
   const handleDissolved = useCallback(
     (workId: string): void => {
       const ids =
@@ -1545,10 +1777,14 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     void bridge
       .getRecentProjects()
       .then((entries) => {
-        setRecentProjects(entries);
+        if (aliveRef.current) {
+          setRecentProjects(entries);
+        }
       })
       .catch(() => {
-        setRecentProjects([]);
+        if (aliveRef.current) {
+          setRecentProjects([]);
+        }
       });
   }, []);
 
@@ -1562,11 +1798,17 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       bridge.switchProject !== undefined
         ? bridge.switchProject(targetRoot)
         : bridge.openProject(targetRoot);
-    void call.then((result) => {
-      if (!result.ok) {
-        setSiteMenuDesktopOnly(true);
-      }
-    });
+    void call
+      .then((result) => {
+        if (aliveRef.current && !result.ok) {
+          setSiteMenuDesktopOnly(true);
+        }
+      })
+      .catch(() => {
+        if (aliveRef.current) {
+          setSiteMenuDesktopOnly(true);
+        }
+      });
   }, []);
 
   const handleOpenOtherSite = useCallback((): void => {
@@ -1638,11 +1880,15 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     imageStore.clear();
     invalidateEditorCatalog(client);
     markPreviewStale();
+    checkSeqRef.current += 1;
+    previewSeqRef.current += 1;
     buildTaskRef.current = null;
+    buildStartingRef.current = false;
     setBuild(initialBuildView);
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
+    setChecking(false);
     setPreview({ state: 'unknown' });
     setRestoreRevision((prev) => prev + 1);
     void fetchSnapshot();
@@ -1714,6 +1960,29 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   const isServerMode = authBoot.runtimeMode === 'server';
   const isDesktop = !isServerMode && desktopBridge() !== undefined;
   const isEditorRoute = route.page === 'pages';
+  const collabCopy = pickText(COLLAB_TEXT, uiLang);
+  const effectiveSidebarCollapsed = isNarrowViewport ? mobileNavOpen : sidebarCollapsed;
+  const sidebarToggleLabel = isNarrowViewport
+    ? mobileNavOpen
+      ? collabCopy.closeNavMenu
+      : collabCopy.openNavMenu
+    : sidebarCollapsed
+      ? messages.topbar.expandSidebar
+      : messages.topbar.collapseSidebar;
+  const handleSelectEditMode = useCallback((): void => {
+    if (route.page === 'pages' && route.pageView === 'board') {
+      navigateHash(lastPageId !== null ? pageEditorHash(lastPageId) : routeToHash('pages'));
+      return;
+    }
+    setEditorPreviewSession((previous) =>
+      previous.previewMode ? { ...previous, previewMode: false } : previous,
+    );
+  }, [lastPageId, route]);
+  const handleSelectBoardMode = useCallback((): void => {
+    if (route.page !== 'pages' || route.pageView !== 'board') {
+      navigateHash(pagesBoardHash());
+    }
+  }, [route]);
   const showAuthError = authBoot.status === 'error';
   const showAuthGate =
     authBoot.status === 'ready' &&
@@ -1724,13 +1993,12 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     authBoot.authMode === 'server-session' &&
     authBoot.authenticated &&
     !authBoot.projectInitialized;
-  const collabCopy = pickText(COLLAB_TEXT, uiLang);
   const collabPillTone =
     collabStatus.state === 'crashed'
       ? 'danger'
       : collabStatus.state === 'locked'
         ? 'warning'
-        : 'success';
+        : 'neutral';
   const collabPillLabel =
     collabStatus.state === 'crashed'
       ? collabCopy.pillCrashed
@@ -1804,35 +2072,31 @@ export function StudioApp(props: StudioAppProps): ReactElement {
             <TooltipProvider>
               {showAuthError ? (
                 <div
-                  className="psb-auth-error"
+                  className="psb-auth-error psb-state-error-shell"
                   data-psb="auth-boot-error"
                   role="alert"
-                  style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '12px',
-                    minHeight: '100vh',
-                    padding: '24px',
-                  }}
                 >
-                  <p>
-                    {messages.app.loadFailed}
-                    {messages.app.colon}
-                    {errorKindLabels[authBoot.errorKind ?? 'env']}
-                  </p>
-                  <button
-                    className="btn btn-primary btn-sm"
-                    data-psb="auth-boot-retry"
-                    onClick={() => {
-                      setAuthBoot((prev) => ({ ...prev, status: 'checking' }));
-                      setAuthBootRetrySeq((seq) => seq + 1);
-                    }}
-                    type="button"
-                  >
-                    {collabCopy.retryBtn}
-                  </button>
+                  <div className="psb-state-error-card">
+                    <span aria-hidden="true" className="psb-state-error-icon">
+                      <AlertCircleIcon size={20} />
+                    </span>
+                    <h2 className="psb-state-error-title">{messages.app.loadFailed}</h2>
+                    <p className="psb-state-error-desc">
+                      {resolveErrorReason(authBoot.errorKind ?? 'env', uiLang)}
+                    </p>
+                    <button
+                      className="btn btn-primary btn-with-icon"
+                      data-psb="auth-boot-retry"
+                      onClick={() => {
+                        setAuthBoot((prev) => ({ ...prev, status: 'checking' }));
+                        setAuthBootRetrySeq((seq) => seq + 1);
+                      }}
+                      type="button"
+                    >
+                      <RefreshIcon size={16} />
+                      <span>{collabCopy.retryNowBtn}</span>
+                    </button>
+                  </div>
                 </div>
               ) : showAuthGate ? (
                 <AuthGate
@@ -1864,7 +2128,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                   editorMode={isEditorRoute}
                   flush
                   overlayDrawer
-                  sidebarCollapsed={sidebarCollapsed}
+                  sidebarCollapsed={effectiveSidebarCollapsed}
                   skipLabel={messages.app.skipToMain}
                   topbar={
                     <>
@@ -1874,41 +2138,41 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                         </span>
                         {isEditorRoute ? null : (
                           <>
-                            <button
-                              aria-label={
-                                sidebarCollapsed
-                                  ? messages.topbar.expandSidebar
-                                  : messages.topbar.collapseSidebar
-                              }
-                              aria-pressed={sidebarCollapsed}
-                              className="psb-topbar-icon-btn icon-btn"
-                              data-psb="sidebar-toggle"
-                              onClick={toggleSidebar}
-                              title={
-                                sidebarCollapsed
-                                  ? messages.topbar.expandSidebar
-                                  : messages.topbar.collapseSidebar
-                              }
-                              type="button"
-                            >
-                              <PanelLeftIcon size={16} />
-                            </button>
+                            <Tooltip content={sidebarToggleLabel}>
+                              <button
+                                aria-label={sidebarToggleLabel}
+                                aria-pressed={effectiveSidebarCollapsed}
+                                className="psb-topbar-icon-btn icon-btn"
+                                data-psb="sidebar-toggle"
+                                onClick={toggleSidebar}
+                                type="button"
+                              >
+                                <PanelLeftIcon size={16} />
+                              </button>
+                            </Tooltip>
                             {isServerMode ? (
-                              <span className="psb-topbar-site-label" data-psb="topbar-site-label">
+                              <span
+                                className="psb-topbar-site-label"
+                                data-psb="topbar-site-label"
+                                title={siteTitle}
+                              >
                                 <span className="psb-topbar-site-name">{siteTitle}</span>
                               </span>
                             ) : (
                               <Menu.Root
                                 onOpenChange={(open) => {
+                                  setSiteMenuOpen(open);
                                   if (open) {
                                     loadRecentProjects();
                                   }
                                 }}
+                                open={siteMenuOpen}
                               >
                                 <Menu.Trigger
                                   aria-label={messages.topbar.siteMenuLabel}
                                   className="psb-topbar-site-trigger"
                                   data-psb="topbar-site-trigger"
+                                  title={siteTitle}
                                 >
                                   <span className="psb-topbar-site-name">{siteTitle}</span>
                                   <ChevronDownIcon size={14} />
@@ -2013,48 +2277,59 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       </div>
 
                       <div className="psb-topbar-center">
+                        {isEditorRoute ? (
+                          <EditorModeTabs
+                            activeMode={route.pageView === 'board' ? 'board' : 'edit'}
+                            onSelectBoard={handleSelectBoardMode}
+                            onSelectEdit={handleSelectEditMode}
+                          />
+                        ) : null}
                         <div className="psb-topbar-slot" id="psb-topbar-center-slot" />
                       </div>
 
                       <div className="psb-topbar-right">
                         <div className="psb-topbar-slot" id="psb-topbar-right-save-slot" />
                         {topbarCollabSlot}
-                        <button
-                          aria-label={pickText(CMDK_TRIGGER_TEXT, uiLang)}
-                          className="psb-topbar-cmdk-btn"
-                          data-psb="topbar-cmdk-trigger"
-                          disabled={!canOpenCommandPalette}
-                          onClick={() => {
-                            if (canOpenCommandPalette) {
-                              setCommandPaletteOpen(true);
-                            }
-                          }}
-                          title={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} ${cmdkShortcut}`}
-                          type="button"
-                        >
-                          <SearchIcon size={16} />
-                          <span className="num">{cmdkShortcut}</span>
-                        </button>
+                        <Tooltip content={`${pickText(CMDK_TRIGGER_TEXT, uiLang)} ${cmdkShortcut}`}>
+                          <button
+                            aria-label={pickText(CMDK_TRIGGER_TEXT, uiLang)}
+                            className="psb-topbar-cmdk-btn"
+                            data-psb="topbar-cmdk-trigger"
+                            disabled={!canOpenCommandPalette}
+                            onClick={() => {
+                              if (canOpenCommandPalette) {
+                                setCommandPaletteOpen(true);
+                              }
+                            }}
+                            type="button"
+                          >
+                            <SearchIcon size={16} />
+                            <span className="num">{cmdkShortcut}</span>
+                          </button>
+                        </Tooltip>
                         <LanguageSwitcher variant="menu" />
-                        <button
-                          aria-label={
+                        <Tooltip
+                          content={
                             theme === 'dark'
                               ? messages.topbar.themeToLight
                               : messages.topbar.themeToDark
                           }
-                          className="psb-topbar-icon-btn icon-btn"
-                          data-psb="theme-toggle"
-                          data-theme-mode={theme}
-                          onClick={toggleTheme}
-                          title={
-                            theme === 'dark'
-                              ? messages.topbar.themeToLight
-                              : messages.topbar.themeToDark
-                          }
-                          type="button"
                         >
-                          {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
-                        </button>
+                          <button
+                            aria-label={
+                              theme === 'dark'
+                                ? messages.topbar.themeToLight
+                                : messages.topbar.themeToDark
+                            }
+                            className="psb-topbar-icon-btn icon-btn"
+                            data-psb="theme-toggle"
+                            data-theme-mode={theme}
+                            onClick={toggleTheme}
+                            type="button"
+                          >
+                            {theme === 'dark' ? <SunIcon size={16} /> : <MoonIcon size={16} />}
+                          </button>
+                        </Tooltip>
                         <DiagnosticsTrigger
                           checkError={checkError !== null}
                           checking={checking}
@@ -2064,41 +2339,48 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                           open={drawerOpen}
                           variant="topbar"
                         />
-                        <button
-                          aria-label={messages.topbar.previewShortcut}
-                          className="psb-topbar-icon-btn icon-btn"
-                          data-psb="topbar-preview"
-                          onClick={() => {
-                            navigateHash(routeToHash('preview'));
-                          }}
-                          title={messages.topbar.previewShortcut}
-                          type="button"
-                        >
-                          <EyeIcon size={16} />
-                          <span className="psb-sr-only">{messages.topbar.previewShortcut}</span>
-                        </button>
-                        {isServerMode && authBoot.authenticated ? (
+                        <Tooltip content={messages.topbar.previewShortcut}>
                           <button
-                            aria-label={messages.topbar.logout}
+                            aria-label={messages.topbar.previewShortcut}
                             className="psb-topbar-icon-btn icon-btn"
-                            data-psb="topbar-logout"
+                            data-psb="topbar-preview"
                             onClick={() => {
-                              void handleLogout();
+                              navigateHash(routeToHash('preview'));
                             }}
-                            title={messages.topbar.logout}
                             type="button"
                           >
-                            <LogOutIcon size={16} />
-                            <span className="psb-sr-only">{messages.topbar.logout}</span>
+                            <EyeIcon size={16} />
+                            <span className="psb-sr-only">{messages.topbar.previewShortcut}</span>
                           </button>
+                        </Tooltip>
+                        {isServerMode && authBoot.authenticated ? (
+                          <Tooltip content={messages.topbar.logout}>
+                            <button
+                              aria-label={messages.topbar.logout}
+                              className="psb-topbar-icon-btn icon-btn"
+                              data-psb="topbar-logout"
+                              onClick={() => {
+                                void handleLogout();
+                              }}
+                              type="button"
+                            >
+                              <LogOutIcon size={16} />
+                              <span className="psb-sr-only">{messages.topbar.logout}</span>
+                            </button>
+                          </Tooltip>
                         ) : null}
                       </div>
                     </>
                   }
                   nav={
                     <NavList
+                      onItemNavigate={() => {
+                        if (isNarrowViewport) {
+                          setMobileNavOpen(false);
+                        }
+                      }}
                       route={route.page}
-                      sidebarCollapsed={sidebarCollapsed}
+                      sidebarCollapsed={!isNarrowViewport && sidebarCollapsed}
                       proposalCount={proposalCount}
                       proposalsNavSlot={proposalsNavSlot}
                     />
@@ -2108,6 +2390,8 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       route={route}
                       client={client}
                       snapshot={snapshot}
+                      isOnline={isOnline}
+                      onRetrySnapshot={handleRetrySnapshot}
                       collabStatus={collabStatus}
                       collabRecovering={collabRecovering}
                       collabRecoverError={collabRecoverError}
@@ -2119,16 +2403,12 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       timeline={timeline}
                       saveProject={saveProject}
                       onImported={fetchSnapshot}
-                      onWorkSaved={() => {
-                        void fetchSnapshot();
-                      }}
+                      onWorkSaved={handleWorkSaved}
                       onOpenWork={openWork}
                       onMediaTabChange={handleMediaTabChange}
                       onDissolved={handleDissolved}
                       worksFocusId={worksFocusId}
-                      onWorksFocused={() => {
-                        setWorksFocusId(undefined);
-                      }}
+                      onWorksFocused={handleWorksFocused}
                       previewLocale={previewLocale}
                       preview={preview}
                       build={build}
@@ -2138,9 +2418,9 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                       restoreRevision={restoreRevision}
                       theme={theme}
                       onThemeChange={setTheme}
-                      sidebarCollapsed={sidebarCollapsed}
+                      sidebarCollapsed={mainAreaSidebarCollapsed}
                       onToggleSidebar={toggleSidebar}
-                      onOpenProposals={() => setProposalsDrawerOpen(true)}
+                      onOpenProposals={handleOpenProposals}
                     />
                   }
                   drawerOpen={drawerOpen}
@@ -2154,7 +2434,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                         <p className="psb-drawer-error" role="alert">
                           {messages.app.loadFailed}
                           {messages.app.colon}
-                          {errorKindLabels[checkError]}
+                          {resolveErrorReason(checkError, uiLang)}
                         </p>
                       )}
                       <DiagnosticsPanel
@@ -2167,6 +2447,16 @@ export function StudioApp(props: StudioAppProps): ReactElement {
                   }
                 />
               )}
+              {isNarrowViewport && mobileNavOpen && !isEditorRoute && canAccessWorkspace ? (
+                <div
+                  aria-hidden="true"
+                  className="psb-mobile-nav-backdrop"
+                  data-psb="mobile-nav-backdrop"
+                  onClick={() => {
+                    setMobileNavOpen(false);
+                  }}
+                />
+              ) : null}
               {proposalsDrawerMount}
               <ConfirmDialog
                 cancelLabel={collabCopy.remoteUnlockCancel}
@@ -2208,11 +2498,62 @@ export function StudioApp(props: StudioAppProps): ReactElement {
   );
 }
 
+function EditorModeTabs(props: {
+  readonly activeMode: 'edit' | 'board';
+  readonly onSelectEdit: () => void;
+  readonly onSelectBoard: () => void;
+}): ReactElement {
+  const uiLang = useUiLanguage();
+  const ui = EDITOR_COPY[uiLang];
+  const modeTabsFluid = useFluidTabIndicator<HTMLDivElement>({
+    mode: 'stretchy-pill',
+    activeKey: props.activeMode,
+    radius: 8,
+    layoutKey: uiLang,
+  });
+
+  return (
+    <div
+      {...modeTabsFluid.railProps}
+      aria-label={messages.pages.builder.modeLabel}
+      className="ed-mode-tabs psb-persistent-mode-tabs"
+      data-psb="board-mode-tabs"
+      id="ed-mode-tabs"
+      role="tablist"
+    >
+      {modeTabsFluid.indicator}
+      <button
+        aria-selected={props.activeMode === 'edit'}
+        className="ed-mode-btn"
+        data-psb="editor-mode-edit"
+        onClick={props.onSelectEdit}
+        role="tab"
+        type="button"
+      >
+        <EditViewIcon size={14} />
+        <span>{ui.modeEdit}</span>
+      </button>
+      <button
+        aria-selected={props.activeMode === 'board'}
+        className="ed-mode-btn"
+        data-psb="editor-mode-board"
+        onClick={props.onSelectBoard}
+        role="tab"
+        type="button"
+      >
+        <FlowBoardIcon size={14} />
+        <span>{ui.modeBoard}</span>
+      </button>
+    </div>
+  );
+}
+
 function NavList(props: {
   route: RouteId;
   sidebarCollapsed: boolean;
   proposalCount?: number;
   proposalsNavSlot?: ReactElement | null;
+  onItemNavigate?: () => void;
 }): ReactElement {
   const uiLang = useUiLanguage();
   const aiNavLabel = getAiHubCopy(uiLang).navLabel;
@@ -2222,8 +2563,8 @@ function NavList(props: {
     mode: 'stretchy-pill',
     activeKey: props.route,
     orientation: 'vertical',
-    radius: 11,
-    maxStretchPx: 96,
+    radius: 8,
+    maxStretchPx: 18,
     activeSelector: '.psb-nav-item[aria-current="page"]',
     layoutKey: `${props.sidebarCollapsed ? '1' : '0'}:${uiLang}:${showProposalSlot ? '1' : '0'}`,
   });
@@ -2249,19 +2590,21 @@ function NavList(props: {
                       : messages.nav[item.id];
                 return (
                   <li key={item.id}>
-                    <a
-                      aria-current={props.route === item.id ? 'page' : undefined}
-                      className={
-                        item.emphasis === 'publish'
-                          ? 'psb-nav-item psb-nav-item--publish'
-                          : 'psb-nav-item'
-                      }
-                      href={routeToHash(item.id)}
-                      title={label}
-                    >
-                      <NavIcon active={props.route === item.id} name={item.icon} />
-                      <span className="psb-nav-label">{label}</span>
-                    </a>
+                    <Tooltip content={label} disabled={!props.sidebarCollapsed} side="right">
+                      <a
+                        aria-current={props.route === item.id ? 'page' : undefined}
+                        className={
+                          item.emphasis === 'publish'
+                            ? 'psb-nav-item psb-nav-item--publish'
+                            : 'psb-nav-item'
+                        }
+                        href={routeToHash(item.id)}
+                        onClick={props.onItemNavigate}
+                      >
+                        <NavIcon active={props.route === item.id} name={item.icon} />
+                        <span className="psb-nav-label">{label}</span>
+                      </a>
+                    </Tooltip>
                   </li>
                 );
               })}
@@ -2274,10 +2617,12 @@ function NavList(props: {
   );
 }
 
-function MainArea(props: {
+const MainArea = memo(function MainArea(props: {
   route: AppRoute;
   client: StudioClient;
   snapshot: SnapshotState;
+  isOnline: boolean;
+  onRetrySnapshot: () => void;
   collabStatus: CollabStatusView;
   collabRecovering: boolean;
   collabRecoverError: string | null;
@@ -2311,6 +2656,14 @@ function MainArea(props: {
   const uiLang = useUiLanguage();
   const [creatingStarterPage, setCreatingStarterPage] = useState(false);
   const [starterPageError, setStarterPageError] = useState<string | null>(null);
+  const creatingStarterPageRef = useRef(false);
+  const mainAliveRef = useRef(true);
+  useEffect(() => {
+    mainAliveRef.current = true;
+    return () => {
+      mainAliveRef.current = false;
+    };
+  }, []);
   if (props.snapshot.status === 'loading') {
     return (
       <div className="psb-editor-page psb-editor-page--loading">
@@ -2321,42 +2674,52 @@ function MainArea(props: {
       </div>
     );
   }
+  const collabCopy = pickText(COLLAB_TEXT, uiLang);
   if (props.snapshot.status === 'error') {
     return (
-      <p role="alert">
-        {messages.app.loadFailed}
-        {messages.app.colon}
-        {errorKindLabels[props.snapshot.errorKind]}
-      </p>
+      <div className="psb-state-error-shell" data-psb="snapshot-load-error" role="alert">
+        <div className="psb-state-error-card">
+          <span aria-hidden="true" className="psb-state-error-icon">
+            <AlertCircleIcon size={20} />
+          </span>
+          <h2 className="psb-state-error-title">{messages.app.loadFailed}</h2>
+          <p className="psb-state-error-desc">
+            {resolveErrorReason(props.snapshot.errorKind, uiLang)}
+          </p>
+          <button
+            className="btn btn-primary btn-with-icon"
+            data-psb="snapshot-retry-btn"
+            onClick={props.onRetrySnapshot}
+            type="button"
+          >
+            <RefreshIcon size={16} />
+            <span>{collabCopy.retryNowBtn}</span>
+          </button>
+        </div>
+      </div>
     );
   }
-  const collabCopy = pickText(COLLAB_TEXT, uiLang);
   const data = props.snapshot.data;
   const isAiTakeoverLocked =
     data.lock !== null ||
     data.lockUnreadable === true ||
     (data.problems ?? []).some((problem) => problem.path === '.lock') ||
     props.collabStatus.state !== 'idle';
+  const effectiveNetState = !props.isOnline ? 'offline' : props.sseStatus;
   const sseBanner =
-    props.sseStatus === 'connected' ? null : (
+    effectiveNetState === 'connected' ? null : (
       <div
-        className="psb-collab-banner"
+        className="psb-collab-banner psb-sse-status-banner"
         data-psb="sse-status-banner"
-        data-state={props.sseStatus}
+        data-state={effectiveNetState}
         role="status"
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          padding: '6px 16px',
-          background: 'rgba(245, 158, 11, 0.10)',
-          borderBottom: '1px solid rgba(245, 158, 11, 0.3)',
-        }}
       >
         <span>
-          {props.sseStatus === 'reconnecting'
-            ? collabCopy.sseReconnecting
-            : collabCopy.sseDisconnected}
+          {effectiveNetState === 'offline'
+            ? collabCopy.networkOffline
+            : effectiveNetState === 'reconnecting'
+              ? collabCopy.sseReconnecting
+              : collabCopy.sseDisconnected}
         </span>
       </div>
     );
@@ -2617,6 +2980,7 @@ function MainArea(props: {
             <NavigationPage
               projectRoot={data.root}
               client={props.client}
+              hideModeTabsInCenterPortal
               navigation={data.project.navigation}
               pages={data.pages ?? []}
               addresses={data.project.addresses}
@@ -2670,9 +3034,14 @@ function MainArea(props: {
                   data-psb="pages-create-starter"
                   disabled={isAiTakeoverLocked || creatingStarterPage}
                   onClick={() => {
-                    if (isAiTakeoverLocked || creatingStarterPage) {
+                    if (
+                      isAiTakeoverLocked ||
+                      creatingStarterPage ||
+                      creatingStarterPageRef.current
+                    ) {
                       return;
                     }
+                    creatingStarterPageRef.current = true;
                     setCreatingStarterPage(true);
                     setStarterPageError(null);
                     void props.client
@@ -2683,7 +3052,9 @@ function MainArea(props: {
                         inNavigation: true,
                       })
                       .then((res) => {
-                        setCreatingStarterPage(false);
+                        if (!mainAliveRef.current) {
+                          return;
+                        }
                         if (!res.ok) {
                           setStarterPageError(errorKindLabels[res.errorKind] ?? res.errorKind);
                           return;
@@ -2691,8 +3062,15 @@ function MainArea(props: {
                         props.onWorkSaved();
                       })
                       .catch(() => {
-                        setCreatingStarterPage(false);
-                        setStarterPageError(errorKindLabels.env);
+                        if (mainAliveRef.current) {
+                          setStarterPageError(errorKindLabels.env);
+                        }
+                      })
+                      .finally(() => {
+                        creatingStarterPageRef.current = false;
+                        if (mainAliveRef.current) {
+                          setCreatingStarterPage(false);
+                        }
                       });
                   }}
                   type="button"
@@ -2709,6 +3087,7 @@ function MainArea(props: {
           ) : (
             <PageEditorPage
               key={`${data.root}:${targetPageId}`}
+              hideModeTabsInCenterPortal
               projectRoot={data.root}
               pageId={targetPageId}
               {...(data.project.site.styleFamily == null
@@ -2803,4 +3182,4 @@ function MainArea(props: {
         </>
       );
   }
-}
+});

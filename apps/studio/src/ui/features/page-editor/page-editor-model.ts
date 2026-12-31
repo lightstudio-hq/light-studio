@@ -1400,3 +1400,33 @@ export function extractPageAddresses(
   }
   return result;
 }
+
+export interface PageSaveSessionState {
+  session: number;
+  activeSaveToken: number;
+  saving: boolean;
+}
+
+/** 发起一次页面保存并分配单调会话/令牌，防止跨页或并发重复提交。 */
+export function beginPageSaveAttempt(
+  guard: PageSaveSessionState,
+): { readonly saveSession: number; readonly saveToken: number } | null {
+  if (guard.saving) return null;
+  guard.saving = true;
+  guard.activeSaveToken += 1;
+  return { saveSession: guard.session, saveToken: guard.activeSaveToken };
+}
+
+/** 切换页面时推进会话代次并失效所有旧在途保存令牌（即便快速 A→B→A 切回同页也不串台）。 */
+export function advancePageSession(guard: PageSaveSessionState): void {
+  guard.session += 1;
+  guard.activeSaveToken += 1;
+  guard.saving = false;
+}
+
+/** 仅当结束的保存仍是当前最新保存令牌时才释放互斥锁，防止旧页 finally 误解锁新页保存。 */
+export function finishPageSaveAttempt(guard: PageSaveSessionState, saveToken: number): void {
+  if (guard.activeSaveToken === saveToken) {
+    guard.saving = false;
+  }
+}

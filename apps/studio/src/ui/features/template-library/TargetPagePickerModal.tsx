@@ -1,5 +1,5 @@
 import { type ReactElement, useEffect, useRef, useState } from 'react';
-import { ArrowRightIcon, CloseIcon } from '@psb/ui-kit';
+import { ArrowRightIcon, CloseIcon, PlusIcon, Tooltip } from '@psb/ui-kit';
 
 import type { StudioClient } from '../../data/client.js';
 import type { PageSummaryView } from '../../data/types.js';
@@ -33,11 +33,12 @@ export interface TargetPagePickerModalProps {
   readonly onOpenPage: (pageId: string) => void;
 }
 
-export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactElement | null {
-  const { open, mode, targetName, pages, client, copy, onClose } = props;
+function TargetPagePickerBody(props: Omit<TargetPagePickerModalProps, 'open'>): ReactElement {
+  const { mode, targetName, pages, client, copy, onClose } = props;
   const [busyPageId, setBusyPageId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [donePage, setDonePage] = useState<{ id: string; title: string } | null>(null);
+  const submittingRef = useRef(false);
   const aliveRef = useRef(true);
   useEffect(() => {
     aliveRef.current = true;
@@ -45,8 +46,6 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
       aliveRef.current = false;
     };
   }, []);
-
-  if (!open) return null;
 
   const allowedPageKinds: readonly string[] | undefined =
     mode === 'add-block'
@@ -62,7 +61,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
   );
 
   const handleClose = (): void => {
-    if (busyPageId !== null) return;
+    if (submittingRef.current || busyPageId !== null) return;
     setBusyPageId(null);
     setErrorMsg(null);
     setDonePage(null);
@@ -70,7 +69,8 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
   };
 
   const handlePickPage = async (page: PageSummaryView): Promise<void> => {
-    if (busyPageId !== null) return;
+    if (submittingRef.current || busyPageId !== null) return;
+    submittingRef.current = true;
     setBusyPageId(page.id);
     setErrorMsg(null);
     try {
@@ -78,13 +78,11 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
       if (!aliveRef.current) return;
       if (!res.ok) {
         setErrorMsg(errorKindLabels[res.errorKind] ?? res.errorKind);
-        setBusyPageId(null);
         return;
       }
       const draft = readPageDraft(res.value.frontmatter, props.sourceLocale);
       if (draft.layout === undefined) {
         setErrorMsg(copy.pagePicker.nonV2Unsupported);
-        setBusyPageId(null);
         return;
       }
       const baseLayout = draft.layout;
@@ -92,7 +90,6 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
       let nextLayout = baseLayout;
       if (mode === 'add-block') {
         if (props.targetBlock === undefined) {
-          setBusyPageId(null);
           return;
         }
         const chosenVariant =
@@ -100,7 +97,6 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
         nextLayout = appendBlock(baseLayout, props.targetBlock, chosenVariant, newBlockId);
       } else {
         if (props.targetComposition === undefined) {
-          setBusyPageId(null);
           return;
         }
         const installed = installComposition(
@@ -138,17 +134,19 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
       if (!aliveRef.current) return;
       if (!saved.ok) {
         setErrorMsg(errorKindLabels[saved.errorKind] ?? saved.errorKind);
-        setBusyPageId(null);
         return;
       }
 
       setDonePage({ id: page.id, title: page.title });
-      setBusyPageId(null);
       props.onApplied(page.id);
     } catch (err) {
       if (!aliveRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : copy.loadError);
-      setBusyPageId(null);
+    } finally {
+      submittingRef.current = false;
+      if (aliveRef.current) {
+        setBusyPageId(null);
+      }
     }
   };
 
@@ -163,7 +161,7 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
   return (
     <ModalDialog
       dismissDisabled={busyPageId !== null}
-      open={open}
+      open={true}
       onClose={handleClose}
       dataPsb="target-page-picker"
       className="tl-small-modal"
@@ -176,17 +174,18 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
           </h2>
           <p className="tl-modal-subtitle">{subheading}</p>
         </div>
-        <button
-          type="button"
-          className="tl-icon-btn tl-modal-close-btn"
-          aria-label={copy.pagePicker.close}
-          title={copy.pagePicker.close}
-          data-psb="picker-close-btn"
-          disabled={busyPageId !== null}
-          onClick={handleClose}
-        >
-          <CloseIcon size={18} />
-        </button>
+        <Tooltip content={copy.pagePicker.close}>
+          <button
+            type="button"
+            className="tl-icon-btn tl-icon-btn--framed tl-modal-close-btn"
+            aria-label={copy.pagePicker.close}
+            data-psb="picker-close-btn"
+            disabled={busyPageId !== null}
+            onClick={handleClose}
+          >
+            <CloseIcon size={16} />
+          </button>
+        </Tooltip>
       </div>
 
       <div className="tl-modal-body">
@@ -275,12 +274,17 @@ export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactE
             props.onRequestCreatePage();
           }}
         >
-          + {copy.pagePicker.createPageAndAdd}
-        </button>
-        <button type="button" className="tl-btn tl-btn-ghost" onClick={handleClose}>
-          {copy.pagePicker.close}
+          <PlusIcon size={14} />
+          <span>{copy.pagePicker.createPageAndAdd}</span>
         </button>
       </footer>
     </ModalDialog>
   );
+}
+
+export function TargetPagePickerModal(props: TargetPagePickerModalProps): ReactElement | null {
+  const { open, ...rest } = props;
+  if (!open) return null;
+  const bodyKey = `${props.mode}:${props.targetName}:${props.targetBlock?.blockId ?? ''}:${props.targetComposition?.compositionId ?? ''}`;
+  return <TargetPagePickerBody key={bodyKey} {...rest} />;
 }

@@ -7,7 +7,7 @@
  * messages，不拼服务端 expected/received。成功后交给 `onCreated`（外层重拉
  * state 并跳到新页面的搭建器，焦点落标题输入框）。
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 
 import { messages, useUiLanguage } from '../../app/messages.js';
@@ -66,6 +66,15 @@ export function PageCreateWizard(props: PageCreateWizardProps): ReactElement {
   // 站长 2026-10-29 拍板：配方空模块写入失败时在向导里给行内提示（不再静默）——
   // 页面已创建成功，等用户点「继续」再进搭建器；重置与成功路径共用 reset()。
   const [recipeFailure, setRecipeFailure] = useState<{ readonly id: string } | null>(null);
+  const aliveRef = useRef(true);
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const localeAddresses = props.addresses[props.sourceLocale] ?? {};
   const takenAddresses = Object.values(localeAddresses);
@@ -91,37 +100,54 @@ export function PageCreateWizard(props: PageCreateWizardProps): ReactElement {
   };
 
   const submit = (): void => {
-    if (busy || !canSubmitPageCreate(draft, takenAddresses, parentAddress)) {
+    if (
+      submittingRef.current ||
+      busy ||
+      !canSubmitPageCreate(draft, takenAddresses, parentAddress)
+    ) {
       return;
     }
+    submittingRef.current = true;
     setBusy(true);
     setFailureField(null);
     const order = parseOrder(draft.orderText);
+    const chosenKind = draft.kind as NonNullable<PageCreateDraft['kind']>;
     void client
       .createPage({
-        kind: draft.kind as NonNullable<PageCreateDraft['kind']>,
+        kind: chosenKind,
         title: draft.title,
         address: draft.address,
         parentId: draft.parentId,
         ...(order === undefined || order === 'invalid' ? {} : { order }),
         inNavigation: draft.inNavigation,
       })
-      .then((result) => {
-        if (result.ok) {
-          const id = result.value.id;
-          const kind = draft.kind as NonNullable<PageCreateDraft['kind']>;
-          applyRecipeThen(id, kind);
-          return;
-        }
-        setBusy(false);
-        const failure: ApiFailure = result;
-        const target = createFailureTarget(failure);
-        setFailureField(target);
-        if (target === 'detailPreset') {
-          setStep(0); // 详情预设已存在是类型步的事：拨回去给卡面上的置灰原因。
-        }
-        return;
-      });
+      .then(
+        (result) => {
+          if (!aliveRef.current) {
+            submittingRef.current = false;
+            return;
+          }
+          if (result.ok) {
+            const id = result.value.id;
+            applyRecipeThen(id, chosenKind);
+            return;
+          }
+          submittingRef.current = false;
+          setBusy(false);
+          const failure: ApiFailure = result;
+          const target = createFailureTarget(failure);
+          setFailureField(target);
+          if (target === 'detailPreset') {
+            setStep(0); // 详情预设已存在是类型步的事：拨回去给卡面上的置灰原因。
+          }
+        },
+        () => {
+          submittingRef.current = false;
+          if (!aliveRef.current) return;
+          setBusy(false);
+          setFailureField('banner');
+        },
+      );
   };
 
   /**
@@ -131,6 +157,8 @@ export function PageCreateWizard(props: PageCreateWizardProps): ReactElement {
    */
   const applyRecipeThen = (id: string, kind: NonNullable<PageCreateDraft['kind']>): void => {
     const finish = (): void => {
+      submittingRef.current = false;
+      if (!aliveRef.current) return;
       setBusy(false);
       reset();
       props.onClose();
@@ -147,15 +175,22 @@ export function PageCreateWizard(props: PageCreateWizardProps): ReactElement {
     }
     void client.savePage(id, { modules }).then(
       (res) => {
+        if (!aliveRef.current) {
+          submittingRef.current = false;
+          return;
+        }
         if (res.ok) {
           finish();
         } else {
+          submittingRef.current = false;
           setBusy(false);
           setRecipeFailure({ id });
         }
       },
       () => {
         // 页面已在盘上，不重复创建：留在向导里给行内提示。
+        submittingRef.current = false;
+        if (!aliveRef.current) return;
         setBusy(false);
         setRecipeFailure({ id });
       },
@@ -204,9 +239,11 @@ export function PageCreateWizard(props: PageCreateWizardProps): ReactElement {
           setStep((current) => Math.min(current + 1, 2));
         },
         onBack: () => {
+          if (busy || submittingRef.current) return;
           setStep((current) => Math.max(current - 1, 0));
         },
         onCancel: () => {
+          if (busy || submittingRef.current) return;
           reset();
           props.onClose();
         },

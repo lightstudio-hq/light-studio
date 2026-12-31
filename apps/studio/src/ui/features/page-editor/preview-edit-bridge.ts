@@ -217,7 +217,12 @@ export function mountPreviewTextBridge(
   frame: HTMLIFrameElement,
   input: PreviewBridgeInput,
 ): () => void {
-  const doc = frame.contentDocument;
+  let doc: Document | null;
+  try {
+    doc = frame.contentDocument;
+  } catch {
+    return () => undefined;
+  }
   // iframe 刚切换进 DOM 时 contentDocument 可能还没有 head/body；等 load 事件重挂。
   if (doc === null || doc.head === null || doc.body === null) return () => undefined;
   activeBridgeCleanups.get(doc)?.();
@@ -227,25 +232,44 @@ export function mountPreviewTextBridge(
   const traysByRoot = new Map<Element, HTMLElement>();
   const styleSession = new InlineStyleSession();
 
+  const hasQuerySelectorAll = typeof doc.querySelectorAll === 'function';
   const clear = (): void => {
     styleSession.restore();
-    for (const element of doc.querySelectorAll('[data-psb-edit-input]')) {
-      element.removeAttribute('data-psb-edit-input');
-      element.removeAttribute('tabindex');
-      element.removeAttribute('role');
-      element.removeAttribute('aria-label');
-      element.removeAttribute('title');
-      element.classList.remove('psb-preview-editable');
+    if (hasQuerySelectorAll) {
+      for (const element of doc.querySelectorAll('[data-psb-edit-input]')) {
+        element.removeAttribute('data-psb-edit-input');
+        element.removeAttribute('tabindex');
+        element.removeAttribute('role');
+        element.removeAttribute('aria-label');
+        element.removeAttribute('title');
+        element.classList.remove('psb-preview-editable');
+      }
+      for (const chip of doc.querySelectorAll('[data-psb-empty-slot]')) chip.remove();
+      for (const tray of doc.querySelectorAll('[data-psb-empty-slot-tray]')) tray.remove();
     }
-    for (const chip of doc.querySelectorAll('[data-psb-empty-slot]')) chip.remove();
-    for (const tray of doc.querySelectorAll('[data-psb-empty-slot-tray]')) tray.remove();
     chips.length = 0;
     traysByRoot.clear();
   };
   clear();
 
+  const rootsByInstanceId = new Map<string, Element>();
+  if (hasQuerySelectorAll) {
+    for (const el of doc.querySelectorAll('[data-block-instance]')) {
+      const id = el.getAttribute('data-block-instance');
+      if (id !== null && !rootsByInstanceId.has(id)) {
+        rootsByInstanceId.set(id, el);
+      }
+    }
+  }
+
   for (const slot of slots) {
-    const root = doc.querySelector(`[data-block-instance="${slot.instanceId}"]`);
+    const root = hasQuerySelectorAll
+      ? (rootsByInstanceId.get(slot.instanceId) ?? null)
+      : typeof doc.querySelector === 'function'
+        ? doc.querySelector(
+            `[data-block-instance="${slot.instanceId.replace(/\\/gu, '\\\\').replace(/"/gu, '\\"')}"]`,
+          )
+        : null;
     if (root === null) continue;
     const hint =
       slot.source === undefined

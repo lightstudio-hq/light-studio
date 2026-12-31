@@ -9,6 +9,7 @@ import type {
   CompositionView,
 } from '../../../../apps/studio/src/ui/features/page-editor/block-editor-model.js';
 import {
+  MAX_CACHED_PROJECTS_PER_CLIENT,
   attachEditorCatalogStateInvalidation,
   getCachedEditorCatalog,
   invalidateEditorCatalog,
@@ -344,5 +345,100 @@ describe('editor-catalog-cache', () => {
         (c) => c.compositionId,
       ),
     ).toEqual(['comp-initial']);
+  });
+
+  it('bounds cached projects per client with LRU eviction and recovers cleanly after rejected fetches', async () => {
+    let shouldReject = true;
+    let seq = 0;
+    const blocksSpy = vi.fn(() => {
+      if (shouldReject) {
+        return Promise.reject(new Error('network down'));
+      }
+      seq += 1;
+      return Promise.resolve({
+        ok: true as const,
+        value: makeBlocksPayload(`blk-${seq}`, `板块 ${seq}`),
+      });
+    });
+    const compositionsSpy = vi.fn(() =>
+      Promise.resolve({
+        ok: true as const,
+        value: makeCompositionsPayload('comp-lru', 'LRU 配方'),
+      }),
+    );
+    const client = {
+      ...createClientFixture(),
+      blocks: blocksSpy,
+      compositions: compositionsSpy,
+    };
+
+    // Rejected promise must NOT poison cache for subsequent retries.
+    const rejected = await loadEditorCatalog(client, { projectRoot: '/sites/retry-me' });
+    expect(rejected.ok).toBe(false);
+    expect(getCachedEditorCatalog(client, '/sites/retry-me')).toBeNull();
+
+    shouldReject = false;
+    const recovered = await loadEditorCatalog(client, { projectRoot: '/sites/retry-me' });
+    expect(recovered.ok).toBe(true);
+    expect(getCachedEditorCatalog(client, '/sites/retry-me')).not.toBeNull();
+
+    // Fill cache to capacity (MAX_CACHED_PROJECTS_PER_CLIENT = 8)
+    for (let i = 1; i < MAX_CACHED_PROJECTS_PER_CLIENT; i += 1) {
+      await loadEditorCatalog(client, { projectRoot: `/sites/p-${i}` });
+    }
+    // Touch the oldest entry so '/sites/p-1' becomes the least-recently-used entry.
+    expect(getCachedEditorCatalog(client, '/sites/retry-me')).not.toBeNull();
+
+    // Loading one more project must evict '/sites/p-1' while preserving '/sites/retry-me'.
+    await loadEditorCatalog(client, { projectRoot: '/sites/p-overflow' });
+    expect(getCachedEditorCatalog(client, '/sites/p-1')).toBeNull();
+    expect(getCachedEditorCatalog(client, '/sites/retry-me')).not.toBeNull();
+    expect(getCachedEditorCatalog(client, '/sites/p-overflow')).not.toBeNull();
+  });
+
+  it('evicts overflow after simultaneous in-flight fetches settle and drops failed slots without evicting healthy entries', async () => {
+    const resolvers: Array<() => void> = [];
+    let failMode = false;
+    const blocksSpy = vi.fn(() => {
+      if (failMode) {
+        return Promise.resolve({ ok: false as const, errorKind: 'env' as const });
+      }
+      return new Promise<{ ok: true; value: BlocksPayload }>((resolve) => {
+        resolvers.push(() =>
+          resolve({ ok: true, value: makeBlocksPayload('burst-blk', '并发板块') }),
+        );
+      });
+    });
+    const compositionsSpy = vi.fn(() =>
+      Promise.resolve({ ok: true as const, value: makeCompositionsPayload('comp-b', '配方') }),
+    );
+    const client = {
+      ...createClientFixture(),
+      blocks: blocksSpy,
+      compositions: compositionsSpy,
+    };
+
+    const total = MAX_CACHED_PROJECTS_PER_CLIENT + 3;
+    const roots = Array.from({ length: total }, (_, idx) => `/sites/burst-${idx}`);
+    const promises = roots.map((root) => loadEditorCatalog(client, { projectRoot: root }));
+
+    // Resolve all in-flight promises in the same microtask turn.
+    for (const resolve of resolvers) {
+      resolve();
+    }
+    const results = await Promise.all(promises);
+    expect(results.every((r) => r.ok)).toBe(true);
+
+    const cachedAfterBurst = roots.filter((root) => getCachedEditorCatalog(client, root) !== null);
+    expect(cachedAfterBurst.length).toBeLessThanOrEqual(MAX_CACHED_PROJECTS_PER_CLIENT);
+
+    // Triggering failed fetches for new roots must delete their dead slots cleanly after settlement.
+    failMode = true;
+    const failedA = await loadEditorCatalog(client, { projectRoot: '/sites/fail-a' });
+    const failedB = await loadEditorCatalog(client, { projectRoot: '/sites/fail-b' });
+    expect(failedA.ok).toBe(false);
+    expect(failedB.ok).toBe(false);
+    expect(getCachedEditorCatalog(client, '/sites/fail-a')).toBeNull();
+    expect(getCachedEditorCatalog(client, '/sites/fail-b')).toBeNull();
   });
 });

@@ -6,7 +6,15 @@
  * - 按 `useRuntimeContext().runtimeMode` 自动裁剪桌面端与自托管端条目，并严格接入 `.lock` 只读保护
  */
 import '../styles/culling-protection.css';
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  startTransition,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import type { ChangeEvent, KeyboardEvent, ReactElement } from 'react';
 import {
   CheckIcon,
@@ -27,15 +35,22 @@ import {
   PanelLeftIcon,
   PanelTopIcon,
   PlugIcon,
+  SaveIcon,
   Select,
   ShieldCheckIcon,
   SlidersIcon,
   SparklesIcon,
   SplitDiffIcon,
+  Switch,
+  Tooltip,
   WatermarkFrameIcon,
+  formatBytes,
+  formatDateTime,
   readStoredTheme,
   syncPortalThemes,
   useFluidTabIndicator,
+  useScrollEdgeFade,
+  useTablistKeyboard,
   writeStoredTheme,
 } from '@psb/ui-kit';
 import type { ThemeName } from '@psb/ui-kit';
@@ -95,7 +110,6 @@ import {
   DEFAULT_MEDIA_PROTECTION,
   normalizeMediaProtection,
 } from '../components/media-protection-model.js';
-import { formatBytes } from '../features/import/import-model.js';
 import { BlocksStyleCard } from '../features/templates/BlocksStyleCard.js';
 import { formatCommitSummary } from './project-overview-model.js';
 import type { TimelineBlock } from './ProjectOverviewPage.js';
@@ -859,6 +873,25 @@ function LocaleSwitcherModeIcon(props: { readonly mode: LocaleSwitcherModeView }
   }
 }
 
+function isPendingFooterLinkItem(row: FooterLinkItemView): boolean {
+  const trimmedUrl = row.url.trim();
+  if (trimmedUrl.toLowerCase().startsWith('https://beian.mps.gov.cn/')) {
+    try {
+      const parsed = new URL(trimmedUrl);
+      const match = /(?:^|[?#&])code=([^&#]*)/iu.exec(`${parsed.search}${parsed.hash}`);
+      if (parsed.hostname.toLowerCase() === 'beian.mps.gov.cn' && match !== null) {
+        return !/^\d+$/u.test(match[1] ?? '');
+      }
+    } catch {
+      return false;
+    }
+  }
+  const hasAnyLabel = Object.values(row.label).some(
+    (val) => typeof val === 'string' && val.trim().length > 0,
+  );
+  return !hasAnyLabel && (trimmedUrl === '' || trimmedUrl === 'https://');
+}
+
 export function SettingsPage(props: SettingsPageProps): ReactElement {
   const lang = useUiLanguage();
   const { runtimeMode, authenticated, onLogout } = useRuntimeContext();
@@ -879,7 +912,11 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const scrollLockUntilRef = useRef(0);
+  const scrollSpyRafRef = useRef<number | null>(null);
+  const settingsNavRef = useRef<HTMLElement | null>(null);
+  const workbenchThemeGroupRef = useRef<HTMLDivElement | null>(null);
 
+  const [saveAttempted, setSaveAttempted] = useState(false);
   const [editedName, setEditedName] = useState<string | null>(null);
   const [editedAuthor, setEditedAuthor] = useState<string | null>(null);
   const [editedBasePath, setEditedBasePath] = useState<string | null>(null);
@@ -920,6 +957,16 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const [reapplyError, setReapplyError] = useState<string | null>(null);
 
   const stateSeqRef = useRef(0);
+  const aliveRef = useRef(true);
+  const savingRef = useRef(false);
+  const savingThemeRef = useRef(false);
+  const reapplyingRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
   useEffect(() => {
     if (props.client === undefined) {
       return;
@@ -930,17 +977,20 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         return;
       }
       const seq = ++stateSeqRef.current;
-      void props.client.state().then((res) => {
-        if (!alive || seq !== stateSeqRef.current || !res.ok) {
-          return;
-        }
-        setLoadedMediaProtection(res.value.project.settings.mediaProtection);
-        setLoadedDefaultLightbox(res.value.project.settings.defaultLightbox === true);
-        if (res.value.project.settings.localeSwitcher !== undefined) {
-          setLoadedLocaleSwitcher(res.value.project.settings.localeSwitcher);
-        }
-        setLoadedAssets(res.value.assets ?? []);
-      });
+      void props.client
+        .state()
+        .then((res) => {
+          if (!alive || seq !== stateSeqRef.current || !res.ok) {
+            return;
+          }
+          setLoadedMediaProtection(res.value.project.settings.mediaProtection);
+          setLoadedDefaultLightbox(res.value.project.settings.defaultLightbox === true);
+          if (res.value.project.settings.localeSwitcher !== undefined) {
+            setLoadedLocaleSwitcher(res.value.project.settings.localeSwitcher);
+          }
+          setLoadedAssets(res.value.assets ?? []);
+        })
+        .catch(() => undefined);
     };
     loadProjectState();
     if (typeof window !== 'undefined') {
@@ -957,7 +1007,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const refreshAssetsOnly = useCallback(async (): Promise<void> => {
     if (props.client === undefined) return;
     const res = await props.client.state().catch(() => null);
-    if (res !== null && res.ok) {
+    if (aliveRef.current && res !== null && res.ok) {
       setLoadedAssets(res.value.assets ?? []);
     }
   }, [props.client]);
@@ -1013,6 +1063,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     readonly isCurrent: boolean;
   } | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const loggingOutRef = useRef(false);
 
   const name = editedName ?? props.site.name;
   const author = editedAuthor ?? props.site.author;
@@ -1058,12 +1109,29 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   const basePathError = BASE_PATH_PATTERN.test(basePath) ? null : copy.basePathInvalid;
   const localesInvalid =
     currentLocales.length === 0 || !currentLocales.includes(currentSourceLocale);
+  const footerLinksOnlyPending =
+    footerLinksValidation.hasError &&
+    !footerLinksValidation.tooMany &&
+    !saveAttempted &&
+    currentFooterLinks.every((item, idx) => {
+      const err = footerLinksValidation.rowErrors[idx];
+      if (err === undefined || (!err.labelMissing && !err.labelTooLong && !err.urlInvalid)) {
+        return true;
+      }
+      return !err.labelTooLong && isPendingFooterLinkItem(item);
+    });
   const hasValidationError =
     nameEmpty ||
     basePathError !== null ||
     localesInvalid ||
     footerLinksValidation.hasError ||
     protectionLogoMissing;
+  const hasBlockingValidationError =
+    nameEmpty ||
+    basePathError !== null ||
+    localesInvalid ||
+    protectionLogoMissing ||
+    (footerLinksValidation.hasError && !footerLinksOnlyPending);
 
   const nameDirty = trimmedName !== props.site.name;
   const authorDirty = trimmedAuthor !== props.site.author;
@@ -1164,23 +1232,32 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
 
   const handleThemeChange = (next: string): void => {
     const normalized: ThemeName = next === 'light' ? 'light' : 'dark';
-    if (props.onThemeChange !== undefined) {
-      props.onThemeChange(normalized);
-      return;
-    }
-    setLocalTheme(normalized);
-    writeStoredTheme(normalized);
-    syncPortalThemes(normalized);
+    startTransition(() => {
+      if (props.onThemeChange !== undefined) {
+        props.onThemeChange(normalized);
+        return;
+      }
+      setLocalTheme(normalized);
+      writeStoredTheme(normalized);
+      syncPortalThemes(normalized);
+    });
   };
 
   const isV1 = props.schemaVersion === 1;
   const isSavingAny = status === 'saving' || reapplyingProtection || themeStatus === 'saving';
 
   const handleDiscard = (): void => {
-    if (readOnly || isSavingAny) {
+    if (
+      readOnly ||
+      isSavingAny ||
+      savingRef.current ||
+      savingThemeRef.current ||
+      reapplyingRef.current
+    ) {
       return;
     }
     markDraftEdited(true);
+    setSaveAttempted(false);
     setEditedName(null);
     setEditedAuthor(null);
     setEditedBasePath(null);
@@ -1200,14 +1277,24 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
   };
 
   const handleSave = (): void => {
-    if (readOnly || isV1 || isSavingAny || dirtyCount === 0) {
+    if (
+      readOnly ||
+      isV1 ||
+      isSavingAny ||
+      savingRef.current ||
+      savingThemeRef.current ||
+      reapplyingRef.current ||
+      dirtyCount === 0
+    ) {
       return;
     }
     if (hasValidationError) {
+      setSaveAttempted(true);
       setStatus('failed');
       setFailureKind('schema');
       return;
     }
+    setSaveAttempted(false);
     const savingTheme = themeDirty && props.schemaVersion !== 1 && editedTheme !== null;
     const sentSiteDirty = siteDirty;
     const sentLocalesDirty = localesDirty;
@@ -1232,6 +1319,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     const startRev = draftRevRef.current;
     const startThemeRev = themeRevRef.current;
 
+    savingRef.current = true;
     setStatus('saving');
     setFailureKind(undefined);
 
@@ -1278,9 +1366,179 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     const savedProtection = sentProtectionDirty
       ? normalizeMediaProtection(currentProtection)
       : null;
-    void props.onSave(patch).then((outcome) => {
-      if (outcome.ok) {
-        if (includeSiteCore) {
+    void props
+      .onSave(patch)
+      .then((outcome) => {
+        if (!aliveRef.current) {
+          return;
+        }
+        if (outcome.ok) {
+          if (includeSiteCore) {
+            setEditedName((prev) => (prev === sentEditedName ? null : prev));
+            setEditedAuthor((prev) => (prev === sentEditedAuthor ? null : prev));
+            setEditedBasePath((prev) => (prev === sentEditedBasePath ? null : prev));
+            if (sentLocalesDirty) {
+              setEditedLocales((prev) => (prev === sentEditedLocales ? null : prev));
+              setEditedSourceLocale((prev) => (prev === sentEditedSourceLocale ? null : prev));
+            }
+            if (sentFooterDirty) {
+              setEditedFooter((prev) => (prev === sentEditedFooter ? null : prev));
+            }
+            if (sentFooterLinksDirty) {
+              setEditedFooterLinks((prev) => (prev === sentEditedFooterLinks ? null : prev));
+            }
+          }
+          if (sentParamsDirty) {
+            setEditedParamsEnabled((prev) => (prev === sentEditedParamsEnabled ? null : prev));
+          }
+          if (sentDefaultLightboxDirty) {
+            setEditedDefaultLightbox((prev) => (prev === sentEditedDefaultLightbox ? null : prev));
+          }
+          if (sentLocaleSwitcherDirty) {
+            setEditedLocaleSwitcher((prev) => (prev === sentEditedLocaleSwitcher ? null : prev));
+          }
+          if (sentProtectionDirty) {
+            setEditedProtection((prev) => (prev === sentEditedProtection ? null : prev));
+          }
+          if (savingTheme) {
+            setEditedTheme((prev) => (prev === sentEditedTheme ? null : prev));
+          }
+          setStatus(draftRevRef.current === startRev ? 'saved' : 'idle');
+          setFailureKind(undefined);
+          if (savedDefaultLightbox !== null) {
+            setLoadedDefaultLightbox(savedDefaultLightbox);
+          }
+          if (savedLocaleSwitcher !== null) {
+            setLoadedLocaleSwitcher(savedLocaleSwitcher);
+          }
+          if (savedProtection !== null) {
+            setLoadedMediaProtection(savedProtection);
+          }
+          if (savingTheme) {
+            setThemeStatus(themeRevRef.current === startThemeRev ? 'saved' : 'idle');
+            setThemeFailureKind(undefined);
+          }
+        } else {
+          setStatus('failed');
+          setFailureKind(outcome.errorKind);
+        }
+      })
+      .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
+        setStatus('failed');
+        setFailureKind('env');
+      })
+      .finally(() => {
+        savingRef.current = false;
+      });
+  };
+
+  const handleSaveAndReapplyProtection = async (): Promise<void> => {
+    if (
+      readOnly ||
+      isSavingAny ||
+      reapplyingRef.current ||
+      savingRef.current ||
+      savingThemeRef.current ||
+      props.schemaVersion === 1
+    ) {
+      return;
+    }
+    setReapplyError(null);
+    setReapplySummary(null);
+    if (protectionLogoMissing || (siteDirty && hasValidationError)) {
+      setSaveAttempted(true);
+      setStatus('failed');
+      setFailureKind('schema');
+      setReapplyError(errorKindLabels['schema']);
+      return;
+    }
+    reapplyingRef.current = true;
+    setReapplyingProtection(true);
+    try {
+      const normalized = normalizeMediaProtection(currentProtection);
+      const sentSiteDirty = siteDirty;
+      const sentLocalesDirty = localesDirty;
+      const sentFooterDirty = footerDirty;
+      const sentFooterLinksDirty = footerLinksDirty;
+      const sentParamsDirty = paramsDirty;
+      const sentDefaultLightboxDirty = defaultLightboxDirty;
+      const sentLocaleSwitcherDirty = localeSwitcherDirty;
+      const sentProtectionDirty = protectionDirty;
+      const sentDefaultLightboxValue = currentDefaultLightbox;
+      const sentLocaleSwitcherValue = currentLocaleSwitcher;
+      const sentEditedName = editedName;
+      const sentEditedAuthor = editedAuthor;
+      const sentEditedBasePath = editedBasePath;
+      const sentEditedLocales = editedLocales;
+      const sentEditedSourceLocale = editedSourceLocale;
+      const sentEditedFooter = editedFooter;
+      const sentEditedFooterLinks = editedFooterLinks;
+      const sentEditedParamsEnabled = editedParamsEnabled;
+      const sentEditedDefaultLightbox = editedDefaultLightbox;
+      const sentEditedLocaleSwitcher = editedLocaleSwitcher;
+      const sentEditedProtection = editedProtection;
+      const startRev = draftRevRef.current;
+
+      if (
+        sentProtectionDirty ||
+        sentParamsDirty ||
+        sentDefaultLightboxDirty ||
+        sentLocaleSwitcherDirty ||
+        sentSiteDirty
+      ) {
+        const sitePatch: Record<string, unknown> = {};
+        if (sentSiteDirty) {
+          sitePatch['name'] = trimmedName;
+          sitePatch['author'] = trimmedAuthor;
+          sitePatch['basePath'] = basePath;
+          if (sentLocalesDirty) {
+            sitePatch['locales'] = [...currentLocales];
+            sitePatch['sourceLocale'] = currentSourceLocale;
+          }
+          if (sentFooterDirty) {
+            sitePatch['footer'] = cleanFooterForSave(currentFooter);
+          }
+          if (sentFooterLinksDirty) {
+            sitePatch['footerLinks'] = cleanFooterLinksForSave(currentFooterLinks);
+          }
+        }
+        const outcome = await props.onSave({
+          ...(Object.keys(sitePatch).length > 0 ? { site: sitePatch } : {}),
+          settings: {
+            params: { enabled: currentParamsEnabled },
+            ...(sentDefaultLightboxDirty ? { defaultLightbox: sentDefaultLightboxValue } : {}),
+            ...(sentLocaleSwitcherDirty ? { localeSwitcher: sentLocaleSwitcherValue } : {}),
+            mediaProtection: normalized,
+          },
+        });
+        if (!aliveRef.current) {
+          return;
+        }
+        if (!outcome.ok) {
+          setReapplyError(errorKindLabels[outcome.errorKind]);
+          return;
+        }
+        setLoadedMediaProtection(normalized);
+        if (sentDefaultLightboxDirty) {
+          setLoadedDefaultLightbox(sentDefaultLightboxValue);
+        }
+        if (sentLocaleSwitcherDirty) {
+          setLoadedLocaleSwitcher(sentLocaleSwitcherValue);
+        }
+        setEditedProtection((prev) => (prev === sentEditedProtection ? null : prev));
+        if (sentParamsDirty) {
+          setEditedParamsEnabled((prev) => (prev === sentEditedParamsEnabled ? null : prev));
+        }
+        if (sentDefaultLightboxDirty) {
+          setEditedDefaultLightbox((prev) => (prev === sentEditedDefaultLightbox ? null : prev));
+        }
+        if (sentLocaleSwitcherDirty) {
+          setEditedLocaleSwitcher((prev) => (prev === sentEditedLocaleSwitcher ? null : prev));
+        }
+        if (sentSiteDirty) {
           setEditedName((prev) => (prev === sentEditedName ? null : prev));
           setEditedAuthor((prev) => (prev === sentEditedAuthor ? null : prev));
           setEditedBasePath((prev) => (prev === sentEditedBasePath ? null : prev));
@@ -1295,169 +1553,37 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
             setEditedFooterLinks((prev) => (prev === sentEditedFooterLinks ? null : prev));
           }
         }
-        if (sentParamsDirty) {
-          setEditedParamsEnabled((prev) => (prev === sentEditedParamsEnabled ? null : prev));
-        }
-        if (sentDefaultLightboxDirty) {
-          setEditedDefaultLightbox((prev) => (prev === sentEditedDefaultLightbox ? null : prev));
-        }
-        if (sentLocaleSwitcherDirty) {
-          setEditedLocaleSwitcher((prev) => (prev === sentEditedLocaleSwitcher ? null : prev));
-        }
-        if (sentProtectionDirty) {
-          setEditedProtection((prev) => (prev === sentEditedProtection ? null : prev));
-        }
-        if (savingTheme) {
-          setEditedTheme((prev) => (prev === sentEditedTheme ? null : prev));
-        }
         setStatus(draftRevRef.current === startRev ? 'saved' : 'idle');
-        setFailureKind(undefined);
-        if (savedDefaultLightbox !== null) {
-          setLoadedDefaultLightbox(savedDefaultLightbox);
-        }
-        if (savedLocaleSwitcher !== null) {
-          setLoadedLocaleSwitcher(savedLocaleSwitcher);
-        }
-        if (savedProtection !== null) {
-          setLoadedMediaProtection(savedProtection);
-        }
-        if (savingTheme) {
-          setThemeStatus(themeRevRef.current === startThemeRev ? 'saved' : 'idle');
-          setThemeFailureKind(undefined);
-        }
-      } else {
-        setStatus('failed');
-        setFailureKind(outcome.errorKind);
       }
-    });
-  };
 
-  const handleSaveAndReapplyProtection = async (): Promise<void> => {
-    if (readOnly || isSavingAny || props.schemaVersion === 1) {
-      return;
-    }
-    setReapplyError(null);
-    setReapplySummary(null);
-    if (protectionLogoMissing || (siteDirty && hasValidationError)) {
-      setStatus('failed');
-      setFailureKind('schema');
-      setReapplyError(errorKindLabels['schema']);
-      return;
-    }
-    setReapplyingProtection(true);
-    const normalized = normalizeMediaProtection(currentProtection);
-    const sentSiteDirty = siteDirty;
-    const sentLocalesDirty = localesDirty;
-    const sentFooterDirty = footerDirty;
-    const sentFooterLinksDirty = footerLinksDirty;
-    const sentParamsDirty = paramsDirty;
-    const sentDefaultLightboxDirty = defaultLightboxDirty;
-    const sentLocaleSwitcherDirty = localeSwitcherDirty;
-    const sentProtectionDirty = protectionDirty;
-    const sentDefaultLightboxValue = currentDefaultLightbox;
-    const sentLocaleSwitcherValue = currentLocaleSwitcher;
-    const sentEditedName = editedName;
-    const sentEditedAuthor = editedAuthor;
-    const sentEditedBasePath = editedBasePath;
-    const sentEditedLocales = editedLocales;
-    const sentEditedSourceLocale = editedSourceLocale;
-    const sentEditedFooter = editedFooter;
-    const sentEditedFooterLinks = editedFooterLinks;
-    const sentEditedParamsEnabled = editedParamsEnabled;
-    const sentEditedDefaultLightbox = editedDefaultLightbox;
-    const sentEditedLocaleSwitcher = editedLocaleSwitcher;
-    const sentEditedProtection = editedProtection;
-    const startRev = draftRevRef.current;
-
-    if (
-      sentProtectionDirty ||
-      sentParamsDirty ||
-      sentDefaultLightboxDirty ||
-      sentLocaleSwitcherDirty ||
-      sentSiteDirty
-    ) {
-      const sitePatch: Record<string, unknown> = {};
-      if (sentSiteDirty) {
-        sitePatch['name'] = trimmedName;
-        sitePatch['author'] = trimmedAuthor;
-        sitePatch['basePath'] = basePath;
-        if (sentLocalesDirty) {
-          sitePatch['locales'] = [...currentLocales];
-          sitePatch['sourceLocale'] = currentSourceLocale;
+      if (props.client !== undefined) {
+        const reapplyRes = await props.client.reapplyMediaProtection();
+        if (!aliveRef.current) {
+          return;
         }
-        if (sentFooterDirty) {
-          sitePatch['footer'] = cleanFooterForSave(currentFooter);
+        if (!reapplyRes.ok) {
+          setReapplyError(errorKindLabels[reapplyRes.errorKind]);
+          return;
         }
-        if (sentFooterLinksDirty) {
-          sitePatch['footerLinks'] = cleanFooterLinksForSave(currentFooterLinks);
-        }
+        setReapplySummary(
+          interpolate(messages.mediaProtection.reapplyResult, {
+            total: reapplyRes.value.total,
+            rebuilt: reapplyRes.value.rebuilt,
+            cached: reapplyRes.value.cached,
+          }),
+        );
       }
-      const outcome = await props.onSave({
-        ...(Object.keys(sitePatch).length > 0 ? { site: sitePatch } : {}),
-        settings: {
-          params: { enabled: currentParamsEnabled },
-          ...(sentDefaultLightboxDirty ? { defaultLightbox: sentDefaultLightboxValue } : {}),
-          ...(sentLocaleSwitcherDirty ? { localeSwitcher: sentLocaleSwitcherValue } : {}),
-          mediaProtection: normalized,
-        },
-      });
-      if (!outcome.ok) {
+      props.onBuildPreview?.();
+    } catch {
+      if (aliveRef.current) {
+        setReapplyError(errorKindLabels['env']);
+      }
+    } finally {
+      reapplyingRef.current = false;
+      if (aliveRef.current) {
         setReapplyingProtection(false);
-        setReapplyError(errorKindLabels[outcome.errorKind]);
-        return;
       }
-      setLoadedMediaProtection(normalized);
-      if (sentDefaultLightboxDirty) {
-        setLoadedDefaultLightbox(sentDefaultLightboxValue);
-      }
-      if (sentLocaleSwitcherDirty) {
-        setLoadedLocaleSwitcher(sentLocaleSwitcherValue);
-      }
-      setEditedProtection((prev) => (prev === sentEditedProtection ? null : prev));
-      if (sentParamsDirty) {
-        setEditedParamsEnabled((prev) => (prev === sentEditedParamsEnabled ? null : prev));
-      }
-      if (sentDefaultLightboxDirty) {
-        setEditedDefaultLightbox((prev) => (prev === sentEditedDefaultLightbox ? null : prev));
-      }
-      if (sentLocaleSwitcherDirty) {
-        setEditedLocaleSwitcher((prev) => (prev === sentEditedLocaleSwitcher ? null : prev));
-      }
-      if (sentSiteDirty) {
-        setEditedName((prev) => (prev === sentEditedName ? null : prev));
-        setEditedAuthor((prev) => (prev === sentEditedAuthor ? null : prev));
-        setEditedBasePath((prev) => (prev === sentEditedBasePath ? null : prev));
-        if (sentLocalesDirty) {
-          setEditedLocales((prev) => (prev === sentEditedLocales ? null : prev));
-          setEditedSourceLocale((prev) => (prev === sentEditedSourceLocale ? null : prev));
-        }
-        if (sentFooterDirty) {
-          setEditedFooter((prev) => (prev === sentEditedFooter ? null : prev));
-        }
-        if (sentFooterLinksDirty) {
-          setEditedFooterLinks((prev) => (prev === sentEditedFooterLinks ? null : prev));
-        }
-      }
-      setStatus(draftRevRef.current === startRev ? 'saved' : 'idle');
     }
-
-    if (props.client !== undefined) {
-      const reapplyRes = await props.client.reapplyMediaProtection();
-      if (!reapplyRes.ok) {
-        setReapplyingProtection(false);
-        setReapplyError(errorKindLabels[reapplyRes.errorKind]);
-        return;
-      }
-      setReapplySummary(
-        interpolate(messages.mediaProtection.reapplyResult, {
-          total: reapplyRes.value.total,
-          rebuilt: reapplyRes.value.rebuilt,
-          cached: reapplyRes.value.cached,
-        }),
-      );
-    }
-    setReapplyingProtection(false);
-    props.onBuildPreview?.();
   };
 
   const handleSaveTheme = (): void => {
@@ -1465,6 +1591,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       readOnly ||
       props.schemaVersion === 1 ||
       isSavingAny ||
+      savingRef.current ||
+      savingThemeRef.current ||
+      reapplyingRef.current ||
       !themeDirty ||
       editedTheme === null
     ) {
@@ -1472,23 +1601,39 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     }
     const sentEditedTheme = editedTheme;
     const startThemeRev = themeRevRef.current;
+    savingThemeRef.current = true;
     setThemeStatus('saving');
     setThemeFailureKind(undefined);
-    void props.onSave({ site: { theme: sentEditedTheme } }).then((outcome) => {
-      if (outcome.ok) {
-        setEditedTheme((prev) => (prev === sentEditedTheme ? null : prev));
-        const themeUnchanged = themeRevRef.current === startThemeRev;
-        setThemeStatus(themeUnchanged ? 'saved' : 'idle');
-        setThemeFailureKind(undefined);
-        if (themeUnchanged && !nonThemeDirtyRef.current) {
-          setStatus('saved');
-          setFailureKind(undefined);
+    void props
+      .onSave({ site: { theme: sentEditedTheme } })
+      .then((outcome) => {
+        if (!aliveRef.current) {
+          return;
         }
-      } else {
+        if (outcome.ok) {
+          setEditedTheme((prev) => (prev === sentEditedTheme ? null : prev));
+          const themeUnchanged = themeRevRef.current === startThemeRev;
+          setThemeStatus(themeUnchanged ? 'saved' : 'idle');
+          setThemeFailureKind(undefined);
+          if (themeUnchanged && !nonThemeDirtyRef.current) {
+            setStatus('saved');
+            setFailureKind(undefined);
+          }
+        } else {
+          setThemeStatus('failed');
+          setThemeFailureKind(outcome.errorKind);
+        }
+      })
+      .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
         setThemeStatus('failed');
-        setThemeFailureKind(outcome.errorKind);
-      }
-    });
+        setThemeFailureKind('env');
+      })
+      .finally(() => {
+        savingThemeRef.current = false;
+      });
   };
 
   const scrollEndCleanupRef = useRef<(() => void) | null>(null);
@@ -1496,11 +1641,17 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     return () => {
       scrollEndCleanupRef.current?.();
       scrollEndCleanupRef.current = null;
+      if (scrollSpyRafRef.current !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(scrollSpyRafRef.current);
+        scrollSpyRafRef.current = null;
+      }
     };
   }, []);
 
   const jumpToChapter = (key: SettingsTabKey): void => {
-    setActiveTab(key);
+    startTransition(() => {
+      setActiveTab(key);
+    });
     const container = scrollRef.current;
     if (container === null) {
       return;
@@ -1539,7 +1690,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     container.scrollTo({ top: nextTop, behavior: 'smooth' });
   };
 
-  const handleScrollSpy = (): void => {
+  const syncScrollSpyNow = useCallback((): void => {
     if (nowMs() < scrollLockUntilRef.current) {
       return;
     }
@@ -1569,10 +1720,25 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
         }
       }
     }
-    if (nextActive !== activeTab) {
-      setActiveTab(nextActive);
+    setActiveTab((prev) => (prev === nextActive ? prev : nextActive));
+  }, []);
+
+  const handleScrollSpy = useCallback((): void => {
+    if (nowMs() < scrollLockUntilRef.current) {
+      return;
     }
-  };
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      syncScrollSpyNow();
+      return;
+    }
+    if (scrollSpyRafRef.current !== null) {
+      return;
+    }
+    scrollSpyRafRef.current = window.requestAnimationFrame(() => {
+      scrollSpyRafRef.current = null;
+      syncScrollSpyNow();
+    });
+  }, [syncScrollSpyNow]);
 
   const siteTabs: readonly SettingsTabKey[] = [
     'site',
@@ -1597,9 +1763,16 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     orientation: navHorizontal ? 'horizontal' : 'vertical',
     activeKey: activeTab,
     activeSelector: '.settings-nav-btn[aria-selected="true"]',
-    radius: 12,
-    maxStretchPx: 96,
+    radius: 8,
+    maxStretchPx: 18,
     layoutKey: `${lang}:${navCollapsed ? '1' : '0'}:${visibleTabs.join(',')}:${navHorizontal ? 'h' : 'v'}`,
+  });
+
+  const settingsNavFade = useScrollEdgeFade<HTMLElement>({
+    axis: 'x',
+    ref: settingsNavRef,
+    disabled: !navHorizontal,
+    layoutKey: `${lang}:${visibleTabs.join(',')}:${navHorizontal ? 'h' : 'v'}`,
   });
 
   const footerLocaleFluid = useFluidTabIndicator<HTMLDivElement>({
@@ -1609,12 +1782,23 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     layoutKey: `${lang}:${currentLocales.join(',')}`,
   });
 
+  const footerLocaleFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: footerLocaleFluid.containerRef,
+    layoutKey: `${lang}:${currentLocales.join(',')}`,
+  });
+
   const localeModeFluid = useFluidTabIndicator<HTMLDivElement>({
     mode: 'stretchy-pill',
     activeKey: currentLocaleSwitcher,
     activeSelector: '[aria-pressed="true"]',
     layoutKey: lang,
     disabled: props.schemaVersion === 1,
+  });
+
+  useTablistKeyboard(workbenchThemeGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: '[role="radio"]',
   });
 
   const timeline = props.timeline;
@@ -1640,7 +1824,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       failureKind !== undefined
         ? `${messages.settings.saveFailed}${messages.app.colon}${errorKindLabels[failureKind]}`
         : messages.settings.saveFailed;
-  } else if (dirtyCount > 0 && hasValidationError) {
+  } else if (dirtyCount > 0 && hasBlockingValidationError) {
     saveBarTone = 'err';
     saveDotTone = 'danger';
     saveBarText = copy.invalidForm;
@@ -1687,7 +1871,12 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       data-left-collapsed={navCollapsed ? 'true' : 'false'}
       data-psb="settings-page"
     >
-      <nav aria-label={copy.navAria} className="settings-nav" id="settings-nav">
+      <nav
+        aria-label={copy.navAria}
+        className={`settings-nav ${settingsNavFade.className}`}
+        id="settings-nav"
+        ref={settingsNavRef}
+      >
         <div className="settings-nav-head">{copy.navTitle}</div>
         <div {...settingsNavFluid.railProps} className="settings-nav-list">
           {settingsNavFluid.indicator}
@@ -1760,19 +1949,20 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
       <div aria-label={copy.navTitle} className="settings-pane">
         <header className="settings-pane-head">
           <div className="settings-pane-crumb">
-            <button
-              aria-expanded={!navCollapsed}
-              aria-label={navCollapsed ? copy.foldNavOpen : copy.foldNavClose}
-              className="pane-fold-btn"
-              data-psb="settings-toggle-nav"
-              onClick={() => {
-                setNavCollapsed((prev) => !prev);
-              }}
-              title={navCollapsed ? copy.foldNavOpen : copy.foldNavClose}
-              type="button"
-            >
-              <PanelLeftIcon size={16} />
-            </button>
+            <Tooltip content={navCollapsed ? copy.foldNavOpen : copy.foldNavClose}>
+              <button
+                aria-expanded={!navCollapsed}
+                aria-label={navCollapsed ? copy.foldNavOpen : copy.foldNavClose}
+                className="pane-fold-btn"
+                data-psb="settings-toggle-nav"
+                onClick={() => {
+                  setNavCollapsed((prev) => !prev);
+                }}
+                type="button"
+              >
+                <PanelLeftIcon size={16} />
+              </button>
+            </Tooltip>
             <span className="settings-pane-root">{chapterScope(activeTab, copy)}</span>
             <span aria-hidden="true" className="settings-pane-sep">
               /
@@ -1784,10 +1974,15 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
             <span
               className="st-save-state st-save-state--with-dot"
               data-psb="settings-save-state"
+              data-state={status}
               data-tone={saveBarTone}
               role="status"
             >
-              <span aria-hidden="true" className="status-dot" data-tone={saveDotTone} />
+              {saveBarTone === 'ok' ? (
+                <CheckIcon size={14} />
+              ) : (
+                <span aria-hidden="true" className="status-dot" data-tone={saveDotTone} />
+              )}
               <span>{saveBarText}</span>
             </span>
             <button
@@ -1805,11 +2000,13 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               className="btn btn-primary btn-sm btn-with-icon"
               data-psb="settings-save"
               data-testid="settings-save"
-              disabled={readOnly || isV1 || isSavingAny || dirtyCount === 0 || hasValidationError}
+              disabled={
+                readOnly || isV1 || isSavingAny || dirtyCount === 0 || hasBlockingValidationError
+              }
               onClick={handleSave}
               type="button"
             >
-              <CheckIcon size={14} />
+              <SaveIcon size={14} />
               <span>{status === 'saving' ? messages.settings.saving : messages.settings.save}</span>
             </button>
           </div>
@@ -1853,6 +2050,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     aria-labelledby="settings-workbench-theme-label"
                     className="st-theme-swatches"
                     data-psb="settings-workbench-theme-cards"
+                    ref={workbenchThemeGroupRef}
                     role="radiogroup"
                   >
                     {(
@@ -1873,6 +2071,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                             handleThemeChange(opt.id);
                           }}
                           role="radio"
+                          tabIndex={active ? 0 : -1}
                           type="button"
                         >
                           <span
@@ -2081,7 +2280,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                 </div>
               </div>
 
-              <div className="st-row">
+              <div className="st-row st-row--wide">
                 <div className="st-row-info">
                   <label className="st-row-label" htmlFor="settings-site-footer">
                     {copy.footerLabel}
@@ -2092,7 +2291,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     <div className="psb-locale-bar">
                       <div
                         {...footerLocaleFluid.railProps}
-                        className="psb-locale-pills"
+                        className={`psb-locale-pills ${footerLocaleFade.className}`}
                         role="tablist"
                       >
                         {footerLocaleFluid.indicator}
@@ -2104,7 +2303,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                               className={`psb-locale-pill${footerActiveLoc === loc ? ' is-active' : ''}`}
                               data-psb={`settings-footer-locale-${loc}`}
                               key={loc}
-                              onClick={() => setActiveFooterLocale(loc)}
+                              onClick={() => startTransition(() => setActiveFooterLocale(loc))}
                               role="tab"
                               type="button"
                             >
@@ -2135,6 +2334,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                         });
                       }}
                       placeholder={copy.footerPlaceholder}
+                      title={(currentFooter[footerActiveLoc] ?? '') || undefined}
                       value={currentFooter[footerActiveLoc] ?? ''}
                     />
                   </div>
@@ -2142,7 +2342,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
               </div>
 
               {props.schemaVersion !== 1 ? (
-                <div className="st-row">
+                <div className="st-row st-row--wide">
                   <div className="st-row-info">
                     <span className="st-row-label">{copy.footerLinksLabel}</span>
                   </div>
@@ -2152,13 +2352,16 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                       disabled={readOnly || isSavingAny}
                       items={currentFooterLinks}
                       locales={currentLocales}
-                      onActiveLocaleChange={setActiveFooterLocale}
+                      onActiveLocaleChange={(loc) =>
+                        startTransition(() => setActiveFooterLocale(loc))
+                      }
                       onChange={(next) => {
                         clearFeedback();
                         markDraftEdited();
                         setEditedFooterLinks(next);
                       }}
                       sourceLocale={currentSourceLocale}
+                      submitAttempted={saveAttempted}
                       uiLocale={lang}
                       validation={footerLinksValidation}
                     />
@@ -2194,7 +2397,9 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                             onClick={() => {
                               clearFeedback();
                               markDraftEdited();
-                              setEditedLocaleSwitcher(mode);
+                              startTransition(() => {
+                                setEditedLocaleSwitcher(mode);
+                              });
                             }}
                             type="button"
                           >
@@ -2218,20 +2423,17 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                       <span className="st-row-main">{copy.defaultLightboxLabel}</span>
                     </div>
                     <div className="st-row-actions st-row-control">
-                      <button
-                        aria-checked={currentDefaultLightbox}
-                        aria-label={copy.defaultLightboxLabel}
-                        className="st-switch"
-                        data-psb="settings-default-lightbox-switch"
-                        data-testid="settings-default-lightbox-switch"
+                      <Switch
+                        ariaLabel={copy.defaultLightboxLabel}
+                        checked={currentDefaultLightbox}
+                        dataPsb="settings-default-lightbox-switch"
                         disabled={readOnly || isSavingAny}
-                        onClick={() => {
+                        onCheckedChange={(checked) => {
                           clearFeedback();
                           markDraftEdited();
-                          setEditedDefaultLightbox(!currentDefaultLightbox);
+                          setEditedDefaultLightbox(checked);
                         }}
-                        role="switch"
-                        type="button"
+                        testId="settings-default-lightbox-switch"
                       />
                     </div>
                   </div>
@@ -2242,19 +2444,16 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                         <span className="st-row-sub">{copy.paramsSub}</span>
                       </div>
                       <div className="st-row-actions st-row-control">
-                        <button
-                          aria-checked={currentParamsEnabled}
-                          aria-label={copy.paramsLabel}
-                          className="st-switch"
-                          data-psb="settings-params-switch"
+                        <Switch
+                          ariaLabel={copy.paramsLabel}
+                          checked={currentParamsEnabled}
+                          dataPsb="settings-params-switch"
                           disabled={readOnly || isSavingAny}
-                          onClick={() => {
+                          onCheckedChange={(checked) => {
                             clearFeedback();
                             markDraftEdited();
-                            setEditedParamsEnabled(!currentParamsEnabled);
+                            setEditedParamsEnabled(checked);
                           }}
-                          role="switch"
-                          type="button"
                         />
                       </div>
                     </div>
@@ -2286,13 +2485,14 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                 {props.schemaVersion === 1 ? <p className="st-hint">{copy.themeV1Hint}</p> : null}
                 <div className="st-theme-actions">
                   <button
-                    className="btn btn-sm"
+                    className="btn btn-sm btn-with-icon"
                     data-psb="settings-theme-save"
                     disabled={readOnly || props.schemaVersion === 1 || !themeDirty || isSavingAny}
                     onClick={handleSaveTheme}
                     type="button"
                   >
-                    {themeStatus === 'saving' ? copy.themeSaving : copy.themeSave}
+                    <SaveIcon size={14} />
+                    <span>{themeStatus === 'saving' ? copy.themeSaving : copy.themeSave}</span>
                   </button>
                   {themeStatus === 'saved' ? (
                     <span className="st-inline-ok" role="status">
@@ -2345,9 +2545,16 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   reapplySummary={reapplySummary}
                   reapplying={reapplyingProtection}
                   sampleAsset={
-                    loadedAssets.find((asset) => asset.mime.startsWith('image/')) ?? null
+                    loadedAssets.find(
+                      (asset) =>
+                        asset.mime.startsWith('image/') &&
+                        Boolean(asset.exif?.camera || asset.exif?.lens || asset.exif?.focalLength),
+                    ) ??
+                    loadedAssets.find((asset) => asset.mime.startsWith('image/')) ??
+                    null
                   }
                   siteAuthor={trimmedAuthor || props.site.author}
+                  siteName={trimmedName || props.site.name}
                   value={currentProtection}
                 />
               </section>
@@ -2387,7 +2594,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                   <div className="st-subhead">
                     <h3 className="st-subhead-label">{copy.dirHeading}</h3>
                   </div>
-                  <div className="st-row">
+                  <div className="st-row st-row--wide">
                     <div className="st-row-info">
                       <span className="st-row-label">{copy.dirPathLabel}</span>
                     </div>
@@ -2398,6 +2605,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                             aria-label={copy.dirPathLabel}
                             className="field-input num psb-st-dir-input"
                             readOnly
+                            title={props.projectRoot}
                             value={props.projectRoot}
                           />
                         ) : null}
@@ -2510,7 +2718,10 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                     <div className="st-row-sub">{copy.accountSessionSub}</div>
                   </div>
                   <div className="st-row-ctrl st-row-control">
-                    <span className="st-badge" data-tone={authenticated ? 'ok' : 'warn'}>
+                    <span
+                      className={authenticated ? 'st-badge st-badge--live' : 'st-badge'}
+                      data-tone={authenticated ? 'ok' : 'warn'}
+                    >
                       {authenticated ? copy.accountSessionActive : copy.accountSessionInactive}
                     </span>
                   </div>
@@ -2542,12 +2753,16 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                       data-psb="settings-logout"
                       disabled={loggingOut}
                       onClick={() => {
-                        if (loggingOut) {
+                        if (loggingOut || loggingOutRef.current) {
                           return;
                         }
+                        loggingOutRef.current = true;
                         setLoggingOut(true);
                         void onLogout().finally(() => {
-                          setLoggingOut(false);
+                          loggingOutRef.current = false;
+                          if (aliveRef.current) {
+                            setLoggingOut(false);
+                          }
                         });
                       }}
                       type="button"
@@ -2595,7 +2810,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
                           </div>
                           <div className="st-hist-meta">
                             <span className="num">
-                              {commit.date.slice(0, 16).replace('T', ' ')}
+                              {formatDateTime(commit.date) || commit.date}
                             </span>
                             {commit.author.trim().length > 0 ? (
                               <>
@@ -2776,16 +2991,29 @@ function BackupArchiveSection(props: {
   const [restoreProgress, setRestoreProgress] = useState<BackupRestoreProgress | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoreReceipt, setRestoreReceipt] = useState<BackupRestoreCommitPayload | null>(null);
+  const aliveRef = useRef(true);
+  const downloadBusyRef = useRef(false);
+  const restoreBusyRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const handleDownload = (): void => {
-    if (downloading || restoring) {
+    if (downloading || restoring || downloadBusyRef.current || restoreBusyRef.current) {
       return;
     }
+    downloadBusyRef.current = true;
     setDownloading(true);
     setErrorKind(null);
     void props.client
       .downloadBackupArchive({ includeGit })
       .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
         if (!result.ok) {
           setErrorKind(result.errorKind);
           return;
@@ -2815,10 +3043,16 @@ function BackupArchiveSection(props: {
         setReceipt({ fileName, bytes, createdAt });
       })
       .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
         setErrorKind('env');
       })
       .finally(() => {
-        setDownloading(false);
+        downloadBusyRef.current = false;
+        if (aliveRef.current) {
+          setDownloading(false);
+        }
       });
   };
 
@@ -2833,9 +3067,18 @@ function BackupArchiveSection(props: {
   };
 
   const handleRestore = (): void => {
-    if (props.readOnly || restoring || downloading || restoreFile === null || !confirmReplace) {
+    if (
+      props.readOnly ||
+      restoring ||
+      downloading ||
+      restoreBusyRef.current ||
+      downloadBusyRef.current ||
+      restoreFile === null ||
+      !confirmReplace
+    ) {
       return;
     }
+    restoreBusyRef.current = true;
     setRestoring(true);
     setRestoreError(null);
     setRestoreReceipt(null);
@@ -2843,10 +3086,15 @@ function BackupArchiveSection(props: {
     void uploadAndRestoreBackup(props.client, restoreFile, {
       confirmReplace: true,
       onProgress: (next) => {
-        setRestoreProgress(next);
+        if (aliveRef.current) {
+          setRestoreProgress(next);
+        }
       },
     })
       .then((result) => {
+        if (!aliveRef.current) {
+          return;
+        }
         if (!result.ok) {
           setRestoreError(
             resolveBackupRestoreFailureText(result, text.restoreErrors, text.restoreFailed),
@@ -2858,11 +3106,17 @@ function BackupArchiveSection(props: {
         props.onRestored?.();
       })
       .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
         setRestoreError(text.restoreFailed);
       })
       .finally(() => {
-        setRestoring(false);
-        setRestoreProgress(null);
+        restoreBusyRef.current = false;
+        if (aliveRef.current) {
+          setRestoring(false);
+          setRestoreProgress(null);
+        }
       });
   };
 
@@ -2876,7 +3130,7 @@ function BackupArchiveSection(props: {
       </div>
 
       <div className="st-backup-card">
-        <Checkbox
+        <Switch
           checked={includeGit}
           dataPsb="settings-backup-include-git"
           disabled={downloading || restoring}
@@ -2905,8 +3159,11 @@ function BackupArchiveSection(props: {
               {interpolate(text.backupDone, { file: receipt.fileName })}
             </p>
             <dl className="st-fact-list">
-              <Fact label={copy.backupSizeLabel} value={formatBytes(receipt.bytes)} />
-              <Fact label={copy.backupTimeLabel} value={receipt.createdAt} />
+              <Fact label={copy.backupSizeLabel} value={formatBytes(receipt.bytes) || '0 B'} />
+              <Fact
+                label={copy.backupTimeLabel}
+                value={formatDateTime(receipt.createdAt) || receipt.createdAt}
+              />
             </dl>
           </div>
         )}
@@ -2990,7 +3247,10 @@ function BackupArchiveSection(props: {
                           : text.restoreGitNone
                     }
                   />
-                  <Fact label={text.restoreTimeLabel} value={restoreReceipt.restoredAt} />
+                  <Fact
+                    label={text.restoreTimeLabel}
+                    value={formatDateTime(restoreReceipt.restoredAt) || restoreReceipt.restoredAt}
+                  />
                 </dl>
               </div>
             )}
@@ -3019,16 +3279,28 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
   });
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<UpdateView>(null);
+  const aliveRef = useRef(true);
+  const checkingRef = useRef(false);
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+    };
+  }, []);
 
   const runCheck = (): void => {
     const target = url.trim();
-    if (checking) {
+    if (checking || checkingRef.current) {
       return;
     }
+    checkingRef.current = true;
     setChecking(true);
     void props.bridge
       .checkUpdate(target)
       .then((outcome) => {
+        if (!aliveRef.current) {
+          return;
+        }
         setResult(
           outcome.ok
             ? outcome.updateAvailable
@@ -3041,8 +3313,17 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
             : { kind: 'failed', reason: outcome.reason },
         );
       })
+      .catch(() => {
+        if (!aliveRef.current) {
+          return;
+        }
+        setResult({ kind: 'failed', reason: 'unreachable' });
+      })
       .finally(() => {
-        setChecking(false);
+        checkingRef.current = false;
+        if (aliveRef.current) {
+          setChecking(false);
+        }
       });
   };
 
@@ -3052,7 +3333,7 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
         <h3 className="st-subhead-label">{text.updateCardTitle}</h3>
       </div>
 
-      <div className="st-row">
+      <div className="st-row st-row--wide">
         <div className="st-row-info">
           <label className="st-row-label" htmlFor="settings-update-url">
             {text.updateUrlLabel}
@@ -3102,7 +3383,9 @@ function CheckUpdateSection(props: { readonly bridge: UpdateCheckBridge }): Reac
                     className="btn btn-sm"
                     data-testid="settings-update-open"
                     onClick={() => {
-                      void props.bridge.openUpdatePage(result.downloadUrl ?? '');
+                      void props.bridge
+                        .openUpdatePage(result.downloadUrl ?? '')
+                        .catch(() => undefined);
                     }}
                     type="button"
                   >

@@ -2,7 +2,7 @@
  * 动线白板弹窗与抽屉（全站页脚编辑 + 顶部菜单顺序/多语言标签抽屉）：
  * 复用 `navigation-model.ts` 纯函数，提供完整 `.lock` 只读保护、多语言切换与错误回显。
  */
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import { ConfirmDialog, InlineAlert, Select, SideDialog } from '@psb/ui-kit';
 
@@ -86,19 +86,37 @@ export function SiteFooterDialog(props: {
     readonly tone: 'info' | 'danger';
     readonly text: string;
   } | null>(null);
+  const submittingRef = useRef(false);
+  const aliveRef = useRef(true);
+  const onDirtyChangeRef = useRef(props.onDirtyChange);
+
+  const isDirty = props.open && !sameStringRecord(draftFooter, initialFooter);
+
+  useEffect(() => {
+    onDirtyChangeRef.current = props.onDirtyChange;
+  }, [props.onDirtyChange]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
 
   if (!props.open) return null;
 
   const updateFooterLocale = (locale: string, value: string): void => {
-    setDraftFooter((prev) => {
-      const next = { ...prev, [locale]: value };
-      props.onDirtyChange?.(!sameStringRecord(next, initialFooter));
-      return next;
-    });
+    setDraftFooter((prev) => ({ ...prev, [locale]: value }));
   };
 
   const handleSave = async (): Promise<void> => {
-    if (props.readOnly || props.site === undefined || saving) return;
+    if (props.readOnly || props.site === undefined || submittingRef.current) return;
+    submittingRef.current = true;
     setSaving(true);
     setNote(null);
     const cleaned: Record<string, string> = {};
@@ -107,24 +125,34 @@ export function SiteFooterDialog(props: {
         cleaned[loc] = val;
       }
     }
-    const res = await props.client.save({
-      kind: 'project',
-      id: 'project.json',
-      patch: { site: { footer: cleaned } },
-    });
-    setSaving(false);
-    if (!res.ok) {
-      setNote({
-        tone: 'danger',
-        text: `${bt.boardSaveFailAlert} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
+    try {
+      const res = await props.client.save({
+        kind: 'project',
+        id: 'project.json',
+        patch: { site: { footer: cleaned } },
       });
-      return;
+      if (!aliveRef.current) return;
+      if (!res.ok) {
+        setNote({
+          tone: 'danger',
+          text: `${bt.boardSaveFailAlert} (${errorKindLabels[res.errorKind] ?? res.errorKind})`,
+        });
+        return;
+      }
+      setInitialFooter(cleaned);
+      setDraftFooter(cleaned);
+      setNote({ tone: 'info', text: bt.footerSaved });
+      await props.onSaved();
+    } catch {
+      if (aliveRef.current) {
+        setNote({ tone: 'danger', text: bt.boardSaveFailAlert });
+      }
+    } finally {
+      submittingRef.current = false;
+      if (aliveRef.current) {
+        setSaving(false);
+      }
     }
-    setInitialFooter(cleaned);
-    setDraftFooter(cleaned);
-    props.onDirtyChange?.(false);
-    setNote({ tone: 'info', text: bt.footerSaved });
-    await props.onSaved();
   };
 
   return (
@@ -132,6 +160,7 @@ export function SiteFooterDialog(props: {
       closeLabel={messages.pages.builder.narrowClose}
       dataPsb="site-footer-dialog"
       onClose={() => {
+        if (saving || submittingRef.current) return;
         props.onDirtyChange?.(false);
         props.onClose();
       }}
@@ -145,6 +174,7 @@ export function SiteFooterDialog(props: {
               <button
                 aria-pressed={activeLocale === loc}
                 className="psb-button psb-button--subtle psb-button--sm"
+                disabled={saving}
                 key={loc}
                 onClick={() => setActiveLocale(loc)}
                 type="button"
@@ -183,10 +213,15 @@ export function SiteFooterDialog(props: {
             {bt.footerSave}
           </button>
           <a
+            aria-disabled={saving ? 'true' : undefined}
             className="psb-button psb-button--subtle psb-button--sm"
             data-psb="site-footer-manage-links"
             href="#/settings"
-            onClick={() => {
+            onClick={(event) => {
+              if (saving || submittingRef.current) {
+                event.preventDefault();
+                return;
+              }
               props.onDirtyChange?.(false);
               props.onClose();
             }}
@@ -225,17 +260,34 @@ export function NavOrderDrawer(props: {
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [deleteTargetIndex, setDeleteTargetIndex] = useState<number | null>(null);
+  const submittingRef = useRef(false);
+  const aliveRef = useRef(true);
+  const onDirtyChangeRef = useRef(props.onDirtyChange);
+
+  const isDirty = props.open && isNavigationDirty(draft, initialDraft);
+
+  useEffect(() => {
+    onDirtyChangeRef.current = props.onDirtyChange;
+  }, [props.onDirtyChange]);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      onDirtyChangeRef.current?.(false);
+    };
+  }, []);
+
+  useEffect(() => {
+    onDirtyChangeRef.current?.(isDirty);
+  }, [isDirty]);
 
   if (!props.open) return null;
 
   const updateDraft = (
     updater: (cur: readonly NavigationEntryDraft[]) => readonly NavigationEntryDraft[],
   ): void => {
-    setDraft((cur) => {
-      const next = updater(cur);
-      props.onDirtyChange?.(isNavigationDirty(next, initialDraft));
-      return next;
-    });
+    setDraft((cur) => updater(cur));
   };
 
   const pageMap = new Map(props.pages.map((p) => [p.id, p] as const));
@@ -245,7 +297,8 @@ export function NavOrderDrawer(props: {
   );
 
   const handleSave = async (): Promise<void> => {
-    if (props.readOnly || saving) return;
+    if (props.readOnly || submittingRef.current) return;
+    submittingRef.current = true;
     setSaving(true);
     setErrorMsg(null);
     const fallbackTitles: Record<string, string> = {};
@@ -256,19 +309,32 @@ export function NavOrderDrawer(props: {
       sourceLocale: props.sourceLocale,
       fallbackTitles,
     });
-    const res = await props.client.save({
-      kind: 'project',
-      id: 'project.json',
-      patch: { navigation: patchNav },
-    });
-    setSaving(false);
-    if (!res.ok) {
-      setErrorMsg(`${navText.saveFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`);
-      return;
+    try {
+      const res = await props.client.save({
+        kind: 'project',
+        id: 'project.json',
+        patch: { navigation: patchNav },
+      });
+      if (!aliveRef.current) return;
+      if (!res.ok) {
+        setErrorMsg(`${navText.saveFailed} (${errorKindLabels[res.errorKind] ?? res.errorKind})`);
+        return;
+      }
+      props.onDirtyChange?.(false);
+      await props.onSaved();
+      if (aliveRef.current) {
+        props.onClose();
+      }
+    } catch {
+      if (aliveRef.current) {
+        setErrorMsg(navText.saveFailed);
+      }
+    } finally {
+      submittingRef.current = false;
+      if (aliveRef.current) {
+        setSaving(false);
+      }
     }
-    props.onDirtyChange?.(false);
-    await props.onSaved();
-    props.onClose();
   };
 
   return (
@@ -276,6 +342,7 @@ export function NavOrderDrawer(props: {
       closeLabel={messages.pages.builder.narrowClose}
       dataPsb="board-nav-order-drawer"
       onClose={() => {
+        if (saving || submittingRef.current) return;
         props.onDirtyChange?.(false);
         props.onClose();
       }}
@@ -301,6 +368,7 @@ export function NavOrderDrawer(props: {
                         className="psb-button psb-button--subtle psb-button--sm"
                         disabled={
                           props.readOnly ||
+                          saving ||
                           index === 0 ||
                           page?.kind === 'home' ||
                           (index === 1 && pageMap.get(draft[0]?.pageId ?? '')?.kind === 'home')
@@ -313,7 +381,10 @@ export function NavOrderDrawer(props: {
                       <button
                         className="psb-button psb-button--subtle psb-button--sm"
                         disabled={
-                          props.readOnly || index === draft.length - 1 || page?.kind === 'home'
+                          props.readOnly ||
+                          saving ||
+                          index === draft.length - 1 ||
+                          page?.kind === 'home'
                         }
                         onClick={() => updateDraft((cur) => moveEntryTo(cur, index, index + 1))}
                         type="button"
@@ -322,7 +393,7 @@ export function NavOrderDrawer(props: {
                       </button>
                       <button
                         className="psb-button psb-button--subtle psb-button--sm"
-                        disabled={props.readOnly || page?.kind === 'home'}
+                        disabled={props.readOnly || saving || page?.kind === 'home'}
                         onClick={() => setDeleteTargetIndex(index)}
                         type="button"
                       >
@@ -336,7 +407,7 @@ export function NavOrderDrawer(props: {
                         <span>{loc}</span>
                         <input
                           className="psb-input"
-                          disabled={props.readOnly}
+                          disabled={props.readOnly || saving}
                           onChange={(event) => {
                             const val = event.currentTarget.value;
                             updateDraft((cur) => updateEntryLabel(cur, index, loc, val));
@@ -356,20 +427,18 @@ export function NavOrderDrawer(props: {
         {candidates.length > 0 && !props.readOnly ? (
           <div className="psb-inline-row">
             <Select
-              label={navText.addChoose}
-              onValueChange={setCandidateId}
-              options={[
-                { value: '', label: navText.addChoose },
-                ...candidates.map((p) => ({
-                  value: p.id,
-                  label: p.title,
-                })),
-              ]}
-              value={candidateId}
+              ariaLabel={navText.addChoose}
+              dataPsb="board-nav-add-select"
+              disabled={saving}
+              onValueChange={(val) => setCandidateId(val)}
+              options={candidates.map((p) => ({ value: p.id, label: p.title }))}
+              placeholder={navText.addChoose}
+              size="sm"
+              value={candidateId === '' ? null : candidateId}
             />
             <button
               className="psb-button psb-button--secondary psb-button--sm"
-              disabled={candidateId === ''}
+              disabled={saving || candidateId === ''}
               onClick={() => {
                 const chosen = pageMap.get(candidateId);
                 if (!chosen) return;

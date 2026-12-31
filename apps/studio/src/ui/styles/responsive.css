@@ -60,3 +60,28 @@
     overflow-x: clip;
   }
 }
+
+/* 窄屏与移动视口 0px 水平溢出防线（与 scrollbar-gutter: stable 协同） */
+@media (max-width: 720px) {
+  .psb-main,
+  .psb-page,
+  .psb-topbar {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+}
+
+/* <900px 窄屏与移动端滑出式侧栏抽屉遮罩（起始于 50px 顶栏下方，点击或按 Esc 收起） */
+.psb-mobile-nav-backdrop {
+  display: none;
+}
+
+@media (max-width: 899.98px) {
+  .psb-mobile-nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: var(--psb-topbar-height, 50px) 0 0 0;
+    z-index: 44;
+    background: var(--psb-backdrop, rgb(11 13 17 / 44%));
+  }
+}

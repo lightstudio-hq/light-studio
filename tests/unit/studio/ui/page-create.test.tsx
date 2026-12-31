@@ -222,8 +222,10 @@ describe('PageCreatePanel（renderToStaticMarkup，Portal 外的纯内容）', (
     expect(html).toContain(TEXT.navigationLabel);
     expect(html).toContain(TEXT.navigationHint);
     expect(html).toContain('data-psb="page-create-submit"');
-    // 默认不勾「加入导航」（M05-R02）
-    expect(html).not.toContain('checked');
+    // 默认不勾「加入导航」（M05-R02），统一使用 @psb/ui-kit <Switch>
+    expect(html).toContain('role="switch"');
+    expect(html).toContain('aria-checked="false"');
+    expect(html).not.toContain('aria-checked="true"');
   });
 
   it('I-07 前缀不满足：本步给前缀提示并禁用提交', () => {
@@ -360,10 +362,39 @@ describe('W12 S10 追拍：配方套用失败的行内提示（SSR 渲染）', (
       'disabled',
     );
     expect(html).toContain('data-psb="page-create-recipe-proceed"');
+
+    // V2-06：步 3 且处于 recipeFailure 时，抽屉内严格最多 1 个主按钮
+    const step3Html = renderLocal({
+      step: 2,
+      recipeFailure: { id: '01JD8Q2W3X4Y5Z6A7B8C9DT001' },
+      onProceedAfterRecipeFailure: () => undefined,
+    });
+    const primaryMatches = step3Html.match(/psb-button--primary/gu) ?? [];
+    expect(primaryMatches).toHaveLength(1);
   });
 
   it('正常流不渲染失败提示', () => {
     const html = renderLocal();
     expect(html).not.toContain('data-testid="page-create-recipe-failed"');
+  });
+
+  it('busy 提交期间禁用返回、取消与提交按钮防止竞态关闭或重复提交', () => {
+    const html = renderLocal({
+      step: 2,
+      busy: true,
+      draft: {
+        ...initialPageCreateDraft(),
+        kind: 'gallery',
+        title: '新作',
+        address: 'new-work',
+      },
+    });
+    const actionsSection = html.slice(html.indexOf('psb-page-create-actions'));
+    const disabledButtons = actionsSection.match(/<button[^>]*disabled=""/gu) ?? [];
+    expect(disabledButtons).toHaveLength(3);
+    const orderTag = /<input[^>]*id="page-create-order"[^>]*>/u.exec(html)?.[0] ?? '';
+    expect(orderTag).toContain('disabled=""');
+    const navSwitchTag = /<[^>]*data-psb="page-create-navigation"[^>]*>/u.exec(html)?.[0] ?? '';
+    expect(navSwitchTag).toContain('aria-disabled="true"');
   });
 });

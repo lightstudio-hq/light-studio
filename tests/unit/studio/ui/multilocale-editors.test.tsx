@@ -42,6 +42,7 @@ describe('R2-B 多语言编辑器组件与未保存守卫', () => {
       expect(html).toContain('data-psb="site-locales-editor"');
       expect(html).toContain('data-psb="site-locale-source-zh-CN"');
       expect(html).toContain('data-psb="site-locale-set-source-en"');
+      expect(html).toContain('data-psb="site-locale-add-select"');
       expect(html).toContain('data-psb="site-locale-add-btn"');
       expect(html).toMatch(/data-psb="site-locale-remove-zh-CN"[^>]*disabled/);
       expect(html).not.toMatch(/data-psb="site-locale-remove-en"[^>]*disabled/);

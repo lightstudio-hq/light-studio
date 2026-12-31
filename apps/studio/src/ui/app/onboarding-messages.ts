@@ -61,7 +61,7 @@ const zhCNExtraCopy: OnboardingExtraCopy = {
     },
     'soft-minimal-monograph': {
       pages: ['藏书扉页导览', '主题画册目录', '光桌看片台', '出版与联系'],
-      look: '柔光暖纸 · 柔雾胶囊按钮 · 藏书级跨页阅读节奏',
+      look: '柔光暖纸 · 柔弧细边按钮 · 藏书级跨页阅读节奏',
     },
     blank: {
       pages: ['基础首页'],
@@ -107,7 +107,7 @@ const zhTWExtraCopy: OnboardingExtraCopy = {
     },
     'soft-minimal-monograph': {
       pages: ['藏書扉頁導覽', '主題畫冊目錄', '光桌看片台', '出版與聯絡'],
-      look: '柔光暖紙 · 柔霧膠囊按鈕 · 藏書級跨頁閱讀節奏',
+      look: '柔光暖紙 · 柔弧細邊按鈕 · 藏書級跨頁閱讀節奏',
     },
     blank: {
       pages: ['基礎首頁'],
@@ -154,7 +154,7 @@ const enExtraCopy: OnboardingExtraCopy = {
     },
     'soft-minimal-monograph': {
       pages: ['Monograph Title', 'Slipcase Index', 'Light-table', 'Colophon'],
-      look: 'Warm archival paper, pill navigation, book-like pacing.',
+      look: 'Warm archival paper, soft-arc buttons, book-like pacing.',
     },
     blank: {
       pages: ['Starter Home'],
@@ -201,7 +201,7 @@ const jaExtraCopy: OnboardingExtraCopy = {
     },
     'soft-minimal-monograph': {
       pages: ['蔵書タイトル', '帙入り目次', 'ライトテーブル', '奥付・連絡先'],
-      look: 'ウォームアーカイブ紙 · ピル型ボタン · 画集のような閲覧リズム',
+      look: 'ウォームアーカイブ紙 · 柔らかな角丸ボタン · 画集のような閲覧リズム',
     },
     blank: {
       pages: ['ベースホーム'],

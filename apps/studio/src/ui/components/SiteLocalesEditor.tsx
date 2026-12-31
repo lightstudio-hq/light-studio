@@ -192,10 +192,11 @@ export function SiteLocalesEditor(props: SiteLocalesEditorProps): ReactElement {
       {availableToAdd.length > 0 ? (
         <div className="psb-locales-add-row">
           <Select
+            ariaLabel={copy.addSelectLabel}
+            className="psb-locales-add-select"
             dataPsb="site-locale-add-select"
             disabled={disabled}
-            label={copy.addSelectLabel}
-            onValueChange={setPickedLocale}
+            onValueChange={(next) => setPickedLocale(next)}
             options={availableToAdd.map((loc) => ({
               value: loc,
               label: `${localeDisplayName(loc)} · ${loc}`,

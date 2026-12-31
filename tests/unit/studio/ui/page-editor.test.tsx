@@ -18,6 +18,12 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src/ui/testing.js';
+import {
+  advancePageSession,
+  beginPageSaveAttempt,
+  finishPageSaveAttempt,
+  type PageSaveSessionState,
+} from '../../../../apps/studio/src/ui/features/page-editor/page-editor-model.js';
 import { PageEditorView } from '../../../../apps/studio/src/ui/features/page-editor/PageEditorView.js';
 import type { PageSettingsWriteResult } from '../../../../apps/studio/src/ui/features/page-editor/PageEditorView.js';
 import type {
@@ -1371,8 +1377,9 @@ describe('S3 模块字段编辑（PageEditorView 渲染）', () => {
     };
     const out = renderModules(frontmatter, { selectedModule: 0 });
     expect(out).toContain('data-testid="module-0-entry-0-target-section"');
-    expect(out).toContain('data-testid="module-0-entry-1-target-section"');
     expect(out).toContain('章节一');
+    expect(out).toContain('data-testid="module-0-entry-1-target-section"');
+    expect(out).toMatch(/aria-invalid="true"[^>]*data-testid="module-0-entry-1-target-section"/u);
     expect(out).toContain('data-testid="module-0-entry-1-section-warning"');
   });
 
@@ -1954,7 +1961,7 @@ describe('W12 S4 取材器（SSR 渲染）', () => {
     };
     const out = renderModules(frontmatter, { selectedModule: 0 });
     expect(out).toContain('data-testid="module-0-entry-0-target-section"');
-    expect(out).toContain('近作');
+    expect(out).toContain('>近作<');
     expect(out).not.toContain('第 1 节');
   });
 });
@@ -2548,5 +2555,43 @@ describe('D-277 BlockInspector 外部链接编辑与校验提示', () => {
     const badHtml = renderInspector('javascript:alert(1)');
     expect(badHtml).toContain('role="alert"');
     expect(badHtml).toContain('https://');
+  });
+});
+
+describe('PageEditorPage 跨页在途保存会话与令牌互斥守卫', () => {
+  it('切页在途保存收尾不得误解锁新页保存，且 A→B→A 快速切回仍能识别过期保存', () => {
+    const guard: PageSaveSessionState = { session: 0, activeSaveToken: 0, saving: false };
+
+    // 1. Page A 发起保存（同会话重复点击被锁拦截）
+    const saveA = beginPageSaveAttempt(guard);
+    expect(saveA).toEqual({ saveSession: 0, saveToken: 1 });
+    expect(guard.saving).toBe(true);
+    expect(beginPageSaveAttempt(guard)).toBeNull();
+
+    // 2. 保存未返回前切换到 Page B，并立即在 Page B 发起新保存
+    advancePageSession(guard);
+    expect(guard.saving).toBe(false);
+    const saveB = beginPageSaveAttempt(guard);
+    expect(saveB).toEqual({ saveSession: 1, saveToken: 3 });
+    expect(guard.saving).toBe(true);
+
+    // 3. 此时 Page A 的旧保存终于返回进入 finally：不得把 Page B 的 saving 锁清掉
+    finishPageSaveAttempt(guard, saveA!.saveToken);
+    expect(guard.saving).toBe(true);
+    expect(guard.session === saveA!.saveSession).toBe(false);
+    expect(guard.session === saveB!.saveSession).toBe(true);
+
+    // 4. 快速切回 Page A（A → B → A）：会话代次继续递增，旧 saveA / saveB 均失效
+    advancePageSession(guard);
+    expect(guard.session).toBe(2);
+    expect(guard.saving).toBe(false);
+    expect(guard.session === saveA!.saveSession).toBe(false);
+    expect(guard.session === saveB!.saveSession).toBe(false);
+
+    // 5. 新一轮 Page A 保存正常结束后应释放互斥锁
+    const saveA2 = beginPageSaveAttempt(guard);
+    expect(saveA2).toEqual({ saveSession: 2, saveToken: 5 });
+    finishPageSaveAttempt(guard, saveA2!.saveToken);
+    expect(guard.saving).toBe(false);
   });
 });

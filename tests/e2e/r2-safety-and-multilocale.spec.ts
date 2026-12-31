@@ -382,10 +382,18 @@ test.describe.serial('R2 安全护栏与多语言全链路 E2E', () => {
     const nameInput = page.locator('#settings-site-name');
     await expect(nameInput).toHaveValue('光影样站二版');
     await nameInput.fill('光影样站未提交草稿');
+    const saveResponse = page.waitForResponse(
+      (res) => res.url().includes('/api/save') && res.request().method() === 'POST',
+    );
+    const stateAfterSave = page.waitForResponse(
+      (res) => res.url().includes('/api/state') && res.request().method() === 'GET',
+    );
     await page.locator('[data-psb="settings-save"]').click();
-    await expect(page.locator('[data-psb="settings-save-state"]')).not.toHaveAttribute(
-      'data-state',
-      'saving',
+    await saveResponse;
+    await stateAfterSave;
+    await expect(page.locator('[data-psb="settings-save-state"]')).toHaveAttribute(
+      'data-tone',
+      'ok',
     );
     await expect(nameInput).toHaveValue('光影样站未提交草稿');
 

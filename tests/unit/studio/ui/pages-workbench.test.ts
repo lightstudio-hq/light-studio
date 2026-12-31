@@ -23,10 +23,13 @@ import {
   linkPageFrontmatterTarget,
   orderPagesAsTree,
   partitionPages1Plus2,
+  readBoardPositions,
+  resolveBoardDropTargetCardId,
   sortPagesForWorkbench,
   unlinkPageFrontmatterTarget,
 } from '../../../../apps/studio/src/ui/routes/pages-page-model.js';
 import { BlockEditorView } from '../../../../apps/studio/src/ui/features/page-editor/BlockEditorView.js';
+import { friendlyEnumLabel } from '../../../../apps/studio/src/ui/features/page-editor/block-editor-messages.js';
 import { BlockLibrary } from '../../../../apps/studio/src/ui/features/page-editor/BlockLibrary.js';
 import { extractPageAddresses } from '../../../../apps/studio/src/ui/features/page-editor/page-editor-model.js';
 import type { BlockManifestView } from '../../../../apps/studio/src/ui/features/page-editor/block-editor-model.js';
@@ -761,5 +764,282 @@ describe('Stage 6 M2 门禁回归修复', () => {
     expect(extractOutgoingLinksFromFrontmatter(linkFm, PAGES, WORKS, 'zh-TW')[0]?.label).toBe(
       '前往頁面',
     );
+  });
+
+  it('C-04: computeBoardCurvePath reroutes around intervening cards when allRects is provided', () => {
+    const leftCard = { x: 40, y: 140, width: 260, height: 180 };
+    const middleCard = { x: 380, y: 140, width: 260, height: 180 };
+    const rightCard = { x: 720, y: 140, width: 260, height: 180 };
+    const routed = computeBoardCurvePath(leftCard, rightCard, 0, 1, [
+      leftCard,
+      middleCard,
+      rightCard,
+    ]);
+    // Obstacle-avoiding corridor must route either above (y < 140) or below (y > 320) middleCard
+    expect(routed.midY < middleCard.y || routed.midY > middleCard.y + middleCard.height).toBe(true);
+    expect(routed.path).toContain('Q ');
+  });
+
+  it('C-04: multi-row 5-card demo layout has 0/8 curves intersecting any card (default & tight 32px gaps)', () => {
+    interface Rect {
+      readonly x: number;
+      readonly y: number;
+      readonly width: number;
+      readonly height: number;
+    }
+
+    const sampleSvgPathPoints = (
+      d: string,
+    ): readonly { readonly x: number; readonly y: number }[] => {
+      const tokens = d.match(/[MLCQ]|-?\d+(?:\.\d+)?/gu) ?? [];
+      const pts: Array<{ readonly x: number; readonly y: number }> = [];
+      let i = 0;
+      let cx = 0;
+      let cy = 0;
+      const readNum = (): number => Number(tokens[i++] ?? 0);
+      while (i < tokens.length) {
+        const cmd = tokens[i++];
+        if (cmd === 'M') {
+          cx = readNum();
+          cy = readNum();
+          pts.push({ x: cx, y: cy });
+        } else if (cmd === 'L') {
+          const nx = readNum();
+          const ny = readNum();
+          const dist = Math.hypot(nx - cx, ny - cy);
+          const steps = Math.max(2, Math.ceil(dist / 2));
+          for (let s = 1; s <= steps; s += 1) {
+            const t = s / steps;
+            pts.push({ x: cx + (nx - cx) * t, y: cy + (ny - cy) * t });
+          }
+          cx = nx;
+          cy = ny;
+        } else if (cmd === 'Q') {
+          const qx = readNum();
+          const qy = readNum();
+          const nx = readNum();
+          const ny = readNum();
+          for (let s = 1; s <= 16; s += 1) {
+            const t = s / 16;
+            const u = 1 - t;
+            pts.push({
+              x: u * u * cx + 2 * u * t * qx + t * t * nx,
+              y: u * u * cy + 2 * u * t * qy + t * t * ny,
+            });
+          }
+          cx = nx;
+          cy = ny;
+        } else if (cmd === 'C') {
+          const c1x = readNum();
+          const c1y = readNum();
+          const c2x = readNum();
+          const c2y = readNum();
+          const nx = readNum();
+          const ny = readNum();
+          for (let s = 1; s <= 40; s += 1) {
+            const t = s / 40;
+            const u = 1 - t;
+            pts.push({
+              x: u * u * u * cx + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * nx,
+              y: u * u * u * cy + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * ny,
+            });
+          }
+          cx = nx;
+          cy = ny;
+        }
+      }
+      return pts;
+    };
+
+    const assertZeroPiercing = (colStep: number): void => {
+      const home: Rect = { x: 24, y: 176, width: 264, height: 640 };
+      const street: Rect = { x: 24 + colStep, y: 176, width: 264, height: 280 };
+      const arch: Rect = { x: 24 + colStep * 2, y: 176, width: 264, height: 240 };
+      const nature: Rect = { x: 24 + colStep * 3, y: 176, width: 264, height: 300 };
+      const about: Rect = { x: 24, y: 176 + 640 + 84, width: 264, height: 220 };
+      const allRects: readonly Rect[] = [home, street, arch, nature, about];
+      const edges: readonly { readonly from: Rect; readonly to: Rect }[] = [
+        { from: home, to: street },
+        { from: home, to: about },
+        { from: home, to: street },
+        { from: home, to: arch },
+        { from: home, to: nature },
+        { from: home, to: about },
+        { from: street, to: about },
+        { from: arch, to: nature },
+      ];
+
+      edges.forEach((edge, idx) => {
+        const geom = computeBoardCurvePath(edge.from, edge.to, idx, edges.length, allRects);
+        const pts = sampleSvgPathPoints(geom.path);
+        // Ignore the immediate 2px start/end attachment touchpoints on the card borders
+        const interiorPts = pts.slice(2, Math.max(2, pts.length - 2));
+        for (const p of interiorPts) {
+          for (const card of allRects) {
+            const inside =
+              p.x > card.x + 1 &&
+              p.x < card.x + card.width - 1 &&
+              p.y > card.y + 1 &&
+              p.y < card.y + card.height - 1;
+            expect(
+              inside,
+              `colStep=${colStep} edge#${idx} point (${p.x.toFixed(1)},${p.y.toFixed(1)}) pierced card (${card.x},${card.y},${card.width}x${card.height}) path=${geom.path}`,
+            ).toBe(false);
+          }
+        }
+      });
+    };
+
+    assertZeroPiercing(316);
+    assertZeroPiercing(296);
+  });
+
+  it('A-17 & B-08: 6 Editor toolbar <Tooltip> buttons omit duplicate native title= and JA enums omit raw arrows', () => {
+    const html = renderToStaticMarkup(
+      createElement(BlockEditorView, {
+        state: {
+          status: 'ready',
+          draft: {
+            title: '首页',
+            intro: '',
+            introLocales: {},
+            withdrawn: false,
+            modules: [],
+            layout: {
+              mode: 'blocks',
+              chrome: { navigation: 'auto', footer: 'auto' },
+              blocks: [],
+            },
+          },
+          saved: {
+            title: '首页',
+            intro: '',
+            introLocales: {},
+            withdrawn: false,
+            modules: [],
+            layout: {
+              mode: 'blocks',
+              chrome: { navigation: 'auto', footer: 'auto' },
+              blocks: [],
+            },
+          },
+          saving: false,
+          outcome: null,
+        },
+        options: {
+          pageId: 'P_HOME',
+          locale: 'zh-CN',
+          pages: PAGES,
+          works: WORKS,
+          collections: [],
+          assets: [],
+        },
+        blocks: [],
+        compositions: [],
+        catalogStatus: 'ready',
+        onDraftChange: () => undefined,
+        onSave: () => undefined,
+        onBuild: () => undefined,
+      }),
+    );
+
+    for (const id of [
+      'device-toggle-desktop',
+      'device-toggle-tablet',
+      'device-toggle-mobile',
+      'editor-preview-toggle',
+      'editor-undo',
+      'editor-redo',
+    ]) {
+      const btnMatch = html.match(new RegExp(`<button[^>]*data-psb="${id}"[^>]*>`, 'u'));
+      expect(btnMatch, `missing button ${id}`).not.toBeNull();
+      expect(btnMatch![0]).toContain('aria-label=');
+      expect(btnMatch![0]).not.toContain(' title=');
+    }
+
+    for (const key of ['tl-br', 'tr-bl', 'warm-to-cool', 'cool-to-warm']) {
+      const jaLabel = friendlyEnumLabel(key, 'ja');
+      expect(jaLabel).not.toContain('→');
+      expect(jaLabel).toContain('から');
+    }
+  });
+
+  it('resolveBoardDropTargetCardId prefers geometric hit-testing under pointer capture over retargeted source dot', () => {
+    const makeHitEl = (cardId: string | null) => ({
+      closest: (selector: string) =>
+        selector === '[data-board-card-id]' && cardId !== null
+          ? { getAttribute: (name: string) => (name === 'data-board-card-id' ? cardId : null) }
+          : null,
+    });
+
+    // Real browser pointer capture: event.target is retargeted to source card A's anchor dot,
+    // while pointer is released over card B (possibly underneath an SVG overlay).
+    const hitUnderOverlay = resolveBoardDropTargetCardId({
+      clientX: 480,
+      clientY: 220,
+      rawTarget: makeHitEl('P_HOME'),
+      doc: {
+        elementsFromPoint: () => [makeHitEl(null), makeHitEl('P_GALLERY'), makeHitEl('P_HOME')],
+      },
+    });
+    expect(hitUnderOverlay).toBe('P_GALLERY');
+
+    // Fallback to elementFromPoint when elementsFromPoint is unavailable.
+    const hitSingle = resolveBoardDropTargetCardId({
+      clientX: 480,
+      clientY: 220,
+      rawTarget: makeHitEl('P_HOME'),
+      doc: {
+        elementFromPoint: () => makeHitEl('P_INNER'),
+      },
+    });
+    expect(hitSingle).toBe('P_INNER');
+
+    // Non-finite coordinates skip geometry lookup safely and fall back to rawTarget.
+    const nonFinite = resolveBoardDropTargetCardId({
+      clientX: Number.NaN,
+      clientY: 220,
+      rawTarget: makeHitEl('P_GALLERY'),
+      doc: {
+        elementsFromPoint: () => {
+          throw new Error('should not be called for NaN coordinates');
+        },
+      },
+    });
+    expect(nonFinite).toBe('P_GALLERY');
+  });
+
+  it('readBoardPositions drops non-finite cached coordinates and clamps valid ones', () => {
+    const prevWindow = globalThis.window;
+    const store = new Map<string, string>();
+    store.set(
+      'psb.board.layout.v1.demo:site',
+      JSON.stringify({
+        P_VALID: { x: 240.6, y: 4 },
+        P_BAD_STR: { x: '120', y: 180 },
+        P_NULL: { x: null, y: 100 },
+      }),
+    );
+    (globalThis as unknown as { window: { localStorage: Storage } }).window = {
+      localStorage: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => void store.set(k, v),
+        removeItem: (k: string) => void store.delete(k),
+        clear: () => void store.clear(),
+        key: () => null,
+        length: 1,
+      },
+    };
+    try {
+      expect(readBoardPositions('demo:site')).toEqual({
+        P_VALID: { x: 241, y: 12 },
+      });
+    } finally {
+      if (prevWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        globalThis.window = prevWindow;
+      }
+    }
   });
 });

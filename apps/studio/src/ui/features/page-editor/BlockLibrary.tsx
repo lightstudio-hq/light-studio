@@ -216,12 +216,16 @@ export function BlockLibrary(props: {
     [props.blocks],
   );
 
+  const effectiveCategory = category !== '' && categories.includes(category) ? category : '';
+  const effectiveOriginFilter: OriginFilter =
+    originFilter === 'all' || availableGroups.has(originFilter) ? originFilter : 'all';
+
   const matchedBlocks = useMemo(() => {
     return props.blocks.filter((block) => {
-      if (category !== '' && block.manifest.category !== category) {
+      if (effectiveCategory !== '' && block.manifest.category !== effectiveCategory) {
         return false;
       }
-      if (originFilter !== 'all' && blockOriginGroup(block) !== originFilter) {
+      if (effectiveOriginFilter !== 'all' && blockOriginGroup(block) !== effectiveOriginFilter) {
         return false;
       }
       if (debouncedQuery === '') {
@@ -235,7 +239,7 @@ export function BlockLibrary(props: {
         block.blockId.toLowerCase().includes(debouncedQuery)
       );
     });
-  }, [props.blocks, lang, category, originFilter, debouncedQuery]);
+  }, [props.blocks, lang, effectiveCategory, effectiveOriginFilter, debouncedQuery]);
 
   const visibleBlocks = useMemo(
     () => matchedBlocks.slice(0, visibleCount),
@@ -372,7 +376,7 @@ export function BlockLibrary(props: {
             >
               {filterButtons.map((group) => (
                 <button
-                  aria-pressed={originFilter === group}
+                  aria-pressed={effectiveOriginFilter === group}
                   className="psb-button psb-button--subtle psb-button--sm"
                   key={group}
                   onClick={() => {
@@ -390,25 +394,22 @@ export function BlockLibrary(props: {
       )}
 
       {categories.length < 2 ? null : (
-        <label className="psb-block-library-cat">
+        <div className="psb-block-library-cat">
           <span>{text.category}</span>
           <Select
-            label={text.category}
-            onValueChange={(nextValue) => {
-              setCategory(nextValue);
+            ariaLabel={text.category}
+            onValueChange={(next) => {
+              setCategory(next === '__all__' ? '' : next);
               setVisibleCount(LIBRARY_BATCH_SIZE);
             }}
             options={[
-              { value: '', label: text.all },
-              ...categories.map((entry) => ({
-                value: entry,
-                label: entry,
-              })),
+              { value: '__all__', label: text.all },
+              ...categories.map((entry) => ({ value: entry, label: entry })),
             ]}
             size="sm"
-            value={category}
+            value={effectiveCategory === '' ? '__all__' : effectiveCategory}
           />
-        </label>
+        </div>
       )}
 
       {matchedBlocks.length === 0 ? (

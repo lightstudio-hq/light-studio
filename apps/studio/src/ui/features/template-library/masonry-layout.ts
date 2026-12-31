@@ -31,11 +31,12 @@ export interface DeviceModalScaleMetrics {
 }
 
 /**
- * Resolves 1/2/3 masonry columns by container width (`<= 820` -> 1, `821..1639` -> 2, `>= 1640` -> 3).
+ * Resolves 1/2/3 masonry columns by container width (`<= 820` -> 1, `821..1279` -> 2, `>= 1280` -> 3).
+ * Enables 3-column layout on wide desktop screens (`>= 1600px` viewport minus sidebar/padding).
  */
 export function resolveMasonryColumns(containerWidth: number): MasonryColumnCount {
-  if (containerWidth <= 820) return 1;
-  if (containerWidth >= 1640) return 3;
+  if (!Number.isFinite(containerWidth) || containerWidth <= 820) return 1;
+  if (containerWidth >= 1280) return 3;
   return 2;
 }
 

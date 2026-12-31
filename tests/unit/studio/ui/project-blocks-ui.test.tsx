@@ -127,7 +127,35 @@ describe('Studio UI origin labels and project custom block diagnostics', () => {
     );
 
     expect(inspectorHtml).toContain('本站自定义');
+    expect(inspectorHtml).toContain('data-psb="inspector-replace-block"');
     expect(inspectorHtml).toContain('折叠问答 (本站自定义)');
-    expect(inspectorHtml).not.toContain('画册头图 (官方板块)');
+
+    const officialInspectorHtml = renderToStaticMarkup(
+      createElement(BlockInspector, {
+        block: {
+          source: 'design',
+          instanceId: 'B2',
+          blockId: 'folio-hero',
+          blockVersion: '1.0.0',
+          variantId: 'default',
+          params: {},
+          bindings: {},
+        },
+        manifest: OFFICIAL_BLOCK,
+        manifests: [OFFICIAL_BLOCK, CUSTOM_BLOCK],
+        options: {
+          pageId: 'P1',
+          locale: 'zh-CN',
+          pages: [],
+          works: [],
+          assets: [],
+          collections: [],
+          blocks: [],
+        },
+        onChange: () => undefined,
+      }),
+    );
+    expect(officialInspectorHtml).toContain('>画册头图</span>');
+    expect(officialInspectorHtml).not.toContain('画册头图 (官方板块)');
   });
 });

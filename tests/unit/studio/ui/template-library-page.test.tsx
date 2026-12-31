@@ -1,4 +1,6 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { setUiLanguage } from '../../../../apps/studio/src/ui/app/messages.js';
 
 import { CreatePageFromTemplateModal } from '../../../../apps/studio/src/ui/features/template-library/CreatePageFromTemplateModal.js';
 import { DevicePreviewModal } from '../../../../apps/studio/src/ui/features/template-library/DevicePreviewModal.js';
@@ -286,6 +288,95 @@ describe('TemplateLibraryPage SSR rendering', () => {
     expect(customHtml).toContain('data-psb="tpl-custom-panel"');
     expect(customHtml).toContain('自定义胶片条');
   });
+
+  afterEach(() => {
+    setUiLanguage('zh-CN');
+  });
+
+  it('renders hidden scroll sentinel and load-more wrap for multi-batch block catalogs (A-08)', () => {
+    const manyBlocks: BlockManifestView[] = Array.from({ length: 30 }, (_, idx) => ({
+      ...SAMPLE_BLOCK,
+      blockId: `hero-veil-${idx + 1}`,
+      digest: `bd-hero-${idx + 1}`,
+      manifest: {
+        ...SAMPLE_BLOCK.manifest,
+        id: `hero-veil-${idx + 1}`,
+        name: { 'zh-CN': `板块 ${idx + 1}`, en: `Block ${idx + 1}` },
+      },
+    }));
+    const html = renderToStaticMarkup(
+      createElement(TemplateLibraryPage, {
+        client: createClientFixture(),
+        project: SAMPLE_PROJECT,
+        works: [],
+        pages: SAMPLE_PAGES,
+        assets: [],
+        collections: [],
+        readOnly: false,
+        activeTab: 'blocks',
+        onTabChange: vi.fn(),
+        onRefreshState: vi.fn(),
+        onOpenPage: vi.fn(),
+        initialData: {
+          ...INITIAL_DATA,
+          blocks: {
+            families: [
+              { id: 'swiss-editorial', version: '1.0.0', digest: 'd1', blocks: manyBlocks },
+            ],
+          },
+        },
+      }),
+    );
+    expect(html).toContain('class="tl-load-sentinel"');
+    expect(html).toContain('class="tl-load-more-wrap"');
+    expect(html).toContain('(24/30)');
+    expect(html).not.toContain('data-psb="tpl-block-card-hero-veil-25"');
+  });
+
+  it('shows subtle static-thumbnail notice in EN and JA while keeping ZH clean (B-10)', () => {
+    setUiLanguage('zh-CN');
+    const zhHtml = renderToStaticMarkup(
+      createElement(TemplateLibraryPage, {
+        client: createClientFixture(),
+        project: SAMPLE_PROJECT,
+        works: [],
+        pages: SAMPLE_PAGES,
+        assets: [],
+        collections: [],
+        readOnly: false,
+        activeTab: 'blocks',
+        onTabChange: vi.fn(),
+        onRefreshState: vi.fn(),
+        onOpenPage: vi.fn(),
+        initialData: INITIAL_DATA,
+      }),
+    );
+    expect(zhHtml).not.toContain('data-psb="tpl-thumb-locale-note"');
+    expect(zhHtml).not.toContain('data-thumb-source="prebaked-static"');
+
+    for (const locale of ['en', 'ja'] as const) {
+      setUiLanguage(locale);
+      const html = renderToStaticMarkup(
+        createElement(TemplateLibraryPage, {
+          client: createClientFixture(),
+          project: SAMPLE_PROJECT,
+          works: [],
+          pages: SAMPLE_PAGES,
+          assets: [],
+          collections: [],
+          readOnly: false,
+          activeTab: 'blocks',
+          onTabChange: vi.fn(),
+          onRefreshState: vi.fn(),
+          onOpenPage: vi.fn(),
+          initialData: INITIAL_DATA,
+        }),
+      );
+      expect(html).toContain('data-psb="tpl-thumb-locale-note"');
+      expect(html).toContain(TEMPLATE_LIBRARY_TABLES[locale].staticThumbNotice);
+      expect(html).toContain('data-thumb-source="prebaked-static"');
+    }
+  });
 });
 
 describe('Standalone F2 Modals SSR rendering', () => {
@@ -418,5 +509,66 @@ describe('Standalone F2 Modals SSR rendering', () => {
     expect(html).toContain('data-psb="swap-tier-3"');
     expect(html).toContain('data-psb="swap-family-swiss-editorial"');
     expect(html).toContain('data-psb="swap-family-soft-minimal"');
+
+    // Tier 3 with empty starters disables confirm; when starters load without initialStarterId,
+    // first starter is auto-selected and confirm button becomes enabled.
+    const emptyStarterHtml = renderToStaticMarkup(
+      createElement(StyleSwapDialog, {
+        open: true,
+        initialTier: 'rebuild-starter',
+        currentFamilyId: 'swiss-editorial',
+        currentTheme: SAMPLE_PROJECT.site.theme,
+        availableFamilies: ['swiss-editorial', 'soft-minimal'],
+        starters: [],
+        uiLang: 'zh-CN',
+        client: createClientFixture(),
+        copy,
+        onClose: vi.fn(),
+        onSwapped: vi.fn(),
+      }),
+    );
+    expect(emptyStarterHtml).toMatch(/data-psb="swap-confirm-btn"[^>]*disabled=""/u);
+
+    const loadedStarterHtml = renderToStaticMarkup(
+      createElement(StyleSwapDialog, {
+        open: true,
+        initialTier: 'rebuild-starter',
+        currentFamilyId: 'swiss-editorial',
+        currentTheme: SAMPLE_PROJECT.site.theme,
+        availableFamilies: ['swiss-editorial', 'soft-minimal'],
+        starters: [SAMPLE_STARTER],
+        uiLang: 'zh-CN',
+        client: createClientFixture(),
+        copy,
+        onClose: vi.fn(),
+        onSwapped: vi.fn(),
+      }),
+    );
+    expect(loadedStarterHtml).toContain('checked=""');
+    expect(loadedStarterHtml).not.toMatch(/data-psb="swap-confirm-btn"[^>]*disabled=""/u);
+
+    const readOnlyRemapHtml = renderToStaticMarkup(
+      createElement(StyleSwapDialog, {
+        open: true,
+        initialTier: 'remap-blocks',
+        currentFamilyId: 'swiss-editorial',
+        currentTheme: SAMPLE_PROJECT.site.theme,
+        availableFamilies: ['swiss-editorial', 'soft-minimal'],
+        starters: [SAMPLE_STARTER],
+        uiLang: 'zh-CN',
+        client: createClientFixture(),
+        copy,
+        readOnly: true,
+        onClose: vi.fn(),
+        onSwapped: vi.fn(),
+      }),
+    );
+    const familyRadios =
+      readOnlyRemapHtml.match(/<input[^>]*name="tl-target-family"[^>]*>/gu) ?? [];
+    expect(familyRadios).toHaveLength(2);
+    expect(familyRadios.every((tag) => tag.includes('disabled=""'))).toBe(true);
+    const toneButtons = readOnlyRemapHtml.match(/<button[^>]*class="tl-facet-pill[^>]*>/gu) ?? [];
+    expect(toneButtons).toHaveLength(3);
+    expect(toneButtons.every((tag) => tag.includes('disabled=""'))).toBe(true);
   });
 });

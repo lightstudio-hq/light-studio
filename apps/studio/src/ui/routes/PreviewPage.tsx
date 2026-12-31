@@ -9,9 +9,11 @@
  */
 import '../features/publish/publish.css';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import {
+  AlertTriangleIcon,
+  CheckIcon,
   DesktopIcon,
   ExternalLinkIcon,
   MobileIcon,
@@ -19,7 +21,10 @@ import {
   RefreshIcon,
   Select,
   TabletIcon,
+  Tooltip,
+  UploadIcon,
   useFluidTabIndicator,
+  useScrollEdgeFade,
 } from '@psb/ui-kit';
 
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../app/messages.js';
@@ -150,7 +155,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
   }
   const [refreshTick, setRefreshTick] = useState(0);
   const [frameHeightState, setFrameHeightState] = useState<Readonly<{
-    readonly src: string;
+    readonly key: string;
     readonly height: number;
   }> | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -160,12 +165,15 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
       return;
     }
     let alive = true;
-    void props.client.state().then((result) => {
-      if (!alive || !result.ok) {
-        return;
-      }
-      setFetchedLocales(result.value.project.site.locales);
-    });
+    void props.client
+      .state()
+      .then((result) => {
+        if (!alive || !result.ok) {
+          return;
+        }
+        setFetchedLocales(result.value.project.site.locales);
+      })
+      .catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -252,11 +260,18 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
     }
     let alive = true;
     const key = `${activeLocale}:${subAddress ?? ''}`;
-    void props.client.probePreview(activeLocale, subAddress).then((nextProbe) => {
-      if (alive) {
-        setAltProbeState({ key, probe: nextProbe });
-      }
-    });
+    void props.client
+      .probePreview(activeLocale, subAddress)
+      .then((nextProbe) => {
+        if (alive) {
+          setAltProbeState({ key, probe: nextProbe });
+        }
+      })
+      .catch(() => {
+        if (alive) {
+          setAltProbeState({ key, probe: { state: 'unreachable' } });
+        }
+      });
     return () => {
       alive = false;
     };
@@ -307,8 +322,9 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
     return qs.length > 0 ? `${base}?${qs}` : base;
   }, [activeLocale, buildId, refreshTick, subAddress]);
 
+  const frameKey = `${src}|${device}`;
   const frameHeight =
-    frameHeightState !== null && frameHeightState.src === src ? frameHeightState.height : null;
+    frameHeightState !== null && frameHeightState.key === frameKey ? frameHeightState.height : null;
 
   const syncFrameHeight = useCallback((): void => {
     const frame = frameRef.current;
@@ -324,15 +340,17 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
       const docH = doc.documentElement.scrollHeight ?? 0;
       const next = Math.max(680, bodyH, docH);
       setFrameHeightState((prev) =>
-        prev !== null && prev.src === src && prev.height === next ? prev : { src, height: next },
+        prev !== null && prev.key === frameKey && prev.height === next
+          ? prev
+          : { key: frameKey, height: next },
       );
     } catch {
       // 跨域或卸载期忽略
     }
-  }, [src]);
+  }, [frameKey]);
 
   useEffect(() => {
-    if (effectiveProbe.state !== 'ready') {
+    if (effectiveProbe.state !== 'ready' || unpublished) {
       return;
     }
     const frame = frameRef.current;
@@ -340,6 +358,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
       return;
     }
     let observer: ResizeObserver | null = null;
+    let rafId = 0;
     const observeBody = (): void => {
       observer?.disconnect();
       observer = null;
@@ -361,17 +380,29 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
       observeBody();
     };
     observeBody();
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(syncFrameHeight);
+    }
     frame.addEventListener('load', handleLoad);
     return () => {
+      if (rafId !== 0 && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(rafId);
+      }
       frame.removeEventListener('load', handleLoad);
       observer?.disconnect();
     };
-  }, [effectiveProbe.state, src, syncFrameHeight]);
+  }, [effectiveProbe.state, unpublished, src, device, syncFrameHeight]);
 
   const running = props.build.status === 'running';
   const readOnly = props.readOnly === true;
   const showLocaleSelector = effectiveLocales.length > 1;
   const statusLine = statusText(effectiveProbe, props.build);
+  const subbarRef = useRef<HTMLDivElement | null>(null);
+  const subbarFade = useScrollEdgeFade<HTMLDivElement>({
+    axis: 'x',
+    ref: subbarRef,
+    layoutKey: `${lang}:${String(effectiveLocales.length)}:${String(previewPages.length)}:${device}`,
+  });
   const showActiveBanner =
     (effectiveProbe.state === 'ready' && props.build.status !== 'idle') ||
     props.build.status === 'failed' ||
@@ -393,29 +424,34 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
         className="publish-preview-pane psb-preview-stage"
         data-device={device}
       >
-        <div className="sub-toolbar" data-psb="preview-subbar">
+        <div
+          className={`sub-toolbar ${subbarFade.className}`}
+          data-psb="preview-subbar"
+          ref={subbarRef}
+        >
           <div className="tb-cluster">
             <h1 className="pub-toolbar-title">{copy.stageHeading}</h1>
             {previewPages.length > 0 ? (
               <Select
+                ariaLabel={copy.pageSelectLabel}
                 className="pub-page-select"
                 dataPsb="preview-page-select"
-                label={copy.pageSelectLabel}
-                onValueChange={setSelectedPageId}
+                onValueChange={(next) => {
+                  setSelectedPageId(next);
+                }}
                 options={previewPages.map((page) => ({
                   value: page.id,
                   label: `${page.title}${page.parentId !== null ? copy.childSuffix : ''}`,
                 }))}
                 size="sm"
                 value={effectivePageId}
-                variant="pill"
               />
             ) : null}
             {showLocaleSelector ? (
               <Select
+                ariaLabel={copy.localeSelectLabel}
                 className="pub-locale-select"
                 dataPsb="preview-locale-select"
-                label={copy.localeSelectLabel}
                 onValueChange={(next) => {
                   setSelectedLocale(next);
                   setAltProbeState(null);
@@ -427,7 +463,6 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                 }))}
                 size="sm"
                 value={activeLocale}
-                variant="pill"
               />
             ) : null}
           </div>
@@ -445,7 +480,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
               title={readOnly ? copy.readonlyBuildHint : undefined}
               type="button"
             >
-              <RefreshIcon size={14} />
+              <UploadIcon size={14} />
               <span>
                 {props.build.status === 'running'
                   ? interpolate(messages.preview.buildRunning, {
@@ -456,28 +491,30 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
                   : messages.preview.build}
               </span>
             </button>
-            <button
-              aria-label={messages.preview.refresh}
-              className="icon-btn"
-              data-psb="preview-refresh-btn"
-              onClick={handleRefresh}
-              title={messages.preview.refresh}
-              type="button"
-            >
-              <RefreshIcon size={14} />
-            </button>
-            {effectiveProbe.state === 'ready' && !unpublished ? (
-              <a
-                aria-label={copy.openPreview}
+            <Tooltip content={messages.preview.refresh}>
+              <button
+                aria-label={messages.preview.refresh}
                 className="icon-btn"
-                data-psb="preview-open-link"
-                href={src}
-                rel="noreferrer"
-                target="_blank"
-                title={copy.openPreview}
+                data-psb="preview-refresh-btn"
+                onClick={handleRefresh}
+                type="button"
               >
-                <ExternalLinkIcon size={14} />
-              </a>
+                <RefreshIcon size={14} />
+              </button>
+            </Tooltip>
+            {effectiveProbe.state === 'ready' && !unpublished ? (
+              <Tooltip content={copy.openPreview}>
+                <a
+                  aria-label={copy.openPreview}
+                  className="icon-btn"
+                  data-psb="preview-open-link"
+                  href={src}
+                  rel="noreferrer"
+                  target="_blank"
+                >
+                  <ExternalLinkIcon size={14} />
+                </a>
+              </Tooltip>
             ) : null}
 
             <div
@@ -487,62 +524,72 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
               role="group"
             >
               {deviceFluid.indicator}
-              <button
-                aria-label={messages.preview.deviceDesktop}
-                aria-pressed={device === 'desktop'}
-                className="icon-btn"
-                data-psb="preview-device-desktop"
-                onClick={() => {
-                  setDevice('desktop');
-                }}
-                title={messages.preview.deviceDesktop}
-                type="button"
-              >
-                <DesktopIcon size={16} />
-              </button>
-              <button
-                aria-label={copy.deviceTablet}
-                aria-pressed={device === 'tablet'}
-                className="icon-btn"
-                data-psb="preview-device-tablet"
-                onClick={() => {
-                  setDevice('tablet');
-                }}
-                title={copy.deviceTablet}
-                type="button"
-              >
-                <TabletIcon size={16} />
-              </button>
-              <button
-                aria-label={messages.preview.deviceMobile}
-                aria-pressed={device === 'mobile'}
-                className="icon-btn"
-                data-psb="preview-device-mobile"
-                onClick={() => {
-                  setDevice('mobile');
-                }}
-                title={messages.preview.deviceMobile}
-                type="button"
-              >
-                <MobileIcon size={16} />
-              </button>
+              <Tooltip content={messages.preview.deviceDesktop}>
+                <button
+                  aria-label={messages.preview.deviceDesktop}
+                  aria-pressed={device === 'desktop'}
+                  className="icon-btn"
+                  data-psb="preview-device-desktop"
+                  onClick={() => {
+                    startTransition(() => {
+                      setDevice('desktop');
+                    });
+                  }}
+                  type="button"
+                >
+                  <DesktopIcon size={16} />
+                </button>
+              </Tooltip>
+              <Tooltip content={copy.deviceTablet}>
+                <button
+                  aria-label={copy.deviceTablet}
+                  aria-pressed={device === 'tablet'}
+                  className="icon-btn"
+                  data-psb="preview-device-tablet"
+                  onClick={() => {
+                    startTransition(() => {
+                      setDevice('tablet');
+                    });
+                  }}
+                  type="button"
+                >
+                  <TabletIcon size={16} />
+                </button>
+              </Tooltip>
+              <Tooltip content={messages.preview.deviceMobile}>
+                <button
+                  aria-label={messages.preview.deviceMobile}
+                  aria-pressed={device === 'mobile'}
+                  className="icon-btn"
+                  data-psb="preview-device-mobile"
+                  onClick={() => {
+                    startTransition(() => {
+                      setDevice('mobile');
+                    });
+                  }}
+                  type="button"
+                >
+                  <MobileIcon size={16} />
+                </button>
+              </Tooltip>
             </div>
 
             {props.client === undefined ? null : (
-              <button
-                aria-controls="publish-rail"
-                aria-expanded={!railCollapsed}
-                aria-label={railCollapsed ? copy.toggleRailOpen : copy.toggleRailClose}
-                className="pane-fold-btn"
-                data-psb="preview-toggle-rail"
-                onClick={() => {
-                  setRailCollapsed((prev) => !prev);
-                }}
-                title={railCollapsed ? copy.toggleRailOpen : copy.toggleRailClose}
-                type="button"
-              >
-                <PanelRightIcon size={16} />
-              </button>
+              <Tooltip content={railCollapsed ? copy.toggleRailOpen : copy.toggleRailClose}>
+                <button
+                  aria-controls="publish-rail"
+                  aria-expanded={!railCollapsed}
+                  aria-label={railCollapsed ? copy.toggleRailOpen : copy.toggleRailClose}
+                  className="pane-fold-btn"
+                  data-psb="preview-toggle-rail"
+                  onClick={() => {
+                    setRailCollapsed((prev) => !prev);
+                  }}
+                  type="button"
+                >
+                  <PanelRightIcon size={16} />
+                </button>
+              </Tooltip>
             )}
           </div>
         </div>
@@ -559,7 +606,13 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
             }
             role={props.build.status === 'failed' ? 'alert' : 'status'}
           >
-            <span aria-hidden="true" className="pub-stage-dot" />
+            {props.build.status === 'running' ? (
+              <span aria-hidden="true" className="pub-stage-dot" />
+            ) : props.build.status === 'failed' ? (
+              <AlertTriangleIcon size={14} />
+            ) : (
+              <CheckIcon size={14} />
+            )}
             <span>{statusLine}</span>
           </div>
         ) : effectiveProbe.state === 'ready' ? (
@@ -572,7 +625,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
           {unpublished ? (
             <div className="pub-preview-empty" data-psb="preview-unpublished">
               <div aria-hidden="true" className="pub-preview-empty-icon">
-                <DesktopIcon size={16} />
+                <DesktopIcon size={18} />
               </div>
               <p className="pub-preview-empty-title">{messages.pages.preview.previewUnpublished}</p>
               <p className="pub-preview-empty-hint">
@@ -599,7 +652,7 @@ export function PreviewPage(props: PreviewPageProps): ReactElement {
           ) : (
             <div className="pub-preview-empty">
               <div aria-hidden="true" className="pub-preview-empty-icon">
-                <DesktopIcon size={16} />
+                <DesktopIcon size={18} />
               </div>
               <p className="pub-preview-empty-title">{messages.preview.pendingTitle}</p>
             </div>

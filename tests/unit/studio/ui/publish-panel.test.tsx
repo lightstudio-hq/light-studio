@@ -5,7 +5,10 @@
  * （Portal 内容不进 SSR）。状态判定的权威仍是服务端，这里只锁「界面不让用户
  * 绕过阻塞、不让重复发布、失败不抹掉上一次成功记录」。
  */
-import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, describe, expect, it } from 'vitest';
+import { formatDateTime } from '../../../../packages/ui-kit/src/index.js';
 
 import { createElement, renderToStaticMarkup } from '../../../../apps/studio/src/ui/testing.js';
 import {
@@ -30,7 +33,7 @@ import {
   targetHash,
 } from '../../../../apps/studio/src/ui/features/publish/publish-state.js';
 import type { BlockingItem } from '../../../../apps/studio/src/ui/features/publish/publish-state.js';
-import { zhCNMessages } from '../../../../apps/studio/src/ui/app/messages.js';
+import { setUiLanguage, zhCNMessages } from '../../../../apps/studio/src/ui/app/messages.js';
 import {
   checkExportStateFromResult,
   exportStateFromResult,
@@ -216,7 +219,8 @@ describe('S5 确认框', () => {
     expect(out).toContain('典型样本');
     expect(out).toContain('dist/zh-CN/');
     expect(out).toContain(OK_RECORD.publishId);
-    expect(out).toContain(OK_RECORD.publishedAt);
+    expect(out).toContain(formatDateTime(OK_RECORD.publishedAt, { seconds: true }));
+    expect(out).not.toContain('T00:00:00.000Z');
     expect(out).toContain(TEXT.irreversible);
   });
 
@@ -242,7 +246,8 @@ describe('S5 成功与失败', () => {
     );
     expect(out).toContain('data-testid="publish-success"');
     expect(out).toContain(OK_RECORD.publishId);
-    expect(out).toContain(OK_RECORD.publishedAt);
+    expect(out).toContain(formatDateTime(OK_RECORD.publishedAt, { seconds: true }));
+    expect(out).not.toContain('T00:00:00.000Z');
     expect(out).toContain(OK_RECORD.previousPublishId);
     expect(out).toContain('dist/zh-CN/');
     expect(out).not.toContain(TEXT.revealFolder);
@@ -821,5 +826,70 @@ describe('U5 三段式发布轨道与 K=3 历史版本展示', () => {
         checkExport: initialCheckExportState,
       }),
     ).toEqual({ step1: 'done', step2: 'warning', step3: 'warning' });
+  });
+});
+
+describe('B-08 发布前检查与发布记录失败文案本地化（零英文错误码泄漏）', () => {
+  afterEach(() => {
+    setUiLanguage('zh-CN');
+  });
+
+  it('precondition 在四语下均渲染自然文案，绝不裸露 (precondition)', () => {
+    const expected: Readonly<Record<'zh-CN' | 'zh-TW' | 'en' | 'ja', string>> = {
+      'zh-CN': '发布前检查尚未全部通过',
+      'zh-TW': '發布前檢查尚未全部通過',
+      en: 'Pre-publish checks incomplete',
+      ja: '公開前チェックがまだ完了していません',
+    };
+    for (const locale of ['zh-CN', 'zh-TW', 'en', 'ja'] as const) {
+      setUiLanguage(locale);
+      const out = html(
+        viewProps({
+          precheck: { status: 'failed', errorKind: 'precondition' },
+          record: { status: 'failed', errorKind: 'precondition' },
+        }),
+      );
+      expect(out).toContain(expected[locale]);
+      expect(out).not.toContain('(precondition)');
+      expect(out).not.toContain('（precondition）');
+    }
+  });
+
+  it('其他 errorKind 与未知错误码均转为本地化说明，不裸露内部英文键', () => {
+    setUiLanguage('zh-CN');
+    const out = html(
+      viewProps({
+        precheck: { status: 'failed', errorKind: 'locked' },
+        record: { status: 'failed', errorKind: 'unexpected_code' },
+      }),
+    );
+    expect(out).toContain('项目被锁定');
+    expect(out).toContain('未知原因');
+    expect(out).not.toContain('(locked)');
+    expect(out).not.toContain('（locked）');
+    expect(out).not.toContain('unexpected_code');
+  });
+
+  it('PR 4B R2 防线：PublishPanel 任务终态清空 task.current 且 DeploySyncSection 轮询去重与预检防重锁', () => {
+    const publishSrc = fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '../../../../apps/studio/src/ui/features/publish/PublishPanel.tsx',
+      ),
+      'utf8',
+    );
+    expect(publishSrc).toMatch(
+      /event\.type === 'task\.done' && event\.taskId === id[\s\S]*task\.current = null/u,
+    );
+
+    const deploySrc = fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '../../../../apps/studio/src/ui/features/publish/DeploySyncSection.tsx',
+      ),
+      'utf8',
+    );
+    expect(deploySrc).toMatch(/const check = \(id: string\): void => \{\s*clearPollTimer\(\);/u);
+    expect(deploySrc).toContain('planningBusyRef');
   });
 });

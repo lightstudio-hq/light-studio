@@ -328,3 +328,55 @@ export function blockMatchesSearchQuery(
 
   return false;
 }
+
+export interface FineCategorySelectOption {
+  readonly value: string;
+  readonly label: string;
+  readonly group?: string;
+}
+
+/**
+ * 将细分品类列表转换为 `@psb/ui-kit` `<Select>` 分组选项（推荐品类与细分品类自动分栏）。
+ */
+export function buildFineCategorySelectOptions(
+  fineCategoryOptions: readonly FineCategoryOption[],
+  totalCount: number,
+  labels: {
+    readonly allLabel: string;
+    readonly recommendedGroup: string;
+    readonly otherGroup: string;
+  },
+): readonly FineCategorySelectOption[] {
+  const hasRecommended = fineCategoryOptions.some((opt) => opt.recommended);
+  const hasOther = fineCategoryOptions.some((opt) => !opt.recommended);
+  const allOption: FineCategorySelectOption = {
+    value: 'all',
+    label: `${labels.allLabel} (${totalCount})`,
+  };
+  if (hasRecommended && hasOther) {
+    return [
+      allOption,
+      ...fineCategoryOptions
+        .filter((opt) => opt.recommended)
+        .map((opt) => ({
+          value: opt.id,
+          label: `${opt.label} (${opt.count})`,
+          group: labels.recommendedGroup,
+        })),
+      ...fineCategoryOptions
+        .filter((opt) => !opt.recommended)
+        .map((opt) => ({
+          value: opt.id,
+          label: `${opt.label} (${opt.count})`,
+          group: labels.otherGroup,
+        })),
+    ];
+  }
+  return [
+    allOption,
+    ...fineCategoryOptions.map((opt) => ({
+      value: opt.id,
+      label: `${opt.label} (${opt.count})`,
+    })),
+  ];
+}

@@ -15,7 +15,9 @@ import {
   NavIcon,
   PhotoIcon,
   SearchIcon,
+  Tooltip,
   useEscapeLayer,
+  useScrollEdgeFade,
   type NavIconName,
 } from '@psb/ui-kit';
 
@@ -26,6 +28,7 @@ import {
   buildCommandPaletteItems,
   filterCommandPaletteItems,
   PALETTE_COPY,
+  stepCommandPaletteIndex,
   type CommandPaletteItem,
 } from './command-palette-model.js';
 
@@ -83,6 +86,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLUListElement | null>(null);
+  const pointerDownInsideRef = useRef(false);
   const listboxId = useId();
   const [query, setQuery] = useState('');
   const [activeIndex, setActiveIndex] = useState(0);
@@ -94,11 +98,12 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
   }
   useDialogFocus(dialogRef, props.open);
 
+  const { onClose } = props;
   const handleClose = useCallback((): void => {
     setQuery('');
     setActiveIndex(0);
-    props.onClose();
-  }, [props]);
+    onClose();
+  }, [onClose]);
 
   useEscapeLayer(props.open, ESCAPE_LAYER_PRIORITY.modal, () => {
     handleClose();
@@ -119,6 +124,12 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
   );
   const filtered = useMemo(() => filterCommandPaletteItems(allItems, query), [allItems, query]);
   const effectiveIndex = filtered.length === 0 ? 0 : Math.min(activeIndex, filtered.length - 1);
+  useScrollEdgeFade<HTMLUListElement>({
+    axis: 'y',
+    ref: listRef,
+    disabled: !props.open || filtered.length === 0,
+    layoutKey: `${filtered.length}:${lang}:${props.open ? '1' : '0'}`,
+  });
 
   useEffect(() => {
     if (!props.open) {
@@ -150,22 +161,25 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (filtered.length > 0) {
-        setActiveIndex((prev) => (prev + 1) % filtered.length);
+        setActiveIndex((prev) => stepCommandPaletteIndex(prev, 1, filtered.length));
       }
       return;
     }
     if (event.key === 'ArrowUp') {
       event.preventDefault();
       if (filtered.length > 0) {
-        setActiveIndex((prev) => (prev - 1 + filtered.length) % filtered.length);
+        setActiveIndex((prev) => stepCommandPaletteIndex(prev, -1, filtered.length));
       }
       return;
     }
     if (event.key === 'Enter') {
-      if (event.nativeEvent.isComposing || event.target !== inputRef.current) {
+      if (event.target !== inputRef.current) {
         return;
       }
       const activeItem = filtered[effectiveIndex];
@@ -183,45 +197,69 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
       className="psb-cmdk-backdrop"
       data-psb="command-palette"
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        const startedInside = pointerDownInsideRef.current;
+        pointerDownInsideRef.current = false;
+        if (!startedInside && event.target === event.currentTarget) {
           handleClose();
         }
       }}
       onKeyDown={handleKeyDown}
+      onPointerDown={(event) => {
+        pointerDownInsideRef.current = event.target !== event.currentTarget;
+      }}
       role="dialog"
     >
       <div className="psb-cmdk-panel" ref={dialogRef}>
         <div className="psb-cmdk-head">
           <SearchIcon className="psb-cmdk-search-icon" size={16} />
-          <input
-            aria-activedescendant={
-              filtered.length > 0 ? `${listboxId}-opt-${String(effectiveIndex)}` : undefined
-            }
-            aria-autocomplete="list"
-            aria-controls={filtered.length > 0 ? listboxId : undefined}
-            aria-expanded={filtered.length > 0}
-            aria-label={copy.placeholder}
-            className="psb-cmdk-input"
-            data-psb="command-palette-input"
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setActiveIndex(0);
-            }}
-            placeholder={copy.placeholder}
-            ref={inputRef}
-            role="combobox"
-            type="search"
-            value={query}
-          />
-          <button
-            className="btn btn-sm btn-with-icon"
-            data-psb="command-palette-close"
-            onClick={handleClose}
-            type="button"
-          >
-            <CloseIcon size={14} />
-            <span>{copy.closeBtn}</span>
-          </button>
+          <div className="psb-cmdk-input-wrap">
+            <input
+              aria-activedescendant={
+                filtered.length > 0 ? `${listboxId}-opt-${String(effectiveIndex)}` : undefined
+              }
+              aria-autocomplete="list"
+              aria-controls={filtered.length > 0 ? listboxId : undefined}
+              aria-expanded={filtered.length > 0}
+              aria-label={copy.placeholder}
+              className="psb-cmdk-input"
+              data-psb="command-palette-input"
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setActiveIndex(0);
+              }}
+              placeholder={copy.placeholder}
+              ref={inputRef}
+              role="combobox"
+              type="search"
+              value={query}
+            />
+            {query.length > 0 ? (
+              <button
+                aria-label={copy.clearBtn}
+                className="psb-cmdk-clear"
+                data-psb="command-palette-clear"
+                onClick={() => {
+                  setQuery('');
+                  setActiveIndex(0);
+                  inputRef.current?.focus();
+                }}
+                type="button"
+              >
+                <CloseIcon size={14} />
+              </button>
+            ) : null}
+          </div>
+          <Tooltip content={copy.closeBtn}>
+            <button
+              aria-label={copy.closeBtn}
+              className="psb-dialog-close psb-cmdk-close"
+              data-psb="command-palette-close"
+              onClick={handleClose}
+              type="button"
+            >
+              <CloseIcon size={16} />
+            </button>
+          </Tooltip>
         </div>
         {filtered.length === 0 ? (
           <div className="psb-cmdk-empty" data-psb="command-palette-empty">
@@ -230,7 +268,7 @@ export function CommandPalette(props: CommandPaletteProps): ReactElement | null 
         ) : (
           <ul
             aria-label={copy.title}
-            className="psb-cmdk-list"
+            className="psb-cmdk-list psb-scroll-fade-y"
             data-psb="command-palette-list"
             id={listboxId}
             ref={listRef}

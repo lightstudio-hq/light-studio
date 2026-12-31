@@ -28,7 +28,7 @@
   border: 0;
   background: var(--psb-surface);
   color: var(--psb-text-muted);
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   line-height: 1.5;
 }
 
@@ -61,7 +61,7 @@
 
 .psb-trash-tab-count {
   opacity: 0.78;
-  font-size: 12.5px;
+  font-size: var(--psb-text-xs, 12px);
   font-variant-numeric: tabular-nums;
 }
 
@@ -91,7 +91,7 @@
   flex-shrink: 0;
   padding: 2px 4px;
   border-radius: var(--psb-radius-xs, 4px);
-  font-size: 12.5px;
+  font-size: var(--psb-text-xs, 12px);
   font-weight: 500;
   border: 0;
   background: transparent;
@@ -124,7 +124,7 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 
 .psb-trash-row {
@@ -132,10 +132,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 12px 16px;
-  border: 1px solid var(--psb-line-card);
-  border-radius: var(--psb-radius-lg, 10px);
-  background: var(--psb-surface);
+  padding: 12px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--psb-line-soft);
+  border-radius: 0;
+  background: transparent;
+}
+
+.psb-trash-row:last-child {
+  border-bottom: 0;
 }
 
 .psb-trash-meta {
@@ -143,6 +148,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
+  font-variant-numeric: tabular-nums;
 }
 
 .psb-trash-title {
@@ -155,7 +161,7 @@
 }
 
 .psb-trash-sub {
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   font-variant-numeric: tabular-nums;
   color: var(--psb-text-subtle);
   overflow: hidden;
@@ -220,8 +226,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-safety-dialog {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
 }
 
@@ -248,6 +254,7 @@
 .psb-safety-dialog-body {
   padding: 16px 20px;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
@@ -273,7 +280,7 @@
 }
 
 .psb-diff-file-chip {
-  font-size: 12.5px;
+  font-size: var(--psb-text-xs, 12px);
   padding: 2px 4px;
   border-radius: var(--psb-radius-xs, 4px);
   border: 0;
@@ -287,12 +294,13 @@
   padding: 12px;
   max-height: 280px;
   overflow: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   border-radius: var(--psb-radius-md, 8px);
   border: 0;
   background: var(--psb-input-bg, var(--psb-bg-rail));
   font-family: var(--psb-font-mono);
-  font-size: 13px;
+  font-size: var(--psb-text-xs, 12px);
   line-height: 1.55;
   white-space: pre-wrap;
   word-break: break-word;
@@ -317,7 +325,7 @@
   border: 0;
   border-bottom: 1px solid var(--psb-line-soft);
   background: transparent;
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
 }
 
 .psb-media-raw-trash-bar {
@@ -331,7 +339,7 @@
 }
 
 .psb-media-raw-trash-info {
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   color: var(--psb-text-muted);
   min-width: 0;
   overflow: hidden;
@@ -348,7 +356,7 @@
   border-radius: var(--psb-radius-sm, 6px);
   border: 0;
   background: var(--psb-action-bg, transparent);
-  font-size: 13.5px;
+  font-size: var(--psb-text-sm, 14px);
   color: var(--psb-text);
   cursor: pointer;
   transition: background-color var(--psb-motion-fast, 160ms)
@@ -392,8 +400,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-cmdk-panel {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
 }
 
@@ -407,17 +415,33 @@
 
 .psb-cmdk-head .btn,
 .psb-cmdk-head .psb-button,
-.psb-cmdk-head [data-psb='command-palette-close'],
-:root[data-theme='light'] .psb-cmdk-head .btn:not(.btn-primary):not(.btn-danger),
-:root[data-theme='light'] .psb-cmdk-head [data-psb='command-palette-close'] {
+:root[data-theme='light'] .psb-cmdk-head .btn:not(.btn-primary):not(.btn-danger) {
   min-height: 34px;
-  padding: 0 8px;
+  padding: 0 10px;
+  border: 1px solid var(--psb-line-card);
+  border-radius: var(--psb-radius-md, 8px);
+  background: var(--psb-btn-subtle-bg, transparent);
+  color: var(--psb-text);
+  font-size: var(--psb-text-control, 14px);
+  font-weight: var(--psb-weight-medium, 500);
+  box-shadow: none;
+  flex-shrink: 0;
+}
+
+/* V2-10：命令面板关闭键与 Dialog / Drawer 统一为 34×34 纯图标关闭按钮（无冗余文字） */
+.psb-cmdk-head [data-psb='command-palette-close'],
+:root[data-theme='light'] .psb-cmdk-head [data-psb='command-palette-close'] {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
   border: 0;
   border-radius: var(--psb-radius-md, 8px);
   background: var(--psb-action-bg, transparent);
-  color: var(--psb-text-muted);
-  font-size: var(--psb-text-control, 14px);
-  font-weight: var(--psb-weight-medium, 500);
+  color: var(--psb-text);
   box-shadow: none;
   flex-shrink: 0;
 }
@@ -425,10 +449,15 @@
 @media (hover: hover) and (pointer: fine) {
   .psb-cmdk-head .btn:hover:not(:disabled),
   .psb-cmdk-head .psb-button:hover:not(:disabled),
-  .psb-cmdk-head [data-psb='command-palette-close']:hover:not(:disabled),
   :root[data-theme='light']
     .psb-cmdk-head
-    .btn:not(.btn-primary):not(.btn-danger):hover:not(:disabled),
+    .btn:not(.btn-primary):not(.btn-danger):hover:not(:disabled) {
+    background: var(--psb-action-hover-bg, var(--psb-hover-subtle));
+    border-color: var(--psb-line-strong);
+    color: var(--psb-text);
+  }
+
+  .psb-cmdk-head [data-psb='command-palette-close']:hover:not(:disabled),
   :root[data-theme='light'] .psb-cmdk-head [data-psb='command-palette-close']:hover:not(:disabled) {
     background: var(--psb-action-hover-bg, var(--psb-hover-subtle));
     color: var(--psb-text);
@@ -444,8 +473,8 @@
 .psb-cmdk-head .btn:focus-visible,
 .psb-cmdk-head .psb-button:focus-visible,
 .psb-cmdk-head [data-psb='command-palette-close']:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-cmdk-search-icon {
@@ -453,29 +482,75 @@
   color: var(--text-dim, var(--psb-text-subtle));
 }
 
-.psb-cmdk-input {
+.psb-cmdk-input-wrap {
+  position: relative;
   flex: 1 1 auto;
   min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.psb-cmdk-input {
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
   height: 42px;
-  padding: 0 12px;
+  padding: 0 36px 0 12px;
   border-radius: var(--psb-radius-md, 8px);
-  border: 1px solid transparent;
+  border: 1px solid var(--psb-input-border, var(--psb-line-card));
   background: var(--psb-input-bg, var(--psb-hover-subtle));
   color: var(--psb-text);
   font-family: inherit;
-  font-size: var(--psb-text-body, 15px);
+  font-size: var(--psb-text-sm, 14px);
   transition:
     border-color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
     background-color var(--psb-motion-fast, 160ms)
+      var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+.psb-cmdk-input::-webkit-search-cancel-button,
+.psb-cmdk-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.psb-cmdk-clear {
+  position: absolute;
+  right: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--psb-radius-xs, 4px);
+  background: transparent;
+  color: var(--psb-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--psb-motion-fast, 160ms)
       var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
-    box-shadow var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+    color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-cmdk-clear:hover {
+    background: var(--psb-action-hover-bg, var(--psb-hover-subtle));
+    color: var(--psb-text);
+  }
+}
+
+.psb-cmdk-clear:focus-visible {
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-cmdk-input:focus,
 .psb-cmdk-input:focus-visible {
-  outline: none;
   border-color: var(--psb-accent);
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-cmdk-list {
@@ -483,6 +558,7 @@
   padding: 8px;
   list-style: none;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
@@ -503,7 +579,7 @@
   background: transparent;
   color: var(--psb-text);
   font-family: inherit;
-  font-size: 15px;
+  font-size: var(--psb-text-sm, 14px);
   text-align: left;
   cursor: pointer;
   transition:
@@ -531,8 +607,8 @@
 }
 
 .psb-cmdk-item-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-cmdk-item-main {
@@ -571,7 +647,7 @@
 .psb-cmdk-empty {
   padding: 32px 16px;
   text-align: center;
-  font-size: 14.5px;
+  font-size: var(--psb-text-sm, 14px);
   color: var(--psb-text-muted);
   text-wrap: pretty;
 }
@@ -602,7 +678,7 @@
   background: var(--psb-action-bg, transparent);
   color: var(--psb-text);
   font-family: inherit;
-  font-size: 13.5px;
+  font-size: var(--psb-text-sm, 14px);
   font-weight: var(--psb-weight-medium, 500);
   cursor: pointer;
   transition:
@@ -614,7 +690,8 @@
 
 .psb-topbar-cmdk-btn .num {
   color: var(--psb-text-muted);
-  font-size: 12.5px;
+  font-size: var(--psb-text-xs, 12px);
+  font-variant-numeric: tabular-nums;
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -629,8 +706,78 @@
 }
 
 .psb-topbar-cmdk-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
+}
+
+/* 项目加载失败居中卡片与在线/离线实时状态条（D-13） */
+.psb-state-error-shell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: min(68vh, 520px);
+  padding: 32px 24px;
+}
+
+.psb-auth-error.psb-state-error-shell {
+  min-height: 100vh;
+}
+
+.psb-state-error-card {
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: 28px 24px;
+  border-radius: var(--psb-radius-card-lg, 12px);
+  border: 1px solid var(--psb-line-card);
+  background: var(--psb-surface);
+  color: var(--psb-text);
+}
+
+.psb-state-error-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--psb-radius-md, 8px);
+  background: var(--psb-danger-dim, rgb(229 111 106 / 14%));
+  color: var(--psb-danger);
+}
+
+.psb-state-error-title {
+  margin: 0;
+  font-size: var(--psb-text-lg, 20px);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--psb-text);
+}
+
+.psb-state-error-desc {
+  margin: 0 0 4px;
+  font-size: var(--psb-text-sm, 14px);
+  line-height: 1.58;
+  color: var(--psb-text-muted);
+  text-wrap: pretty;
+}
+
+.psb-sse-status-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: var(--psb-warning-dim, rgb(245 158 11 / 12%));
+  border-bottom: 1px solid rgb(245 158 11 / 32%);
+  color: var(--psb-text);
+  font-size: var(--psb-text-sm, 14px);
+  line-height: 1.5;
+}
+
+.psb-sse-status-banner[data-state='offline'] {
+  background: var(--psb-danger-dim, rgb(229 111 106 / 14%));
+  border-bottom-color: rgb(229 111 106 / 36%);
 }
 
 @media (max-width: 1260px) {
@@ -639,7 +786,7 @@
     min-width: auto;
     padding: 0 8px;
     gap: 4px;
-    font-size: 12.5px;
+    font-size: var(--psb-text-xs, 12px);
   }
 
   .psb-app-shell[data-editor='true'] .psb-topbar-cmdk-btn {
@@ -657,8 +804,8 @@
 @media (prefers-reduced-transparency: reduce) {
   .psb-safety-dialog,
   .psb-cmdk-panel {
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
     background-color: var(--psb-glass-fallback-bg, var(--psb-surface-popover)) !important;
     box-shadow: var(--psb-shadow-overlay);
   }
@@ -667,8 +814,8 @@
 @media (prefers-contrast: more) {
   .psb-safety-dialog,
   .psb-cmdk-panel {
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
     background-color: var(--psb-glass-fallback-bg, var(--psb-surface-popover));
     box-shadow:
       var(--psb-shadow-overlay),

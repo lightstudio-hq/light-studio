@@ -736,3 +736,106 @@ export function inspectBlockHeadingAdvisories(
   }
   return advisories;
 }
+
+export interface EnumControlState {
+  readonly baseOptions: readonly Readonly<{ value: string; label: string }>[];
+  readonly selectOptions: readonly Readonly<{
+    value: string;
+    label: string;
+    disabled?: boolean;
+  }>[];
+  readonly selectValue: string | null;
+  readonly segmentedValue: string;
+}
+
+/**
+ * 解析枚举控件（Select / SegmentedControl）的选项与当前值：
+ * 当用户配置中存在未知、自定义或空枚举值时，绝不静默伪装成第 0 项或覆写配置；
+ * Select 保留只读自定义项以原样展示，SegmentedControl 保持未选中态直至用户显式切换。
+ */
+export function resolveEnumControlState(
+  values: readonly unknown[],
+  value: unknown,
+  formatLabel: (raw: string) => string,
+): EnumControlState {
+  const baseOptions = values.map((entry, index) => ({
+    value: String(index),
+    label: typeof entry === 'string' ? formatLabel(entry) : JSON.stringify(entry),
+  }));
+  const matchedIndex = values.findIndex((entry) => JSON.stringify(entry) === JSON.stringify(value));
+  if (matchedIndex >= 0) {
+    const key = String(matchedIndex);
+    return {
+      baseOptions,
+      selectOptions: baseOptions,
+      selectValue: key,
+      segmentedValue: key,
+    };
+  }
+  const hasCustomValue = value !== undefined && value !== null && value !== '';
+  if (hasCustomValue) {
+    const customLabel = typeof value === 'string' ? value : JSON.stringify(value);
+    return {
+      baseOptions,
+      selectOptions: [{ value: '__custom__', label: customLabel, disabled: true }, ...baseOptions],
+      selectValue: '__custom__',
+      segmentedValue: '',
+    };
+  }
+  return {
+    baseOptions,
+    selectOptions: baseOptions,
+    selectValue: null,
+    segmentedValue: '',
+  };
+}
+
+export interface StageSectionElementLike {
+  readonly getAttribute: (name: string) => string | null;
+  readonly setAttribute: (name: string, value: string) => void;
+  readonly removeAttribute: (name: string) => void;
+}
+
+export interface StageDocumentLike {
+  readonly querySelectorAll: (selector: string) => Iterable<StageSectionElementLike>;
+}
+
+/**
+ * 同步预览文档内所有 `[data-block-instance]` 元素的转场、选中态与隐藏态属性，
+ * 并调用对应板块已注册的 CSSOM 样式同步回调，确保高频选中/显隐切换即时反映在画布上。
+ */
+export function syncStageSectionsInDocument(
+  doc: StageDocumentLike,
+  input: Readonly<{
+    blocks: readonly PageLayout['blocks'][number][];
+    selectedInstanceId?: string | null;
+    hiddenInstanceIds?: ReadonlySet<string>;
+    styleSyncers?: ReadonlyMap<string, () => void>;
+  }>,
+): void {
+  const blockById = new Map(input.blocks.map((block) => [block.instanceId, block] as const));
+  for (const section of doc.querySelectorAll('[data-block-instance]')) {
+    const instanceId = section.getAttribute('data-block-instance');
+    if (!instanceId) continue;
+    const block = blockById.get(instanceId);
+    if (block !== undefined) {
+      const trans = block.source !== 'system' ? block.surface?.scrollTransition : undefined;
+      if (trans && trans !== 'none') {
+        section.setAttribute('data-scroll-transition', trans);
+      } else {
+        section.removeAttribute('data-scroll-transition');
+      }
+    }
+    if (input.selectedInstanceId === instanceId) {
+      section.setAttribute('data-psb-stage-selected', 'true');
+    } else {
+      section.removeAttribute('data-psb-stage-selected');
+    }
+    if (input.hiddenInstanceIds?.has(instanceId)) {
+      section.setAttribute('data-psb-stage-hidden', 'true');
+    } else {
+      section.removeAttribute('data-psb-stage-hidden');
+    }
+    input.styleSyncers?.get(instanceId)?.();
+  }
+}

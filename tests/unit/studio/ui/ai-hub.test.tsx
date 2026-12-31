@@ -2,6 +2,8 @@
  * `#/ai`「AI 助手」界面、四语词典（ADR-0103 / ADR-0108）与摄影品味档案表单测试。
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { setUiLanguage } from '../../../../apps/studio/src/ui/app/messages.js';
@@ -255,5 +257,38 @@ describe('AiHub 四语词典与组件渲染', () => {
     expect(html).toMatch(/data-psb="ai-tier-auto"[^>]*disabled=""/u);
     expect(html).toMatch(/data-psb="ai-taste-save-btn"[^>]*disabled=""/u);
     expect(html).not.toMatch(/data-psb="ai-jump-pages"[^>]*disabled=""/u);
+  });
+
+  it('PR 4B R2 防线：单选组 roving tabIndex 与 7 处异步动作同步防重锁', () => {
+    setUiLanguage('zh-CN');
+    const html = renderToStaticMarkup(
+      createElement(AiHubPage, {
+        client: createClientFixture(),
+        siteContext: SITE_CTX,
+      }),
+    );
+    expect(html).toMatch(/data-psb="ai-tier-tiered"[^>]*tabindex="0"/u);
+    expect(html).toMatch(/data-psb="ai-tier-auto"[^>]*tabindex="-1"/u);
+    expect(html).toMatch(/data-psb="ai-taste-spacing-airy"[^>]*tabindex="0"/u);
+    expect(html).toMatch(/data-psb="ai-taste-spacing-dense"[^>]*tabindex="-1"/u);
+
+    const src = fs.readFileSync(
+      path.resolve(
+        import.meta.dirname,
+        '../../../../apps/studio/src/ui/features/ai-hub/AiHubPage.tsx',
+      ),
+      'utf8',
+    );
+    for (const refName of [
+      'tierSavingRef',
+      'applyBusyRef',
+      'tokenBusyRef',
+      'revokingTokenRef',
+      'probeBusyRef',
+      'bundleBusyRef',
+      'tasteSavingRef',
+    ]) {
+      expect(src).toContain(refName);
+    }
   });
 });

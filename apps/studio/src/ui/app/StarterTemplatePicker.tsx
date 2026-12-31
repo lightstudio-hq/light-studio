@@ -4,8 +4,9 @@
  */
 import '../styles/onboarding.css';
 
-import { useState } from 'react';
-import type { ReactElement } from 'react';
+import { useRef, useState } from 'react';
+import type { KeyboardEvent, ReactElement } from 'react';
+import { ChevronDownIcon, ChevronUpIcon, PlusIcon } from '@psb/ui-kit';
 
 import { messages, useUiLanguage } from './messages.js';
 import { STARTER_TEMPLATE_IDS, type StarterTemplateId } from './onboarding-helpers.js';
@@ -77,7 +78,9 @@ function renderTemplateArt(id: StarterTemplateId): ReactElement {
     case 'blank':
       return (
         <div aria-hidden="true" className="psb-starter-art psb-starter-art--blank">
-          <div className="psb-art-blank-box">+</div>
+          <div className="psb-art-blank-box">
+            <PlusIcon size={16} />
+          </div>
         </div>
       );
   }
@@ -88,8 +91,34 @@ export function StarterTemplatePicker(props: StarterTemplatePickerProps): ReactE
   const text = messages.auth;
   const extraCopy = getOnboardingCopy(lang);
   const [detailOpen, setDetailOpen] = useState(false);
+  const cardRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const selectedOption = text.starterOptions[props.value];
   const selectedDetail = extraCopy.starterDetails[props.value];
+
+  const handleRadioKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number): void => {
+    if (props.disabled === true) {
+      return;
+    }
+    const count = STARTER_TEMPLATE_IDS.length;
+    let nextIndex = -1;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      nextIndex = (index + 1) % count;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      nextIndex = (index - 1 + count) % count;
+    } else if (event.key === 'Home') {
+      nextIndex = 0;
+    } else if (event.key === 'End') {
+      nextIndex = count - 1;
+    }
+    if (nextIndex >= 0) {
+      event.preventDefault();
+      const nextId = STARTER_TEMPLATE_IDS[nextIndex];
+      if (nextId !== undefined) {
+        props.onChange(nextId);
+        cardRefs.current[nextIndex]?.focus();
+      }
+    }
+  };
 
   return (
     <div className="psb-starter-wrapper">
@@ -97,14 +126,14 @@ export function StarterTemplatePicker(props: StarterTemplatePickerProps): ReactE
         aria-label={text.starterTemplateLabel}
         className="psb-starter-grid"
         data-psb={props.groupId ?? 'starter-template-picker'}
-        role="group"
+        role="radiogroup"
       >
-        {STARTER_TEMPLATE_IDS.map((id) => {
+        {STARTER_TEMPLATE_IDS.map((id, index) => {
           const option = text.starterOptions[id];
           const selected = props.value === id;
           return (
             <button
-              aria-pressed={selected}
+              aria-checked={selected}
               className="psb-starter-card"
               data-psb={`starter-card-${id}`}
               data-template={id}
@@ -113,6 +142,14 @@ export function StarterTemplatePicker(props: StarterTemplatePickerProps): ReactE
               onClick={() => {
                 props.onChange(id);
               }}
+              onKeyDown={(event) => {
+                handleRadioKeyDown(event, index);
+              }}
+              ref={(node) => {
+                cardRefs.current[index] = node;
+              }}
+              role="radio"
+              tabIndex={selected ? 0 : -1}
               type="button"
             >
               {renderTemplateArt(id)}
@@ -144,7 +181,8 @@ export function StarterTemplatePicker(props: StarterTemplatePickerProps): ReactE
             }}
             type="button"
           >
-            {detailOpen ? extraCopy.previewToggleHide : extraCopy.previewToggleShow}
+            <span>{detailOpen ? extraCopy.previewToggleHide : extraCopy.previewToggleShow}</span>
+            {detailOpen ? <ChevronUpIcon size={14} /> : <ChevronDownIcon size={14} />}
           </button>
         </div>
         {detailOpen ? (

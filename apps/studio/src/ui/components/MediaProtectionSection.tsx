@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactElement } from 'react';
-import { Checkbox, InlineAlert, Select } from '@psb/ui-kit';
+import {
+  Checkbox,
+  InlineAlert,
+  PhotoIcon,
+  Select,
+  Switch,
+  TypeIcon,
+  formatDate,
+  useTablistKeyboard,
+} from '@psb/ui-kit';
 import { interpolate, messages, pickText, useUiLanguage, type Locale } from '../app/messages.js';
 
 const LOGO_MISSING_ALERT: Readonly<Record<Locale, string>> = {
@@ -8,6 +17,41 @@ const LOGO_MISSING_ALERT: Readonly<Record<Locale, string>> = {
   en: 'Logo watermark is enabled. Select a PNG asset before saving or reapplying.',
   ja: 'ロゴ透かしが有効です。保存または再適用する前に PNG 素材を選択してください。',
 };
+
+interface ProtectionPreviewCopy {
+  readonly watermarkPlaceholder: string;
+  readonly watermarkPreviewFallback: string;
+  readonly emptySampleNotice: string;
+  readonly exifEmptyNotice: string;
+}
+
+const PROTECTION_PREVIEW_COPY: Readonly<Record<Locale, ProtectionPreviewCopy>> = {
+  'zh-CN': {
+    watermarkPlaceholder: '输入水印文字（如署名或版权说明）',
+    watermarkPreviewFallback: '水印文字预览',
+    emptySampleNotice: '导入照片后可在此预览真实样张',
+    exifEmptyNotice: '当前样张暂无 EXIF 拍摄参数',
+  },
+  'zh-TW': {
+    watermarkPlaceholder: '輸入浮水印文字（如署名或版權說明）',
+    watermarkPreviewFallback: '浮水印文字預覽',
+    emptySampleNotice: '匯入照片後可在此預覽真實樣張',
+    exifEmptyNotice: '目前樣張尚無 EXIF 拍攝參數',
+  },
+  en: {
+    watermarkPlaceholder: 'Enter watermark text (e.g. name or copyright)',
+    watermarkPreviewFallback: 'Watermark preview',
+    emptySampleNotice: 'Import photos to preview on your real images',
+    exifEmptyNotice: 'No EXIF camera metadata on current sample photo',
+  },
+  ja: {
+    watermarkPlaceholder: '透かしテキストを入力（氏名や著作権表記など）',
+    watermarkPreviewFallback: '透かしプレビュー',
+    emptySampleNotice: '写真を取り込むと実際の写真でプレビューできます',
+    exifEmptyNotice: '現在のサンプル写真には EXIF 撮影情報がありません',
+  },
+};
+
 import { normalizeMediaProtection } from './media-protection-model.js';
 import type {
   AssetSummaryView,
@@ -42,23 +86,10 @@ function overlayPositionStyle(
   }
 }
 
-const SAMPLE_PREVIEW_SVG =
-  'data:image/svg+xml;utf8,' +
-  encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 600">' +
-      '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">' +
-      '<stop offset="0%" stop-color="#1f2937"/><stop offset="58%" stop-color="#475569"/>' +
-      '<stop offset="100%" stop-color="#94a3b8"/></linearGradient></defs>' +
-      '<rect width="900" height="600" fill="url(#sky)"/>' +
-      '<circle cx="670" cy="170" r="46" fill="#fef3c7" opacity="0.88"/>' +
-      '<path d="M0 410 Q210 330 430 390 T900 365 L900 600 L0 600 Z" fill="#18181b"/>' +
-      '<path d="M0 465 Q280 415 560 460 T900 440 L900 600 L0 600 Z" fill="#09090b" opacity="0.85"/>' +
-      '</svg>',
-  );
-
 export function MediaProtectionSection(props: {
   readonly value: MediaProtectionSettingsView;
   readonly disabled: boolean;
+  readonly siteName?: string;
   readonly siteAuthor: string;
   readonly sampleAsset: AssetSummaryView | null;
   readonly pngAssets: readonly AssetSummaryView[];
@@ -70,6 +101,7 @@ export function MediaProtectionSection(props: {
 }): ReactElement {
   const lang = useUiLanguage();
   const mp = messages.mediaProtection;
+  const previewCopy = pickText(PROTECTION_PREVIEW_COPY, lang);
   const normalized = useMemo(() => normalizeMediaProtection(props.value), [props.value]);
   const logoMissing =
     normalized.watermark.enabled &&
@@ -83,6 +115,22 @@ export function MediaProtectionSection(props: {
   );
   const [toastVisible, setToastVisible] = useState(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const wmModeGroupRef = useRef<HTMLDivElement | null>(null);
+  const wmPosGroupRef = useRef<HTMLDivElement | null>(null);
+  const exifThemeGroupRef = useRef<HTMLDivElement | null>(null);
+
+  useTablistKeyboard(wmModeGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: '[role="radio"]',
+  });
+  useTablistKeyboard(wmPosGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: '[role="radio"]',
+  });
+  useTablistKeyboard(exifThemeGroupRef, {
+    orientation: 'horizontal',
+    itemSelector: '[role="radio"]',
+  });
 
   useEffect(() => {
     return () => {
@@ -127,32 +175,43 @@ export function MediaProtectionSection(props: {
     });
   };
 
-  const sampleTitle = props.sampleAsset?.title || mp.previewSampleTitle;
+  const ownerSignature = (props.siteAuthor.trim() || props.siteName?.trim() || '').trim();
+  const watermarkInputPlaceholder =
+    ownerSignature.length > 0 ? `© ${ownerSignature}` : previewCopy.watermarkPlaceholder;
+  const watermarkPreviewText =
+    normalized.watermark.text.trim() ||
+    (ownerSignature.length > 0 ? `© ${ownerSignature}` : previewCopy.watermarkPreviewFallback);
+
+  const sampleTitle = props.sampleAsset?.title?.trim() ?? '';
   const sampleExif = props.sampleAsset?.exif;
   const leftPreviewParts: string[] = [];
-  if (normalized.exifFrame.fields.title) leftPreviewParts.push(sampleTitle);
+  if (normalized.exifFrame.fields.title && sampleTitle.length > 0) {
+    leftPreviewParts.push(sampleTitle);
+  }
   if (normalized.exifFrame.fields.author && props.siteAuthor.trim().length > 0) {
     leftPreviewParts.push(props.siteAuthor.trim());
   }
-  if (normalized.exifFrame.fields.camera) {
-    leftPreviewParts.push(sampleExif?.camera || 'Fujifilm X-T5');
+  if (normalized.exifFrame.fields.camera && sampleExif?.camera) {
+    leftPreviewParts.push(sampleExif.camera);
   }
-  if (normalized.exifFrame.fields.lens) {
-    leftPreviewParts.push(sampleExif?.lens || 'XF 35mm F1.4 R');
+  if (normalized.exifFrame.fields.lens && sampleExif?.lens) {
+    leftPreviewParts.push(sampleExif.lens);
   }
 
   const rightPreviewParts: string[] = [];
-  if (normalized.exifFrame.fields.exposure) {
-    rightPreviewParts.push(
-      sampleExif?.focalLength || '35mm',
-      sampleExif?.aperture || 'f/2.0',
-      sampleExif?.shutter || '1/250s',
-      sampleExif?.iso ? `ISO ${sampleExif.iso}` : 'ISO 200',
-    );
+  if (normalized.exifFrame.fields.exposure && sampleExif !== undefined && sampleExif !== null) {
+    if (sampleExif.focalLength) rightPreviewParts.push(sampleExif.focalLength);
+    if (sampleExif.aperture) rightPreviewParts.push(sampleExif.aperture);
+    if (sampleExif.shutter) rightPreviewParts.push(sampleExif.shutter);
+    if (sampleExif.iso) rightPreviewParts.push(`ISO ${String(sampleExif.iso)}`);
   }
-  if (normalized.exifFrame.fields.year) {
-    rightPreviewParts.push(sampleExif?.capturedAt?.slice(0, 4) || '2026');
+  if (normalized.exifFrame.fields.year && sampleExif?.capturedAt) {
+    const year = formatDate(sampleExif.capturedAt).slice(0, 4);
+    if (year.length === 4) {
+      rightPreviewParts.push(year);
+    }
   }
+  const hasRealExifPreview = leftPreviewParts.length > 0 || rightPreviewParts.length > 0;
 
   const triggerPreviewNotice = (): void => {
     if (!normalized.antiTheft.enabled || !normalized.antiTheft.disableContextMenu) {
@@ -183,15 +242,12 @@ export function MediaProtectionSection(props: {
           <span className="st-row-main">{mp.watermarkEnable}</span>
         </div>
         <div className="st-row-actions st-row-control">
-          <button
-            aria-checked={normalized.watermark.enabled}
-            aria-label={mp.watermarkEnable}
-            className="st-switch"
-            data-psb="protection-watermark-switch"
+          <Switch
+            ariaLabel={mp.watermarkEnable}
+            checked={normalized.watermark.enabled}
+            dataPsb="protection-watermark-switch"
             disabled={props.disabled}
-            onClick={() => updateWatermark({ enabled: !normalized.watermark.enabled })}
-            role="switch"
-            type="button"
+            onCheckedChange={(checked) => updateWatermark({ enabled: checked })}
           />
         </div>
       </div>
@@ -205,25 +261,11 @@ export function MediaProtectionSection(props: {
               </span>
             </div>
             <div className="st-row-ctrl st-row-control">
-              <select
-                aria-hidden="true"
-                className="psb-sr-only"
-                data-psb="protection-watermark-mode"
-                disabled={props.disabled}
-                id="protection-wm-mode"
-                onChange={(event) =>
-                  updateWatermark({ mode: event.target.value as 'text' | 'logo' })
-                }
-                tabIndex={-1}
-                value={normalized.watermark.mode}
-              >
-                <option value="text">{mp.watermarkModeText}</option>
-                <option value="logo">{mp.watermarkModeLogo}</option>
-              </select>
               <div
                 aria-labelledby="protection-wm-mode-label"
                 className="psb-protection-mode-grid"
                 data-psb="protection-watermark-mode-cards"
+                ref={wmModeGroupRef}
                 role="radiogroup"
               >
                 {(
@@ -244,53 +286,10 @@ export function MediaProtectionSection(props: {
                       key={opt.id}
                       onClick={() => updateWatermark({ mode: opt.id })}
                       role="radio"
+                      tabIndex={active ? 0 : -1}
                       type="button"
                     >
-                      {opt.id === 'text' ? (
-                        <svg
-                          aria-hidden="true"
-                          className="psb-protection-mode-icon"
-                          fill="none"
-                          height="16"
-                          viewBox="0 0 16 16"
-                          width="16"
-                        >
-                          <path
-                            d="M2.5 12.5L5.75 3.5L9 12.5M3.5 9.75H8M10.25 7.75C10.7 7.25 11.35 7 12.05 7C13.15 7 13.75 7.55 13.75 8.6V12.5M13.75 9.85H11.6C10.65 9.85 10.1 10.3 10.1 11.15C10.1 11.95 10.65 12.5 11.55 12.5C12.5 12.5 13.25 12.05 13.75 11.35"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth="1.25"
-                          />
-                        </svg>
-                      ) : (
-                        <svg
-                          aria-hidden="true"
-                          className="psb-protection-mode-icon"
-                          fill="none"
-                          height="16"
-                          viewBox="0 0 16 16"
-                          width="16"
-                        >
-                          <rect
-                            height="11"
-                            rx="1.75"
-                            stroke="currentColor"
-                            strokeWidth="1.25"
-                            width="13"
-                            x="1.5"
-                            y="2.5"
-                          />
-                          <circle cx="5.25" cy="6" fill="currentColor" r="1.1" />
-                          <path
-                            d="M3 11.5L6.5 8.25L9.25 10.75L11.25 9L13.25 11.5"
-                            stroke="currentColor"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeWidth="1.2"
-                          />
-                        </svg>
-                      )}
+                      {opt.id === 'text' ? <TypeIcon size={16} /> : <PhotoIcon size={16} />}
                       <span>{opt.label}</span>
                     </button>
                   );
@@ -314,7 +313,7 @@ export function MediaProtectionSection(props: {
                   id="protection-wm-text"
                   maxLength={120}
                   onChange={(event) => updateWatermark({ text: event.target.value })}
-                  placeholder={mp.watermarkTextPlaceholder}
+                  placeholder={watermarkInputPlaceholder}
                   type="text"
                   value={normalized.watermark.text}
                 />
@@ -330,9 +329,11 @@ export function MediaProtectionSection(props: {
               <div className="st-row-ctrl st-row-control">
                 <Select
                   ariaInvalid={logoMissing}
+                  ariaLabel={mp.watermarkLogoAsset}
                   dataPsb="protection-watermark-logo"
                   disabled={props.disabled}
                   id="protection-wm-logo"
+                  invalid={logoMissing}
                   onValueChange={(nextValue) =>
                     updateWatermark({
                       logoAssetId: nextValue === '' ? null : nextValue,
@@ -405,6 +406,7 @@ export function MediaProtectionSection(props: {
                       aria-label={mp.watermarkPosition}
                       className="psb-wm-pos-canvas"
                       data-psb="protection-watermark-position-canvas"
+                      ref={wmPosGroupRef}
                       role="radiogroup"
                     >
                       <svg
@@ -413,16 +415,6 @@ export function MediaProtectionSection(props: {
                         fill="none"
                         viewBox="0 0 156 104"
                       >
-                        <rect
-                          height="88"
-                          rx="3"
-                          stroke="currentColor"
-                          strokeDasharray="3 3"
-                          strokeWidth="0.9"
-                          width="140"
-                          x="8"
-                          y="8"
-                        />
                         <line
                           stroke="currentColor"
                           strokeWidth="0.8"
@@ -453,6 +445,7 @@ export function MediaProtectionSection(props: {
                             key={pos.id}
                             onClick={() => updateWatermark({ position: pos.id })}
                             role="radio"
+                            tabIndex={active ? 0 : -1}
                             title={pos.label}
                             type="button"
                           >
@@ -483,7 +476,12 @@ export function MediaProtectionSection(props: {
                 id="protection-wm-opacity"
                 max={0.95}
                 min={0.1}
-                onChange={(event) => updateWatermark({ opacity: Number(event.target.value) })}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isFinite(next)) {
+                    updateWatermark({ opacity: Math.min(0.95, Math.max(0.1, next)) });
+                  }
+                }}
                 step={0.05}
                 type="range"
                 value={normalized.watermark.opacity}
@@ -507,7 +505,12 @@ export function MediaProtectionSection(props: {
                 id="protection-wm-scale"
                 max={0.4}
                 min={0.05}
-                onChange={(event) => updateWatermark({ scale: Number(event.target.value) })}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isFinite(next)) {
+                    updateWatermark({ scale: Math.min(0.4, Math.max(0.05, next)) });
+                  }
+                }}
                 step={0.01}
                 type="range"
                 value={normalized.watermark.scale}
@@ -529,7 +532,12 @@ export function MediaProtectionSection(props: {
                 id="protection-wm-margin"
                 max={0.15}
                 min={0.01}
-                onChange={(event) => updateWatermark({ margin: Number(event.target.value) })}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isFinite(next)) {
+                    updateWatermark({ margin: Math.min(0.15, Math.max(0.01, next)) });
+                  }
+                }}
                 step={0.01}
                 type="range"
                 value={normalized.watermark.margin}
@@ -552,15 +560,12 @@ export function MediaProtectionSection(props: {
           <span className="st-row-main">{mp.exifFrameEnable}</span>
         </div>
         <div className="st-row-actions st-row-control">
-          <button
-            aria-checked={normalized.exifFrame.enabled}
-            aria-label={mp.exifFrameEnable}
-            className="st-switch"
-            data-psb="protection-exif-switch"
+          <Switch
+            ariaLabel={mp.exifFrameEnable}
+            checked={normalized.exifFrame.enabled}
+            dataPsb="protection-exif-switch"
             disabled={props.disabled}
-            onClick={() => updateExifFrame({ enabled: !normalized.exifFrame.enabled })}
-            role="switch"
-            type="button"
+            onCheckedChange={(checked) => updateExifFrame({ enabled: checked })}
           />
         </div>
       </div>
@@ -574,25 +579,11 @@ export function MediaProtectionSection(props: {
               </span>
             </div>
             <div className="st-row-ctrl st-row-control">
-              <select
-                aria-hidden="true"
-                className="psb-sr-only"
-                data-psb="protection-exif-theme"
-                disabled={props.disabled}
-                id="protection-ef-theme"
-                onChange={(event) =>
-                  updateExifFrame({ theme: event.target.value as 'paper' | 'ink' })
-                }
-                tabIndex={-1}
-                value={normalized.exifFrame.theme}
-              >
-                <option value="paper">{mp.exifFrameThemePaper}</option>
-                <option value="ink">{mp.exifFrameThemeInk}</option>
-              </select>
               <div
                 aria-labelledby="protection-ef-theme-label"
                 className="psb-mat-swatches"
                 data-psb="protection-exif-theme-cards"
+                ref={exifThemeGroupRef}
                 role="radiogroup"
               >
                 {(
@@ -612,6 +603,7 @@ export function MediaProtectionSection(props: {
                       key={opt.id}
                       onClick={() => updateExifFrame({ theme: opt.id })}
                       role="radio"
+                      tabIndex={active ? 0 : -1}
                       type="button"
                     >
                       <span aria-hidden="true" className={`psb-mat-mini psb-mat-mini--${opt.id}`}>
@@ -651,7 +643,12 @@ export function MediaProtectionSection(props: {
                 id="protection-ef-ratio"
                 max={0.24}
                 min={0.08}
-                onChange={(event) => updateExifFrame({ borderRatio: Number(event.target.value) })}
+                onChange={(event) => {
+                  const next = Number(event.target.value);
+                  if (Number.isFinite(next)) {
+                    updateExifFrame({ borderRatio: Math.min(0.24, Math.max(0.08, next)) });
+                  }
+                }}
                 step={0.01}
                 type="range"
                 value={normalized.exifFrame.borderRatio}
@@ -707,15 +704,12 @@ export function MediaProtectionSection(props: {
           <span className="st-row-sub">{mp.antiTheftEnableDesc}</span>
         </div>
         <div className="st-row-actions st-row-control">
-          <button
-            aria-checked={normalized.antiTheft.enabled}
-            aria-label={mp.antiTheftEnable}
-            className="st-switch"
-            data-psb="protection-antitheft-switch"
+          <Switch
+            ariaLabel={mp.antiTheftEnable}
+            checked={normalized.antiTheft.enabled}
+            dataPsb="protection-antitheft-switch"
             disabled={props.disabled}
-            onClick={() => updateAntiTheft({ enabled: !normalized.antiTheft.enabled })}
-            role="switch"
-            type="button"
+            onCheckedChange={(checked) => updateAntiTheft({ enabled: checked })}
           />
         </div>
       </div>
@@ -727,18 +721,16 @@ export function MediaProtectionSection(props: {
               <span className="st-row-main">{mp.antiTheftContextMenu}</span>
             </div>
             <div className="st-row-actions st-row-control">
-              <button
-                aria-checked={normalized.antiTheft.disableContextMenu}
-                aria-label={mp.antiTheftContextMenu}
-                className="st-switch"
+              <Switch
+                ariaLabel={mp.antiTheftContextMenu}
+                checked={normalized.antiTheft.disableContextMenu}
+                dataPsb="protection-antitheft-context-switch"
                 disabled={props.disabled}
-                onClick={() =>
+                onCheckedChange={(checked) =>
                   updateAntiTheft({
-                    disableContextMenu: !normalized.antiTheft.disableContextMenu,
+                    disableContextMenu: checked,
                   })
                 }
-                role="switch"
-                type="button"
               />
             </div>
           </div>
@@ -747,18 +739,16 @@ export function MediaProtectionSection(props: {
               <span className="st-row-main">{mp.antiTheftDrag}</span>
             </div>
             <div className="st-row-actions st-row-control">
-              <button
-                aria-checked={normalized.antiTheft.disableDrag}
-                aria-label={mp.antiTheftDrag}
-                className="st-switch"
+              <Switch
+                ariaLabel={mp.antiTheftDrag}
+                checked={normalized.antiTheft.disableDrag}
+                dataPsb="protection-antitheft-drag-switch"
                 disabled={props.disabled}
-                onClick={() =>
+                onCheckedChange={(checked) =>
                   updateAntiTheft({
-                    disableDrag: !normalized.antiTheft.disableDrag,
+                    disableDrag: checked,
                   })
                 }
-                role="switch"
-                type="button"
               />
             </div>
           </div>
@@ -812,11 +802,18 @@ export function MediaProtectionSection(props: {
           }}
         >
           <div className="psb-protection-photo-wrap">
-            <img
-              alt={sampleTitle}
-              draggable={!(normalized.antiTheft.enabled && normalized.antiTheft.disableDrag)}
-              src={sampleUrl ?? SAMPLE_PREVIEW_SVG}
-            />
+            {sampleUrl !== null ? (
+              <img
+                alt={sampleTitle || mp.previewGroup}
+                draggable={!(normalized.antiTheft.enabled && normalized.antiTheft.disableDrag)}
+                src={sampleUrl}
+              />
+            ) : (
+              <div className="psb-protection-photo-empty" data-psb="protection-preview-empty">
+                <PhotoIcon size={20} />
+                <span>{previewCopy.emptySampleNotice}</span>
+              </div>
+            )}
 
             {normalized.watermark.enabled ? (
               <div
@@ -841,10 +838,10 @@ export function MediaProtectionSection(props: {
                   />
                 ) : normalized.watermark.mode === 'logo' && !logoMissing ? (
                   <span className="psb-protection-wm-logo-badge">
-                    {normalized.watermark.text.trim() || 'PNG LOGO'}
+                    {normalized.watermark.text.trim() || mp.watermarkModeLogo}
                   </span>
                 ) : normalized.watermark.mode === 'logo' ? null : (
-                  normalized.watermark.text.trim() || mp.watermarkTextPlaceholder
+                  watermarkPreviewText
                 )}
               </div>
             ) : null}
@@ -866,8 +863,14 @@ export function MediaProtectionSection(props: {
               data-psb="protection-preview-exif"
               data-theme={normalized.exifFrame.theme}
             >
-              <span>{leftPreviewParts.join(' · ')}</span>
-              <span className="num">{rightPreviewParts.join(' · ')}</span>
+              {hasRealExifPreview ? (
+                <>
+                  <span>{leftPreviewParts.join(' · ')}</span>
+                  <span className="num">{rightPreviewParts.join(' · ')}</span>
+                </>
+              ) : (
+                <span className="psb-protection-exif-empty">{previewCopy.exifEmptyNotice}</span>
+              )}
             </div>
           ) : null}
         </div>

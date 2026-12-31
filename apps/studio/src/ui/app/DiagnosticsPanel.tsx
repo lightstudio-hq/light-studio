@@ -6,7 +6,7 @@
  * 不再在初始未检查态误报「检查 · 通过」。
  */
 import type { ReactElement } from 'react';
-import { ClipboardCheckIcon, DiagnosisList } from '@psb/ui-kit';
+import { ClipboardCheckIcon, DiagnosisList, Tooltip } from '@psb/ui-kit';
 import type { DiagnosisView } from '@psb/ui-kit';
 
 import { DIAGNOSTICS_DRAWER_ID } from './navigation.js';
@@ -33,7 +33,7 @@ export function DiagnosticsPanel(props: DiagnosticsPanelProps): ReactElement {
     >
       <div>
         <button
-          className="btn btn-primary"
+          className="psb-button psb-button--secondary"
           data-psb="run-check"
           disabled={props.checking}
           onClick={props.onRunCheck}
@@ -119,31 +119,32 @@ export function DiagnosticsTrigger(props: DiagnosticsTriggerProps): ReactElement
   }
   const total = props.items.length;
   if (variant === 'topbar') {
-    const dotTone =
-      summary.tone === 'success'
-        ? 'ok'
-        : summary.tone === 'warning'
-          ? 'warn'
-          : summary.tone === 'danger'
-            ? 'danger'
-            : 'neutral';
+    const showAlertDot = summary.tone === 'warning' || summary.tone === 'danger';
+    const dotTone = summary.tone === 'danger' ? 'danger' : 'warn';
     return (
-      <button
-        aria-controls={DIAGNOSTICS_DRAWER_ID}
-        aria-expanded={props.open}
-        aria-label={summary.label}
-        className="psb-topbar-icon-btn icon-btn psb-topbar-check-btn"
-        data-check-state={summary.state}
-        data-psb="drawer-trigger"
-        data-tone={summary.tone}
-        onClick={props.onToggle}
-        title={summary.label}
-        type="button"
-      >
-        <ClipboardCheckIcon size={16} />
-        <span aria-hidden="true" className="status-dot psb-topbar-check-dot" data-tone={dotTone} />
-        <span className="psb-sr-only">{summary.label}</span>
-      </button>
+      <Tooltip content={summary.label}>
+        <button
+          aria-controls={DIAGNOSTICS_DRAWER_ID}
+          aria-expanded={props.open}
+          aria-label={summary.label}
+          className="psb-topbar-icon-btn icon-btn psb-topbar-check-btn"
+          data-check-state={summary.state}
+          data-psb="drawer-trigger"
+          data-tone={summary.tone}
+          onClick={props.onToggle}
+          type="button"
+        >
+          <ClipboardCheckIcon size={16} />
+          {showAlertDot ? (
+            <span
+              aria-hidden="true"
+              className="status-dot psb-topbar-check-dot"
+              data-tone={dotTone}
+            />
+          ) : null}
+          <span className="psb-sr-only">{summary.label}</span>
+        </button>
+      </Tooltip>
     );
   }
 

@@ -1,6 +1,6 @@
 import { type FormEvent, type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { RESERVED_ADDRESSES, checkAddressFormat } from '@psb/core-schema';
-import { CloseIcon, Select } from '@psb/ui-kit';
+import { CloseIcon, Select, Tooltip } from '@psb/ui-kit';
 
 import type { StudioClient } from '../../data/client.js';
 import type { PageSummaryView, ProjectView } from '../../data/types.js';
@@ -160,21 +160,38 @@ function CreatePageForm(
   };
 
   const aliveRef = useRef(true);
+  const submittingRef = useRef(false);
+  const onBusyChangeRef = useRef(props.onBusyChange);
+
+  useEffect(() => {
+    onBusyChangeRef.current = props.onBusyChange;
+  }, [props.onBusyChange]);
+
   useEffect(() => {
     aliveRef.current = true;
     return () => {
       aliveRef.current = false;
+      onBusyChangeRef.current?.(false);
     };
   }, []);
 
   const updateBusy = (nextBusy: boolean): void => {
     setBusy(nextBusy);
-    props.onBusyChange?.(nextBusy);
+    onBusyChangeRef.current?.(nextBusy);
   };
 
   const handleSubmit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (busy || title.trim() === '' || slugError !== null || effectiveKind === null) return;
+    if (
+      submittingRef.current ||
+      busy ||
+      title.trim() === '' ||
+      slugError !== null ||
+      effectiveKind === null
+    ) {
+      return;
+    }
+    submittingRef.current = true;
     updateBusy(true);
     setErrorMsg(null);
     let createdPageId: string | null = null;
@@ -199,7 +216,6 @@ function CreatePageForm(
       if (!aliveRef.current) return;
       if (!created.ok) {
         setErrorMsg(errorKindLabels[created.errorKind] ?? created.errorKind);
-        updateBusy(false);
         return;
       }
 
@@ -212,7 +228,6 @@ function CreatePageForm(
           await rollbackOrphanPage();
           if (aliveRef.current) {
             setErrorMsg(errorKindLabels[contentRes.errorKind] ?? contentRes.errorKind);
-            updateBusy(false);
           }
           return;
         }
@@ -221,7 +236,6 @@ function CreatePageForm(
           await rollbackOrphanPage();
           if (aliveRef.current) {
             setErrorMsg(copy.pagePicker.nonV2Unsupported);
-            updateBusy(false);
           }
           return;
         }
@@ -262,7 +276,6 @@ function CreatePageForm(
           await rollbackOrphanPage();
           if (aliveRef.current) {
             setErrorMsg(errorKindLabels[saved.errorKind] ?? saved.errorKind);
-            updateBusy(false);
           }
           return;
         }
@@ -270,13 +283,16 @@ function CreatePageForm(
 
       createdPageId = null;
       if (aliveRef.current) {
-        updateBusy(false);
         props.onCreated(newPageId);
       }
     } catch (err) {
       await rollbackOrphanPage();
       if (aliveRef.current) {
         setErrorMsg(err instanceof Error ? err.message : copy.loadError);
+      }
+    } finally {
+      submittingRef.current = false;
+      if (aliveRef.current) {
         updateBusy(false);
       }
     }
@@ -293,18 +309,19 @@ function CreatePageForm(
             {copy.createPageModal.subtitle.replace('{name}', targetName)}
           </p>
         </div>
-        <button
-          type="button"
-          className="tl-icon-btn tl-modal-close-btn"
-          aria-label={copy.pagePicker.close}
-          title={copy.pagePicker.close}
-          disabled={busy}
-          onClick={() => {
-            if (!busy) onClose();
-          }}
-        >
-          <CloseIcon size={18} />
-        </button>
+        <Tooltip content={copy.pagePicker.close}>
+          <button
+            type="button"
+            className="tl-icon-btn tl-icon-btn--framed tl-modal-close-btn"
+            aria-label={copy.pagePicker.close}
+            disabled={busy}
+            onClick={() => {
+              if (!busy) onClose();
+            }}
+          >
+            <CloseIcon size={16} />
+          </button>
+        </Tooltip>
       </div>
 
       <div className="tl-modal-body tl-form-stack">
@@ -320,6 +337,7 @@ function CreatePageForm(
             type="text"
             className="tl-input"
             data-psb="create-page-title-input"
+            disabled={busy}
             placeholder={copy.createPageModal.pageTitlePlaceholder}
             value={title}
             maxLength={20}
@@ -334,6 +352,7 @@ function CreatePageForm(
             type="text"
             className="tl-input"
             data-psb="create-page-slug-input"
+            disabled={busy}
             value={slug}
             required
             onChange={(event) => {
@@ -346,7 +365,7 @@ function CreatePageForm(
           </span>
         </label>
 
-        <label className="tl-field">
+        <div className="tl-field">
           <span className="tl-field-label">{copy.createPageModal.kindLabel}</span>
           {compatibleKinds.length === 0 ? (
             <div className="tl-notice tl-notice-warn" role="alert">
@@ -354,9 +373,10 @@ function CreatePageForm(
             </div>
           ) : (
             <Select
+              ariaLabel={copy.createPageModal.kindLabel}
               dataPsb="create-page-kind-select"
-              label={copy.createPageModal.kindLabel}
-              onValueChange={(nextValue) => setKind(nextValue as CreatableTemplateKind)}
+              disabled={busy}
+              onValueChange={(nextKind) => setKind(nextKind as CreatableTemplateKind)}
               options={compatibleKinds.map((entry) => ({
                 value: entry,
                 label:
@@ -369,9 +389,9 @@ function CreatePageForm(
               value={effectiveKind ?? ''}
             />
           )}
-        </label>
+        </div>
 
-        <fieldset className="tl-field tl-placement-fieldset">
+        <fieldset className="tl-field tl-placement-fieldset" disabled={busy}>
           <legend className="tl-field-label">{copy.createPageModal.placementLabel}</legend>
           <div className="tl-placement-options">
             <label
