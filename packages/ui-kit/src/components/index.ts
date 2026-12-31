@@ -103,6 +103,7 @@ export {
   MoreVerticalIcon,
   NavAddIcon,
   NavRemoveIcon,
+  normalizeEvenIconSize,
   PackageIcon,
   PaletteIcon,
   PanelBottomIcon,
@@ -138,6 +139,7 @@ export {
   TabletIcon,
   TerminalIcon,
   TrashIcon,
+  TypeIcon,
   UndoIcon,
   UnlinkIcon,
   UnlockIcon,
@@ -160,6 +162,19 @@ export {
   MasonryLayoutIcon,
   WatermarkFrameIcon,
 } from './custom-photo-icons.js';
+export type {
+  ScrollEdgeAxis,
+  ScrollEdgeFadeBindings,
+  ScrollEdgeFadeState,
+  ScrollEdgeMetrics,
+  UseScrollEdgeFadeOptions,
+} from './scroll-edge-fade.js';
+export {
+  clearScrollEdgeFade,
+  computeScrollEdgeFade,
+  syncScrollEdgeFade,
+  useScrollEdgeFade,
+} from './scroll-edge-fade.js';
 export type { SplitPaneProps } from './split-pane.js';
 export { SplitPane } from './split-pane.js';
 export type { ToolbarProps } from './toolbar.js';
@@ -237,6 +252,8 @@ export type {
 } from './fluid-motion-math.js';
 export {
   CROSS_AXIS_SPRING,
+  DEFAULT_FLUID_RADIUS,
+  INK_DROP_COVER_THRESHOLD,
   INK_LEAD_SPRING,
   INK_TRAIL_SPRING,
   SPRING_MAX_DT,
@@ -244,10 +261,13 @@ export {
   SPRING_SUBSTEP_DT,
   SPRING_VEL_EPSILON,
   STRETCHY_LEAD_SPRING,
+  STRETCHY_LONG_JUMP_PX,
+  STRETCHY_MAX_STRETCH_RATIO,
   STRETCHY_TRAIL_SPRING,
   buildCapsulePath,
   buildInkDropPath,
   buildStretchyRect,
+  computeIndicatorCoverage,
   createFluidSimulation,
   getFluidSimulationFrame,
   isFluidSimulationSettled,
@@ -262,11 +282,14 @@ export type {
   FluidTabIndicatorProps,
   FluidTabRailBindings,
   UseFluidTabIndicatorOptions,
+  UseTablistKeyboardOptions,
 } from './fluid-tab-indicator.js';
 export {
   DEFAULT_FLUID_ACTIVE_SELECTOR,
   FluidTabIndicator,
+  resolveTablistKeyTarget,
   useFluidTabIndicator,
+  useTablistKeyboard,
 } from './fluid-tab-indicator.js';
 export type { AddressInputProps } from './address-input.js';
 export { AddressInput } from './address-input.js';
@@ -290,12 +313,27 @@ export { WorkbenchTable } from './workbench-table.js';
 // 对话框与浮层
 export type { ConfirmDialogProps } from './confirm-dialog.js';
 export { ConfirmDialog } from './confirm-dialog.js';
+export type { DialogProps, DialogSize } from './dialog.js';
+export { Dialog } from './dialog.js';
 export type { SideDialogProps } from './side-dialog.js';
 export { SideDialog } from './side-dialog.js';
 export type { EscapeHandler, EscapeLayerPriority } from './escape-stack.js';
-export { ESCAPE_LAYER_PRIORITY, useEscapeLayer } from './escape-stack.js';
+export {
+  ESCAPE_LAYER_PRIORITY,
+  dispatchTopEscape,
+  forwardIframeEscape,
+  hasActiveEscapeLayers,
+  registerEscapeLayer,
+  useEscapeLayer,
+} from './escape-stack.js';
 export type { TooltipProps, TooltipProviderProps } from './tooltip.js';
-export { Tooltip, TooltipProvider } from './tooltip.js';
+export {
+  DEFAULT_TOOLTIP_CLOSE_DELAY,
+  DEFAULT_TOOLTIP_DELAY,
+  DEFAULT_TOOLTIP_TIMEOUT,
+  Tooltip,
+  TooltipProvider,
+} from './tooltip.js';
 // 行为基元转发（D-007：行为基元来自 Base UI；本包持有 @base-ui/react 依赖）：
 // Menu 不再包第二层——行菜单或顶栏下拉这类轻量弹层由页面直接组装
 // Root / Trigger / Positioner / Popup，外观类名由页面/overlay.css 自带。

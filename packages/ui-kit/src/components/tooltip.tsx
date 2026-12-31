@@ -7,15 +7,26 @@
 import { Tooltip as BaseTooltip } from '@base-ui/react/tooltip';
 import type { ReactElement, ReactNode } from 'react';
 
+export const DEFAULT_TOOLTIP_DELAY = 300;
+export const DEFAULT_TOOLTIP_CLOSE_DELAY = 80;
+export const DEFAULT_TOOLTIP_TIMEOUT = 400;
+
 export interface TooltipProviderProps {
   readonly children: ReactNode;
+  /** 首次悬停延迟（默认 300ms 防误触）；同组连续悬停在 `timeout` 窗口内 0ms 即时显示。 */
   readonly delay?: number;
   readonly closeDelay?: number;
+  /** 上一个提示关闭后允许相邻提示 0ms 即时接续的窗口时长（默认 400ms）。 */
+  readonly timeout?: number;
 }
 
 export function TooltipProvider(props: TooltipProviderProps): ReactElement {
   return (
-    <BaseTooltip.Provider delay={props.delay ?? 350} closeDelay={props.closeDelay ?? 80}>
+    <BaseTooltip.Provider
+      delay={props.delay ?? DEFAULT_TOOLTIP_DELAY}
+      closeDelay={props.closeDelay ?? DEFAULT_TOOLTIP_CLOSE_DELAY}
+      timeout={props.timeout ?? DEFAULT_TOOLTIP_TIMEOUT}
+    >
       {props.children}
     </BaseTooltip.Provider>
   );
@@ -40,7 +51,12 @@ export function Tooltip(props: TooltipProps): ReactElement {
     dataPsb = 'tooltip',
   } = props;
 
-  if (disabled) {
+  if (
+    disabled ||
+    content === null ||
+    content === undefined ||
+    (typeof content === 'string' && content.trim().length === 0)
+  ) {
     return children;
   }
 

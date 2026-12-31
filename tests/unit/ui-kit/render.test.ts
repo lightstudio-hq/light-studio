@@ -26,7 +26,7 @@ import {
   type StatusState,
 } from '../../../packages/ui-kit/src/index.js';
 import { renderToStaticMarkup } from '../../../packages/ui-kit/src/test-ssr.js';
-import { findByPsb, invokeProp } from './helpers.js';
+import { findByPsb, findElement, invokeProp } from './helpers.js';
 
 describe('ThemeProvider', () => {
   it('默认渲染暗色主题并支持显式切换浅色，SSR 下可安全读取默认主题', () => {
@@ -366,13 +366,16 @@ describe('WorkbenchTable', () => {
     expect(html).toContain('data-psb="table-select-row"');
     expect(html).toContain('aria-label="选择作品"');
     expect(html).toContain('aria-label="全选作品"');
+    expect(html).toContain('aria-checked="mixed"');
 
-    const rowBox = findByPsb(tree, 'table-select-row');
-    invokeProp(rowBox!, 'onChange', { currentTarget: { checked: false } });
+    const rowBox = findElement(tree, (element) => element.props['dataPsb'] === 'table-select-row');
+    expect(rowBox).toBeDefined();
+    invokeProp(rowBox!, 'onCheckedChange', false);
     expect(toggled).toEqual([['w-1', false]]);
 
-    const allBox = findByPsb(tree, 'table-select-all');
-    invokeProp(allBox!, 'onChange', { currentTarget: { checked: true } });
+    const allBox = findElement(tree, (element) => element.props['dataPsb'] === 'table-select-all');
+    expect(allBox).toBeDefined();
+    invokeProp(allBox!, 'onCheckedChange', true);
     expect(toggledAll).toBe(true);
   });
 

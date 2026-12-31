@@ -26,6 +26,7 @@ export interface SelectOption {
   readonly label: string;
   readonly icon?: ReactNode;
   readonly disabled?: boolean;
+  readonly group?: string;
 }
 
 export interface SelectOptionGroup {
@@ -41,9 +42,12 @@ export interface SelectProps {
   readonly onValueChange?: (value: string) => void;
   readonly placeholder?: string;
   readonly label?: string;
+  readonly ariaLabel?: string;
+  readonly ariaDescribedBy?: string;
   readonly ariaHidden?: boolean;
   readonly ariaLabelledBy?: string;
   readonly ariaInvalid?: boolean;
+  readonly invalid?: boolean;
   readonly tabIndex?: number;
   readonly title?: string;
   readonly id?: string;
@@ -55,6 +59,7 @@ export interface SelectProps {
   readonly className?: string;
   readonly dataPsb?: string;
   readonly dataTestId?: string;
+  readonly testId?: string;
 }
 
 function renderSelectOptionItem(
@@ -80,7 +85,7 @@ function renderSelectOptionItem(
         <BaseSelect.ItemText>{option.label}</BaseSelect.ItemText>
       </span>
       <BaseSelect.ItemIndicator className="psb-select-item-indicator">
-        <CheckIcon size={13} />
+        <CheckIcon size={14} />
       </BaseSelect.ItemIndicator>
     </BaseSelect.Item>
   );
@@ -95,9 +100,12 @@ export function Select(props: SelectProps): ReactElement {
     onValueChange,
     placeholder = 'Select…',
     label,
+    ariaLabel,
+    ariaDescribedBy,
     ariaHidden,
     ariaLabelledBy,
     ariaInvalid,
+    invalid = false,
     tabIndex,
     title,
     id,
@@ -109,6 +117,7 @@ export function Select(props: SelectProps): ReactElement {
     className,
     dataPsb = 'select',
     dataTestId,
+    testId,
   } = props;
 
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -146,8 +155,49 @@ export function Select(props: SelectProps): ReactElement {
   const encodedValue = value !== undefined ? encodeRootValue(value) : undefined;
   const encodedDefaultValue =
     defaultValue !== undefined ? encodeRootValue(defaultValue) : undefined;
-  const activeRawValue = value ?? defaultValue;
-  const selectedOption = allOptions.find((item) => item.value === activeRawValue);
+  const isInvalid = ariaInvalid === true || invalid === true;
+
+  const hasInlineGroups = options.some(
+    (item) => item.group !== undefined && item.group.trim().length > 0,
+  );
+
+  const renderFlatAndInlineGroupedOptions = (): ReactNode => {
+    if (!hasInlineGroups) {
+      return options.map((option) => renderSelectOptionItem(option, dataPsb, encodeOptionValue));
+    }
+    const ungrouped: SelectOption[] = [];
+    const groupOrder: string[] = [];
+    const grouped = new Map<string, SelectOption[]>();
+    for (const option of options) {
+      const normalizedGroup = option.group?.trim();
+      if (normalizedGroup === undefined || normalizedGroup.length === 0) {
+        ungrouped.push(option);
+      } else {
+        const list = grouped.get(normalizedGroup);
+        if (list === undefined) {
+          groupOrder.push(normalizedGroup);
+          grouped.set(normalizedGroup, [option]);
+        } else {
+          list.push(option);
+        }
+      }
+    }
+    return (
+      <>
+        {ungrouped.map((option) => renderSelectOptionItem(option, dataPsb, encodeOptionValue))}
+        {groupOrder.map((groupLabel) => (
+          <BaseSelect.Group className="psb-select-group" key={groupLabel}>
+            <BaseSelect.GroupLabel className="psb-select-group-label">
+              {groupLabel}
+            </BaseSelect.GroupLabel>
+            {(grouped.get(groupLabel) ?? []).map((option) =>
+              renderSelectOptionItem(option, dataPsb, encodeOptionValue),
+            )}
+          </BaseSelect.Group>
+        ))}
+      </>
+    );
+  };
 
   return (
     <BaseSelect.Root
@@ -164,16 +214,17 @@ export function Select(props: SelectProps): ReactElement {
       {...(typeof encodedDefaultValue === 'string' ? { defaultValue: encodedDefaultValue } : {})}
     >
       <BaseSelect.Trigger
+        aria-describedby={ariaDescribedBy}
         aria-hidden={ariaHidden}
-        aria-invalid={ariaInvalid === true ? true : undefined}
-        aria-label={label}
+        aria-invalid={isInvalid ? true : undefined}
+        aria-label={ariaLabel ?? label}
         aria-labelledby={ariaLabelledBy}
         className={
           className === undefined ? 'psb-select-trigger' : `psb-select-trigger ${className}`
         }
         data-psb={dataPsb}
         data-size={size}
-        data-testid={dataTestId}
+        data-testid={dataTestId ?? testId}
         data-variant={variant}
         id={id}
         ref={triggerRef}
@@ -182,20 +233,16 @@ export function Select(props: SelectProps): ReactElement {
       >
         <BaseSelect.Value className="psb-select-value" placeholder={placeholder}>
           {(currentValue: unknown) => {
-            const decoded =
-              typeof currentValue === 'string' ? decodeValue(currentValue) : currentValue;
-            const found =
-              typeof decoded === 'string'
-                ? allOptions.find((item) => item.value === decoded)
-                : selectedOption;
-            if (found === undefined) {
-              if (typeof decoded === 'string' && decoded !== '') {
-                return decoded;
-              }
+            if (typeof currentValue !== 'string') {
               return placeholder;
             }
+            const decoded = decodeValue(currentValue);
+            const found = allOptions.find((item) => item.value === decoded);
+            if (found === undefined) {
+              return decoded.length > 0 ? decoded : placeholder;
+            }
             if (found.icon === undefined) {
-              return found.label;
+              return <span className="psb-select-value-label">{found.label}</span>;
             }
             return (
               <span className="psb-select-value-inner">
@@ -208,7 +255,7 @@ export function Select(props: SelectProps): ReactElement {
           }}
         </BaseSelect.Value>
         <BaseSelect.Icon className="psb-select-icon">
-          <ChevronDownIcon size={13} />
+          <ChevronDownIcon size={14} />
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal
@@ -226,17 +273,25 @@ export function Select(props: SelectProps): ReactElement {
             data-psb-select-popup="true"
           >
             <BaseSelect.List>
-              {options.map((option) => renderSelectOptionItem(option, dataPsb, encodeOptionValue))}
-              {groups?.map((group) => (
-                <BaseSelect.Group className="psb-select-group" key={group.label}>
-                  <BaseSelect.GroupLabel className="psb-select-group-label">
-                    {group.label}
-                  </BaseSelect.GroupLabel>
-                  {group.options.map((option) =>
+              {renderFlatAndInlineGroupedOptions()}
+              {groups?.map((group) => {
+                const groupLabel = group.label.trim();
+                if (groupLabel.length === 0) {
+                  return group.options.map((option) =>
                     renderSelectOptionItem(option, dataPsb, encodeOptionValue),
-                  )}
-                </BaseSelect.Group>
-              ))}
+                  );
+                }
+                return (
+                  <BaseSelect.Group className="psb-select-group" key={groupLabel}>
+                    <BaseSelect.GroupLabel className="psb-select-group-label">
+                      {groupLabel}
+                    </BaseSelect.GroupLabel>
+                    {group.options.map((option) =>
+                      renderSelectOptionItem(option, dataPsb, encodeOptionValue),
+                    )}
+                  </BaseSelect.Group>
+                );
+              })}
             </BaseSelect.List>
           </BaseSelect.Popup>
         </BaseSelect.Positioner>

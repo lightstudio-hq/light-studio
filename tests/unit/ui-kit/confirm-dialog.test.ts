@@ -268,5 +268,35 @@ describe('ConfirmDialog', () => {
     const root = findElement(tree, (element) => 'onOpenChange' in element.props);
     invokeProp(root!, 'onOpenChange', false, {});
     expect(cancelled).toBe(0);
+
+    // 即使代码直接触发按钮 onClick，pending / disabled 护栏仍阻断回调
+    let confirmedWhenPending = 0;
+    let altWhenDisabled = 0;
+    const guarded = ConfirmDialog({
+      open: true,
+      title: '发布站点',
+      message: '发布不能撤回',
+      pending: true,
+      confirmDisabled: true,
+      alternateAction: {
+        label: '放弃',
+        disabled: true,
+        onClick: () => {
+          altWhenDisabled += 1;
+        },
+      },
+      onConfirm: () => {
+        confirmedWhenPending += 1;
+      },
+      onCancel: () => {
+        cancelled += 1;
+      },
+    });
+    invokeProp(findByPsb(guarded, 'confirm-dialog-cancel')!, 'onClick');
+    invokeProp(findByPsb(guarded, 'confirm-dialog-confirm')!, 'onClick');
+    invokeProp(findByPsb(guarded, 'confirm-dialog-alternate')!, 'onClick');
+    expect(cancelled).toBe(0);
+    expect(confirmedWhenPending).toBe(0);
+    expect(altWhenDisabled).toBe(0);
   });
 });

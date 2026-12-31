@@ -16,3 +16,5 @@ import './styles/fluid-motion.css';
 import './styles/overlay.css';
 
 export * from './components/index.js';
+export type { DateFormatInput, FormatDateTimeOptions } from './utils/format.js';
+export { formatBytes, formatDate, formatDateTime, formatDimensions } from './utils/format.js';

@@ -13,6 +13,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import type { ReactElement, ReactNode } from 'react';
 
+import { cancelIgnoredDialogEscape, shouldIgnoreDialogEscape } from './dialog-escape.js';
 import { CloseIcon } from './icons.js';
 
 export interface SideDialogProps {
@@ -21,9 +22,12 @@ export interface SideDialogProps {
   readonly onClose: () => void;
   readonly title: string;
   readonly closeLabel?: string;
+  readonly headerExtra?: ReactNode;
   readonly children: ReactNode;
-  /** 底部固定动作区（按钮条）；不给就不渲染底栏。 */
+  /** 底部固定动作区（按钮条，主按钮居最右）；不给且无 `footerStart` 就不渲染底栏。 */
   readonly footer?: ReactNode;
+  /** 底部左侧辅助/危险动作槽位，确保右侧主次按钮顺序稳定。 */
+  readonly footerStart?: ReactNode;
   /** 追加到弹层根上的类（尺寸变体等）。 */
   readonly className?: string;
   /** 测试定位（默认 `side-dialog`）。 */
@@ -33,16 +37,32 @@ export interface SideDialogProps {
 }
 
 export function SideDialog(props: SideDialogProps): ReactElement | null {
-  const { open, onClose, title, closeLabel, children, footer, className, dataPsb, closeDataPsb } =
-    props;
+  const {
+    open,
+    onClose,
+    title,
+    closeLabel,
+    headerExtra,
+    children,
+    footer,
+    footerStart,
+    className,
+    dataPsb,
+    closeDataPsb,
+  } = props;
   if (!open) {
     return null;
   }
+  const hasFooter = footer !== undefined || footerStart !== undefined;
   return (
     <Dialog.Root
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={(next, eventDetails) => {
         if (!next) {
+          if (shouldIgnoreDialogEscape(eventDetails, 'dialog')) {
+            cancelIgnoredDialogEscape(eventDetails);
+            return;
+          }
           onClose();
         }
       }}
@@ -55,20 +75,31 @@ export function SideDialog(props: SideDialogProps): ReactElement | null {
         >
           <header className="psb-side-dialog-header">
             <Dialog.Title className="psb-side-dialog-title">{title}</Dialog.Title>
-            <button
-              aria-label={closeLabel ?? 'Close'}
-              className="psb-button psb-button--subtle psb-button--sm"
-              data-psb={closeDataPsb ?? 'side-dialog-close'}
-              onClick={onClose}
-              type="button"
-            >
-              <CloseIcon size={15} />
-            </button>
+            <div className="psb-side-dialog-header-actions">
+              {headerExtra}
+              <button
+                aria-label={closeLabel ?? 'Close'}
+                className="psb-button psb-button--subtle psb-button--sm psb-dialog-close"
+                data-psb={closeDataPsb ?? 'side-dialog-close'}
+                onClick={onClose}
+                type="button"
+              >
+                <CloseIcon size={16} />
+              </button>
+            </div>
           </header>
           <div className="psb-side-dialog-body">{children}</div>
-          {footer === undefined ? null : (
-            <footer className="psb-side-dialog-footer">{footer}</footer>
-          )}
+          {hasFooter ? (
+            <footer
+              className="psb-side-dialog-footer"
+              data-has-start={footerStart === undefined ? undefined : 'true'}
+            >
+              {footerStart === undefined ? null : (
+                <div className="psb-dialog-footer-start">{footerStart}</div>
+              )}
+              <div className="psb-dialog-footer-end">{footer}</div>
+            </footer>
+          ) : null}
         </Dialog.Popup>
       </Dialog.Portal>
     </Dialog.Root>

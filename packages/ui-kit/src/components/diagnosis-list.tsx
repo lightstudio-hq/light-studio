@@ -59,8 +59,10 @@ export function DiagnosisList(props: DiagnosisListProps): ReactElement {
 function EvidencePathTip(props: { path: string }): ReactElement {
   return (
     <Tooltip.Root>
-      <Tooltip.Trigger className="psb-diagnosis-evidence">{props.path}</Tooltip.Trigger>
-      <Tooltip.Portal>
+      <Tooltip.Trigger className="psb-diagnosis-evidence" type="button">
+        {props.path}
+      </Tooltip.Trigger>
+      <Tooltip.Portal className="psb-dialog-portal">
         <Tooltip.Positioner className="psb-tooltip-positioner">
           <Tooltip.Popup className="psb-tooltip">{props.path}</Tooltip.Popup>
         </Tooltip.Positioner>

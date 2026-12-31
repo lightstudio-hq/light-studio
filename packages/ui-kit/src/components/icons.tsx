@@ -121,6 +121,7 @@ import { StarIcon as PhStar } from '@phosphor-icons/react/dist/ssr/Star';
 import { SunIcon as PhSun } from '@phosphor-icons/react/dist/ssr/Sun';
 import { SwatchesIcon as PhSwatches } from '@phosphor-icons/react/dist/ssr/Swatches';
 import { TerminalIcon as PhTerminal } from '@phosphor-icons/react/dist/ssr/Terminal';
+import { TextTIcon as PhTextT } from '@phosphor-icons/react/dist/ssr/TextT';
 import { TranslateIcon as PhTranslate } from '@phosphor-icons/react/dist/ssr/Translate';
 import { TrashIcon as PhTrash } from '@phosphor-icons/react/dist/ssr/Trash';
 import { TrayIcon as PhTray } from '@phosphor-icons/react/dist/ssr/Tray';
@@ -136,6 +137,18 @@ export type StudioIconWeight = IconWeight;
 export const DEFAULT_ICON_WEIGHT: StudioIconWeight = 'regular';
 export const DEFAULT_ICON_STROKE_WIDTH = 1.5;
 
+/** 将奇数像素图标尺寸归一至相邻偶数像素（11→12、13→14、15→16、17→18），杜绝半像素发虚。 */
+export function normalizeEvenIconSize(size: number): number {
+  if (!Number.isFinite(size) || size <= 0) {
+    return 16;
+  }
+  const rounded = Math.round(size);
+  if (rounded <= 0) {
+    return 16;
+  }
+  return rounded % 2 === 1 ? rounded + 1 : rounded;
+}
+
 export interface StudioIconProps {
   readonly size?: number;
   readonly weight?: StudioIconWeight;
@@ -149,15 +162,22 @@ export interface StudioIconProps {
 function createIcon(PhComponent: PhosphorIcon, displayName: string, iconKey: string) {
   function IconComponent(props: StudioIconProps): ReactElement {
     const { size = 16, weight, className, filled = false, style } = props;
+    const normalizedSize = normalizeEvenIconSize(size);
     const resolvedWeight: StudioIconWeight =
-      weight !== undefined ? weight : filled ? 'fill' : size >= 28 ? 'light' : DEFAULT_ICON_WEIGHT;
+      weight !== undefined
+        ? weight
+        : filled
+          ? 'fill'
+          : normalizedSize >= 28
+            ? 'light'
+            : DEFAULT_ICON_WEIGHT;
     return (
       <PhComponent
         aria-hidden="true"
         className={className === undefined ? 'psb-icon' : `psb-icon ${className}`}
         data-icon={iconKey}
         focusable="false"
-        size={size}
+        size={normalizedSize}
         weight={resolvedWeight}
         {...(style !== undefined ? { style } : {})}
       />
@@ -323,3 +343,4 @@ export const LogOutIcon = createIcon(PhSignOut, 'LogOutIcon', 'log-out');
 export const HelpCircleIcon = createIcon(PhQuestion, 'HelpCircleIcon', 'help-circle');
 export const GitBranchIcon = createIcon(PhGraph, 'GitBranchIcon', 'git-branch');
 export const BookOpenIcon = createIcon(PhBookOpen, 'BookOpenIcon', 'book-open');
+export const TypeIcon = createIcon(PhTextT, 'TypeIcon', 'type');

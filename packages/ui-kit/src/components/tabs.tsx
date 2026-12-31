@@ -7,7 +7,7 @@
 import { Tabs as BaseTabs } from '@base-ui/react/tabs';
 import { useState, type ReactElement, type ReactNode } from 'react';
 
-import type { FluidTabMode } from './fluid-motion-math.js';
+import { DEFAULT_FLUID_RADIUS, type FluidTabMode } from './fluid-motion-math.js';
 import { useFluidTabIndicator } from './fluid-tab-indicator.js';
 
 export interface TabItem {
@@ -46,18 +46,31 @@ export function Tabs(props: TabsProps): ReactElement {
     motionMode,
   } = props;
 
+  const resolvedDefaultValue =
+    defaultValue ?? items.find((item) => item.disabled !== true)?.value ?? items[0]?.value;
   const [uncontrolledValue, setUncontrolledValue] = useState<string>(
-    () => defaultValue ?? items[0]?.value ?? '',
+    () => resolvedDefaultValue ?? '',
   );
   const activeKey = value ?? uncontrolledValue;
   const resolvedMode: FluidTabMode =
     motionMode ?? (variant === 'segmented' ? 'ink-drop' : 'stretchy-bar');
+  const layoutKey = items
+    .map((item) => {
+      const labelKey =
+        typeof item.label === 'string' || typeof item.label === 'number' ? String(item.label) : '';
+      return `${item.value}:${labelKey}:${item.disabled === true ? '1' : '0'}`;
+    })
+    .join('|');
 
   const fluid = useFluidTabIndicator<HTMLDivElement>({
     mode: resolvedMode,
     activeKey,
     orientation,
     activeSelector: '[data-active], [aria-selected="true"]',
+    radius: resolvedMode === 'stretchy-bar' ? undefined : DEFAULT_FLUID_RADIUS,
+    layoutKey,
+    // BaseTabs.List（CompositeRoot）已原生提供完整方向键/Home/End/循环/RTL/输入保护，禁用重复监听防止跳双格
+    keyboardNav: false,
   });
 
   return (
@@ -71,17 +84,25 @@ export function Tabs(props: TabsProps): ReactElement {
             setUncontrolledValue(nextValue);
           }
           onValueChange?.(nextValue);
+        } else if (nextValue === null && value === undefined) {
+          setUncontrolledValue('');
         }
       }}
       orientation={orientation}
       {...(value !== undefined ? { value } : {})}
-      {...(defaultValue !== undefined ? { defaultValue } : {})}
+      {...(value === undefined && resolvedDefaultValue !== undefined
+        ? { defaultValue: resolvedDefaultValue }
+        : defaultValue !== undefined
+          ? { defaultValue }
+          : {})}
     >
       <BaseTabs.List
         {...fluid.railProps}
+        activateOnFocus
         aria-label={label}
         className="psb-tabs-list"
         data-psb={`${dataPsb}-list`}
+        loopFocus
       >
         {fluid.indicator}
         {items.map((item) => (

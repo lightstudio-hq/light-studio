@@ -22,6 +22,8 @@ import { SquaresFourIcon } from '@phosphor-icons/react/dist/ssr/SquaresFour';
 import { UploadSimpleIcon } from '@phosphor-icons/react/dist/ssr/UploadSimple';
 import type { ReactElement } from 'react';
 
+import { normalizeEvenIconSize } from './icons.js';
+
 export type NavIconName =
   | 'project'
   | 'works'
@@ -72,7 +74,7 @@ export function NavIcon(props: NavIconProps): ReactElement {
       data-icon={props.name}
       data-psb="nav-icon"
       focusable="false"
-      size={props.size ?? 16}
+      size={normalizeEvenIconSize(props.size ?? 16)}
       weight={active ? 'fill' : 'regular'}
     />
   );

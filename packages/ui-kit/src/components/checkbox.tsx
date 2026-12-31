@@ -16,8 +16,10 @@ export interface CheckboxProps {
   readonly name?: string;
   readonly label?: ReactNode;
   readonly ariaLabel?: string;
+  readonly ariaDescribedBy?: string;
   readonly className?: string;
   readonly dataPsb?: string;
+  readonly testId?: string;
 }
 
 export function Checkbox(props: CheckboxProps): ReactElement {
@@ -31,15 +33,19 @@ export function Checkbox(props: CheckboxProps): ReactElement {
     name,
     label,
     ariaLabel,
+    ariaDescribedBy,
     className,
     dataPsb = 'checkbox',
+    testId,
   } = props;
 
   const box = (
     <BaseCheckbox.Root
-      aria-label={label === undefined ? ariaLabel : undefined}
+      aria-describedby={ariaDescribedBy}
+      aria-label={ariaLabel}
       className={className === undefined ? 'psb-checkbox-root' : `psb-checkbox-root ${className}`}
       data-psb={dataPsb}
+      data-testid={testId}
       disabled={disabled}
       id={id}
       indeterminate={indeterminate}

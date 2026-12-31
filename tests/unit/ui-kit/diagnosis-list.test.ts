@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 
 import { DiagnosisList, type DiagnosisView } from '../../../packages/ui-kit/src/index.js';
 import { renderToStaticMarkup } from '../../../packages/ui-kit/src/test-ssr.js';
-import { findByPsb, findAllByPsb, invokeProp } from './helpers.js';
+import { findAllByPsb, findByPsb, findElement, invokeProp } from './helpers.js';
 
 const items: readonly DiagnosisView[] = [
   {
@@ -68,10 +68,26 @@ describe('DiagnosisList', () => {
     expect(html).toContain('<span class="psb-diagnosis-message"');
   });
 
-  it('evidencePath 有 Tooltip 完整路径（关闭态只渲染触发器）', () => {
+  it('evidencePath 有 Tooltip 完整路径（关闭态只渲染 type="button" 触发器，Portal 带主题作用域）', () => {
     const html = renderToStaticMarkup(DiagnosisList({ items }));
-    // Base UI 的 tooltip 触发器带这个属性；Portal 里的弹层内容不进 SSR 输出。
+    // Base UI 的 tooltip 触发器带这个属性；必须显式 type="button" 避免在表单内误提交。
     expect(html).toContain('data-base-ui-tooltip-trigger');
+    expect(html).toMatch(/<button[^>]*type="button"[^>]*class="psb-diagnosis-evidence"/u);
     expect(html).toContain('assets/originals/missing.jpg');
+
+    const tree = DiagnosisList({ items });
+    const tipEl = findElement(
+      tree,
+      (el) => typeof el.type === 'function' && el.props['path'] === 'assets/originals/missing.jpg',
+    );
+    expect(tipEl).toBeDefined();
+    const tipTree = (tipEl!.type as (p: Record<string, unknown>) => unknown)(tipEl!.props);
+    const tipPortal = findElement(tipTree, (el) => el.props['className'] === 'psb-dialog-portal');
+    expect(tipPortal).toBeDefined();
+    const tipTrigger = findElement(
+      tipTree,
+      (el) => el.props['className'] === 'psb-diagnosis-evidence',
+    );
+    expect(tipTrigger?.props['type']).toBe('button');
   });
 });

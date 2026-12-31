@@ -170,6 +170,12 @@ describe('SaveDock', () => {
       expect(html).toContain('role="status"');
       expect(html).toContain(`状态：${state}`);
       expect(html).toContain('data-psb="save-dock-save"');
+      if (state === 'saved') {
+        expect(html).toContain('psb-save-dock-check');
+        expect(html).not.toContain('psb-save-dock-dot');
+      } else {
+        expect(html).toContain('psb-save-dock-dot');
+      }
     }
   });
 

@@ -19,7 +19,10 @@ import {
 } from 'react';
 
 import {
+  DEFAULT_FLUID_RADIUS,
+  INK_DROP_COVER_THRESHOLD,
   SPRING_MAX_DT,
+  computeIndicatorCoverage,
   createFluidSimulation,
   getFluidSimulationFrame,
   isFluidSimulationSettled,
@@ -39,6 +42,256 @@ import {
 export const DEFAULT_FLUID_ACTIVE_SELECTOR =
   '[data-active], [aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"], .is-active, .active';
 
+export interface UseTablistKeyboardOptions {
+  /** 未传时自动读取容器的 `aria-orientation`（默认 `'horizontal'`）。 */
+  readonly orientation?: FluidOrientation | undefined;
+  /** 可选自定义子项选择器；缺省优先匹配 `[role="tab"]` → `[aria-pressed]` / `[role="radio"]` → 按钮与链接。 */
+  readonly itemSelector?: string | undefined;
+  /** 方向键移动焦点时是否立即触发选中点击，默认 `true`。 */
+  readonly activateOnFocus?: boolean | undefined;
+  readonly disabled?: boolean | undefined;
+  /** `disabled` 的直观反向别名，传 `false` 时禁用监听。 */
+  readonly enabled?: boolean | undefined;
+}
+
+/** 纯函数：根据当前索引、总数、按键与方向解析下一个目标索引（支持循环、Home/End 与水平 RTL）。 */
+export function resolveTablistKeyTarget(
+  currentIndex: number,
+  count: number,
+  key: string,
+  orientation: FluidOrientation,
+  direction: 'ltr' | 'rtl' = 'ltr',
+): number | null {
+  if (count <= 1 || currentIndex < 0 || currentIndex >= count) {
+    return null;
+  }
+  if (key === 'Home') {
+    return 0;
+  }
+  if (key === 'End') {
+    return count - 1;
+  }
+  if (orientation === 'vertical') {
+    if (key === 'ArrowDown') {
+      return (currentIndex + 1) % count;
+    }
+    if (key === 'ArrowUp') {
+      return (currentIndex - 1 + count) % count;
+    }
+    return null;
+  }
+  const forwardKey = direction === 'rtl' ? 'ArrowLeft' : 'ArrowRight';
+  const backwardKey = direction === 'rtl' ? 'ArrowRight' : 'ArrowLeft';
+  if (key === forwardKey) {
+    return (currentIndex + 1) % count;
+  }
+  if (key === backwardKey) {
+    return (currentIndex - 1 + count) % count;
+  }
+  return null;
+}
+
+function isEditableElement(node: EventTarget | null): boolean {
+  if (typeof HTMLElement === 'undefined' || !(node instanceof HTMLElement)) {
+    return false;
+  }
+  const tag = node.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+    return true;
+  }
+  if (node.isContentEditable) {
+    return true;
+  }
+  const contentEditable = node.getAttribute('contenteditable');
+  if (
+    contentEditable === '' ||
+    contentEditable === 'true' ||
+    contentEditable === 'plaintext-only'
+  ) {
+    return true;
+  }
+  return (
+    node.closest(
+      '[contenteditable=""], [contenteditable="true"], [contenteditable="plaintext-only"]',
+    ) !== null
+  );
+}
+
+function resolveContainerDirection(container: HTMLElement): 'ltr' | 'rtl' {
+  const dirAttr = container.closest('[dir]')?.getAttribute('dir')?.toLowerCase();
+  if (dirAttr === 'rtl') {
+    return 'rtl';
+  }
+  if (dirAttr === 'ltr') {
+    return 'ltr';
+  }
+  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
+    return window.getComputedStyle(container).direction === 'rtl' ? 'rtl' : 'ltr';
+  }
+  return 'ltr';
+}
+
+function isInteractiveTabItem(element: HTMLElement): boolean {
+  if (
+    element.hasAttribute('data-fluid-indicator') ||
+    element.hasAttribute('hidden') ||
+    element.hasAttribute('disabled') ||
+    element.getAttribute('aria-disabled') === 'true' ||
+    element.hasAttribute('data-disabled') ||
+    element.closest('[hidden], [inert]') !== null
+  ) {
+    return false;
+  }
+  if (
+    typeof HTMLButtonElement !== 'undefined' &&
+    element instanceof HTMLButtonElement &&
+    element.disabled
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function queryEnabledTabItems(container: HTMLElement, itemSelector?: string): HTMLElement[] {
+  const tryQuery = (selector: string): HTMLElement[] => {
+    try {
+      const nodes = container.querySelectorAll<HTMLElement>(selector);
+      const result: HTMLElement[] = [];
+      for (let i = 0; i < nodes.length; i += 1) {
+        const node = nodes[i]!;
+        if (isInteractiveTabItem(node)) {
+          result.push(node);
+        }
+      }
+      return result;
+    } catch {
+      return [];
+    }
+  };
+
+  if (itemSelector !== undefined) {
+    return tryQuery(itemSelector);
+  }
+  const roleTabs = tryQuery('[role="tab"]');
+  if (roleTabs.length > 0) {
+    return roleTabs;
+  }
+  const pressedOrRadio = tryQuery('button[aria-pressed], [role="radio"]');
+  if (pressedOrRadio.length > 0) {
+    return pressedOrRadio;
+  }
+  return tryQuery('button, a[href]');
+}
+
+/**
+ * 通用页签/分段栏键盘方向键导航 Hook（A-15）：
+ * - 支持水平 `ArrowLeft`/`ArrowRight`、垂直 `ArrowUp`/`ArrowDown`（尊重 `aria-orientation`）、`Home` 与 `End`；
+ * - 尊重 `event.defaultPrevented`，与 Base UI `Tabs` 原生键盘处理零冲突；
+ * - 仅在客户端 `useEffect` 挂载，SSR 零额外输出。
+ */
+export function useTablistKeyboard(
+  containerRef: RefObject<HTMLElement | null>,
+  options?: UseTablistKeyboardOptions,
+): void {
+  const orientation = options?.orientation;
+  const itemSelector = options?.itemSelector;
+  const activateOnFocus = options?.activateOnFocus !== false;
+  const isDisabled = options?.disabled === true || options?.enabled === false;
+
+  useEffect(() => {
+    if (isDisabled) {
+      return undefined;
+    }
+    const container = containerRef.current;
+    if (container === null) {
+      return undefined;
+    }
+
+    const handleKeyDown = (event: KeyboardEvent): void => {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.shiftKey
+      ) {
+        return;
+      }
+      if (
+        event.key !== 'ArrowLeft' &&
+        event.key !== 'ArrowRight' &&
+        event.key !== 'ArrowUp' &&
+        event.key !== 'ArrowDown' &&
+        event.key !== 'Home' &&
+        event.key !== 'End'
+      ) {
+        return;
+      }
+      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) {
+        return;
+      }
+
+      const resolvedOrientation: FluidOrientation =
+        orientation ??
+        (container.getAttribute('aria-orientation') === 'vertical' ? 'vertical' : 'horizontal');
+      const items = queryEnabledTabItems(container, itemSelector);
+      if (items.length <= 1) {
+        return;
+      }
+
+      const active =
+        document.activeElement instanceof HTMLElement
+          ? document.activeElement
+          : event.target instanceof HTMLElement
+            ? event.target
+            : null;
+      if (active === null) {
+        return;
+      }
+
+      const currentIndex = items.findIndex((item) => item === active || item.contains(active));
+      if (currentIndex < 0) {
+        return;
+      }
+
+      const nextIndex = resolveTablistKeyTarget(
+        currentIndex,
+        items.length,
+        event.key,
+        resolvedOrientation,
+        resolveContainerDirection(container),
+      );
+      if (nextIndex === null) {
+        return;
+      }
+
+      event.preventDefault();
+      if (nextIndex === currentIndex) {
+        return;
+      }
+
+      const nextItem = items[nextIndex]!;
+      nextItem.focus();
+      if (
+        activateOnFocus &&
+        nextItem.getAttribute('aria-selected') !== 'true' &&
+        nextItem.getAttribute('aria-pressed') !== 'true' &&
+        nextItem.getAttribute('aria-current') !== 'page' &&
+        nextItem.getAttribute('aria-current') !== 'true'
+      ) {
+        nextItem.click();
+      }
+    };
+
+    container.addEventListener('keydown', handleKeyDown);
+    return () => {
+      container.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [activateOnFocus, containerRef, isDisabled, itemSelector, orientation]);
+}
+
 export interface UseFluidTabIndicatorOptions {
   readonly mode: FluidTabMode;
   readonly activeKey: string;
@@ -49,16 +302,18 @@ export interface UseFluidTabIndicatorOptions {
   readonly activeSelector?: string | undefined;
   /** 指示器相对激活项边缘的内缩像素（px），默认 0。 */
   readonly inset?: number | undefined;
-  /** 胶囊圆角上限（px）；未设时为全圆角 `h / 2`。 */
+  /** 胶囊圆角上限（px）；未设时采用 Soft-Arc 默认 8px（不再回归 9999px 肥药丸）。 */
   readonly radius?: number | undefined;
   /** `stretchy-bar` 线条厚度（px），默认 3。 */
   readonly barHeight?: number | undefined;
-  /** 长距离或纵向跨组跳转的最大额外拉长上限（px）；未设时按自然弹簧物理伸缩。 */
+  /** 长距离或纵向跨组跳转的最大额外拉长上限（px）；仍受 1.4× 物理上限约束。 */
   readonly maxStretchPx?: number | undefined;
   /** 布局变化键（如折叠侧栏、展开筛选项、切语言），变化时立即重测落位而不播放位移动画。 */
   readonly layoutKey?: string | undefined;
   /** 显式关闭流体指示器时传 `true`。 */
   readonly disabled?: boolean | undefined;
+  /** 是否内置方向键/Home/End 键盘导航，默认 `true`。 */
+  readonly keyboardNav?: boolean | undefined;
   readonly className?: string | undefined;
 }
 
@@ -88,6 +343,9 @@ export interface FluidTabIndicatorProps extends UseFluidTabIndicatorOptions {
 const useIsomorphicLayoutEffect = typeof window !== 'undefined' ? useLayoutEffect : useEffect;
 
 function formatCoord(value: number): string {
+  if (!Number.isFinite(value)) {
+    return '0.00';
+  }
   const normalized = Math.abs(value) < 0.005 ? 0 : value;
   return normalized.toFixed(2);
 }
@@ -146,7 +404,7 @@ function measureActiveRect(
     container.clientTop +
     container.scrollTop;
 
-  const safeInset = Math.max(0, inset);
+  const safeInset = Number.isFinite(inset) ? Math.max(0, inset) : 0;
   return {
     x: centerX - width / 2 + safeInset,
     y: centerY - height / 2 + safeInset,
@@ -175,18 +433,30 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
     axis,
     activeSelector = DEFAULT_FLUID_ACTIVE_SELECTOR,
     inset = 0,
-    radius,
+    radius: radiusProp,
     barHeight,
     maxStretchPx,
     layoutKey,
     disabled = false,
+    keyboardNav = true,
     className,
     onReadyChange,
     manageContainerAttributes = true,
   } = props;
 
+  const radius =
+    radiusProp !== undefined
+      ? radiusProp
+      : mode === 'stretchy-bar'
+        ? undefined
+        : DEFAULT_FLUID_RADIUS;
   const orientation = resolveOrientation(orientationProp, axis);
   const [mounted, setMounted] = useState(false);
+
+  useTablistKeyboard(containerRef, {
+    orientation,
+    disabled: disabled || keyboardNav === false,
+  });
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const rectRef = useRef<SVGRectElement | null>(null);
@@ -199,6 +469,7 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
   const reducedMotionRef = useRef<boolean>(false);
   const ownedModeAttrRef = useRef<boolean>(false);
   const lastReadyRef = useRef<boolean>(false);
+  const unmountedRef = useRef<boolean>(false);
   const prevTrackingRef = useRef<{
     readonly mode: FluidTabMode;
     readonly orientation: FluidOrientation;
@@ -209,10 +480,6 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
   const onReadyChangeRef = useRef(onReadyChange);
   onReadyChangeRef.current = onReadyChange;
 
-  useIsomorphicLayoutEffect(() => {
-    setMounted(true);
-  }, []);
-
   const stopLoop = useCallback(() => {
     if (rafRef.current !== null && typeof window !== 'undefined') {
       window.cancelAnimationFrame(rafRef.current);
@@ -220,6 +487,15 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
     rafRef.current = null;
     lastTsRef.current = null;
   }, []);
+
+  useIsomorphicLayoutEffect(() => {
+    unmountedRef.current = false;
+    setMounted(true);
+    return () => {
+      unmountedRef.current = true;
+      stopLoop();
+    };
+  }, [stopLoop]);
 
   const paintFrame = useCallback(
     (frame: FluidRenderFrame | null) => {
@@ -237,7 +513,7 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
         return;
       }
 
-      svg.setAttribute('opacity', '1');
+      svg.setAttribute('opacity', formatCoord(frame.opacity ?? 1));
       if (frame.kind === 'path') {
         pathRef.current?.setAttribute('d', frame.d);
         return;
@@ -276,27 +552,62 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
     }
     if (lastReadyRef.current !== ready) {
       lastReadyRef.current = ready;
-      onReadyChangeRef.current?.(ready);
+      if (!unmountedRef.current) {
+        onReadyChangeRef.current?.(ready);
+      }
     }
   }, []);
 
-  const syncActiveAttr = useCallback((nextEl: HTMLElement | null) => {
-    const prevEl = activeElRef.current;
-    if (prevEl !== nextEl) {
-      prevEl?.removeAttribute('data-fluid-active');
-      activeElRef.current = nextEl;
+  const syncCoveredAttr = useCallback((el: HTMLElement | null, covered: boolean) => {
+    if (el === null) {
+      return;
     }
-    if (nextEl !== null && nextEl.getAttribute('data-fluid-active') !== 'true') {
-      nextEl.setAttribute('data-fluid-active', 'true');
+    const isSet = el.getAttribute('data-fluid-covered') === 'true';
+    if (covered && !isSet) {
+      el.setAttribute('data-fluid-covered', 'true');
+    } else if (!covered && isSet) {
+      el.removeAttribute('data-fluid-covered');
     }
   }, []);
+
+  const syncActiveAttr = useCallback(
+    (container: HTMLElement | null, nextEl: HTMLElement | null) => {
+      const prevEl = activeElRef.current;
+      if (prevEl !== nextEl) {
+        prevEl?.removeAttribute('data-fluid-active');
+        prevEl?.removeAttribute('data-fluid-covered');
+        activeElRef.current = nextEl;
+      }
+      if (container !== null) {
+        const stale = container.querySelectorAll<HTMLElement>(
+          '[data-fluid-active="true"], [data-fluid-covered="true"]',
+        );
+        for (let i = 0; i < stale.length; i += 1) {
+          const node = stale[i]!;
+          if (node !== nextEl) {
+            node.removeAttribute('data-fluid-active');
+            node.removeAttribute('data-fluid-covered');
+          }
+        }
+      }
+      if (nextEl !== null && nextEl.getAttribute('data-fluid-active') !== 'true') {
+        nextEl.setAttribute('data-fluid-active', 'true');
+      }
+    },
+    [],
+  );
 
   const startLoop = useCallback(() => {
-    if (rafRef.current !== null || typeof window === 'undefined') {
+    if (rafRef.current !== null || unmountedRef.current || typeof window === 'undefined') {
       return;
     }
     lastTsRef.current = null;
     const tick = (now: number) => {
+      if (unmountedRef.current) {
+        rafRef.current = null;
+        lastTsRef.current = null;
+        return;
+      }
       const sim = simRef.current;
       if (sim === null) {
         rafRef.current = null;
@@ -304,15 +615,28 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
         return;
       }
       const prevTs = lastTsRef.current;
-      lastTsRef.current = now;
-      const dtSeconds =
-        prevTs === null ? 1 / 60 : Math.min(SPRING_MAX_DT, Math.max(0, (now - prevTs) / 1000));
+      const validNow = Number.isFinite(now);
+      lastTsRef.current = validNow ? now : prevTs;
+      const rawDt = prevTs === null || !validNow ? 1 / 60 : (now - prevTs) / 1000;
+      const dtSeconds = Number.isFinite(rawDt)
+        ? Math.min(SPRING_MAX_DT, Math.max(0, rawDt))
+        : 1 / 60;
 
       const nextSim = stepFluidSimulation(sim, dtSeconds);
       simRef.current = nextSim;
-      paintFrame(getFluidSimulationFrame(nextSim));
+      const frame = getFluidSimulationFrame(nextSim);
+      const settled = isFluidSimulationSettled(nextSim);
+      paintFrame(frame);
 
-      if (isFluidSimulationSettled(nextSim)) {
+      if (nextSim.mode === 'ink-drop') {
+        const covered =
+          settled || computeIndicatorCoverage(frame, nextSim.target) >= INK_DROP_COVER_THRESHOLD;
+        syncCoveredAttr(activeElRef.current, covered);
+      } else {
+        syncCoveredAttr(activeElRef.current, true);
+      }
+
+      if (settled) {
         rafRef.current = null;
         lastTsRef.current = null;
         return;
@@ -320,7 +644,7 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
       rafRef.current = window.requestAnimationFrame(tick);
     };
     rafRef.current = window.requestAnimationFrame(tick);
-  }, [paintFrame]);
+  }, [paintFrame, syncCoveredAttr]);
 
   // 订阅 `prefers-reduced-motion: reduce` 动态变化：开启瞬间立即停止 rAF 并贴合目标。
   useIsomorphicLayoutEffect(() => {
@@ -331,20 +655,27 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
     reducedMotionRef.current = mq.matches;
 
     const handleChange = (event: MediaQueryListEvent) => {
+      if (unmountedRef.current) {
+        return;
+      }
       reducedMotionRef.current = event.matches;
       if (event.matches && simRef.current !== null) {
         stopLoop();
         const snapped = snapFluidSimulation(simRef.current, simRef.current.target);
         simRef.current = snapped;
         paintFrame(getFluidSimulationFrame(snapped));
+        syncCoveredAttr(activeElRef.current, true);
       }
     };
 
+    if (typeof mq.addEventListener !== 'function') {
+      return undefined;
+    }
     mq.addEventListener('change', handleChange);
     return () => {
       mq.removeEventListener('change', handleChange);
     };
-  }, [mounted, paintFrame, stopLoop]);
+  }, [mounted, paintFrame, stopLoop, syncCoveredAttr]);
 
   // 管理独立组件模式下的容器 `data-fluid-mode` 属性与卸载清理。
   useIsomorphicLayoutEffect(() => {
@@ -365,7 +696,7 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
 
     return () => {
       stopLoop();
-      syncActiveAttr(null);
+      syncActiveAttr(container, null);
       syncReady(container, false);
       if (manageContainerAttributes && ownedModeAttrRef.current) {
         container.removeAttribute('data-fluid-mode');
@@ -390,7 +721,7 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
     if (!mounted || disabled) {
       stopLoop();
       simRef.current = null;
-      syncActiveAttr(null);
+      syncActiveAttr(containerRef.current, null);
       paintFrame(null);
       syncReady(containerRef.current, false);
       return undefined;
@@ -418,13 +749,13 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
       if (activeEl === null || rect === null) {
         stopLoop();
         simRef.current = null;
-        syncActiveAttr(null);
+        syncActiveAttr(container, null);
         paintFrame(null);
         syncReady(container, false);
         return null;
       }
 
-      syncActiveAttr(activeEl);
+      syncActiveAttr(container, activeEl);
       syncReady(container, true);
 
       const currentSim = simRef.current;
@@ -445,25 +776,44 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
         const snapped = createFluidSimulation(rect, simConfig);
         simRef.current = snapped;
         paintFrame(getFluidSimulationFrame(snapped));
+        syncCoveredAttr(activeEl, true);
         return activeEl;
       }
 
       if (prev.activeKey !== activeKey) {
         const retargeted = retargetFluidSimulation(currentSim, rect, simConfig);
         simRef.current = retargeted;
-        paintFrame(getFluidSimulationFrame(retargeted));
-        if (!isFluidSimulationSettled(retargeted)) {
+        const frame = getFluidSimulationFrame(retargeted);
+        const settled = isFluidSimulationSettled(retargeted);
+        paintFrame(frame);
+        if (retargeted.mode === 'ink-drop') {
+          const covered =
+            settled || computeIndicatorCoverage(frame, rect) >= INK_DROP_COVER_THRESHOLD;
+          syncCoveredAttr(activeEl, covered);
+        } else {
+          syncCoveredAttr(activeEl, true);
+        }
+        if (settled) {
+          stopLoop();
+        } else {
           startLoop();
         }
         return activeEl;
       }
 
       if (rafRef.current !== null) {
-        simRef.current = retargetFluidSimulation(currentSim, rect, simConfig);
+        const retargeted = retargetFluidSimulation(currentSim, rect, simConfig);
+        simRef.current = retargeted;
+        if (isFluidSimulationSettled(retargeted)) {
+          stopLoop();
+          paintFrame(getFluidSimulationFrame(retargeted));
+          syncCoveredAttr(activeEl, true);
+        }
       } else {
         const snapped = createFluidSimulation(rect, simConfig);
         simRef.current = snapped;
         paintFrame(getFluidSimulationFrame(snapped));
+        syncCoveredAttr(activeEl, true);
       }
       return activeEl;
     };
@@ -471,8 +821,9 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
     const activeEl = applyMeasurement(false);
 
     let cancelled = false;
+    let relayoutRaf: number | null = null;
     const handleRelayout = () => {
-      if (cancelled) {
+      if (cancelled || unmountedRef.current) {
         return;
       }
       const nextEl = findActiveElement(container, activeSelector);
@@ -480,13 +831,13 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
       if (nextEl === null || nextRect === null) {
         stopLoop();
         simRef.current = null;
-        syncActiveAttr(null);
+        syncActiveAttr(container, null);
         paintFrame(null);
         syncReady(container, false);
         return;
       }
 
-      syncActiveAttr(nextEl);
+      syncActiveAttr(container, nextEl);
       syncReady(container, true);
 
       if (simRef.current === null || rafRef.current === null || reducedMotionRef.current) {
@@ -494,8 +845,40 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
         const snapped = createFluidSimulation(nextRect, simConfig);
         simRef.current = snapped;
         paintFrame(getFluidSimulationFrame(snapped));
+        syncCoveredAttr(nextEl, true);
       } else {
-        simRef.current = retargetFluidSimulation(simRef.current, nextRect, simConfig);
+        const retargeted = retargetFluidSimulation(simRef.current, nextRect, simConfig);
+        simRef.current = retargeted;
+        if (isFluidSimulationSettled(retargeted)) {
+          stopLoop();
+          paintFrame(getFluidSimulationFrame(retargeted));
+          syncCoveredAttr(nextEl, true);
+        }
+      }
+    };
+
+    const scheduleRelayout = () => {
+      if (cancelled || relayoutRaf !== null || typeof window === 'undefined') {
+        return;
+      }
+      relayoutRaf = window.requestAnimationFrame(() => {
+        relayoutRaf = null;
+        handleRelayout();
+      });
+    };
+
+    const observeRailNodes = (obs: ResizeObserver, currentActive: HTMLElement | null) => {
+      obs.disconnect();
+      obs.observe(container);
+      // 同步监听全部直接子项，相邻兄弟标签文案/计数变宽时 <=1px 即刻重校（A-07）
+      for (let i = 0; i < container.children.length; i += 1) {
+        const child = container.children[i];
+        if (child instanceof HTMLElement && !child.hasAttribute('data-fluid-indicator')) {
+          obs.observe(child);
+        }
+      }
+      if (currentActive !== null && currentActive !== container) {
+        obs.observe(currentActive);
       }
     };
 
@@ -504,10 +887,42 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
       observer = new ResizeObserver(() => {
         handleRelayout();
       });
-      observer.observe(container);
-      if (activeEl !== null && activeEl !== container) {
-        observer.observe(activeEl);
-      }
+      observeRailNodes(observer, activeEl);
+    }
+
+    let mutationObserver: MutationObserver | null = null;
+    if (typeof MutationObserver !== 'undefined') {
+      mutationObserver = new MutationObserver((records) => {
+        let shouldReobserve = false;
+        let hasRelevantChange = false;
+        for (let i = 0; i < records.length; i += 1) {
+          const rec = records[i]!;
+          const target = rec.target;
+          if (
+            target instanceof Element &&
+            (target.hasAttribute('data-fluid-indicator') ||
+              target.closest('[data-fluid-indicator="true"]') !== null)
+          ) {
+            continue;
+          }
+          hasRelevantChange = true;
+          if (rec.type === 'childList') {
+            shouldReobserve = true;
+          }
+        }
+        if (!hasRelevantChange) {
+          return;
+        }
+        if (shouldReobserve && observer !== null) {
+          observeRailNodes(observer, findActiveElement(container, activeSelector));
+        }
+        scheduleRelayout();
+      });
+      mutationObserver.observe(container, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+      });
     }
 
     if (typeof document !== 'undefined' && document.fonts?.ready !== undefined) {
@@ -521,7 +936,11 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
 
     return () => {
       cancelled = true;
+      if (relayoutRaf !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(relayoutRaf);
+      }
       observer?.disconnect();
+      mutationObserver?.disconnect();
     };
   }, [
     activeKey,
@@ -540,6 +959,7 @@ export function FluidTabIndicator(props: FluidTabIndicatorProps): ReactElement |
     startLoop,
     stopLoop,
     syncActiveAttr,
+    syncCoveredAttr,
     syncReady,
   ]);
 
@@ -598,6 +1018,15 @@ export function useFluidTabIndicator<T extends HTMLElement = HTMLDivElement>(
   }, []);
 
   const disabled = options.disabled === true;
+
+  // `disabled` 切换为 true 时卸载 `<FluidTabIndicator>`；其卸载清理不会回调 `onReadyChange(false)`，
+  // 因此这里同步归零 `isReady`，防止重新启用时残留过期的 `data-fluid-ready="true"` 隐藏静态回退高亮。
+  useIsomorphicLayoutEffect(() => {
+    if (disabled) {
+      setIsReady(false);
+    }
+  }, [disabled]);
+
   const indicator =
     !mounted || disabled ? null : (
       <FluidTabIndicator
@@ -609,6 +1038,7 @@ export function useFluidTabIndicator<T extends HTMLElement = HTMLDivElement>(
         containerRef={containerRef}
         disabled={disabled}
         inset={options.inset}
+        keyboardNav={options.keyboardNav}
         layoutKey={options.layoutKey}
         manageContainerAttributes={false}
         maxStretchPx={options.maxStretchPx}

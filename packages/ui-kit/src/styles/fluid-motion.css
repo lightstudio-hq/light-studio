@@ -12,7 +12,10 @@
   isolation: isolate;
 }
 
-[data-fluid-mode] > :not([data-fluid-indicator='true']) {
+[data-fluid-mode]
+  > :not([data-fluid-indicator='true']):not([role='menu']):not([role='dialog']):not(
+    [data-fluid-overlay='true']
+  ) {
   position: relative;
   z-index: 1;
 }
@@ -29,6 +32,7 @@
   pointer-events: none;
 }
 
+/* V2-04：墨滴滑块靠底色区分，不再叠加内层描边以免与外轨边框形成框套框。 */
 .psb-fluid-indicator[data-fluid-mode='ink-drop'] .psb-fluid-indicator-shape {
   fill: var(--psb-fluid-ink-bg);
   stroke: none;
@@ -47,19 +51,28 @@
 
 /* -------------------------------------------------------------- 10 | 墨滴相连（ink-drop） */
 
+/* 飞行中途仅卸载静态背景；字色翻转由 rAF 在滑块覆盖目标 >=55%（data-fluid-covered="true"）时平滑同步，0ms 隐身闪烁 */
 [data-fluid-mode='ink-drop'][data-fluid-ready='true'] [data-fluid-active='true'] {
-  color: var(--psb-fluid-ink-fg);
   background-color: transparent;
   border-color: transparent;
   box-shadow: none;
+  transition: color 70ms ease;
 }
 
-[data-fluid-mode='ink-drop'][data-fluid-ready='true'] [data-fluid-active='true'] svg {
+[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  [data-fluid-active='true'][data-fluid-covered='true'] {
+  color: var(--psb-fluid-ink-fg);
+}
+
+[data-fluid-mode='ink-drop'][data-fluid-ready='true']
+  [data-fluid-active='true'][data-fluid-covered='true']
+  svg {
   color: currentcolor;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  [data-fluid-mode='ink-drop'][data-fluid-ready='true'] [data-fluid-active='true']:hover {
+  [data-fluid-mode='ink-drop'][data-fluid-ready='true']
+    [data-fluid-active='true'][data-fluid-covered='true']:hover {
     color: var(--psb-fluid-ink-fg);
     background-color: transparent;
   }
@@ -111,6 +124,6 @@
 /* -------------------------------------------------------------- 键盘焦点环全模式完整保留 */
 
 [data-fluid-mode][data-fluid-ready='true'] [data-fluid-active='true']:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }

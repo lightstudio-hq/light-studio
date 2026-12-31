@@ -12,6 +12,12 @@
 import { Dialog } from '@base-ui/react/dialog';
 import type { ReactElement, ReactNode } from 'react';
 
+import {
+  cancelIgnoredDialogEscape,
+  cancelLockedDialogDismiss,
+  shouldIgnoreDialogEscape,
+} from './dialog-escape.js';
+
 export interface ConfirmDialogProps {
   readonly open: boolean;
   readonly title: string;
@@ -56,9 +62,18 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement | null {
   }
   return (
     <Dialog.Root
+      disablePointerDismissal={pending === true}
       open={open}
-      onOpenChange={(next) => {
-        if (!next && pending !== true) {
+      onOpenChange={(next, eventDetails) => {
+        if (!next) {
+          if (shouldIgnoreDialogEscape(eventDetails, 'confirm')) {
+            cancelIgnoredDialogEscape(eventDetails);
+            return;
+          }
+          if (pending === true) {
+            cancelLockedDialogDismiss(eventDetails);
+            return;
+          }
           onCancel();
         }
       }}
@@ -84,7 +99,11 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement | null {
               data-psb="confirm-dialog-cancel"
               disabled={pending === true}
               type="button"
-              onClick={onCancel}
+              onClick={() => {
+                if (pending !== true) {
+                  onCancel();
+                }
+              }}
             >
               {cancelLabel ?? 'Cancel'}
             </button>
@@ -94,7 +113,11 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement | null {
                 data-psb="confirm-dialog-alternate"
                 disabled={pending === true || alternateAction.disabled === true}
                 type="button"
-                onClick={alternateAction.onClick}
+                onClick={() => {
+                  if (pending !== true && alternateAction.disabled !== true) {
+                    alternateAction.onClick();
+                  }
+                }}
               >
                 {alternateAction.label}
               </button>
@@ -109,7 +132,11 @@ export function ConfirmDialog(props: ConfirmDialogProps): ReactElement | null {
               data-psb="confirm-dialog-confirm"
               disabled={pending === true || props.confirmDisabled === true}
               type="button"
-              onClick={onConfirm}
+              onClick={() => {
+                if (pending !== true && props.confirmDisabled !== true) {
+                  onConfirm();
+                }
+              }}
             >
               {pending === true
                 ? (pendingLabel ?? confirmLabel ?? 'Confirm')

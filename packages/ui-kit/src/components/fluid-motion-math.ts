@@ -2,10 +2,10 @@
  * 流体页签与墨滴开关动效的纯数学物理引擎（`01 | 伸缩标签` & `10 | 墨滴相连`）。
  *
  * - 零 DOM 依赖、纯函数与固定子步长阻尼弹簧积分，保证任意帧率稳定、随时可打断且保留实时速度。
- * - `stretchy-pill` / `stretchy-bar`：前导边高速冲刺（k=560, d=46）、拖尾边平滑追赶（k=210, d=29），
- *   配合轻微交叉轴体积挤压与可选 `maxStretchPx` 长距离限幅。
+ * - `stretchy-pill` / `stretchy-bar`：高刚度临界阻尼双弹簧（220–280ms 干脆收束），最大拉伸严格限制在
+ *   `<= 1.4×`，超过 200px 的跨组远距跳转采用平稳淡移（不拉成巨型橡胶条盖住无关项）。
  * - `ink-drop`：前导墨滴（k=480, d=41）与粘滞尾滴（k=175, d=26）之间由 C¹ 连续对称三次贝塞尔
- *   凹腰液桥实时连接，任意距离不撕裂且支持圆钮与宽胶囊。
+ *   凹腰液桥实时连接，配合 `computeIndicatorCoverage` 同步目标文字反色（>=55% 覆盖，0ms 隐身闪烁）。
  */
 
 export type FluidTabMode = 'stretchy-pill' | 'stretchy-bar' | 'ink-drop';
@@ -69,6 +69,7 @@ export interface StretchySimulationState {
   readonly radius: number | undefined;
   readonly barHeight: number | undefined;
   readonly maxStretchPx: number | undefined;
+  readonly longJumpTotalDistance?: number | undefined;
   readonly target: FluidRect;
   readonly direction: -1 | 0 | 1;
   readonly start: SpringState;
@@ -99,19 +100,39 @@ export type FluidRenderFrame =
   | {
       readonly kind: 'rect';
       readonly rect: StretchyRectGeometry;
+      readonly opacity?: number | undefined;
     }
   | {
       readonly kind: 'path';
       readonly d: string;
       readonly leadRect: FluidRect;
       readonly trailRect: FluidRect;
+      readonly opacity?: number | undefined;
     };
 
-/** `01 | 伸缩标签` 前导边弹簧（ζ ≈ 0.97，~160ms 迅捷到位无抖动）。 */
-export const STRETCHY_LEAD_SPRING: SpringConfig = { stiffness: 560, damping: 46 };
+/** Soft-Arc 同心圆角默认内半径（外轨 10px / 内指示器 8px，取代 9999px 肥药丸）。 */
+export const DEFAULT_FLUID_RADIUS = 8;
 
-/** `01 | 伸缩标签` 拖尾边弹簧（ζ ≈ 1.00，~275ms 顺滑收束，形成 1.6×–1.9× 弹性拉长）。 */
-export const STRETCHY_TRAIL_SPRING: SpringConfig = { stiffness: 210, damping: 29 };
+/** `01 | 伸缩标签` 最大拉伸倍率上限（严格 <= 1.4×，杜绝跨组拉成巨型虚影）。 */
+export const STRETCHY_MAX_STRETCH_RATIO = 1.4;
+
+/** 超过该像素距离的跨组跳转采用平稳淡移（不跨项拉扯）。 */
+export const STRETCHY_LONG_JUMP_PX = 200;
+
+/** `ink-drop` 前导墨滴覆盖目标面积达到该阈值时翻转前景色（0ms 飞行隐身闪烁）。 */
+export const INK_DROP_COVER_THRESHOLD = 0.55;
+
+/** `01 | 伸缩标签` 前导边弹簧（零过冲离散临界阻尼，~233ms 彻底收束）。 */
+export const STRETCHY_LEAD_SPRING: SpringConfig = { stiffness: 2400, damping: 80 };
+
+/** `01 | 伸缩标签` 拖尾边弹簧（零过冲离散临界阻尼，~267ms 彻底收束，形成 1.24× 克制拉伸）。 */
+export const STRETCHY_TRAIL_SPRING: SpringConfig = { stiffness: 1650, damping: 68 };
+
+/** `01 | 伸缩标签` 远距（>200px）跨组淡移专用高刚度临界阻尼弹簧（ζ ≈ 1.00，730px 在 ~150ms 内干脆收束）。 */
+export const STRETCHY_LONG_JUMP_SPRING: SpringConfig = { stiffness: 9000, damping: 190 };
+
+const LONG_JUMP_POS_EPSILON = 0.6;
+const LONG_JUMP_VEL_EPSILON = 8;
 
 /** `10 | 墨滴相连` 前导墨滴弹簧（ζ ≈ 0.94）。 */
 export const INK_LEAD_SPRING: SpringConfig = { stiffness: 480, damping: 41 };
@@ -119,8 +140,8 @@ export const INK_LEAD_SPRING: SpringConfig = { stiffness: 480, damping: 41 };
 /** `10 | 墨滴相连` 粘滞拖尾墨滴弹簧（ζ ≈ 0.98）。 */
 export const INK_TRAIL_SPRING: SpringConfig = { stiffness: 175, damping: 26 };
 
-/** 交叉轴对齐与高度跟随弹簧（临界阻尼无晃动）。 */
-export const CROSS_AXIS_SPRING: SpringConfig = { stiffness: 420, damping: 40 };
+/** 交叉轴对齐与高度跟随弹簧（零过冲快速收束）。 */
+export const CROSS_AXIS_SPRING: SpringConfig = { stiffness: 2000, damping: 75 };
 
 export const SPRING_MAX_DT = 0.032;
 export const SPRING_SUBSTEP_DT = 1 / 120;
@@ -130,10 +151,34 @@ export const SPRING_VEL_EPSILON = 0.5;
 const ROW_WRAP_THRESHOLD_PX = 4;
 
 function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) {
+    return min;
+  }
   return Math.min(max, Math.max(min, value));
 }
 
+function isFiniteRect(rect: FluidRect): boolean {
+  return (
+    Number.isFinite(rect.x) &&
+    Number.isFinite(rect.y) &&
+    Number.isFinite(rect.width) &&
+    Number.isFinite(rect.height)
+  );
+}
+
+function sanitizeRect(rect: FluidRect): FluidRect {
+  return {
+    x: Number.isFinite(rect.x) ? rect.x : 0,
+    y: Number.isFinite(rect.y) ? rect.y : 0,
+    width: Number.isFinite(rect.width) && rect.width > 0 ? rect.width : 0,
+    height: Number.isFinite(rect.height) && rect.height > 0 ? rect.height : 0,
+  };
+}
+
 function formatNum(value: number): string {
+  if (!Number.isFinite(value)) {
+    return '0.00';
+  }
   const normalized = Math.abs(value) < 0.005 ? 0 : value;
   return normalized.toFixed(2);
 }
@@ -149,6 +194,13 @@ export function resolveOrientation(
 }
 
 export function isSpringSettled(state: SpringState, target: number): boolean {
+  if (
+    !Number.isFinite(state.position) ||
+    !Number.isFinite(state.velocity) ||
+    !Number.isFinite(target)
+  ) {
+    return true;
+  }
   return (
     Math.abs(state.position - target) < SPRING_POS_EPSILON &&
     Math.abs(state.velocity) < SPRING_VEL_EPSILON
@@ -166,13 +218,41 @@ export function stepSpring(
   config: SpringConfig,
   dtSeconds: number,
 ): SpringState {
+  if (!Number.isFinite(target)) {
+    return {
+      position: Number.isFinite(state.position) ? state.position : 0,
+      velocity: 0,
+    };
+  }
+  if (!Number.isFinite(state.position) || !Number.isFinite(state.velocity)) {
+    return { position: target, velocity: 0 };
+  }
   if (!Number.isFinite(dtSeconds) || dtSeconds <= 0) {
     return state;
   }
+  if (
+    !Number.isFinite(config.stiffness) ||
+    config.stiffness <= 0 ||
+    !Number.isFinite(config.damping) ||
+    config.damping < 0
+  ) {
+    return { position: target, velocity: 0 };
+  }
   const clampedDt = Math.min(SPRING_MAX_DT, dtSeconds);
-  const steps = Math.max(1, Math.ceil(clampedDt / SPRING_SUBSTEP_DT));
+  const mass =
+    config.mass !== undefined && Number.isFinite(config.mass) && config.mass > 0 ? config.mass : 1;
+  const normalizedStiffness = config.stiffness / mass;
+  const normalizedDamping = config.damping / mass;
+  const maxSafeSubDt =
+    normalizedStiffness > 3000 || normalizedDamping > 90
+      ? Math.min(
+          SPRING_SUBSTEP_DT,
+          0.25 / Math.max(1, normalizedDamping),
+          0.25 / Math.sqrt(Math.max(1, normalizedStiffness)),
+        )
+      : SPRING_SUBSTEP_DT;
+  const steps = Math.max(1, Math.ceil(clampedDt / maxSafeSubDt));
   const subDt = clampedDt / steps;
-  const mass = config.mass !== undefined && config.mass > 0 ? config.mass : 1;
 
   let pos = state.position;
   let vel = state.velocity;
@@ -193,13 +273,16 @@ export function stepSpring(
 
 /** 生成标准胶囊/圆角矩形/正圆的闭合 SVG 路径（零退化线段）。 */
 export function buildCapsulePath(rect: FluidRect, radius?: number): string {
+  if (!isFiniteRect(rect)) {
+    return '';
+  }
   const { x, y, width: w, height: h } = rect;
   if (w <= 0 || h <= 0) {
     return '';
   }
 
   const maxR = Math.min(w / 2, h / 2);
-  const r = clamp(radius ?? maxR, 0, maxR);
+  const r = clamp(radius !== undefined && Number.isFinite(radius) ? radius : maxR, 0, maxR);
 
   if (r <= 0.01) {
     return `M ${formatNum(x)} ${formatNum(y)} H ${formatNum(x + w)} V ${formatNum(y + h)} H ${formatNum(x)} Z`;
@@ -264,19 +347,33 @@ export function buildStretchyRect(
   crossSize: number,
   options: StretchyRectOptions,
 ): StretchyRectGeometry {
+  const safeStart = Number.isFinite(startEdge) ? startEdge : 0;
+  const safeEnd = Number.isFinite(endEdge) ? endEdge : safeStart;
+  const safeCrossStart = Number.isFinite(crossStart) ? crossStart : 0;
+  const safeCrossSize = Number.isFinite(crossSize) && crossSize > 0 ? crossSize : 0;
   const orientation = options.orientation ?? 'horizontal';
 
   if (orientation === 'vertical') {
-    const y = Math.min(startEdge, endEdge);
-    const h = Math.max(8, Math.abs(endEdge - startEdge));
-    const targetH = Math.max(1, options.targetSpan ?? h);
+    const y = Math.min(safeStart, safeEnd);
+    const h = Math.max(8, Math.abs(safeEnd - safeStart));
+    const targetH = Math.max(
+      1,
+      options.targetSpan !== undefined && Number.isFinite(options.targetSpan)
+        ? options.targetSpan
+        : h,
+    );
     const stretchRatio = Math.max(0, h / targetH - 1);
 
     if (options.mode === 'stretchy-bar') {
-      const barW = Math.max(1, options.barHeight ?? 3);
+      const barW = Math.max(
+        1,
+        options.barHeight !== undefined && Number.isFinite(options.barHeight)
+          ? options.barHeight
+          : 3,
+      );
       const r = barW / 2;
       return {
-        x: crossStart,
+        x: safeCrossStart,
         y,
         width: barW,
         height: h,
@@ -286,23 +383,35 @@ export function buildStretchyRect(
     }
 
     const squash = Math.min(1.5, stretchRatio * 1.1);
-    const w = Math.max(8, crossSize - squash * 2);
-    const x = crossStart + (crossSize - w) / 2;
-    const r = clamp(options.radius ?? w / 2, 0, Math.min(w / 2, h / 2));
+    const w = Math.max(8, safeCrossSize - squash * 2);
+    const x = safeCrossStart + (safeCrossSize - w) / 2;
+    const r = clamp(
+      options.radius !== undefined && Number.isFinite(options.radius) ? options.radius : w / 2,
+      0,
+      Math.min(w / 2, h / 2),
+    );
     return { x, y, width: w, height: h, rx: r, ry: r };
   }
 
-  const x = Math.min(startEdge, endEdge);
-  const w = Math.max(4, Math.abs(endEdge - startEdge));
-  const targetW = Math.max(1, options.targetSpan ?? w);
+  const x = Math.min(safeStart, safeEnd);
+  const w = Math.max(4, Math.abs(safeEnd - safeStart));
+  const targetW = Math.max(
+    1,
+    options.targetSpan !== undefined && Number.isFinite(options.targetSpan)
+      ? options.targetSpan
+      : w,
+  );
   const stretchRatio = Math.max(0, w / targetW - 1);
 
   if (options.mode === 'stretchy-bar') {
-    const barH = Math.max(1, options.barHeight ?? 3);
+    const barH = Math.max(
+      1,
+      options.barHeight !== undefined && Number.isFinite(options.barHeight) ? options.barHeight : 3,
+    );
     const r = barH / 2;
     return {
       x,
-      y: crossStart + crossSize - barH,
+      y: safeCrossStart + safeCrossSize - barH,
       width: w,
       height: barH,
       rx: Math.min(r, w / 2),
@@ -311,9 +420,13 @@ export function buildStretchyRect(
   }
 
   const squash = Math.min(1.5, stretchRatio * 1.1);
-  const h = Math.max(8, crossSize - squash * 2);
-  const y = crossStart + (crossSize - h) / 2;
-  const r = clamp(options.radius ?? h / 2, 0, Math.min(w / 2, h / 2));
+  const h = Math.max(8, safeCrossSize - squash * 2);
+  const y = safeCrossStart + (safeCrossSize - h) / 2;
+  const r = clamp(
+    options.radius !== undefined && Number.isFinite(options.radius) ? options.radius : h / 2,
+    0,
+    Math.min(w / 2, h / 2),
+  );
   return { x, y, width: w, height: h, rx: r, ry: r };
 }
 
@@ -340,10 +453,10 @@ export function buildInkDropPath(
   trailRect: FluidRect,
   options?: InkDropPathOptions,
 ): string {
-  if (leadRect.width <= 0 || leadRect.height <= 0) {
+  if (!isFiniteRect(leadRect) || leadRect.width <= 0 || leadRect.height <= 0) {
     return '';
   }
-  if (trailRect.width <= 0 || trailRect.height <= 0) {
+  if (!isFiniteRect(trailRect) || trailRect.width <= 0 || trailRect.height <= 0) {
     return buildCapsulePath(leadRect, options?.radius);
   }
 
@@ -545,29 +658,30 @@ export function createFluidSimulation(
   initialRect: FluidRect,
   config: FluidSimulationConfig,
 ): FluidSimulationState {
+  const safeInitial = sanitizeRect(initialRect);
   const orientation = config.orientation ?? 'horizontal';
 
   if (config.mode === 'ink-drop') {
-    const cx = initialRect.x + initialRect.width / 2;
-    const cy = initialRect.y + initialRect.height / 2;
+    const cx = safeInitial.x + safeInitial.width / 2;
+    const cy = safeInitial.y + safeInitial.height / 2;
     return {
       kind: 'ink-drop',
       mode: 'ink-drop',
       orientation,
       radius: config.radius,
-      target: initialRect,
+      target: safeInitial,
       leadCx: { position: cx, velocity: 0 },
       leadCy: { position: cy, velocity: 0 },
-      leadW: { position: initialRect.width, velocity: 0 },
-      leadH: { position: initialRect.height, velocity: 0 },
+      leadW: { position: safeInitial.width, velocity: 0 },
+      leadH: { position: safeInitial.height, velocity: 0 },
       trailCx: { position: cx, velocity: 0 },
       trailCy: { position: cy, velocity: 0 },
-      trailW: { position: initialRect.width, velocity: 0 },
-      trailH: { position: initialRect.height, velocity: 0 },
+      trailW: { position: safeInitial.width, velocity: 0 },
+      trailH: { position: safeInitial.height, velocity: 0 },
     };
   }
 
-  const bounds = getPrimaryBounds(initialRect, orientation);
+  const bounds = getPrimaryBounds(safeInitial, orientation);
   return {
     kind: 'stretchy',
     mode: config.mode,
@@ -575,7 +689,7 @@ export function createFluidSimulation(
     radius: config.radius,
     barHeight: config.barHeight,
     maxStretchPx: config.maxStretchPx,
-    target: initialRect,
+    target: safeInitial,
     direction: 0,
     start: { position: bounds.start, velocity: 0 },
     end: { position: bounds.end, velocity: 0 },
@@ -613,9 +727,10 @@ export function retargetFluidSimulation(
   targetRect: FluidRect,
   configOverrides?: Partial<FluidSimulationConfig>,
 ): FluidSimulationState {
+  const safeTarget = sanitizeRect(targetRect);
   if (sim.kind === 'ink-drop') {
-    const targetCx = targetRect.x + targetRect.width / 2;
-    const targetCy = targetRect.y + targetRect.height / 2;
+    const targetCx = safeTarget.x + safeTarget.width / 2;
+    const targetCy = safeTarget.y + safeTarget.height / 2;
     const isRowJump =
       sim.orientation === 'horizontal'
         ? Math.abs(targetCy - sim.leadCy.position) > ROW_WRAP_THRESHOLD_PX
@@ -624,7 +739,7 @@ export function retargetFluidSimulation(
     return {
       ...sim,
       radius: configOverrides?.radius !== undefined ? configOverrides.radius : sim.radius,
-      target: targetRect,
+      target: safeTarget,
       // 跨行跳变时让尾滴贴齐前导滴当前位置，以完整液滴干净平移至新行，避免跨行斜拉
       ...(isRowJump
         ? {
@@ -637,20 +752,30 @@ export function retargetFluidSimulation(
     };
   }
 
-  const targetBounds = getPrimaryBounds(targetRect, sim.orientation);
+  const targetBounds = getPrimaryBounds(safeTarget, sim.orientation);
   const liveCenter = (sim.start.position + sim.end.position) / 2;
   const targetCenter = (targetBounds.start + targetBounds.end) / 2;
+  const travelDistance = Math.abs(targetCenter - liveCenter);
   const isRowJump =
     Math.abs(targetBounds.crossStart - sim.crossStart.position) > ROW_WRAP_THRESHOLD_PX;
+  const isLongJump = !isRowJump && travelDistance > STRETCHY_LONG_JUMP_PX;
 
   let direction: -1 | 0 | 1;
-  if (isRowJump) {
+  if (isRowJump || isLongJump) {
+    // 跨行或远距（>200px）跨组跳转：两端同步走前导弹簧，零巨型拉扯，配合淡移收束
     direction = 0;
-  } else if (targetCenter > liveCenter + 0.5) {
+  } else if (
+    targetBounds.end > sim.end.position + 0.5 &&
+    targetBounds.start > sim.start.position + 0.5
+  ) {
     direction = 1;
-  } else if (targetCenter < liveCenter - 0.5) {
+  } else if (
+    targetBounds.start < sim.start.position - 0.5 &&
+    targetBounds.end < sim.end.position - 0.5
+  ) {
     direction = -1;
   } else {
+    // 中途折返或目标落在当前拉伸区间内：双边同步走前导弹簧快速收口，避免反向拖尾放大
     direction = 0;
   }
 
@@ -660,7 +785,8 @@ export function retargetFluidSimulation(
     barHeight: configOverrides?.barHeight !== undefined ? configOverrides.barHeight : sim.barHeight,
     maxStretchPx:
       configOverrides?.maxStretchPx !== undefined ? configOverrides.maxStretchPx : sim.maxStretchPx,
-    target: targetRect,
+    longJumpTotalDistance: isLongJump ? travelDistance : undefined,
+    target: safeTarget,
     direction,
   };
 }
@@ -687,14 +813,35 @@ export function stepFluidSimulation(
   }
 
   const targetBounds = getPrimaryBounds(sim.target, sim.orientation);
-  const startCfg =
-    sim.direction === -1 || sim.direction === 0 ? STRETCHY_LEAD_SPRING : STRETCHY_TRAIL_SPRING;
-  const endCfg =
-    sim.direction === 1 || sim.direction === 0 ? STRETCHY_LEAD_SPRING : STRETCHY_TRAIL_SPRING;
+  const isLongJump = sim.longJumpTotalDistance !== undefined && sim.longJumpTotalDistance > 0;
+  const startCfg = isLongJump
+    ? STRETCHY_LONG_JUMP_SPRING
+    : sim.direction === -1 || sim.direction === 0
+      ? STRETCHY_LEAD_SPRING
+      : STRETCHY_TRAIL_SPRING;
+  const endCfg = isLongJump
+    ? STRETCHY_LONG_JUMP_SPRING
+    : sim.direction === 1 || sim.direction === 0
+      ? STRETCHY_LEAD_SPRING
+      : STRETCHY_TRAIL_SPRING;
 
   const prevSpan = Math.abs(sim.end.position - sim.start.position);
   let nextStart = stepSpring(sim.start, targetBounds.start, startCfg, dtSeconds);
   let nextEnd = stepSpring(sim.end, targetBounds.end, endCfg, dtSeconds);
+  if (isLongJump) {
+    if (
+      Math.abs(nextStart.position - targetBounds.start) < LONG_JUMP_POS_EPSILON &&
+      Math.abs(nextStart.velocity) < LONG_JUMP_VEL_EPSILON
+    ) {
+      nextStart = { position: targetBounds.start, velocity: 0 };
+    }
+    if (
+      Math.abs(nextEnd.position - targetBounds.end) < LONG_JUMP_POS_EPSILON &&
+      Math.abs(nextEnd.velocity) < LONG_JUMP_VEL_EPSILON
+    ) {
+      nextEnd = { position: targetBounds.end, velocity: 0 };
+    }
+  }
   const nextCrossStart = stepSpring(
     sim.crossStart,
     targetBounds.crossStart,
@@ -708,23 +855,26 @@ export function stepFluidSimulation(
     dtSeconds,
   );
 
-  // 长距离/纵向跨组跳转限幅（如侧栏 概览 → 底部 设置）：拉扯不超过 targetSpan + maxStretchPx
-  if (sim.maxStretchPx !== undefined && sim.maxStretchPx >= 0) {
-    const targetSpan = Math.max(1, targetBounds.end - targetBounds.start);
-    const maxAllowedSpan = Math.max(targetSpan + sim.maxStretchPx, prevSpan);
-    const liveSpan = nextEnd.position - nextStart.position;
-    if (liveSpan > maxAllowedSpan) {
-      if (sim.direction === 1) {
-        nextStart = {
-          position: nextEnd.position - maxAllowedSpan,
-          velocity: Math.max(nextStart.velocity, nextEnd.velocity * 0.85),
-        };
-      } else if (sim.direction === -1) {
-        nextEnd = {
-          position: nextStart.position + maxAllowedSpan,
-          velocity: Math.min(nextEnd.velocity, nextStart.velocity * 0.85),
-        };
-      }
+  // 拉伸限幅：严格控制弹性拉长 <= 1.4×（并遵守更紧的 maxStretchPx），杜绝拉成巨型虚影
+  const targetSpan = Math.max(1, targetBounds.end - targetBounds.start);
+  const ratioMaxExtra = targetSpan * (STRETCHY_MAX_STRETCH_RATIO - 1);
+  const effectiveMaxExtra =
+    sim.maxStretchPx !== undefined && sim.maxStretchPx >= 0
+      ? Math.min(sim.maxStretchPx, ratioMaxExtra)
+      : ratioMaxExtra;
+  const maxAllowedSpan = Math.max(targetSpan + effectiveMaxExtra, prevSpan);
+  const liveSpan = nextEnd.position - nextStart.position;
+  if (liveSpan > maxAllowedSpan) {
+    if (sim.direction === 1) {
+      nextStart = {
+        position: nextEnd.position - maxAllowedSpan,
+        velocity: Math.max(nextStart.velocity, nextEnd.velocity * 0.85),
+      };
+    } else if (sim.direction === -1) {
+      nextEnd = {
+        position: nextStart.position + maxAllowedSpan,
+        velocity: Math.min(nextEnd.velocity, nextStart.velocity * 0.85),
+      };
     }
   }
 
@@ -786,7 +936,7 @@ export function getFluidSimulationFrame(sim: FluidSimulationState): FluidRenderF
       radius: sim.radius,
       orientation: sim.orientation,
     });
-    return { kind: 'path', d, leadRect, trailRect };
+    return { kind: 'path', d, leadRect, trailRect, opacity: 1 };
   }
 
   const targetBounds = getPrimaryBounds(sim.target, sim.orientation);
@@ -803,5 +953,44 @@ export function getFluidSimulationFrame(sim: FluidSimulationState): FluidRenderF
       barHeight: sim.barHeight,
     },
   );
-  return { kind: 'rect', rect };
+  let opacity = 1;
+  if (
+    sim.longJumpTotalDistance !== undefined &&
+    sim.longJumpTotalDistance > 0 &&
+    !isFluidSimulationSettled(sim)
+  ) {
+    const liveCenter = (sim.start.position + sim.end.position) / 2;
+    const targetCenter = (targetBounds.start + targetBounds.end) / 2;
+    const remaining = Math.abs(targetCenter - liveCenter);
+    const progress = clamp(1 - remaining / sim.longJumpTotalDistance, 0, 1);
+    opacity = Number((1 - 0.55 * Math.sin(Math.PI * progress)).toFixed(3));
+  }
+  return { kind: 'rect', rect, opacity };
+}
+
+/**
+ * 计算当前渲染帧对目标按钮区域的面积覆盖比例（0..1）。
+ * 用于 `ink-drop` 模式在覆盖 >= 55% 时再翻转文字前景色，彻底消除飞行中途隐身闪烁（A-02）。
+ */
+export function computeIndicatorCoverage(frame: FluidRenderFrame, target: FluidRect): number {
+  if (!isFiniteRect(target) || target.width <= 0 || target.height <= 0) {
+    return 1;
+  }
+  const targetArea = target.width * target.height;
+  if (!Number.isFinite(targetArea) || targetArea <= 0) {
+    return 1;
+  }
+  const box: FluidRect = frame.kind === 'path' ? frame.leadRect : frame.rect;
+  if (!isFiniteRect(box) || box.width <= 0 || box.height <= 0) {
+    return 0;
+  }
+  const overlapW = Math.max(
+    0,
+    Math.min(box.x + box.width, target.x + target.width) - Math.max(box.x, target.x),
+  );
+  const overlapH = Math.max(
+    0,
+    Math.min(box.y + box.height, target.y + target.height) - Math.max(box.y, target.y),
+  );
+  return clamp((overlapW * overlapH) / targetArea, 0, 1);
 }

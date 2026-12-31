@@ -56,10 +56,17 @@
   margin: 0;
   color: var(--psb-text);
   font-family: var(--psb-font-sans);
-  font-size: var(--psb-text-section, 20px);
+  font-size: var(--psb-text-md, 16px);
   font-weight: var(--psb-weight-semibold, 600);
   line-height: var(--psb-leading-tight, 1.32);
   letter-spacing: var(--psb-tracking-heading, -0.015em);
+}
+
+.psb-drawer-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .psb-drawer-close {
@@ -73,7 +80,7 @@
   border: 0;
   border-radius: var(--psb-radius-md, 8px);
   font-family: inherit;
-  font-size: 18px;
+  font-size: var(--psb-text-md, 16px);
   line-height: 1;
   cursor: pointer;
   transition:
@@ -95,8 +102,8 @@
 }
 
 .psb-drawer-close:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-drawer-body {
@@ -105,6 +112,21 @@
   padding: 20px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.psb-drawer-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 20px;
+  border-top: 1px solid var(--psb-line-soft);
+}
+
+.psb-drawer-footer[data-has-start='true'] {
+  justify-content: space-between;
 }
 
 .psb-drawer-backdrop {
@@ -120,7 +142,7 @@
 .psb-drawer-note {
   margin: 0;
   color: var(--psb-text-muted);
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   line-height: var(--psb-leading-body, 1.58);
 }
 
@@ -131,7 +153,7 @@
   background-color: var(--psb-danger-dim);
   border: 0;
   border-radius: var(--psb-radius-md, 8px);
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
 }
 
 /* 悬浮覆盖模式：诊断抽屉永不挤占工作区列宽，使用 True Liquid Glass */
@@ -177,8 +199,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-app-shell[data-overlay-drawer='true'] .psb-drawer {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     box-shadow:
       var(--psb-glass-shadow, var(--psb-shadow-overlay)),
       var(--psb-glass-rim, var(--psb-glass-highlight));
@@ -195,6 +217,11 @@
   pointer-events: none;
   transition: opacity var(--psb-motion-slow, 220ms)
     var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+/* 有 50px 顶栏时，抽屉幕布严格从顶栏下沿开始，保证顶栏所有按钮始终可悬停可点击 */
+.psb-app-shell[data-overlay-drawer='true'][data-topbar='true'] .psb-drawer-backdrop {
+  top: var(--psb-topbar-height, 50px);
 }
 
 .psb-app-shell[data-overlay-drawer='true'][data-drawer='open'] .psb-drawer-backdrop {
@@ -224,6 +251,7 @@
     top: 0;
     right: 0;
     bottom: 0;
+    z-index: 45;
     width: var(--psb-drawer-width);
     background-color: var(--psb-glass-fallback-bg, var(--psb-surface));
     border: 0;
@@ -245,8 +273,8 @@
   @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
     .psb-drawer {
       background-color: var(--psb-glass-bg-heavy);
-      backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
       -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+      backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
       box-shadow:
         var(--psb-glass-shadow, var(--psb-shadow-overlay)),
         var(--psb-glass-rim, var(--psb-glass-highlight));
@@ -260,7 +288,7 @@
     right: 0;
     bottom: 0;
     left: var(--psb-sidebar-width, 224px);
-    z-index: calc(var(--psb-z-drawer) - 1);
+    z-index: 44;
     background-color: var(--psb-backdrop);
     opacity: 0;
     pointer-events: none;
@@ -299,6 +327,11 @@
   background-color: var(--psb-backdrop);
 }
 
+/* 通用模态对话框（Dialog）使用标准弹层层级，确保二次确认框（ConfirmDialog 540/550）始终叠在其上。 */
+.psb-dialog-backdrop[data-psb='dialog-backdrop'] {
+  z-index: var(--psb-z-backdrop, 400);
+}
+
 .psb-dialog {
   position: fixed;
   z-index: var(--psb-z-confirm-dialog, 550);
@@ -323,32 +356,176 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-dialog {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
+}
+
+.psb-dialog[data-wide='true'] {
+  scrollbar-gutter: stable;
+}
+
+/* 通用居中模态对话框（Dialog 组件）：固定头尾 + 稳定滚动正文区 + 规范主按钮居右底栏 */
+.psb-dialog[data-size] {
+  z-index: var(--psb-z-dialog, 500);
+  display: flex;
+  flex-direction: column;
+  width: min(92vw, 540px);
+  max-width: min(92vw, 540px);
+  max-height: min(88vh, 840px);
+  padding: 0;
+  overflow: hidden;
+}
+
+.psb-dialog[data-size='sm'] {
+  width: min(92vw, 440px);
+  max-width: min(92vw, 440px);
+}
+
+.psb-dialog[data-size='lg'] {
+  width: min(92vw, 720px);
+  max-width: min(92vw, 720px);
+}
+
+.psb-dialog[data-size='xl'] {
+  width: min(92vw, 960px);
+  max-width: min(92vw, 960px);
+}
+
+.psb-dialog-header {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 18px 20px 16px 24px;
+  border-bottom: 1px solid var(--psb-line-soft);
+}
+
+.psb-dialog-header-main {
+  min-width: 0;
+}
+
+.psb-dialog-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.psb-dialog-close {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: var(--psb-text);
+  background-color: var(--psb-action-bg, transparent);
+  border: 0;
+  border-radius: var(--psb-radius-md, 8px);
+  font-family: inherit;
+  font-size: var(--psb-text-md, 16px);
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background-color var(--psb-motion-fast, 160ms)
+      var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    color var(--psb-motion-fast, 160ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1)),
+    transform var(--psb-motion-press, 100ms) var(--psb-ease-out, cubic-bezier(0.23, 1, 0.32, 1));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .psb-dialog-close:hover:not(:disabled) {
+    color: var(--psb-text);
+    background-color: var(--psb-action-hover-bg, var(--psb-hover-subtle));
+  }
+}
+
+.psb-dialog-close:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.psb-dialog-close:focus-visible {
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
+}
+
+.psb-dialog-close:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .psb-dialog-title {
   margin: 0 0 12px;
   color: var(--psb-text);
   font-family: var(--psb-font-sans);
-  font-size: var(--psb-text-section, 20px);
+  font-size: var(--psb-text-md, 16px);
   font-weight: var(--psb-weight-semibold, 600);
   line-height: var(--psb-leading-tight, 1.32);
   letter-spacing: var(--psb-tracking-heading, -0.015em);
 }
 
-.psb-dialog-message {
-  margin: 0 0 20px;
+.psb-dialog-header .psb-dialog-title {
+  margin: 0;
+}
+
+.psb-dialog-description {
+  margin: 4px 0 0;
   color: var(--psb-text-muted);
-  font-size: var(--psb-text-body, 15px);
+  font-size: var(--psb-text-sm, 14px);
   line-height: var(--psb-leading-body, 1.58);
 }
 
-.psb-dialog-actions {
+.psb-dialog-message {
+  margin: 0 0 20px;
+  color: var(--psb-text-muted);
+  font-size: var(--psb-text-sm, 14px);
+  line-height: var(--psb-leading-body, 1.58);
+}
+
+.psb-dialog-body {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.psb-dialog[data-size] .psb-dialog-body {
+  flex: 1 1 auto;
+  padding: 20px 24px;
+}
+
+.psb-dialog-actions,
+.psb-dialog-footer {
   display: flex;
+  flex: none;
+  align-items: center;
   gap: 8px;
   justify-content: flex-end;
+}
+
+.psb-dialog[data-size] .psb-dialog-footer {
+  padding: 16px 24px;
+  border-top: 1px solid var(--psb-line-soft);
+}
+
+.psb-dialog-footer[data-has-start='true'] {
+  justify-content: space-between;
+}
+
+.psb-dialog-footer-start,
+.psb-dialog-footer-end {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.psb-dialog-footer-end {
+  margin-left: auto;
 }
 
 /* -------------------------------------------------------------- 大图灯箱（暗房悬浮玻璃 + 0px 照片直边） */
@@ -401,8 +578,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-lightbox-bar {
     background-color: var(--psb-lb-glass-bg, rgb(18 21 28 / 74%));
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     box-shadow:
       var(--psb-lb-glass-highlight, inset 0 1px 0 rgb(255 255 255 / 16%)),
       inset 0 -1px 0 rgb(255 255 255 / 8%);
@@ -411,8 +588,8 @@
 
 .psb-lightbox-bar .psb-button--subtle {
   color: var(--psb-lb-text, #f1f5f9);
-  background-color: transparent;
-  border: 0;
+  background-color: rgb(255 255 255 / 6%);
+  border: 1px solid rgb(255 255 255 / 16%);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -433,7 +610,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--psb-lb-text, #f1f5f9);
-  font-size: var(--psb-text-card-title, 17px);
+  font-size: var(--psb-text-md, 16px);
   font-weight: var(--psb-weight-semibold, 600);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -442,7 +619,7 @@
 .psb-lightbox-counter {
   color: var(--psb-lb-text-muted, rgb(226 232 240 / 78%));
   font-family: var(--psb-font-mono);
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -475,7 +652,7 @@
   padding: 64px 24px;
   color: var(--psb-lb-text-muted, rgb(226 232 240 / 78%));
   font-family: var(--psb-font-mono);
-  font-size: var(--psb-text-control, 14px);
+  font-size: var(--psb-text-sm, 14px);
 }
 
 .psb-lightbox-nav {
@@ -488,7 +665,7 @@
   background-color: var(--psb-lb-fallback-bg, #12151c);
   border: 0;
   border-radius: var(--psb-radius-pill, 9999px);
-  font-size: 16px;
+  font-size: var(--psb-text-md, 16px);
   cursor: pointer;
   transition:
     background-color var(--psb-motion-fast, 160ms)
@@ -500,8 +677,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-lightbox-nav {
     background-color: var(--psb-lb-glass-bg, rgb(18 21 28 / 74%));
-    backdrop-filter: var(--psb-glass-blur, saturate(180%) blur(20px));
     -webkit-backdrop-filter: var(--psb-glass-blur, saturate(180%) blur(20px));
+    backdrop-filter: var(--psb-glass-blur, saturate(180%) blur(20px));
     box-shadow:
       var(--psb-lb-glass-highlight, inset 0 1px 0 rgb(255 255 255 / 16%)),
       inset 0 0 0 1px rgb(255 255 255 / 10%);
@@ -520,15 +697,15 @@
 }
 
 .psb-lightbox-nav:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-lightbox-caption {
   margin: 0;
   padding: 0 20px 16px;
   color: var(--psb-lb-text-muted, rgb(226 232 240 / 78%));
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   text-align: center;
 }
 
@@ -552,7 +729,7 @@
   box-shadow:
     var(--psb-glass-shadow, var(--psb-shadow-overlay)),
     var(--psb-glass-rim, var(--psb-glass-highlight));
-  font-size: var(--psb-text-control, 14px);
+  font-size: var(--psb-text-sm, 14px);
   font-weight: var(--psb-weight-medium, 500);
   line-height: 1.35;
   transform: translateX(-50%);
@@ -564,8 +741,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-toast {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
 }
 
@@ -681,8 +858,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-side-dialog {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
 }
 
@@ -699,9 +876,16 @@
 
 .psb-side-dialog-title {
   margin: 0;
-  font-size: var(--psb-text-section, 20px);
+  font-size: var(--psb-text-md, 16px);
   font-weight: var(--psb-weight-semibold, 600);
   letter-spacing: var(--psb-tracking-heading, -0.015em);
+}
+
+.psb-side-dialog-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
 }
 
 .psb-side-dialog-body {
@@ -711,16 +895,22 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   padding: 20px 24px;
 }
 
 .psb-side-dialog-footer {
   display: flex;
   flex: none;
+  align-items: center;
   justify-content: flex-end;
   gap: 8px;
   padding: 16px 24px;
   border-top: 1px solid var(--psb-line-soft);
+}
+
+.psb-side-dialog-footer[data-has-start='true'] {
+  justify-content: space-between;
 }
 
 @media (max-width: 899.5px) {
@@ -741,7 +931,7 @@
   min-height: 34px;
   padding: 0 8px;
   font-family: inherit;
-  font-size: var(--psb-text-control, 14px);
+  font-size: var(--psb-text-sm, 14px);
   color: var(--psb-text);
   background-color: var(--psb-action-bg, transparent);
   border: 0;
@@ -772,8 +962,8 @@
 }
 
 .psb-row-menu-trigger:focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 .psb-row-menu-positioner {
@@ -787,6 +977,7 @@
   padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
   background-color: var(
     --psb-glass-fallback-bg,
     var(--psb-surface-popover, var(--psb-surface-raised))
@@ -807,8 +998,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-row-menu-list {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
 }
 
@@ -827,7 +1018,7 @@
   min-height: 36px;
   padding: 8px 12px;
   font-family: inherit;
-  font-size: var(--psb-text-control, 14px);
+  font-size: var(--psb-text-sm, 14px);
   text-align: left;
   color: var(--psb-text);
   background-color: transparent;
@@ -883,7 +1074,7 @@
     var(--psb-glass-shadow, var(--psb-shadow-popover)),
     var(--psb-glass-rim, var(--psb-glass-highlight));
   font-family: var(--psb-font-sans);
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
   line-height: var(--psb-leading-tight, 1.32);
   transform-origin: var(--transform-origin, bottom center);
   transition:
@@ -894,8 +1085,8 @@
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .psb-tooltip-popup {
     background-color: var(--psb-glass-bg-heavy);
-    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
     -webkit-backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
+    backdrop-filter: var(--psb-glass-blur-heavy, saturate(190%) blur(26px));
   }
 }
 
@@ -915,7 +1106,7 @@
   border-radius: var(--psb-radius-md, 8px);
   box-shadow: var(--psb-shadow-popover);
   font-family: var(--psb-font-mono);
-  font-size: var(--psb-text-note, 13px);
+  font-size: var(--psb-text-xs, 12px);
 }
 
 /* -------------------------------------------------------------- 无障碍降低透明度 / 高对比度退化 */
@@ -929,8 +1120,8 @@
   .psb-tooltip-popup,
   .psb-lightbox-bar,
   .psb-lightbox-nav {
-    backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
   }
 
   .psb-app-shell[data-overlay-drawer='true'] .psb-drawer,
@@ -949,8 +1140,8 @@
 
   @media (max-width: 1365.98px) {
     .psb-drawer {
-      backdrop-filter: none !important;
       -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
       background-color: var(--psb-glass-fallback-bg, var(--psb-surface)) !important;
     }
   }
@@ -965,8 +1156,8 @@
   .psb-tooltip-popup,
   .psb-lightbox-bar,
   .psb-lightbox-nav {
-    backdrop-filter: none;
     -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   .psb-app-shell[data-overlay-drawer='true'] .psb-drawer,
@@ -989,8 +1180,8 @@
 
   @media (max-width: 1365.98px) {
     .psb-drawer {
-      backdrop-filter: none;
       -webkit-backdrop-filter: none;
+      backdrop-filter: none;
       background-color: var(--psb-glass-fallback-bg, var(--psb-surface));
       box-shadow:
         var(--psb-shadow-overlay),

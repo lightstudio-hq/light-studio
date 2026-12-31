@@ -2,6 +2,10 @@
  * @psb/ui-kit 基础令牌桥与全局工作台约束（从 ui-kit.css 拆出）。
  */
 
+[hidden] {
+  display: none !important;
+}
+
 .psb-theme,
 .psb-theme *,
 .psb-theme *::before,
@@ -36,7 +40,7 @@ html:has(.psb-theme),
   background-color: var(--psb-bg-shell, #21242b);
   color: var(--psb-text);
   font-family: var(--psb-font-sans);
-  font-size: var(--psb-text-body);
+  font-size: var(--psb-text-sm, 14px);
   line-height: var(--psb-leading-body);
   letter-spacing: var(--psb-tracking-body, 0);
 }
@@ -52,8 +56,8 @@ html:has(.psb-theme),
 
 .psb-theme :focus-visible,
 .psb-dialog-portal :focus-visible {
-  outline: none;
-  box-shadow: var(--psb-focus);
+  outline: 2px solid var(--psb-focus-ring, var(--psb-accent));
+  outline-offset: 2px;
 }
 
 /* 全工作台定制 8px 细滚动条，消除 Windows 原生白色滚动条割裂 */
@@ -113,17 +117,178 @@ html:has(.psb-theme),
   }
 }
 
-/* 仅供读屏的可访问文本：视觉上不占位，但进入无障碍树。 */
-.psb-visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip-path: inset(50%);
-  border: 0;
-  white-space: nowrap;
+/* 仅供读屏的可访问文本与隐藏镜像表单控件：以 !important 锁死 1px，杜绝被 select { width: 100% } 等全局样式撑爆。 */
+.psb-visually-hidden,
+.psb-sr-only {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  min-width: 0 !important;
+  max-width: 1px !important;
+  max-height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  overflow: hidden !important;
+  clip: rect(0 0 0 0) !important;
+  clip-path: inset(50%) !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* 三级选择性滚动边羽化（Tier A 横向溢界条 / Tier B 垂直长滚动列表）：
+   4 节点三次平滑曲线（22px），由 useScrollEdgeFade 按实时滚动位置动态置/清 data-fade-start / data-fade-end；
+   严禁对任何照片、灯箱、裁切框、预览画布或输入框添加本类（Tier C 0px 锐利直边护栏）。 */
+.psb-scroll-fade-x {
+  --psb-scroll-fade-size: 22px;
+  scroll-padding-inline: var(--psb-scroll-fade-size);
+}
+
+.psb-scroll-fade-x[data-fade-start='true']:not([data-fade-end='true']) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 100%
+  );
+}
+
+.psb-scroll-fade-x[data-fade-end='true']:not([data-fade-start='true']) {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
+}
+
+.psb-scroll-fade-x[data-fade-start='true'][data-fade-end='true'] {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
+}
+
+.psb-scroll-fade-y {
+  --psb-scroll-fade-size: 22px;
+  scroll-padding-block: var(--psb-scroll-fade-size);
+  scrollbar-gutter: stable;
+}
+
+.psb-scroll-fade-y[data-fade-start='true']:not([data-fade-end='true']) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 100%
+  );
+}
+
+.psb-scroll-fade-y[data-fade-end='true']:not([data-fade-start='true']) {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0,
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
+}
+
+.psb-scroll-fade-y[data-fade-start='true'][data-fade-end='true'] {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    rgb(0 0 0 / 22%) calc(var(--psb-scroll-fade-size) * 0.3),
+    rgb(0 0 0 / 68%) calc(var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 93%) calc(var(--psb-scroll-fade-size) * 0.86),
+    #000 var(--psb-scroll-fade-size),
+    #000 calc(100% - var(--psb-scroll-fade-size)),
+    rgb(0 0 0 / 93%) calc(100% - var(--psb-scroll-fade-size) * 0.86),
+    rgb(0 0 0 / 68%) calc(100% - var(--psb-scroll-fade-size) * 0.62),
+    rgb(0 0 0 / 22%) calc(100% - var(--psb-scroll-fade-size) * 0.3),
+    transparent 100%
+  );
 }
 
 /* 默认移出视口，键盘聚焦时落回左上角；不参与视觉布局。 */
@@ -137,7 +302,7 @@ html:has(.psb-theme),
   background-color: var(--psb-accent-solid);
   border: 1px solid transparent;
   border-radius: var(--psb-radius-md, 8px);
-  font-size: var(--psb-text-control, 14px);
+  font-size: var(--psb-text-sm, 14px);
   font-weight: var(--psb-weight-medium, 500);
   text-decoration: none;
   box-shadow: var(--psb-shadow-popover);

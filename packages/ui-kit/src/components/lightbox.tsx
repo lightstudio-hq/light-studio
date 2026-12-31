@@ -9,6 +9,7 @@
 import { Dialog } from '@base-ui/react/dialog';
 import type { ReactElement } from 'react';
 
+import { cancelIgnoredDialogEscape, shouldIgnoreDialogEscape } from './dialog-escape.js';
 import { ChevronLeftIcon, ChevronRightIcon, CloseIcon } from './icons.js';
 
 export interface LightboxItem {
@@ -31,12 +32,18 @@ export interface LightboxProps {
   readonly failedLabel?: string | undefined;
 }
 
-/** 首尾循环的下标；空列表回 0（调用方不渲染）。 */
+/** 首尾循环的下标；空列表或非有限输入回 0（调用方不渲染）。 */
 export function lightboxIndex(index: number, delta: number, length: number): number {
-  if (length <= 0) {
+  if (!Number.isFinite(length) || length <= 0) {
     return 0;
   }
-  return (((index + delta) % length) + length) % length;
+  const safeLen = Math.trunc(length);
+  if (safeLen <= 0) {
+    return 0;
+  }
+  const safeIndex = Number.isFinite(index) ? Math.trunc(index) : 0;
+  const safeDelta = Number.isFinite(delta) ? Math.trunc(delta) : 0;
+  return (((safeIndex + safeDelta) % safeLen) + safeLen) % safeLen;
 }
 
 export function Lightbox(props: LightboxProps): ReactElement | null {
@@ -45,16 +52,25 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
   if (!open || items.length === 0) {
     return null;
   }
-  const current = items[Math.min(Math.max(index, 0), items.length - 1)];
+  const safeIndex = Number.isFinite(index)
+    ? Math.min(Math.max(Math.trunc(index), 0), items.length - 1)
+    : 0;
+  const current = items[safeIndex];
   if (current === undefined) {
     return null;
   }
+  const trimmedImageUrl = typeof current.imageUrl === 'string' ? current.imageUrl.trim() : '';
+  const imageUrl = trimmedImageUrl.length > 0 ? trimmedImageUrl : null;
 
   return (
     <Dialog.Root
       open={open}
-      onOpenChange={(next) => {
+      onOpenChange={(next, eventDetails) => {
         if (!next) {
+          if (shouldIgnoreDialogEscape(eventDetails, 'lightbox')) {
+            cancelIgnoredDialogEscape(eventDetails);
+            return;
+          }
           onClose();
         }
       }}
@@ -66,12 +82,23 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
           className="psb-lightbox"
           data-psb="lightbox"
           onKeyDown={(event) => {
+            if (
+              event.defaultPrevented ||
+              event.altKey ||
+              event.ctrlKey ||
+              event.metaKey ||
+              event.shiftKey ||
+              event.nativeEvent?.isComposing === true ||
+              event.nativeEvent?.keyCode === 229
+            ) {
+              return;
+            }
             if (event.key === 'ArrowLeft') {
               event.preventDefault();
-              onIndexChange(lightboxIndex(index, -1, items.length));
+              onIndexChange(lightboxIndex(safeIndex, -1, items.length));
             } else if (event.key === 'ArrowRight') {
               event.preventDefault();
-              onIndexChange(lightboxIndex(index, 1, items.length));
+              onIndexChange(lightboxIndex(safeIndex, 1, items.length));
             }
           }}
         >
@@ -79,7 +106,7 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
             <div className="psb-lightbox-heading">
               <Dialog.Title className="psb-lightbox-title">{current.title}</Dialog.Title>
               <span className="psb-lightbox-counter" data-psb="lightbox-counter">
-                {index + 1} / {items.length}
+                {safeIndex + 1} / {items.length}
               </span>
             </div>
             <button
@@ -98,19 +125,19 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
               className="psb-lightbox-nav"
               data-psb="lightbox-prev"
               onClick={() => {
-                onIndexChange(lightboxIndex(index, -1, items.length));
+                onIndexChange(lightboxIndex(safeIndex, -1, items.length));
               }}
               type="button"
             >
               <ChevronLeftIcon size={20} />
             </button>
-            {current.imageUrl === null ? (
+            {imageUrl === null ? (
               <p className="psb-lightbox-fallback">{props.failedLabel ?? current.title}</p>
             ) : (
               <img
                 alt={current.title}
                 className="psb-lightbox-image"
-                src={current.imageUrl}
+                src={imageUrl}
                 data-psb="lightbox-image"
               />
             )}
@@ -119,7 +146,7 @@ export function Lightbox(props: LightboxProps): ReactElement | null {
               className="psb-lightbox-nav"
               data-psb="lightbox-next"
               onClick={() => {
-                onIndexChange(lightboxIndex(index, 1, items.length));
+                onIndexChange(lightboxIndex(safeIndex, 1, items.length));
               }}
               type="button"
             >

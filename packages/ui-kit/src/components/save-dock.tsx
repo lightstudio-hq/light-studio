@@ -8,6 +8,8 @@
 import type { ReactElement, ReactNode } from 'react';
 import { useEffect } from 'react';
 
+import { CheckIcon } from './icons.js';
+
 export type SaveDockState = 'dirty' | 'saving' | 'saved' | 'failed';
 
 export interface SaveShortcutEvent {
@@ -48,11 +50,16 @@ export function SaveDock(props: SaveDockProps): ReactElement {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (!isSaveShortcut(event)) {
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.keyCode === 229 ||
+        !isSaveShortcut(event)
+      ) {
         return;
       }
       event.preventDefault();
-      if (!blocked) {
+      if (!blocked && !event.repeat) {
         onSave();
       }
     };
@@ -72,7 +79,11 @@ export function SaveDock(props: SaveDockProps): ReactElement {
           data-psb="save-dock-status"
           role="status"
         >
-          <span aria-hidden="true" className="psb-save-dock-dot" />
+          {state === 'saved' ? (
+            <CheckIcon className="psb-save-dock-check" size={14} />
+          ) : (
+            <span aria-hidden="true" className="psb-save-dock-dot" />
+          )}
           <span>{props.message}</span>
           {props.shortcutLabel === undefined ? null : (
             <kbd className="psb-save-dock-shortcut">{props.shortcutLabel}</kbd>

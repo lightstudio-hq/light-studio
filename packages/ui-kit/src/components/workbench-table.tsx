@@ -7,6 +7,8 @@
  */
 import { isValidElement, type ReactElement, type ReactNode } from 'react';
 
+import { Checkbox } from './checkbox.js';
+
 export interface WorkbenchTableColumn {
   readonly key: string;
   readonly label: string;
@@ -72,9 +74,11 @@ function cellOf(row: WorkbenchTableRow, key: string): ReactNode {
 
 export function WorkbenchTable(props: WorkbenchTableProps): ReactElement {
   const { columns, rows, selection, rowActions } = props;
-  const selectedIds = selection?.selectedIds ?? [];
+  const selectedSet = new Set(selection?.selectedIds ?? []);
   const allSelected =
-    rows.length > 0 && rows.every((row, index) => selectedIds.includes(rowIdOf(row, index)));
+    rows.length > 0 && rows.every((row, index) => selectedSet.has(rowIdOf(row, index)));
+  const someSelected =
+    rows.length > 0 && rows.some((row, index) => selectedSet.has(rowIdOf(row, index)));
   const columnCount =
     columns.length + (selection === undefined ? 0 : 1) + (rowActions === undefined ? 0 : 1);
 
@@ -86,15 +90,15 @@ export function WorkbenchTable(props: WorkbenchTableProps): ReactElement {
             {selection === undefined ? null : (
               <th className="psb-workbench-table-select" scope="col">
                 {selection.onToggleAll === undefined ? null : (
-                  <input
-                    aria-label={selection.allLabel}
+                  <Checkbox
+                    ariaLabel={selection.allLabel}
                     checked={allSelected}
-                    data-psb="table-select-all"
+                    dataPsb="table-select-all"
                     disabled={rows.length === 0}
-                    onChange={(event) => {
-                      selection.onToggleAll?.(event.currentTarget.checked);
+                    indeterminate={someSelected && !allSelected}
+                    onCheckedChange={(nextChecked) => {
+                      selection.onToggleAll?.(nextChecked);
                     }}
-                    type="checkbox"
                   />
                 )}
               </th>
@@ -119,19 +123,18 @@ export function WorkbenchTable(props: WorkbenchTableProps): ReactElement {
           ) : (
             rows.map((row, index) => {
               const rowId = rowIdOf(row, index);
-              const selected = selectedIds.includes(rowId);
+              const selected = selectedSet.has(rowId);
               return (
                 <tr data-selected={selected ? 'true' : undefined} key={rowId}>
                   {selection === undefined ? null : (
                     <td className="psb-workbench-table-select">
-                      <input
-                        aria-label={selection.rowLabel}
+                      <Checkbox
+                        ariaLabel={selection.rowLabel}
                         checked={selected}
-                        data-psb="table-select-row"
-                        onChange={(event) => {
-                          selection.onToggle(rowId, event.currentTarget.checked);
+                        dataPsb="table-select-row"
+                        onCheckedChange={(nextChecked) => {
+                          selection.onToggle(rowId, nextChecked);
                         }}
-                        type="checkbox"
                       />
                     </td>
                   )}

@@ -19,6 +19,7 @@ import {
   Steps,
 } from '../../../packages/ui-kit/src/index.js';
 import { createElement, renderToStaticMarkup } from '../../../packages/ui-kit/src/test-ssr.js';
+import { findByPsb, invokeProp } from './helpers.js';
 
 describe('MetricCard', () => {
   it('标签、数值与提示齐全；没有提示时不渲染空节点', () => {
@@ -84,6 +85,17 @@ describe('AssetCard', () => {
     expect(html).toContain('data-image="placeholder"');
     expect(html).not.toContain('<img');
     expect(html).toContain('ridge-01.png');
+
+    // 空字符串或空白 URL 同样回退占位，绝不输出破损 <img src="">
+    const blankUrlHtml = renderToStaticMarkup(
+      createElement(AssetCard, {
+        fallbackLabel: 'ridge-01.png',
+        imageUrl: '   ',
+        title: '山径 01',
+      }),
+    );
+    expect(blankUrlHtml).toContain('data-image="placeholder"');
+    expect(blankUrlHtml).not.toContain('<img');
   });
 
   it('视频只显示类型图标，不请求首帧', () => {
@@ -128,11 +140,100 @@ describe('Badge 在 S2 的复用面', () => {
 });
 
 describe('Lightbox', () => {
-  it('lightboxIndex 在首尾循环，空列表回 0', () => {
+  it('lightboxIndex 在首尾循环，空列表与非有限输入安全回 0', () => {
     expect(lightboxIndex(0, -1, 3)).toBe(2);
     expect(lightboxIndex(2, 1, 3)).toBe(0);
     expect(lightboxIndex(1, 1, 3)).toBe(2);
     expect(lightboxIndex(0, 1, 0)).toBe(0);
+    expect(lightboxIndex(Number.NaN, 1, 3)).toBe(1);
+    expect(lightboxIndex(1, Number.POSITIVE_INFINITY, 3)).toBe(1);
+    expect(lightboxIndex(1, 1, Number.NaN)).toBe(0);
+  });
+
+  it('越界/非整数/NaN 下标安全钳位计数与导航，且忽略修饰键组合（Alt+ArrowLeft 等）', () => {
+    const moved: number[] = [];
+    const items = [
+      { id: '1', title: '图一', imageUrl: '/1.jpg' },
+      { id: '2', title: '图二', imageUrl: '/2.jpg' },
+    ];
+    const overTree = Lightbox({
+      open: true,
+      index: 5,
+      items,
+      label: '大图',
+      closeLabel: '关闭',
+      prevLabel: '上一张',
+      nextLabel: '下一张',
+      onClose: () => {},
+      onIndexChange: (next) => {
+        moved.push(next);
+      },
+    });
+    expect(findByPsb(overTree, 'lightbox-counter')?.props['children']).toEqual([2, ' / ', 2]);
+    invokeProp(findByPsb(overTree, 'lightbox-next')!, 'onClick');
+    expect(moved).toEqual([0]);
+
+    const nanTree = Lightbox({
+      open: true,
+      index: Number.NaN,
+      items,
+      label: '大图',
+      closeLabel: '关闭',
+      prevLabel: '上一张',
+      nextLabel: '下一张',
+      onClose: () => {},
+      onIndexChange: (next) => {
+        moved.push(next);
+      },
+    });
+    expect(nanTree).not.toBeNull();
+    expect(findByPsb(nanTree, 'lightbox-counter')?.props['children']).toEqual([1, ' / ', 2]);
+
+    const popup = findByPsb(nanTree, 'lightbox')!;
+    let prevented = false;
+    invokeProp(popup, 'onKeyDown', {
+      key: 'ArrowLeft',
+      altKey: true,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    expect(prevented).toBe(false);
+    expect(moved).toEqual([0]);
+
+    invokeProp(popup, 'onKeyDown', {
+      key: 'ArrowRight',
+      altKey: false,
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      defaultPrevented: false,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    expect(prevented).toBe(true);
+    expect(moved).toEqual([0, 1]);
+
+    // 空字符串或空白 imageUrl 同样渲染回退文案，不渲染破损 <img src="">
+    const blankImgTree = Lightbox({
+      open: true,
+      index: 0,
+      items: [{ id: 'b1', title: '无图项', imageUrl: '   ' }],
+      label: '大图',
+      closeLabel: '关闭',
+      prevLabel: '上一张',
+      nextLabel: '下一张',
+      failedLabel: '图片加载失败',
+      onClose: () => {},
+      onIndexChange: () => {},
+    });
+    expect(findByPsb(blankImgTree, 'lightbox-image')).toBeUndefined();
+    expect(JSON.stringify(blankImgTree)).toContain('图片加载失败');
   });
 
   it('关闭时不渲染；开态标记被 Portal 丢弃（已知行为，钉住）', () => {

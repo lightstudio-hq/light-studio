@@ -13,8 +13,11 @@ export interface SwitchProps {
   readonly name?: string;
   readonly label?: ReactNode;
   readonly ariaLabel?: string;
+  readonly ariaDescribedBy?: string;
+  readonly title?: string;
   readonly className?: string;
   readonly dataPsb?: string;
+  readonly testId?: string;
 }
 
 export function Switch(props: SwitchProps): ReactElement {
@@ -27,21 +30,27 @@ export function Switch(props: SwitchProps): ReactElement {
     name,
     label,
     ariaLabel,
+    ariaDescribedBy,
+    title,
     className,
     dataPsb = 'switch',
+    testId,
   } = props;
 
   const control = (
     <BaseSwitch.Root
-      aria-label={label === undefined ? ariaLabel : undefined}
+      aria-describedby={ariaDescribedBy}
+      aria-label={ariaLabel}
       className={className === undefined ? 'psb-switch-root' : `psb-switch-root ${className}`}
       data-psb={dataPsb}
+      data-testid={testId}
       disabled={disabled}
       id={id}
       name={name}
       onCheckedChange={(nextChecked) => {
         onCheckedChange?.(nextChecked);
       }}
+      title={title}
       {...(checked !== undefined ? { checked } : {})}
       {...(defaultChecked !== undefined ? { defaultChecked } : {})}
     >

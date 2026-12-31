@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import type { ReactElement } from 'react';
 
+import { Checkbox } from './checkbox.js';
 import { CheckIcon, PlayIcon } from './icons.js';
 
 export type AssetCardKind = 'image' | 'video';
@@ -29,7 +30,8 @@ export interface AssetCardProps {
 export function AssetCard(props: AssetCardProps): ReactElement {
   const kind = props.kind ?? 'image';
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const imageUrl = kind === 'video' ? null : (props.imageUrl ?? null);
+  const trimmedUrl = typeof props.imageUrl === 'string' ? props.imageUrl.trim() : '';
+  const imageUrl = kind === 'video' || trimmedUrl.length === 0 ? null : trimmedUrl;
   const failed = imageUrl !== null && failedUrl === imageUrl;
   const imageState =
     kind === 'video'
@@ -49,17 +51,16 @@ export function AssetCard(props: AssetCardProps): ReactElement {
       data-selected={props.selected === true ? 'true' : undefined}
     >
       {props.onSelect === undefined ? null : (
-        <label className="psb-asset-card-select">
-          <input
-            aria-label={props.selectionLabel ?? props.title}
+        <div className="psb-asset-card-select">
+          <Checkbox
+            ariaLabel={props.selectionLabel ?? props.title}
             checked={props.selected === true}
-            data-psb="asset-card-select"
-            onChange={(event) => {
-              props.onSelect?.(event.currentTarget.checked);
+            dataPsb="asset-card-select"
+            onCheckedChange={(nextChecked) => {
+              props.onSelect?.(nextChecked);
             }}
-            type="checkbox"
           />
-        </label>
+        </div>
       )}
       <button
         className="psb-asset-card-open"
