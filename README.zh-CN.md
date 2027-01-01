@@ -1,4 +1,4 @@
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [公开路线图](https://github.com/lightstudio-hq/light-studio/issues/84)
 
 <p align="center">
   <img src=".github/assets/banner-zh.png" alt="Light Studio（光影工坊）横幅" width="100%" />
@@ -10,6 +10,7 @@
   <a href="package.json"><img src="https://img.shields.io/badge/pnpm-12-f69220?style=flat-square" alt="pnpm 12" /></a>
   <a href="apps/site-runtime/style-families"><img src="https://img.shields.io/badge/Blocks-597%20%C2%B7%20616%20Variants-1f6feb?style=flat-square" alt="Blocks 597 · 616 Variants" /></a>
   <a href="packages/i18n"><img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20zh--TW%20%7C%20en%20%7C%20ja-6e7681?style=flat-square" alt="i18n zh-CN | zh-TW | en | ja" /></a>
+  <a href="https://github.com/lightstudio-hq/light-studio/issues/84"><img src="https://img.shields.io/badge/Roadmap-v0.2--v0.3-1d76db?style=flat-square" alt="Public Roadmap v0.2–v0.3" /></a>
 </p>
 
 **Light Studio（光影工坊）** 是面向摄影师的**本地优先、Git 留痕、零外网依赖静态作品集建站工具**：照片原件始终留在你自己的目录里，通过桌面端 / 自托管 Web Studio 可视化编排或配合 `psb` 命令行让你的 AI 编程助手协作维护，最终导出可托管到任意静态空间的纯静态网站。
@@ -40,8 +41,8 @@ Light Studio（光影工坊）把「照片管理—内容编排—分级校验�
 | `swiss-editorial`（瑞士编辑风） | **正式生产入库** | **270 块 / 279 变体**（含 `S1`–`S9` 扩充） | 6 套官方组合 | 纸白细线秩序、杂志刊物目录、双拼对照与编年画册 |
 | `soft-minimal`（柔弧极简风） | **正式生产入库** | **327 块 / 337 变体**（含 `M1`–`M10` 扩充） | 6 套官方组合 | 暖白留白、柔弧卡片、不裁切原比例展陈与光桌看片 |
 | **正式库合计** | **2 套正式风格族** | **597 块官方板块 · 616 组变体** | **12 套组合 · 5 套整站搭配 + `blank`** | **40** 套全站按钮 · **32** 套章头样式 · **4 语**（`zh-CN` / `zh-TW` / `en` / `ja`） |
-| `black-gold`（黑金暗房风） | **设计打磨中（后续版本推出）** | 规划中的第 3 套官方风格族 | 后续版本推出 | 高反差黑曜石与建筑感暖金暗房策展风格族，正在独立精雕打磨中，将在后续版本发布 |
 
+- **官方风格族定位**：Light Studio 专注长期维护现有两套正式风格族（`swiss-editorial` 与 `soft-minimal`），暂不计划推出第三套官方风格族或额外扩充官方板块变体。个性化视觉与排版扩展统一交给站点私有自定义板块（`blocks/<板块名>/<版本>/`）以及规划中的便携自定义板块包（[`#77`](https://github.com/lightstudio-hq/light-studio/issues/77)）与离线自定义字体（[`#78`](https://github.com/lightstudio-hq/light-studio/issues/78)），详见[公开路线图（`#84`）](https://github.com/lightstudio-hq/light-studio/issues/84)。
 - 现行官方整站起步搭配（**5 套官方搭配 + `blank` 空白站**）：`swiss-editorial-portfolio`（默认推荐）、`soft-minimal-gallery`、`darkroom-narrative`、`swiss-exhibition-chronicle`、`soft-minimal-monograph`，以及 `blank`。
 - 初代 `folio-paper`、`folio-gallery`、9 套 `v1` 旧模板、`photography-portfolio` 与 `v1 → v2` 迁移通道已按 [`ADR-0101`](docs/adr/0101-retire-v1-templates-and-folio-families.md)（`D-302`）正式退役；既有 `v1` 项目继续保留只读兼容加载能力。
 
