@@ -23,13 +23,13 @@
     "**/*.css"
   ],
   "dependencies": {
-    "@base-ui/react": "1.9.0",
+    "@base-ui/react": "1.10.0",
     "@phosphor-icons/react": "2.1.10",
     "@psb/ui-tokens": "workspace:*",
     "react": "19.3.1"
   },
   "devDependencies": {
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "react-dom": "19.3.1"
   }
