@@ -146,6 +146,28 @@ function tailOf(text: string, limit = 600): string {
   return normalized.length <= limit ? normalized : `…${normalized.slice(-limit)}`;
 }
 
+/**
+ * 把目标 Promise 与可取消的 unref 定时器竞速：任一方先落定即在 `finally` 中中止定时器，
+ * 避免 `timers/promises` 的 ref 句柄在首提交结束后继续把进程事件循环拖住。
+ */
+async function raceWithTimeout<T>(promise: Promise<T>, ms: number): Promise<T | 'timeout'> {
+  const ac = new AbortController();
+  const timer = delay(Math.max(0, ms), 'timeout' as const, {
+    signal: ac.signal,
+    ref: false,
+  }).catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'AbortError') {
+      return 'timeout' as const;
+    }
+    throw error;
+  });
+  try {
+    return await Promise.race([promise, timer]);
+  } finally {
+    ac.abort();
+  }
+}
+
 function sameRealPath(left: string, right: string): boolean {
   try {
     const a = realpathSync.native(left);
@@ -534,11 +556,13 @@ async function holdCandidateRefs(
   });
   child.stdin?.on('error', () => undefined);
   let exited = false;
-  child.once('error', () => {
-    exited = true;
-  });
-  child.once('exit', () => {
-    exited = true;
+  const exitedPromise = new Promise<void>((resolve) => {
+    const finish = (): void => {
+      exited = true;
+      resolve();
+    };
+    child.once('error', finish);
+    child.once('exit', finish);
   });
   const send = (text: string): void => {
     try {
@@ -558,10 +582,7 @@ async function holdCandidateRefs(
     } catch {
       // 同上。
     }
-    const finished = await Promise.race([
-      new Promise<void>((resolve) => child.once('exit', () => resolve())),
-      delay(2_000).then(() => 'timeout' as const),
-    ]);
+    const finished = await raceWithTimeout(exitedPromise, 2_000);
     if (finished === 'timeout') child.kill();
   };
 
@@ -716,11 +737,10 @@ async function promoteInitialCommit(
     } catch {
       // 同上。
     }
-    const timeout = delay(input.refCommitWaitMs ?? 10_000).then(() => 'timeout' as const);
-    const settled = await Promise.race([exited, timeout]);
+    const settled = await raceWithTimeout(exited, input.refCommitWaitMs ?? 10_000);
     if (settled === 'timeout') {
       child.kill();
-      const afterKill = await Promise.race([exited, delay(2_000).then(() => 'timeout' as const)]);
+      const afterKill = await raceWithTimeout(exited, 2_000);
       return { code: null, processExited: afterKill !== 'timeout', timedOut: true };
     }
     return { ...settled, processExited: true, timedOut: false };

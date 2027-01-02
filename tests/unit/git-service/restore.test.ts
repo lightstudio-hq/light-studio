@@ -16,6 +16,7 @@ import {
   gitShowCommitDiff,
   gitStatus,
   runGit,
+  sanitizeGitEnv,
 } from '../../../packages/git-service/src/index.js';
 import { makeOutsideRepoDir, removeOutsideRepoDir } from '../../support/scene.js';
 
@@ -401,5 +402,66 @@ describe('gitRestoreCommitForward', () => {
     expect(snapFiles).toHaveLength(count + 1);
     expect(await readFile(join(root, 'base.txt'), 'utf8')).toBe('v1\n');
     expect((await gitStatus(root)).ok).toBe(true);
+  });
+
+  it('A-3：GIT_LITERAL_PATHSPECS=1 支持带方括号文件名快照，且阻止用通配/字符集文件名绕过排除前缀', async () => {
+    const sanitized = sanitizeGitEnv({
+      GIT_GLOB_PATHSPECS: '1',
+      GIT_NOGLOB_PATHSPECS: '1',
+      GIT_ICASE_PATHSPECS: '1',
+    });
+    expect(sanitized['GIT_LITERAL_PATHSPECS']).toBe('1');
+    expect(sanitized['GIT_GLOB_PATHSPECS']).toBeUndefined();
+    expect(sanitized['GIT_NOGLOB_PATHSPECS']).toBeUndefined();
+    expect(sanitized['GIT_ICASE_PATHSPECS']).toBeUndefined();
+
+    const root = await initRepo('literal-pathspecs');
+    await writeFile(join(root, 'page.md'), 'v1\n', 'utf8');
+    const c1 = await rawCommit(root, 'feat: v1');
+
+    await writeFile(join(root, 'page.md'), 'v2\n', 'utf8');
+    await rawCommit(root, 'feat: v2');
+
+    // (a) 正常用户文件名包含 `[2026]` 方括号，不能触发 pathspec did not match 崩溃。
+    await mkdir(join(root, 'notes'), { recursive: true });
+    await writeFile(join(root, 'notes', '[2026]-tokyo.md'), 'tokyo notes\n', 'utf8');
+
+    // (b) 构造与 `.studio` 匹配通配规则的文件名 `[.]studio`，同时放置未忽略敏感文件 `.studio/auth.json`。
+    await writeFile(join(root, '[.]studio'), 'decoy file\n', 'utf8');
+    await mkdir(join(root, '.studio'), { recursive: true });
+    await writeFile(join(root, '.studio', 'auth.json'), '{"token":"secret"}\n', 'utf8');
+
+    const outcome = await gitRestoreCommitForward(root, c1, APP_GIT_IDENTITY);
+    expect(outcome.ok).toBe(true);
+    if (!outcome.ok) return;
+    expect(outcome.snapshotCommitId).not.toBeNull();
+
+    const snapTree = await runGit(root, [
+      'ls-tree',
+      '-r',
+      '--name-only',
+      outcome.snapshotCommitId!,
+    ]);
+    const snapFiles = snapTree.stdout.trim().split('\n').filter(Boolean);
+    expect(snapFiles).toContain('notes/[2026]-tokyo.md');
+    expect(snapFiles).toContain('[.]studio');
+    expect(snapFiles).not.toContain('.studio/auth.json');
+
+    const snapNote = await runGit(root, [
+      'show',
+      `${outcome.snapshotCommitId}:notes/[2026]-tokyo.md`,
+    ]);
+    expect(snapNote.stdout).toBe('tokyo notes\n');
+
+    // 敏感文件仍留在磁盘且从未进入快照或历史。
+    expect(await readFile(join(root, '.studio', 'auth.json'), 'utf8')).toBe('{"token":"secret"}\n');
+    expect(await readFile(join(root, 'page.md'), 'utf8')).toBe('v1\n');
+
+    // `git check-ignore` 不支持 GIT_LITERAL_PATHSPECS=1，runGit 需自动豁免而不返回 128。
+    await writeFile(join(root, '.gitignore'), '.trash/\n', 'utf8');
+    const ignoredRes = await runGit(root, ['check-ignore', '-q', '.trash/item.md']);
+    expect(ignoredRes.exitCode).toBe(0);
+    const trackedRes = await runGit(root, ['check-ignore', '-q', 'page.md']);
+    expect(trackedRes.exitCode).toBe(1);
   });
 });

@@ -73,7 +73,45 @@ const EXTERNAL_GIT_ENV_KEYS = [
   'GIT_COMMITTER_EMAIL',
   'GIT_COMMITTER_DATE',
   'GIT_EXTERNAL_DIFF',
+  'GIT_GLOB_PATHSPECS',
+  'GIT_NOGLOB_PATHSPECS',
+  'GIT_ICASE_PATHSPECS',
 ] as const;
+
+/**
+ * Git 中显式拒绝 `GIT_LITERAL_PATHSPECS=1`（返回 exit 128 `pathspec magic not supported`）的子命令。
+ * `check-ignore` 本身按字面路径匹配 `.gitignore`，不展开路径通配符。
+ */
+const LITERAL_PATHSPEC_INCOMPATIBLE_SUBCOMMANDS = new Set(['check-ignore']);
+
+/** Git 全局选项里后面紧跟一个参数值的标志，用于在 `args` 中定位真正的子命令名。 */
+const GIT_GLOBAL_VALUE_FLAGS = new Set([
+  '-C',
+  '-c',
+  '--config-env',
+  '--exec-path',
+  '--git-dir',
+  '--work-tree',
+  '--namespace',
+  '--super-prefix',
+  '--list-cmds',
+]);
+
+function extractGitSubcommand(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i]!;
+    if (token === '--') {
+      return null;
+    }
+    if (!token.startsWith('-')) {
+      return token;
+    }
+    if (GIT_GLOBAL_VALUE_FLAGS.has(token)) {
+      i += 1;
+    }
+  }
+  return null;
+}
 
 function isFile(path: string): boolean {
   try {
@@ -108,6 +146,7 @@ export function sanitizeGitEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Pro
     delete sanitized[key];
   }
   sanitized['GIT_TERMINAL_PROMPT'] = '0';
+  sanitized['GIT_LITERAL_PATHSPECS'] = '1';
   sanitized['LC_ALL'] = 'C';
   sanitized['LANG'] = 'C';
   delete sanitized['LANGUAGE'];
@@ -195,6 +234,12 @@ export async function runGit(
     ceilingEnv = ceiling !== resolvedRoot ? { GIT_CEILING_DIRECTORIES: ceiling } : {};
   }
 
+  const baseEnv = sanitizeGitEnv(process.env);
+  const subcommand = extractGitSubcommand(args);
+  if (subcommand !== null && LITERAL_PATHSPEC_INCOMPATIBLE_SUBCOMMANDS.has(subcommand)) {
+    delete baseEnv['GIT_LITERAL_PATHSPECS'];
+  }
+
   try {
     const result = await execa(git.command, argv, {
       ...(options.skipDefaultConfig === true ? {} : { cwd: root }),
@@ -204,7 +249,7 @@ export async function runGit(
       // extendEnv:false + 显式 env：继承面只包含净化后的 process.env；
       // 默认把 GIT_CEILING_DIRECTORIES 钉在项目父目录，options.env 仍可显式覆盖。
       extendEnv: false,
-      env: { ...sanitizeGitEnv(process.env), ...ceilingEnv, ...options.env },
+      env: { ...baseEnv, ...ceilingEnv, ...options.env },
       windowsHide: true,
       stripFinalNewline: options.stripFinalNewline ?? false,
       ...(options.input === undefined ? {} : { input: options.input }),

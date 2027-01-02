@@ -339,37 +339,90 @@ function parseProposalRecord(raw: unknown): ProposalRecord | null {
   };
 }
 
+type ProposalDirSafeState =
+  | { readonly kind: 'ok'; readonly rootReal: string; readonly dirReal: string }
+  | { readonly kind: 'absent'; readonly rootReal: string }
+  | { readonly kind: 'unsafe' };
+
+/**
+ * 逐段核验 `<root>` → `.studio` → `.studio/ai-proposals` 的真实路径，
+ * 拒绝任何符号链接、非目录段或越界路径；仅在某段确实 `ENOENT` 时才视为尚未创建。
+ */
+async function verifyProposalDirChain(root: string): Promise<ProposalDirSafeState> {
+  let rootReal: string;
+  try {
+    rootReal = await realpath(root);
+  } catch {
+    return { kind: 'unsafe' };
+  }
+
+  let parentReal = rootReal;
+  const segments = [STUDIO_DIR_NAME, AI_PROPOSALS_DIR_NAME] as const;
+  for (const segment of segments) {
+    const segmentPath = join(parentReal, segment);
+    let info;
+    try {
+      info = await lstat(segmentPath);
+    } catch (error) {
+      if (isAbsentError(error)) {
+        return { kind: 'absent', rootReal };
+      }
+      return { kind: 'unsafe' };
+    }
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      return { kind: 'unsafe' };
+    }
+    let segmentReal: string;
+    try {
+      segmentReal = await realpath(segmentPath);
+    } catch {
+      return { kind: 'unsafe' };
+    }
+    if (segmentReal === parentReal || !isPathWithinRoot(parentReal, segmentReal)) {
+      return { kind: 'unsafe' };
+    }
+    parentReal = segmentReal;
+  }
+
+  return { kind: 'ok', rootReal, dirReal: parentReal };
+}
+
 async function ensureProposalFileSafe(root: string, id: string): Promise<string | null> {
   const candidate = aiProposalFilePath(root, id);
   if (candidate === null) {
     return null;
   }
-  const dir = resolve(aiProposalsDirPath(root));
-  try {
-    const [rootReal, dirReal] = await Promise.all([realpath(root), realpath(dir)]);
-    if (!isPathWithinRoot(rootReal, dirReal)) {
-      return null;
-    }
-    const fileInfo = await lstat(candidate).catch((error: unknown) => {
-      if (isAbsentError(error)) {
-        return null;
-      }
-      throw error;
-    });
-    if (fileInfo !== null) {
-      if (fileInfo.isSymbolicLink()) {
-        const fileReal = await realpath(candidate);
-        if (!isPathWithinRoot(dirReal, fileReal)) {
-          return null;
-        }
-      }
-    }
-  } catch (error) {
-    if (!isAbsentError(error)) {
-      return null;
-    }
+  const dirState = await verifyProposalDirChain(root);
+  if (dirState.kind === 'unsafe') {
+    return null;
   }
-  return candidate;
+  if (dirState.kind === 'absent') {
+    return join(dirState.rootReal, STUDIO_DIR_NAME, AI_PROPOSALS_DIR_NAME, `${id}.json`);
+  }
+
+  const resolvedCandidate = join(dirState.dirReal, `${id}.json`);
+  let fileInfo;
+  try {
+    fileInfo = await lstat(resolvedCandidate);
+  } catch (error) {
+    if (isAbsentError(error)) {
+      return resolvedCandidate;
+    }
+    return null;
+  }
+  if (fileInfo.isSymbolicLink() || !fileInfo.isFile()) {
+    return null;
+  }
+  let fileReal: string;
+  try {
+    fileReal = await realpath(resolvedCandidate);
+  } catch {
+    return null;
+  }
+  if (!isPathWithinRoot(dirState.dirReal, fileReal)) {
+    return null;
+  }
+  return fileReal;
 }
 
 /** 读取 `.studio/ai-policy.json`；缺失时回退默认档位 `tiered`。 */
@@ -435,9 +488,16 @@ export async function writeAiPolicy(
 /** 列出 `.studio/ai-proposals/*.json`（按更新时间降序）。 */
 export async function listProposals(root: string): Promise<Result<readonly ProposalRecord[]>> {
   const dir = aiProposalsDirPath(root);
+  const dirState = await verifyProposalDirChain(root);
+  if (dirState.kind === 'unsafe') {
+    return fail(dir, 'invalid-proposal-dir');
+  }
+  if (dirState.kind === 'absent') {
+    return { ok: true, value: [] };
+  }
   let names: string[];
   try {
-    names = await readdir(dir);
+    names = await readdir(dirState.dirReal);
   } catch (error) {
     if (isAbsentError(error)) {
       return { ok: true, value: [] };

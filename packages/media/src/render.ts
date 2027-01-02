@@ -23,7 +23,9 @@ import {
   applyProtectionTransform,
   computeExpectedVariantHeight,
   hasActiveProtection,
+  isWatermarkActive,
   type VariantProtectionConfig,
+  type VariantWatermarkConfig,
 } from './protection.js';
 import { detectRawFormat, extractRawPreview } from './raw.js';
 import { MAX_SOURCE_FILE_BYTES, isSharpDecodeErrorMessage, openSharp } from './sharp-config.js';
@@ -170,6 +172,23 @@ function detectFormat(metadata: Metadata): VariantFormat | undefined {
   return undefined;
 }
 
+type DirectoryDigestState =
+  | { readonly state: 'missing' }
+  | { readonly state: 'valid'; readonly digest: string }
+  | { readonly state: 'corrupt' };
+
+async function inspectDirectoryDigest(outDir: string): Promise<DirectoryDigestState> {
+  try {
+    const text = (await readFile(path.join(outDir, '.psb-digest'), 'utf8')).trim();
+    return SHA256_RE.test(text) ? { state: 'valid', digest: text } : { state: 'corrupt' };
+  } catch (error) {
+    if (isEnoent(error)) {
+      return { state: 'missing' };
+    }
+    return { state: 'corrupt' };
+  }
+}
+
 /**
  * 读取指定公共派生目录中的 `.psb-digest` 侧车摘要内容。
  *
@@ -177,12 +196,8 @@ function detectFormat(metadata: Metadata): VariantFormat | undefined {
  * 供上层（如 Studio 图片接口）校验磁盘缓存是否与当前水印/底框/旋转参数摘要一致。
  */
 export async function readDirectoryDigest(outDir: string): Promise<string | null> {
-  try {
-    const text = (await readFile(path.join(outDir, '.psb-digest'), 'utf8')).trim();
-    return SHA256_RE.test(text) ? text : null;
-  } catch {
-    return null;
-  }
+  const inspected = await inspectDirectoryDigest(outDir);
+  return inspected.state === 'valid' ? inspected.digest : null;
 }
 
 /**
@@ -785,6 +800,21 @@ async function stageOne(
   }
 }
 
+function fallbackToTextProtection(
+  protection: VariantProtectionConfig,
+  wm: VariantWatermarkConfig,
+): VariantProtectionConfig {
+  return {
+    ...protection,
+    watermark: {
+      ...wm,
+      mode: 'text',
+      logoAbsPath: null,
+      logoSha256: null,
+    },
+  };
+}
+
 async function resolveEffectiveProtectionAndLogo(
   protection: VariantProtectionConfig | undefined,
 ): Promise<{
@@ -792,19 +822,25 @@ async function resolveEffectiveProtectionAndLogo(
   readonly logoBytes: Buffer | undefined;
 }> {
   const wm = protection?.watermark;
-  if (
-    protection === undefined ||
-    wm === undefined ||
-    !wm.enabled ||
-    wm.mode !== 'logo' ||
-    typeof wm.logoAbsPath !== 'string' ||
-    wm.logoAbsPath.trim().length === 0
-  ) {
+  if (protection === undefined || wm === undefined || !wm.enabled || wm.mode !== 'logo') {
     return { effectiveProtection: protection, logoBytes: undefined };
   }
 
+  const hasFallbackText = isWatermarkActive({
+    ...wm,
+    mode: 'text',
+    logoAbsPath: null,
+    logoSha256: null,
+  });
+
+  if (typeof wm.logoAbsPath !== 'string' || wm.logoAbsPath.trim().length === 0) {
+    return {
+      effectiveProtection: hasFallbackText ? fallbackToTextProtection(protection, wm) : protection,
+      logoBytes: undefined,
+    };
+  }
+
   const logoAbsPath = wm.logoAbsPath;
-  const hasFallbackText = typeof wm.text === 'string' && wm.text.trim().length > 0;
   let logoBytes: Buffer | undefined;
   try {
     logoBytes = await readFile(logoAbsPath);
@@ -816,7 +852,10 @@ async function resolveEffectiveProtectionAndLogo(
         { cause: error, path: logoAbsPath },
       );
     }
-    return { effectiveProtection: protection, logoBytes: undefined };
+    return {
+      effectiveProtection: fallbackToTextProtection(protection, wm),
+      logoBytes: undefined,
+    };
   }
 
   if (logoBytes.byteLength === 0 || logoBytes.byteLength > MAX_SOURCE_FILE_BYTES) {
@@ -827,13 +866,13 @@ async function resolveEffectiveProtectionAndLogo(
         { path: logoAbsPath },
       );
     }
-    return { effectiveProtection: protection, logoBytes: undefined };
+    return {
+      effectiveProtection: fallbackToTextProtection(protection, wm),
+      logoBytes: undefined,
+    };
   }
 
-  if (typeof wm.logoSha256 === 'string' && wm.logoSha256.length > 0) {
-    return { effectiveProtection: protection, logoBytes };
-  }
-
+  // 始终以磁盘实际读取到的徽标字节求哈希，避免调用方传入陈旧 logoSha256 遮蔽原地替换。
   const computedSha = sha256Hex(logoBytes);
   return {
     effectiveProtection: {
@@ -910,20 +949,25 @@ export async function renderVariants(
 
   const isPublic = naming === 'public';
   const sidecarPath = path.join(input.outDir, '.psb-digest');
-  const storedSidecarDigest = isPublic ? await readDirectoryDigest(input.outDir) : null;
+  const sidecarState: DirectoryDigestState = isPublic
+    ? await inspectDirectoryDigest(input.outDir)
+    : { state: 'missing' };
+  const storedSidecarDigest = sidecarState.state === 'valid' ? sidecarState.digest : null;
   const currentSidecarDigest = protectionParamsDigest(effectiveProtection, rotation);
   const protectionActive = hasActiveProtection(effectiveProtection);
   const sidecarActive = protectionActive || rotation !== 0;
 
-  // public 目录：只要目标有保护/旋转且摘要不匹配，或目标无保护/旋转却残留旧 .psb-digest，均视为摘要失配。
+  // public 目录：只要目标有保护/旋转且摘要不匹配、目标无保护/旋转却残留旧 .psb-digest、
+  // 或 .psb-digest 已损坏/不可读，均视为摘要失配并强制重建。
   const digestMismatched =
     isPublic &&
-    ((sidecarActive && storedSidecarDigest !== currentSidecarDigest) ||
-      (!sidecarActive && storedSidecarDigest !== null));
+    (sidecarState.state === 'corrupt' ||
+      (sidecarActive && storedSidecarDigest !== currentSidecarDigest) ||
+      (!sidecarActive && sidecarState.state === 'valid'));
 
   // dist 目录不写 .psb-digest-*；带保护或旋转时禁用无摘要缓存复用，避免复用旧无水印/未旋转产物。
   const allowCacheReuse = isPublic ? !digestMismatched : !sidecarActive;
-  const enforceDigest = isPublic && (sidecarActive || storedSidecarDigest !== null);
+  const enforceDigest = isPublic && (sidecarActive || sidecarState.state !== 'missing');
   const digestCheck = enforceDigest
     ? { expectedDigest: currentSidecarDigest, actualDigest: storedSidecarDigest }
     : {};
@@ -1039,10 +1083,10 @@ export async function renderVariants(
 
   if (isPublic) {
     if (sidecarActive) {
-      if (storedSidecarDigest !== currentSidecarDigest) {
+      if (sidecarState.state !== 'valid' || storedSidecarDigest !== currentSidecarDigest) {
         await writeSidecarDigestAtomic(sidecarPath, currentSidecarDigest);
       }
-    } else if (storedSidecarDigest !== null) {
+    } else if (sidecarState.state !== 'missing') {
       try {
         await rmWithRetry(sidecarPath);
       } catch (error) {

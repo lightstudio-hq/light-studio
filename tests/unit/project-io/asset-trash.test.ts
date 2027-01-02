@@ -1,8 +1,34 @@
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as AtomicModule from '../../../packages/project-io/src/atomic.js';
+
+const writeFault = vi.hoisted(() => ({
+  failTargetSuffix: null as string | null,
+}));
+
+vi.mock('../../../packages/project-io/src/atomic.js', async (original) => {
+  const actual = await original<typeof AtomicModule>();
+  return {
+    ...actual,
+    writeTextAtomic: async (target: string, content: string) => {
+      if (
+        writeFault.failTargetSuffix !== null &&
+        target.replace(/\\/gu, '/').endsWith(writeFault.failTargetSuffix)
+      ) {
+        const suffix = writeFault.failTargetSuffix;
+        writeFault.failTargetSuffix = null;
+        throw Object.assign(new Error(`injected writeTextAtomic failure for ${suffix}`), {
+          code: 'EIO',
+        });
+      }
+      return actual.writeTextAtomic(target, content);
+    },
+  };
+});
+
 import type { Asset } from '../../../packages/core-schema/src/index.js';
 import {
   assetsIndexFilePath,
@@ -24,6 +50,7 @@ import { ULID, makeTempDir, removeTempDir, writeSampleProject } from './helpers.
 
 const dirs: string[] = [];
 afterEach(async () => {
+  writeFault.failTargetSuffix = null;
   for (const dir of dirs.splice(0)) {
     await removeTempDir(dir);
   }
@@ -544,4 +571,72 @@ describe('asset trash double-insurance primitives (ADR-0118)', () => {
       expect(existsSync(join(trashAssetsDirPath(root), ASSET_ID_1, 'Shared.JPG'))).toBe(true);
     },
   );
+
+  it('A-6：purgeTrashedAsset 遇到嵌套目录或符号链接前绝不删除任何原片，且 manifest 写失败时完整回滚暂存目录', async () => {
+    const root = await makeTempDir('asset-trash-a6', dirs);
+    const asset1 = sampleAsset(ASSET_ID_1, 'assets/originals/a-photo.jpg', '原片一');
+    const asset2 = sampleAsset(ASSET_ID_2, 'assets/originals/b-photo.jpg', '原片二');
+    await seedProjectWithAssets(root, [asset1, asset2]);
+
+    expect((await moveAssetToTrash(root, ASSET_ID_1, { deletedAt: DELETED_AT })).ok).toBe(true);
+    expect((await moveAssetToTrash(root, ASSET_ID_2, { deletedAt: DELETED_AT })).ok).toBe(true);
+
+    // 1. 嵌套目录排在原片字母序之后（z-nested > a-photo.jpg）：必须先预扫拒绝，原片丝毫无损。
+    const trashDir1 = join(trashAssetsDirPath(root), ASSET_ID_1);
+    const nestedDir = join(trashDir1, 'z-nested');
+    await mkdir(nestedDir, { recursive: true });
+    const nestedOutcome = await purgeTrashedAsset(root, ASSET_ID_1);
+    expect(nestedOutcome).toMatchObject({ ok: false, reason: 'path-escape' });
+    expect(await readFile(join(trashDir1, 'a-photo.jpg'), 'utf8')).toBe(`bytes:${ASSET_ID_1}`);
+    expect((await listTrashedAssets(root)).map((item) => item.id)).toContain(ASSET_ID_1);
+
+    // 2. 符号链接排在原片之后：同样先预扫拒绝且原片无损。
+    const { rmdir } = await import('node:fs/promises');
+    await rmdir(nestedDir);
+    const linkPath = join(trashDir1, 'z-link');
+    await symlink(
+      originalsDirPath(root),
+      linkPath,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    const symlinkOutcome = await purgeTrashedAsset(root, ASSET_ID_1);
+    expect(symlinkOutcome).toMatchObject({ ok: false, reason: 'path-escape' });
+    expect(await readFile(join(trashDir1, 'a-photo.jpg'), 'utf8')).toBe(`bytes:${ASSET_ID_1}`);
+
+    // 3. 模拟 manifest.json 写入失败：暂存目录必须回滚恢复，原片和 manifest 均完好无损。
+    const trashDir2 = join(trashAssetsDirPath(root), ASSET_ID_2);
+    writeFault.failTargetSuffix = '.trash/manifest.json';
+    const manifestFail = await purgeTrashedAsset(root, ASSET_ID_2);
+    expect(manifestFail).toMatchObject({ ok: false, reason: 'unreadable' });
+    expect(await readFile(join(trashDir2, 'b-photo.jpg'), 'utf8')).toBe(`bytes:${ASSET_ID_2}`);
+    expect((await listTrashedAssets(root)).map((item) => item.id)).toContain(ASSET_ID_2);
+    const trashAssetEntries = await readdir(trashAssetsDirPath(root));
+    expect(trashAssetEntries.some((name) => name.startsWith('.purge-staging-'))).toBe(false);
+
+    // 4. manifest 中存在同一 assetId 的重复活动条目时，一次 purge 全部清空。
+    const existingManifest = (await readTrashManifest(root)) ?? [];
+    const activeAsset2 = existingManifest.find(
+      (item) => item.kind === 'asset' && item.id === ASSET_ID_2 && item.restored !== true,
+    )!;
+    await writeFile(
+      trashManifestPath(root),
+      canonicalJson([...existingManifest, activeAsset2]),
+      'utf8',
+    );
+    const purged2 = await purgeTrashedAsset(root, ASSET_ID_2);
+    expect(purged2).toEqual({ ok: true, id: ASSET_ID_2, removedFile: true });
+    expect(existsSync(trashDir2)).toBe(false);
+    expect((await listTrashedAssets(root)).some((item) => item.id === ASSET_ID_2)).toBe(false);
+  });
+
+  it('A-6：moveAssetToTrash 在 .gitignore 写入失败时返回 unreadable 而非未捕获异常', async () => {
+    const root = await makeTempDir('asset-trash-a6-gitignore', dirs);
+    const asset = sampleAsset(ASSET_ID_1, 'assets/originals/guarded.jpg', '守卫图');
+    await seedProjectWithAssets(root, [asset]);
+
+    writeFault.failTargetSuffix = '/.gitignore';
+    const outcome = await moveAssetToTrash(root, ASSET_ID_1, { deletedAt: DELETED_AT });
+    expect(outcome).toMatchObject({ ok: false, reason: 'unreadable' });
+    expect(existsSync(join(root, 'assets', 'originals', 'guarded.jpg'))).toBe(true);
+  });
 });

@@ -1,7 +1,15 @@
+import { existsSync } from 'node:fs';
+import { mkdir, symlink } from 'node:fs/promises';
+import { join } from 'node:path';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
+  aiProposalsDirPath,
+  deleteProposal,
+  listProposals,
   readProposal,
+  studioDirPath,
   writeProposal,
   type ProposalRecord,
 } from '../../../packages/project-io/src/index.js';
@@ -125,5 +133,78 @@ describe('ai-proposals parseProposalItem targetId validation (W-03)', () => {
     if (reread.ok) {
       expect(reread.value?.items).toHaveLength(7);
     }
+  });
+});
+
+describe('ai-proposals symlink and dangling-link containment (A-5)', () => {
+  it('rejects write/read/delete/list when .studio is symlinked outside root before ai-proposals exists', async () => {
+    const root = await makeTempDir('ai-proposals-a5-dir-root', dirs);
+    const outside = await makeTempDir('ai-proposals-a5-dir-outside', dirs);
+    await writeSampleProject(root);
+
+    const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir';
+    await symlink(outside, studioDirPath(root), dirLinkType);
+
+    const record = baseProposal(
+      [
+        {
+          id: 'item-1',
+          title: '越界写入探测',
+          operation: 'update-site-theme',
+          targetKind: 'project',
+          targetId: 'project.json',
+          risk: 'low',
+        },
+      ],
+      'prop-a5-escape',
+    );
+
+    expect((await writeProposal(root, record)).ok).toBe(false);
+    expect((await readProposal(root, record.id)).ok).toBe(false);
+    expect((await deleteProposal(root, record.id)).ok).toBe(false);
+    expect((await listProposals(root)).ok).toBe(false);
+    expect(existsSync(join(outside, 'ai-proposals'))).toBe(false);
+  });
+
+  it('rejects dangling symlink at .studio/ai-proposals/<id>.json for read/write/delete', async () => {
+    const root = await makeTempDir('ai-proposals-a5-dangling-root', dirs);
+    const outside = await makeTempDir('ai-proposals-a5-dangling-outside', dirs);
+    await writeSampleProject(root);
+
+    const proposalsDir = aiProposalsDirPath(root);
+    await mkdir(proposalsDir, { recursive: true });
+    const danglingTarget = join(outside, 'nonexistent-secret.json');
+    const danglingLink = join(proposalsDir, 'prop-a5-dangling.json');
+
+    try {
+      await symlink(danglingTarget, danglingLink, 'file');
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      if (process.platform === 'win32' && (code === 'EPERM' || code === 'EACCES')) {
+        // 无开发者模式的 Windows 用指向不存在外部路径的 junction 构造等价悬空符号链接。
+        await symlink(danglingTarget, danglingLink, 'junction');
+      } else {
+        throw error;
+      }
+    }
+
+    const record = baseProposal(
+      [
+        {
+          id: 'item-1',
+          title: '悬空软链探测',
+          operation: 'update-site-theme',
+          targetKind: 'project',
+          targetId: 'project.json',
+          risk: 'low',
+        },
+      ],
+      'prop-a5-dangling',
+    );
+
+    expect((await writeProposal(root, record)).ok).toBe(false);
+    expect((await readProposal(root, record.id)).ok).toBe(false);
+    expect((await deleteProposal(root, record.id)).ok).toBe(false);
+    expect(existsSync(danglingTarget)).toBe(false);
   });
 });

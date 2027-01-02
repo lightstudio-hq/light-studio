@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { readFile, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -459,5 +459,123 @@ describe('@psb/media 无损水印与 EXIF 底框保护', () => {
     expect(r).toBeGreaterThanOrEqual(35);
     expect(g).toBeGreaterThanOrEqual(175);
     expect(b).toBeGreaterThanOrEqual(35);
+  });
+
+  it('A-7：损坏或空的 .psb-digest 在关闭保护后强制重建纯净像素并清理残留侧车', async () => {
+    const outDir = path.join(scratch, 'corrupt-sidecar-cycle');
+    const protectedCfg: VariantProtectionConfig = {
+      watermark: {
+        enabled: true,
+        mode: 'text',
+        text: 'WATERMARKED',
+        position: 'center',
+        opacity: 0.75,
+      },
+      exifFrame: {
+        enabled: true,
+        theme: 'paper',
+        borderRatio: 0.14,
+        meta: { title: 'Protected' },
+      },
+    };
+
+    const first = await renderVariants(
+      {
+        absPath: sourcePath,
+        sha256: sourceSha,
+        outDir,
+        naming: 'public',
+        protection: protectedCfg,
+      },
+      { ...plan, widths: [480] },
+    );
+    expect(first.cached).toBe(false);
+    const sidecarPath = path.join(outDir, '.psb-digest');
+    expect(existsSync(sidecarPath)).toBe(true);
+
+    // 破坏 .psb-digest 为非法文本后关闭保护：绝不能复用旧水印/底框图，必须重建纯净图并删除侧车。
+    await writeFile(sidecarPath, 'not-a-valid-sha256\n', 'utf8');
+    const cleanAfterCorrupt = await renderVariants(
+      { absPath: sourcePath, sha256: sourceSha, outDir, naming: 'public' },
+      { ...plan, widths: [480] },
+    );
+    expect(cleanAfterCorrupt.cached).toBe(false);
+    expect(cleanAfterCorrupt.variants[0]?.height).toBe(Math.round((480 * 600) / 1000));
+    expect(existsSync(sidecarPath)).toBe(false);
+
+    // 同样验证空 .psb-digest 在关闭保护时不会静默命中缓存。
+    await writeFile(sidecarPath, '', 'utf8');
+    const cleanAfterEmpty = await renderVariants(
+      { absPath: sourcePath, sha256: sourceSha, outDir, naming: 'public' },
+      { ...plan, widths: [480] },
+    );
+    expect(cleanAfterEmpty.cached).toBe(false);
+    expect(existsSync(sidecarPath)).toBe(false);
+  });
+
+  it('A-7：徽标回退文字后恢复徽标文件时强制重绘徽标像素，且不信任调用方陈旧 logoSha256', async () => {
+    const outDir = path.join(scratch, 'logo-fallback-then-restore');
+    const restorableLogo = path.join(scratch, 'restorable-logo.png');
+    await rm(restorableLogo, { force: true });
+
+    const realLogoSha = await sha256File(logoPath);
+    const logoConfig: VariantProtectionConfig = {
+      watermark: {
+        enabled: true,
+        mode: 'logo',
+        text: 'FALLBACK-TEXT',
+        position: 'center',
+        opacity: 0.85,
+        scale: 0.25,
+        margin: 0.03,
+        logoAbsPath: restorableLogo,
+        // 调用方提前带了预期 logoSha256，但磁盘文件此时缺失 -> 不得用它污染 .psb-digest。
+        logoSha256: realLogoSha,
+      },
+    };
+
+    const fallbackRender = await renderVariants(
+      { absPath: sourcePath, sha256: sourceSha, outDir, naming: 'public', protection: logoConfig },
+      { ...plan, widths: [480] },
+    );
+    expect(fallbackRender.cached).toBe(false);
+    const fallbackDigest = await readDirectoryDigest(outDir);
+    const expectedLogoDigest = protectionParamsDigest(logoConfig);
+    expect(fallbackDigest).not.toBeNull();
+    expect(fallbackDigest).not.toBe(expectedLogoDigest);
+    const fallbackWebpSha = fallbackRender.variants.find((v) => v.format === 'webp')?.sha256;
+
+    // 恢复徽标文件后以完全相同的配置再次渲染：必须缓存失效重建真实徽标像素。
+    await copyFile(logoPath, restorableLogo);
+    const restoredRender = await renderVariants(
+      { absPath: sourcePath, sha256: sourceSha, outDir, naming: 'public', protection: logoConfig },
+      { ...plan, widths: [480] },
+    );
+    expect(restoredRender.cached).toBe(false);
+    expect(await readDirectoryDigest(outDir)).toBe(expectedLogoDigest);
+    const restoredWebpSha = restoredRender.variants.find((v) => v.format === 'webp')?.sha256;
+    expect(restoredWebpSha).not.toBe(fallbackWebpSha);
+
+    // 原地替换徽标文件，但调用方仍传旧 logoSha256：必须以磁盘实际字节哈希重绘，不被陈旧入参遮蔽。
+    const replacedLogoBytes = await sharp({
+      create: {
+        width: 80,
+        height: 40,
+        channels: 4,
+        background: { r: 220, g: 40, b: 40, alpha: 1 },
+      },
+    })
+      .png()
+      .toBuffer();
+    await writeFile(restorableLogo, replacedLogoBytes);
+
+    const replacedRender = await renderVariants(
+      { absPath: sourcePath, sha256: sourceSha, outDir, naming: 'public', protection: logoConfig },
+      { ...plan, widths: [480] },
+    );
+    expect(replacedRender.cached).toBe(false);
+    expect(await readDirectoryDigest(outDir)).not.toBe(expectedLogoDigest);
+    const replacedWebpSha = replacedRender.variants.find((v) => v.format === 'webp')?.sha256;
+    expect(replacedWebpSha).not.toBe(restoredWebpSha);
   });
 });

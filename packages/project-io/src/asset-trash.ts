@@ -12,7 +12,7 @@
  *    `lstat`/`realpath` 围栏且无活体/回收站引用后，以有界重试清理派生缓存。
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, readdir, readFile, realpath } from 'node:fs/promises';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
@@ -493,7 +493,12 @@ export async function moveAssetToTrash(
     return { ok: false, reason: 'path-escape', detail: 'symlink in trash path chain' };
   }
 
-  const gitignoreChanged = await ensureTrashGitignoreLine(root);
+  let gitignoreChanged: boolean;
+  try {
+    gitignoreChanged = await ensureTrashGitignoreLine(root);
+  } catch (error) {
+    return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
+  }
   const changedPaths: string[] = [];
   if (gitignoreChanged) {
     changedPaths.push(GITIGNORE_FILE_NAME);
@@ -963,11 +968,15 @@ export async function purgeTrashedAsset(root: string, assetId: string): Promise<
     }
   }
 
+  // 阶段 1：删除任何文件或修改清单前，先完成目录围栏校验并全量预扫子项，拒绝嵌套目录与符号链接。
+  let targetReal: string | null = null;
+  let trashAssetsReal: string | null = null;
+  const stagedFileNames: string[] = [];
   if (dirExists) {
     try {
       const trashRootReal = await realpath(trashRoot);
-      const trashAssetsReal = await realpath(trashAssetsRoot);
-      const targetReal = await realpath(targetDir);
+      trashAssetsReal = await realpath(trashAssetsRoot);
+      targetReal = await realpath(targetDir);
       if (
         !isStrictlyWithin(projectReal, trashRootReal) ||
         !isStrictlyWithin(trashRootReal, trashAssetsReal) ||
@@ -985,62 +994,103 @@ export async function purgeTrashedAsset(root: string, assetId: string): Promise<
       for (const name of entries) {
         const childPath = join(targetReal, name);
         const childInfo = await lstat(childPath);
-        if (childInfo.isDirectory()) {
+        if (childInfo.isSymbolicLink() || childInfo.isDirectory()) {
           return {
             ok: false,
             reason: 'path-escape',
-            detail: 'unexpected nested directory inside asset trash folder',
+            detail: 'unexpected nested directory or symlink inside asset trash folder',
           };
         }
-        await unlinkWithRetry(childPath);
-        removedFile = true;
+        stagedFileNames.push(name);
       }
-      await rmdirWithRetry(targetReal);
     } catch (error) {
       return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
     }
   }
 
-  const purgedEntry = manifest[entryIndex]!;
-  const nextManifest = manifest.filter((_, idx) => idx !== entryIndex);
+  // 阶段 2：先将目标目录改名至同级暂存目录，再原子提交 manifest.json；清单提交失败时立即回滚改名。
+  let stagingDir: string | null = null;
+  if (dirExists && targetReal !== null && trashAssetsReal !== null) {
+    stagingDir = join(
+      trashAssetsReal,
+      `.purge-staging-${assetId}-${randomBytes(4).toString('hex')}`,
+    );
+    try {
+      await renameWithRetry(targetReal, stagingDir);
+    } catch (error) {
+      return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
+    }
+  }
+
+  const purgedShas = new Set<string>();
+  const nextManifest = manifest.filter((item) => {
+    const isTargetActive = item.kind === 'asset' && item.id === assetId && item.restored !== true;
+    if (isTargetActive) {
+      const sha = item.assetSnapshot?.sha256;
+      if (typeof sha === 'string' && /^[0-9a-f]{64}$/u.test(sha)) {
+        purgedShas.add(sha);
+      }
+      return false;
+    }
+    return true;
+  });
   try {
     await writeTextAtomic(trashManifestPath(root), canonicalJson(nextManifest));
   } catch (error) {
+    if (stagingDir !== null && targetReal !== null) {
+      await renameWithRetry(stagingDir, targetReal).catch(() => undefined);
+    }
     return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
   }
 
+  // 清单已原子提交后再销毁暂存目录中的原片与空目录。
+  if (stagingDir !== null) {
+    try {
+      for (const name of stagedFileNames) {
+        await unlinkWithRetry(join(stagingDir, name));
+        removedFile = true;
+      }
+      await rmdirWithRetry(stagingDir);
+    } catch (error) {
+      return { ok: false, reason: 'unreadable', detail: errorMessage(error) };
+    }
+  }
+
   // 安全清理孤儿派生图目录 assets/public/<sha256>/（仅在无其他活体或回收站条目引用同一 sha256 时执行）
-  const purgedSha = purgedEntry.assetSnapshot?.sha256;
-  if (typeof purgedSha === 'string' && /^[0-9a-f]{64}$/u.test(purgedSha)) {
+  if (purgedShas.size > 0) {
     const liveAssets = await readRawAssets(root);
-    const referencedByLive =
-      !liveAssets.ok ||
-      liveAssets.items.some((item) => isRecord(item) && item['sha256'] === purgedSha);
-    const referencedByTrash = nextManifest.some(
-      (item) =>
-        item.kind === 'asset' && item.restored !== true && item.assetSnapshot?.sha256 === purgedSha,
-    );
-    if (!referencedByLive && !referencedByTrash) {
-      const publicRoot = publicDirPath(root);
-      const derivedDir = join(publicRoot, purgedSha);
-      if (isStrictlyWithin(publicRoot, derivedDir)) {
-        try {
-          if (await assertNoSymlinkChain(root, ['assets', 'public', purgedSha])) {
-            const publicReal = await realpath(publicRoot);
-            const derivedInfo = await lstat(derivedDir);
-            if (!derivedInfo.isSymbolicLink() && derivedInfo.isDirectory()) {
-              const derivedReal = await realpath(derivedDir);
-              if (
-                isStrictlyWithin(projectReal, publicReal) &&
-                isStrictlyWithin(publicReal, derivedReal) &&
-                basename(derivedReal) === purgedSha
-              ) {
-                await rmWithRetry(derivedReal, { recursive: true, force: true });
+    for (const purgedSha of purgedShas) {
+      const referencedByLive =
+        !liveAssets.ok ||
+        liveAssets.items.some((item) => isRecord(item) && item['sha256'] === purgedSha);
+      const referencedByTrash = nextManifest.some(
+        (item) =>
+          item.kind === 'asset' &&
+          item.restored !== true &&
+          item.assetSnapshot?.sha256 === purgedSha,
+      );
+      if (!referencedByLive && !referencedByTrash) {
+        const publicRoot = publicDirPath(root);
+        const derivedDir = join(publicRoot, purgedSha);
+        if (isStrictlyWithin(publicRoot, derivedDir)) {
+          try {
+            if (await assertNoSymlinkChain(root, ['assets', 'public', purgedSha])) {
+              const publicReal = await realpath(publicRoot);
+              const derivedInfo = await lstat(derivedDir);
+              if (!derivedInfo.isSymbolicLink() && derivedInfo.isDirectory()) {
+                const derivedReal = await realpath(derivedDir);
+                if (
+                  isStrictlyWithin(projectReal, publicReal) &&
+                  isStrictlyWithin(publicReal, derivedReal) &&
+                  basename(derivedReal) === purgedSha
+                ) {
+                  await rmWithRetry(derivedReal, { recursive: true, force: true });
+                }
               }
             }
+          } catch {
+            // 派生目录不存在或清理失败时不阻断已完成的回收站清理。
           }
-        } catch {
-          // 派生目录不存在或清理失败时不阻断已完成的回收站清理。
         }
       }
     }

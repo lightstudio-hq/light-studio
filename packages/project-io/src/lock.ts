@@ -15,21 +15,11 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes } from 'node:crypto';
-import { constants as fsConstants } from 'node:fs';
-import {
-  copyFile,
-  link,
-  mkdir,
-  open,
-  readFile,
-  rename,
-  stat,
-  type FileHandle,
-} from 'node:fs/promises';
+import { mkdir, open, readFile, stat, type FileHandle } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, resolve } from 'node:path';
 
-import { errorMessage, unlinkWithRetry } from './atomic.js';
+import { errorMessage, renameWithRetry, unlinkWithRetry } from './atomic.js';
 import { lockFilePath, sessionWriteMutexPath } from './paths.js';
 import { SUPPORTED_SCHEMA_VERSION } from './project.js';
 import { readProjectDocument, readSchemaVersion } from './project-file.js';
@@ -53,6 +43,10 @@ const DEFAULT_SESSION_MUTEX_WAIT_MS = 30_000;
 const DEFAULT_SESSION_MUTEX_POLL_MS = 25;
 const DEFAULT_SESSION_MUTEX_STALE_MS = 60_000;
 const CORRUPT_SESSION_MUTEX_GRACE_MS = 2_000;
+const RECLAIM_LOCK_WAIT_MS = 2_000;
+const RECLAIM_LOCK_POLL_MS = 15;
+const RECLAIM_LOCK_STALE_MS = 5_000;
+const RECLAIM_LOCK_CORRUPT_GRACE_MS = 1_000;
 
 /** 同进程同异步调用链重入记录（按规范化项目根区分），避免嵌套调用自死锁。 */
 const activeSessionMutexRoots = new AsyncLocalStorage<ReadonlySet<string>>();
@@ -399,82 +393,250 @@ async function readSessionMutexFile(file: string): Promise<SessionMutexReadState
   return { kind: 'valid', record };
 }
 
-async function restoreSessionMutexTombstone(
-  tombstone: string,
-  mutexFile: string,
-): Promise<boolean> {
-  try {
-    await link(tombstone, mutexFile);
-    return true;
-  } catch (error) {
-    const code = errnoCode(error);
-    if (code === 'EEXIST') {
-      return true;
-    }
-    if (code !== 'EXDEV' && code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'ENOSYS') {
-      return false;
-    }
-  }
-  try {
-    await copyFile(tombstone, mutexFile, fsConstants.COPYFILE_EXCL);
-    return true;
-  } catch (error) {
-    return errnoCode(error) === 'EEXIST';
-  }
+interface ReclaimLockRecord {
+  readonly pid: number;
+  readonly host: string;
+  readonly token: string;
+  readonly acquiredAtMs: number;
 }
 
-type TombstoneReclaimResult = 'removed' | 'kept' | 'absent' | 'transient';
+type ReclaimLockReadState =
+  | { readonly kind: 'absent' }
+  | { readonly kind: 'transient' }
+  | { readonly kind: 'unreadable' }
+  | { readonly kind: 'empty'; readonly mtimeMs: number | null }
+  | { readonly kind: 'corrupt'; readonly mtimeMs: number | null }
+  | { readonly kind: 'valid'; readonly record: ReclaimLockRecord };
 
-async function tryReclaimSessionMutex(
-  mutexFile: string,
-  shouldReclaim: (moved: SessionMutexReadState) => boolean,
-): Promise<TombstoneReclaimResult> {
-  const tombstone = `${mutexFile}.reclaim-${process.pid}-${randomBytes(6).toString('hex')}`;
-  try {
-    await rename(mutexFile, tombstone);
-  } catch (error) {
-    const code = errnoCode(error);
-    if (code === 'ENOENT') return 'absent';
-    if (code !== null && TRANSIENT_FS_CODES.has(code)) return 'transient';
-    return 'kept';
-  }
-
-  let removeTombstone = false;
-  try {
-    const moved = await readSessionMutexFile(tombstone);
-    if (shouldReclaim(moved)) {
-      removeTombstone = true;
-      return 'removed';
-    }
-    // 移走后发现不是预期可回收项（例如竞态下刚被新进程换成存活锁）：原样放回且绝不覆盖他人新锁。
-    removeTombstone = await restoreSessionMutexTombstone(tombstone, mutexFile);
-    return 'kept';
-  } finally {
-    if (removeTombstone) {
-      await unlinkWithRetry(tombstone, { maxAttempts: 8, retryDelayMs: 50 }).catch(() => undefined);
-    }
-  }
+function parseReclaimLockRecord(value: unknown): ReclaimLockRecord | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const pid = raw['pid'];
+  const host = raw['host'];
+  const token = raw['token'];
+  const acquiredAtMs = raw['acquiredAtMs'];
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) return null;
+  if (typeof host !== 'string' || host === '') return null;
+  if (typeof token !== 'string' || token === '') return null;
+  if (typeof acquiredAtMs !== 'number' || !Number.isFinite(acquiredAtMs)) return null;
+  return { pid, host, token, acquiredAtMs };
 }
 
-async function releaseSessionWriteMutex(file: string, expectedToken: string): Promise<void> {
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const current = await readSessionMutexFile(file);
+async function readReclaimLockFile(file: string): Promise<ReclaimLockReadState> {
+  let text: string;
+  try {
+    text = await readFile(file, 'utf8');
+  } catch (error) {
+    const code = errnoCode(error);
+    if (code === 'ENOENT') return { kind: 'absent' };
+    if (code !== null && TRANSIENT_FS_CODES.has(code)) return { kind: 'transient' };
+    return { kind: 'unreadable' };
+  }
+
+  const stripped = text.startsWith(BOM) ? text.slice(BOM.length) : text;
+  if (stripped.trim().length === 0) {
+    return { kind: 'empty', mtimeMs: await readMtimeMs(file) };
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stripped);
+  } catch {
+    return { kind: 'corrupt', mtimeMs: await readMtimeMs(file) };
+  }
+  const record = parseReclaimLockRecord(parsed);
+  if (record === null) {
+    return { kind: 'corrupt', mtimeMs: await readMtimeMs(file) };
+  }
+  return { kind: 'valid', record };
+}
+
+async function releaseReclaimLock(reclaimFile: string, expectedToken: string): Promise<void> {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const current = await readReclaimLockFile(reclaimFile);
     if (current.kind === 'absent') return;
     if (current.kind === 'transient') {
-      await defaultSleep(25);
+      await defaultSleep(20);
       continue;
     }
     if (current.kind === 'valid' && current.record.token === expectedToken) {
-      const outcome = await tryReclaimSessionMutex(
-        file,
-        (moved) => moved.kind === 'valid' && moved.record.token === expectedToken,
+      await unlinkWithRetry(reclaimFile, { maxAttempts: 8, retryDelayMs: 25 }).catch(
+        () => undefined,
       );
-      if (outcome === 'transient') {
-        await defaultSleep(25);
-        continue;
-      }
     }
     return;
+  }
+}
+
+/**
+ * 在 `.txn/` 下获取极短命的同级元锁 `${mutexFile}.reclaim.lock`，串行化陈旧子锁回收与本令牌释放。
+ *
+ * 绝不把 `session-write.lock` 移离原位去验证陈旧性（消除 absent-file 并发双写窗口与墓碑复活风险），
+ * 且严格不触碰项目 `.lock`（红线 7）。
+ */
+async function withReclaimLock<T>(
+  mutexFile: string,
+  fn: () => Promise<T>,
+): Promise<{ readonly acquired: true; readonly value: T } | { readonly acquired: false }> {
+  const reclaimFile = `${mutexFile}.reclaim.lock`;
+  const localHost = hostname();
+  const deadline = Date.now() + RECLAIM_LOCK_WAIT_MS;
+  let staleCleanups = 0;
+
+  let acquiredToken: string | null = null;
+  while (acquiredToken === null) {
+    const record: ReclaimLockRecord = {
+      pid: process.pid,
+      host: localHost,
+      token: randomBytes(8).toString('hex'),
+      acquiredAtMs: Date.now(),
+    };
+
+    let handle: FileHandle;
+    try {
+      handle = await open(reclaimFile, 'wx');
+    } catch (error) {
+      const code = errnoCode(error);
+      if (code === 'ENOENT') {
+        return { acquired: false };
+      }
+      if (code !== 'EEXIST' && (code === null || !TRANSIENT_FS_CODES.has(code))) {
+        throw error;
+      }
+
+      const existing = await readReclaimLockFile(reclaimFile);
+      if (existing.kind === 'absent') {
+        continue;
+      }
+      if (existing.kind === 'valid') {
+        const deadLocal = existing.record.host === localHost && !isPidAlive(existing.record.pid);
+        const expired = Date.now() - existing.record.acquiredAtMs >= RECLAIM_LOCK_STALE_MS;
+        if ((deadLocal || expired) && staleCleanups < 5) {
+          staleCleanups += 1;
+          await unlinkWithRetry(reclaimFile, { maxAttempts: 4, retryDelayMs: 20 }).catch(
+            () => undefined,
+          );
+          continue;
+        }
+      } else if (existing.kind === 'empty' || existing.kind === 'corrupt') {
+        const ageMs = existing.mtimeMs === null ? 0 : Date.now() - existing.mtimeMs;
+        if (ageMs >= RECLAIM_LOCK_CORRUPT_GRACE_MS && staleCleanups < 5) {
+          staleCleanups += 1;
+          await unlinkWithRetry(reclaimFile, { maxAttempts: 4, retryDelayMs: 20 }).catch(
+            () => undefined,
+          );
+          continue;
+        }
+      }
+
+      if (Date.now() >= deadline) {
+        return { acquired: false };
+      }
+      await defaultSleep(RECLAIM_LOCK_POLL_MS);
+      continue;
+    }
+
+    let wrote = false;
+    try {
+      await handle.writeFile(`${JSON.stringify(record)}\n`, { encoding: 'utf8' });
+      wrote = true;
+    } finally {
+      await handle.close().catch(() => undefined);
+      if (!wrote) {
+        await unlinkWithRetry(reclaimFile, { maxAttempts: 4, retryDelayMs: 20 }).catch(
+          () => undefined,
+        );
+      }
+    }
+    acquiredToken = record.token;
+  }
+
+  try {
+    const value = await fn();
+    return { acquired: true, value };
+  } finally {
+    await releaseReclaimLock(reclaimFile, acquiredToken);
+  }
+}
+
+type StaleReclaimResult = 'acquired' | 'kept' | 'absent' | 'transient';
+
+/**
+ * 在 `${mutexFile}.reclaim.lock` 保护下复核陈旧/损坏子锁并用临时文件原子就地替换，
+ * 全程保持 `mutexFile` 存在（零空窗期），直接接管所有权而不惊动并发新获锁的存活持有者。
+ */
+async function tryAcquireStaleSessionMutex(
+  mutexFile: string,
+  candidate: SessionWriteMutexRecord,
+  shouldReclaim: (current: SessionMutexReadState) => boolean,
+): Promise<StaleReclaimResult> {
+  const locked = await withReclaimLock(mutexFile, async (): Promise<StaleReclaimResult> => {
+    let current: SessionMutexReadState = { kind: 'transient' };
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      current = await readSessionMutexFile(mutexFile);
+      if (current.kind !== 'transient') break;
+      await defaultSleep(20);
+    }
+    if (current.kind === 'absent') return 'absent';
+    if (current.kind === 'transient' || current.kind === 'unreadable') return 'transient';
+    if (!shouldReclaim(current)) return 'kept';
+
+    const candidateTmp = `${mutexFile}.candidate-${process.pid}-${randomBytes(6).toString('hex')}.tmp`;
+    let renamed = false;
+    let handle: FileHandle | null = null;
+    try {
+      handle = await open(candidateTmp, 'wx');
+      await handle.writeFile(`${JSON.stringify(candidate, null, 2)}\n`, { encoding: 'utf8' });
+      await handle.close();
+      handle = null;
+      await renameWithRetry(candidateTmp, mutexFile, { maxAttempts: 8, retryDelayMs: 25 });
+      renamed = true;
+      return 'acquired';
+    } catch (error) {
+      const code = errnoCode(error);
+      if (code !== null && TRANSIENT_FS_CODES.has(code)) {
+        return 'transient';
+      }
+      throw error;
+    } finally {
+      if (handle !== null) {
+        await handle.close().catch(() => undefined);
+      }
+      if (!renamed) {
+        await unlinkWithRetry(candidateTmp, { maxAttempts: 8, retryDelayMs: 25 }).catch(
+          () => undefined,
+        );
+      }
+    }
+  });
+  return locked.acquired ? locked.value : 'transient';
+}
+
+async function releaseSessionWriteMutex(file: string, expectedToken: string): Promise<void> {
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const precheck = await readSessionMutexFile(file);
+    if (precheck.kind === 'absent') return;
+    if (precheck.kind === 'valid' && precheck.record.token !== expectedToken) return;
+
+    const locked = await withReclaimLock(file, async () => {
+      for (let readAttempt = 0; readAttempt < 5; readAttempt += 1) {
+        const current = await readSessionMutexFile(file);
+        if (current.kind === 'absent') return 'done' as const;
+        if (current.kind === 'transient') {
+          await defaultSleep(20);
+          continue;
+        }
+        if (current.kind === 'valid' && current.record.token === expectedToken) {
+          await unlinkWithRetry(file, { maxAttempts: 8, retryDelayMs: 50 });
+        }
+        return 'done' as const;
+      }
+      return 'retry' as const;
+    });
+    if (locked.acquired && locked.value === 'done') {
+      return;
+    }
+    await defaultSleep(25);
   }
 }
 
@@ -571,14 +733,21 @@ export async function withSessionWriteMutex<T>(
         const expired = now() - contender.record.acquiredAtMs >= staleMs;
         if ((deadLocal || expired) && staleReclaims < 5) {
           staleReclaims += 1;
-          await tryReclaimSessionMutex(mutexFile, (moved) => {
-            if (moved.kind !== 'valid') return false;
-            if (moved.record.token === contender.record.token) return true;
-            const movedDeadLocal = moved.record.host === localHost && !isPidAlive(moved.record.pid);
-            const movedExpired = now() - moved.record.acquiredAtMs >= staleMs;
-            return movedDeadLocal || movedExpired;
+          const outcome = await tryAcquireStaleSessionMutex(mutexFile, candidate, (current) => {
+            if (current.kind !== 'valid') return false;
+            if (current.record.token === contender.record.token) return true;
+            const currentDeadLocal =
+              current.record.host === localHost && !isPidAlive(current.record.pid);
+            const currentExpired = now() - current.record.acquiredAtMs >= staleMs;
+            return currentDeadLocal || currentExpired;
           });
-          continue;
+          if (outcome === 'acquired') {
+            acquiredRecord = candidate;
+            break;
+          }
+          if (outcome === 'absent' || outcome === 'kept') {
+            continue;
+          }
         }
         if (now() >= deadline) {
           return {
@@ -594,12 +763,18 @@ export async function withSessionWriteMutex<T>(
           contender.mtimeMs === null ? 0 : Math.max(Date.now(), now()) - contender.mtimeMs;
         if (ageMs >= corruptGraceMs && staleReclaims < 5) {
           staleReclaims += 1;
-          await tryReclaimSessionMutex(mutexFile, (moved) => {
-            if (moved.kind !== 'empty' && moved.kind !== 'corrupt') return false;
-            if (moved.mtimeMs === null) return false;
-            return Math.max(Date.now(), now()) - moved.mtimeMs >= corruptGraceMs;
+          const outcome = await tryAcquireStaleSessionMutex(mutexFile, candidate, (current) => {
+            if (current.kind !== 'empty' && current.kind !== 'corrupt') return false;
+            if (current.mtimeMs === null) return false;
+            return Math.max(Date.now(), now()) - current.mtimeMs >= corruptGraceMs;
           });
-          continue;
+          if (outcome === 'acquired') {
+            acquiredRecord = candidate;
+            break;
+          }
+          if (outcome === 'absent' || outcome === 'kept') {
+            continue;
+          }
         }
         if (now() >= deadline) {
           return {
@@ -626,7 +801,14 @@ export async function withSessionWriteMutex<T>(
     } finally {
       await handle.close().catch(() => undefined);
       if (!wrote) {
-        await unlinkWithRetry(mutexFile).catch(() => undefined);
+        await withReclaimLock(mutexFile, async () => {
+          const current = await readSessionMutexFile(mutexFile);
+          if (current.kind === 'empty' || current.kind === 'corrupt') {
+            await unlinkWithRetry(mutexFile, { maxAttempts: 8, retryDelayMs: 25 }).catch(
+              () => undefined,
+            );
+          }
+        }).catch(() => undefined);
       }
     }
     acquiredRecord = candidate;
@@ -644,6 +826,53 @@ export async function withSessionWriteMutex<T>(
       // 释放子锁时绝不从 finally 抛错掩盖 fn() 的返回值或原始异常。
     }
   }
+}
+
+/**
+ * 获取 `.txn/session-write.lock` 后再次复核项目 `.lock` 仍属于当前 `sessionId` 才执行 `fn`，
+ * 防止排队等待子锁期间 `.lock` 被释放或由 `process` / 其他会话接管后发生并发写入（A-2）。
+ */
+async function runInSessionWriteMutex<T>(
+  root: string,
+  sessionId: string,
+  fn: () => Promise<T>,
+): Promise<Result<T>> {
+  type GuardedOutcome =
+    | { readonly kind: 'ok'; readonly value: T }
+    | { readonly kind: 'rejected'; readonly diagnostics: Diagnostic[] };
+
+  const mutexResult = await withSessionWriteMutex<GuardedOutcome>(
+    root,
+    { sessionId },
+    async (): Promise<GuardedOutcome> => {
+      const recheck = await readLockInfo(root);
+      if (!recheck.ok) {
+        return { kind: 'rejected', diagnostics: recheck.diagnostics };
+      }
+      const current = recheck.value;
+      if (current === null || current.mode !== 'session' || current.sessionId !== sessionId) {
+        return {
+          kind: 'rejected',
+          diagnostics: [
+            lockConflictDiagnostic(
+              lockFilePath(root),
+              current?.pid ?? 0,
+              current?.host ?? 'released',
+            ),
+          ],
+        };
+      }
+      return { kind: 'ok', value: await fn() };
+    },
+  );
+
+  if (!mutexResult.ok) {
+    return { ok: false, diagnostics: mutexResult.diagnostics };
+  }
+  if (mutexResult.value.kind === 'rejected') {
+    return { ok: false, diagnostics: mutexResult.value.diagnostics };
+  }
+  return { ok: true, value: mutexResult.value.value };
 }
 
 /**
@@ -677,7 +906,7 @@ export async function withProjectLock<T>(
       holder.mode === 'session' &&
       holder.sessionId === context.sessionId;
     if (reuseOwnSession && context.sessionId !== undefined) {
-      return withSessionWriteMutex(root, { sessionId: context.sessionId }, fn);
+      return runInSessionWriteMutex(root, context.sessionId, fn);
     }
 
     return {
@@ -705,7 +934,7 @@ export async function withProjectLock<T>(
         winner.mode === 'session' &&
         winner.sessionId === context.sessionId;
       if (reuseWinnerSession && context.sessionId !== undefined) {
-        return withSessionWriteMutex(root, { sessionId: context.sessionId }, fn);
+        return runInSessionWriteMutex(root, context.sessionId, fn);
       }
       return {
         ok: false,
@@ -719,7 +948,7 @@ export async function withProjectLock<T>(
   }
 
   if (mode === 'session' && context.sessionId !== undefined) {
-    return withSessionWriteMutex(root, { sessionId: context.sessionId }, fn);
+    return runInSessionWriteMutex(root, context.sessionId, fn);
   }
 
   let keepLock = false;

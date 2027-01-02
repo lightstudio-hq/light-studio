@@ -1475,4 +1475,29 @@ describe('gitCreateInitialCommit', () => {
       createInitial(repo.root, { ...input, paths: ['a.txt'], expectedBlobs: new Map() }),
     ).rejects.toThrow('a.txt');
   });
+
+  it('A-4：gitCreateInitialCommit 完成后不遗留未取消的 ref Timeout 句柄阻塞进程退出', async () => {
+    const countRefTimeouts = (): number =>
+      process.getActiveResourcesInfo().filter((item) => item === 'Timeout').length;
+
+    const before = countRefTimeouts();
+    for (let i = 0; i < 3; i += 1) {
+      const repo = makeRepo();
+      const { paths, expected } = site(repo.root);
+      const result = await createInitial(repo.root, {
+        message: MESSAGE,
+        paths,
+        expectedBlobs: expected,
+        identity: IDENTITY,
+        env: repo.env,
+        refCommitWaitMs: 60_000,
+      });
+      expect(result.ok).toBe(true);
+    }
+
+    // 放一个微任务/短 tick 周期，确保中止后的定时器句柄彻底从事件循环注销。
+    await new Promise((resolveDelay) => setTimeout(resolveDelay, 20));
+    const after = countRefTimeouts();
+    expect(after).toBeLessThanOrEqual(before);
+  });
 });

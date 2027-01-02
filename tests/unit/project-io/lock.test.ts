@@ -9,7 +9,7 @@
  */
 
 import { existsSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 
@@ -625,5 +625,77 @@ describe('withSessionWriteMutex 与同会话并发写串行化（V-19）', () =>
 
     // 整个过程中项目 .lock 逐字节保持原样（红线 7）。
     expect(await readFile(lockFilePath(root), 'utf8')).toBe(rawProjectLock);
+  });
+
+  it('A-2：排队等待 session-write.lock 期间 .lock 被替换为 process 锁、其他会话锁或被释放时，拒绝执行 fn', async () => {
+    const contextS1 = { appVersion: '0.1.0', mode: 'session' as const, sessionId: 'S-1' };
+
+    for (const scenario of [
+      'replaced-by-process',
+      'replaced-by-other-session',
+      'deleted',
+    ] as const) {
+      const root = await makeTempDir(`lock-toctou-${scenario}`, created);
+      expect((await withProjectLock(root, contextS1, () => resolves('seed'))).ok).toBe(true);
+
+      let w1Entered!: () => void;
+      const w1Started = new Promise<void>((resolvePromise) => {
+        w1Entered = resolvePromise;
+      });
+      let releaseW1!: () => void;
+      const w1Gate = new Promise<void>((resolvePromise) => {
+        releaseW1 = resolvePromise;
+      });
+
+      const w1Task = withProjectLock(root, contextS1, async () => {
+        w1Entered();
+        await w1Gate;
+        return 'w1-done';
+      });
+      await w1Started;
+
+      // W2 在 .lock 仍归属 S-1 时发起调用，通过前置检查后排队等待 session-write.lock。
+      let w2Invoked = false;
+      const w2Task = withProjectLock(root, contextS1, () => {
+        w2Invoked = true;
+        return resolves('w2-must-not-run');
+      });
+
+      // 给 W2 足够时间进入 session-write.lock 轮询排队状态。
+      await new Promise((resolvePromise) => setTimeout(resolvePromise, 60));
+
+      if (scenario === 'replaced-by-process') {
+        await writeLock(root, lockRecord({ pid: 9999, host: 'PROC-HOST', mode: 'process' }));
+      } else if (scenario === 'replaced-by-other-session') {
+        await writeLock(
+          root,
+          lockRecord({ pid: 8888, host: 'OTHER-SESSION', mode: 'session', sessionId: 'S-2' }),
+        );
+      } else {
+        await unlink(lockFilePath(root));
+      }
+
+      releaseW1();
+      expect(await w1Task).toEqual({ ok: true, value: 'w1-done' });
+
+      const w2Result = await w2Task;
+      expect(w2Invoked).toBe(false);
+      expect(w2Result.ok).toBe(false);
+      if (!w2Result.ok) {
+        expect(w2Result.diagnostics[0]?.code).toBe('git.lock_conflict');
+        expect(w2Result.diagnostics[0]?.params['lockPath']).toBe(lockFilePath(root));
+        if (scenario === 'replaced-by-process') {
+          expect(w2Result.diagnostics[0]?.params['holder']).toBe('PROC-HOST');
+          expect(w2Result.diagnostics[0]?.params['pid']).toBe(9999);
+        } else if (scenario === 'replaced-by-other-session') {
+          expect(w2Result.diagnostics[0]?.params['holder']).toBe('OTHER-SESSION');
+          expect(w2Result.diagnostics[0]?.params['pid']).toBe(8888);
+        } else {
+          expect(w2Result.diagnostics[0]?.params['holder']).toBe('released');
+          expect(w2Result.diagnostics[0]?.params['pid']).toBe(0);
+        }
+      }
+      expect(existsSync(sessionWriteMutexPath(root))).toBe(false);
+    }
   });
 });
