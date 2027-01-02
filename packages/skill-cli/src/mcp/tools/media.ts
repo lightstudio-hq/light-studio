@@ -58,7 +58,11 @@ import {
   writeTextAtomic,
 } from '@psb/project-io';
 
-import { commitChanges, ioFailureOf } from '../../commands/content-shared.js';
+import {
+  commitChanges,
+  createDiskRollbackTracker,
+  ioFailureOf,
+} from '../../commands/content-shared.js';
 import {
   renderSingleAssetPublicVariants,
   resolveProjectAssetProtection,
@@ -827,7 +831,22 @@ async function handleCurateMedia(
   }
 
   return redactToolResult(
-    await runWithV2WriteLock(ctx, root, async () => {
+    await runWithV2WriteLock(ctx, root, async (lockedDeps) => {
+      const insidePolicyRes = await readAiPolicy(root, lockedDeps.now);
+      const insideTier = insidePolicyRes.ok ? insidePolicyRes.value.safetyTier : 'tiered';
+      if (shouldStageProposal(insideTier, intentSize)) {
+        return {
+          ok: false,
+          failure: {
+            errorKind: 'precondition',
+            precondition: {
+              reason: 'human-approval-required',
+              path: '.studio/ai-policy.json',
+              safetyTier: insideTier,
+            },
+          },
+        };
+      }
       const innerRev = await checkExpectedRevision(root, expectedRevision);
       if (!innerRev.ok) {
         return { ok: false, failure: innerRev.failure };
@@ -893,6 +912,7 @@ async function handleCurateMedia(
         }
       }
 
+      const rollbackTracker = createDiskRollbackTracker();
       const variantFailures: Array<{ readonly assetId: string; readonly reason: string }> = [];
       if (updatedIds.length > 0) {
         // 旋转发生变化时同步重算双色氛围采样再落盘（P2-04）。
@@ -911,12 +931,19 @@ async function handleCurateMedia(
           }
         }
         try {
+          await rollbackTracker.captureFile(assetsIndexFilePath(root));
           await writeAssetsIndex(root, nextAssets);
         } catch (error) {
+          await rollbackTracker.rollback();
           return { ok: false, failure: ioFailureOf(error) };
         }
         for (const id of rotatedIds) {
           const asset = nextAssets[indexById.get(id)!]!;
+          const variantDir = join(publicDirPath(root), asset.sha256);
+          const existingNames = await readdir(variantDir).catch(() => [] as string[]);
+          for (const name of existingNames) {
+            await rollbackTracker.captureFile(join(variantDir, name)).catch(() => undefined);
+          }
           try {
             await renderSingleAssetPublicVariants(
               root,
@@ -931,6 +958,15 @@ async function handleCurateMedia(
               reason: error instanceof Error ? error.message : String(error),
             });
           }
+          const afterNames = await readdir(variantDir).catch(() => [] as string[]);
+          const beforeSet = new Set(existingNames);
+          for (const name of afterNames) {
+            if (!beforeSet.has(name)) {
+              rollbackTracker.addUndo(async () => {
+                await unlinkWithRetry(join(variantDir, name));
+              });
+            }
+          }
         }
       }
 
@@ -943,6 +979,7 @@ async function handleCurateMedia(
         noCommit,
       });
       if (!committed.ok) {
+        await rollbackTracker.rollback();
         return { ok: false, failure: committed.failure };
       }
 

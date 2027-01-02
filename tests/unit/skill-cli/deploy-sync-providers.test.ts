@@ -79,6 +79,7 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     const alreadyCachedHash = cloudflareAssetHash(firstFile.bytes, firstFile.path);
     const uploadedHashes: string[] = [];
     const deploymentManifests: Record<string, string>[] = [];
+    const deploymentHeadersFiles: File[] = [];
     const rollbackCalledIds: string[] = [];
 
     const mockFetch: typeof fetch = (input, init) => {
@@ -131,6 +132,10 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
             string
           >,
         );
+        const headersPart = form.get('_headers');
+        if (headersPart instanceof File) {
+          deploymentHeadersFiles.push(headersPart);
+        }
         return Promise.resolve(
           new Response(JSON.stringify({ success: true, result: { id: 'dep-v1' } }), {
             status: 200,
@@ -201,6 +206,13 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
     expect(synced.skippedCount).toBe(1);
     expect(uploadedHashes).not.toContain(alreadyCachedHash);
     expect(deploymentManifests).toHaveLength(1);
+    // B-4: _headers 必须作为独立 multipart 文件部件上传，绝不进入静态资产 manifest 或资产分片上传
+    const headersFile = collected.files.find((f) => f.path === '_headers')!;
+    expect(deploymentManifests[0]).not.toHaveProperty('/_headers');
+    expect(uploadedHashes).not.toContain(cloudflareAssetHash(headersFile.bytes, headersFile.path));
+    expect(deploymentHeadersFiles).toHaveLength(1);
+    expect(deploymentHeadersFiles[0]!.name).toBe('_headers');
+    expect(await deploymentHeadersFiles[0]!.text()).toBe(collected.headersText);
 
     const ledgerRes = await readDeployLedger(root);
     expect(ledgerRes.ok).toBe(true);
@@ -1195,5 +1207,85 @@ describe('deploy-sync 三平台全链路离线仿真（计划 / 同步 / 防误�
         { fetchImpl: () => Promise.reject(new Error('should not fetch')) },
       ),
     ).rejects.toThrow(/分支/);
+  });
+
+  it('B-4: Cloudflare Pages /pages/assets/upload 返回 unsuccessful_keys 时立即中止，不调用 upsert-hashes 或创建破损部署', async () => {
+    const { root, ctx } = await createBuiltSite('cf-unsuccessful-keys');
+    let upsertCalled = false;
+    let deployCalled = false;
+
+    const mockFetch: typeof fetch = (input, init) => {
+      const url = urlOf(input);
+      if (url.endsWith('/pages/projects/my-photo-site')) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ success: true, result: { subdomain: 'my-photo-site.pages.dev' } }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/upload-token')) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, result: { jwt: 'cf-jwt-temp' } }), {
+            status: 200,
+          }),
+        );
+      }
+      if (url.endsWith('/pages/assets/check-missing')) {
+        const body = JSON.parse(bodyTextOf(init?.body)) as { hashes: string[] };
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, result: body.hashes }), { status: 200 }),
+        );
+      }
+      if (url.endsWith('/pages/assets/upload')) {
+        const payload = JSON.parse(bodyTextOf(init?.body)) as { key: string }[];
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              success: true,
+              result: { unsuccessful_keys: [payload[0]!.key] },
+            }),
+            { status: 200 },
+          ),
+        );
+      }
+      if (url.endsWith('/pages/assets/upsert-hashes')) {
+        upsertCalled = true;
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, result: true }), { status: 200 }),
+        );
+      }
+      if (url.endsWith('/deployments') && init?.method === 'POST') {
+        deployCalled = true;
+        return Promise.resolve(
+          new Response(JSON.stringify({ success: true, result: { id: 'dep-bad' } }), {
+            status: 200,
+          }),
+        );
+      }
+      return Promise.resolve(new Response('not mocked: ' + url, { status: 404 }));
+    };
+
+    const res = await executeDeploySync(
+      root,
+      ctx,
+      {
+        target: {
+          platform: 'cloudflare-pages',
+          accountId: 'acc-1',
+          projectName: 'my-photo-site',
+          branch: 'main',
+          environment: 'production',
+        },
+        credentials: { apiToken: 'cf_secret_token_fail_upload' },
+      },
+      { fetchImpl: mockFetch, pollIntervalMs: 0, maxPollAttempts: 1, skipLiveVerify: true },
+    );
+
+    expect(res.ok).toBe(false);
+    expect(res.error).toContain('失败文件');
+    expect(res.error).not.toContain('cf_secret_token_fail_upload');
+    expect(upsertCalled).toBe(false);
+    expect(deployCalled).toBe(false);
   });
 });

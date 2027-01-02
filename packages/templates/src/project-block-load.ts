@@ -174,9 +174,14 @@ const FORBIDDEN_HTML_TAGS = new Set([
   'meta',
   'form',
   'template',
+  'set',
+  'animate',
+  'animatetransform',
+  'animatemotion',
+  'mpath',
 ]);
 
-const FORBIDDEN_HTML_ATTRS = new Set(['srcdoc', 'srcset', 'action', 'formaction']);
+const FORBIDDEN_HTML_ATTRS = new Set(['srcdoc', 'srcset', 'imagesrcset', 'action', 'formaction']);
 
 function blockInvalid(
   manifestPath: string,
@@ -322,7 +327,7 @@ function validateHtmlMarkers(html: string): boolean {
 
 interface HtmlNode {
   tagName?: string;
-  attrs?: Array<{ name: string; value: string }>;
+  attrs?: Array<{ name: string; prefix?: string; value: string }>;
   childNodes?: HtmlNode[];
   content?: HtmlNode;
 }
@@ -346,7 +351,10 @@ function validateCustomHtml(
       return;
     }
     for (const attr of node.attrs ?? []) {
-      const name = attr.name.toLowerCase();
+      const name =
+        attr.prefix !== undefined && attr.prefix !== ''
+          ? `${attr.prefix}:${attr.name}`.toLowerCase()
+          : attr.name.toLowerCase();
       if (/^on[a-z]+$/iu.test(name) || FORBIDDEN_HTML_ATTRS.has(name)) {
         failureReason = 'forbidden-html-attr';
         return;
@@ -372,7 +380,8 @@ function validateCustomHtml(
         }
       }
       if (name === 'href' || name === 'xlink:href') {
-        if (hasForbiddenProtocolOrRemoteUrl(attr.value, true)) {
+        const allowSafeExternal = tag === 'a' && name === 'href';
+        if (hasForbiddenProtocolOrRemoteUrl(attr.value, allowSafeExternal)) {
           failureReason = 'unsafe-html-url';
           return;
         }

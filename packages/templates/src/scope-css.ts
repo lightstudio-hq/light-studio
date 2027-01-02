@@ -162,6 +162,21 @@ function rewriteSelectorTree(selector: selectorParser.Selector, instanceId: stri
   return true;
 }
 
+const ARIA_IDREF_ATTRIBUTES = new Set([
+  'aria-activedescendant',
+  'aria-controls',
+  'aria-describedby',
+  'aria-details',
+  'aria-errormessage',
+  'aria-flowto',
+  'aria-labelledby',
+  'aria-owns',
+]);
+
+const IDREF_LIST_ATTRIBUTES = new Set([...ARIA_IDREF_ATTRIBUTES, 'headers']);
+
+const SINGLE_IDREF_ATTRIBUTES = new Set(['id', 'for', 'list']);
+
 function rewriteAttributeSelector(
   attribute: selectorParser.Attribute,
   ids: ReadonlyMap<string, string>,
@@ -170,20 +185,19 @@ function rewriteAttributeSelector(
   const property = decodeCssEscapes(String(attribute.attribute)).toLowerCase();
   if (property === 'data-psb-instance' || property === 'data-psb-root') return false;
   if (attribute.value === undefined || attribute.operator === undefined) return true;
-  const isIdRef =
-    property === 'id' ||
-    property === 'for' ||
-    property === 'list' ||
-    property === 'headers' ||
-    property === 'href' ||
-    property === 'xlink:href' ||
-    property.startsWith('aria-');
-  if (!isIdRef) return true;
 
-  const values =
-    property.startsWith('aria-') || property === 'headers'
-      ? attribute.value.split(/\s+/u)
-      : [attribute.value];
+  const isHrefAttr = property === 'href' || property === 'xlink:href';
+  if (isHrefAttr && !attribute.value.startsWith('#')) {
+    return true;
+  }
+
+  const isListIdRef = IDREF_LIST_ATTRIBUTES.has(property);
+  const isSingleIdRef = SINGLE_IDREF_ATTRIBUTES.has(property) || isHrefAttr;
+  if (!isListIdRef && !isSingleIdRef) {
+    return true;
+  }
+
+  const values = isListIdRef ? attribute.value.trim().split(/\s+/u) : [attribute.value];
   const rewritten: string[] = [];
   for (const value of values) {
     const fragment = value.startsWith('#');
@@ -197,10 +211,7 @@ function rewriteAttributeSelector(
     if (replacement === undefined) return false;
     rewritten.push(fragment ? `#${replacement}` : replacement);
   }
-  attribute.value = rewritten.join(
-    property.startsWith('aria-') || property === 'headers' ? ' ' : '',
-  );
-  attribute.quoted = true;
+  attribute.setValue(rewritten.join(isListIdRef ? ' ' : ''), { quoteMark: '"' });
   return true;
 }
 

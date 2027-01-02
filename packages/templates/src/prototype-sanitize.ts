@@ -28,9 +28,21 @@ const FORBIDDEN_ELEMENTS = new Set([
   'form',
   'noscript',
   'template',
+  'set',
+  'animate',
+  'animatetransform',
+  'animatemotion',
+  'mpath',
 ]);
 
-const FORBIDDEN_ATTRS = new Set(['srcdoc', 'formaction', 'action']);
+const FORBIDDEN_ATTRS = new Set([
+  'srcdoc',
+  'formaction',
+  'action',
+  'srcset',
+  'imagesrcset',
+  'ping',
+]);
 
 const URL_ATTRS = new Set(['href', 'src', 'xlink:href', 'poster', 'data', 'background']);
 
@@ -65,7 +77,12 @@ function isSafeLoopbackHttpUrl(raw: string): boolean {
   }
 }
 
-function isSafeAttrUrl(attrName: string, rawValue: string, allowSvgDataUri: boolean): boolean {
+function isSafeAttrUrl(
+  tagName: string,
+  attrName: string,
+  rawValue: string,
+  allowSvgDataUri: boolean,
+): boolean {
   const trimmed = rawValue.trim();
   if (trimmed === '' || trimmed.startsWith('#')) {
     return true;
@@ -75,7 +92,7 @@ function isSafeAttrUrl(attrName: string, rawValue: string, allowSvgDataUri: bool
     return false;
   }
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(compact)) {
-    if (attrName === 'href') {
+    if (tagName === 'a' && attrName === 'href') {
       return /^(?:https?|mailto|tel):/iu.test(compact);
     }
     if (attrName === 'src' || attrName === 'poster') {
@@ -109,11 +126,14 @@ function sanitizeNodeChildren(parent: { childNodes?: HtmlNode[] }, allowSvgDataU
       }
       if (Array.isArray(elem.attrs)) {
         elem.attrs = elem.attrs.flatMap((attr) => {
-          const name = attr.name.toLowerCase();
+          const name =
+            attr.prefix !== undefined && attr.prefix !== ''
+              ? `${attr.prefix}:${attr.name}`.toLowerCase()
+              : attr.name.toLowerCase();
           if (name.startsWith('on') || FORBIDDEN_ATTRS.has(name)) {
             return [];
           }
-          if (URL_ATTRS.has(name) && !isSafeAttrUrl(name, attr.value, allowSvgDataUri)) {
+          if (URL_ATTRS.has(name) && !isSafeAttrUrl(tag, name, attr.value, allowSvgDataUri)) {
             return [];
           }
           if (name === 'style') {
@@ -151,7 +171,13 @@ export function scanPrototypeHtmlTags(html: string): readonly ScannedHtmlTag[] {
     if ('tagName' in node) {
       tags.push({
         tagName: node.tagName.toLowerCase(),
-        attrs: (node.attrs ?? []).map((attr) => ({ name: attr.name, value: attr.value })),
+        attrs: (node.attrs ?? []).map((attr) => ({
+          name:
+            attr.prefix !== undefined && attr.prefix !== ''
+              ? `${attr.prefix}:${attr.name}`
+              : attr.name,
+          value: attr.value,
+        })),
         line: node.sourceCodeLocation?.startLine ?? 1,
       });
       if (node.tagName.toLowerCase() === 'template' && 'content' in node) {
@@ -325,16 +351,92 @@ function stripCssAtImports(css: string): string {
   return out;
 }
 
-function extractCssFunctionRawArg(inner: string): string {
-  const trimmed = inner.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1);
+function readCssQuotedStringChecked(
+  css: string,
+  start: number,
+): { readonly end: number; readonly closed: boolean } {
+  const quote = css[start]!;
+  let i = start + 1;
+  while (i < css.length) {
+    const ch = css[i]!;
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return { end: i + 1, closed: true };
+    }
+    i += 1;
+  }
+  return { end: css.length, closed: false };
+}
+
+function stripCssCommentsForUrlArg(inner: string): string | null {
+  let out = '';
+  let i = 0;
+  while (i < inner.length) {
+    const ch = inner[i]!;
+    if (ch === '"' || ch === "'") {
+      const { end, closed } = readCssQuotedStringChecked(inner, i);
+      if (!closed) {
+        return null;
+      }
+      out += inner.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '/' && inner[i + 1] === '*') {
+      const close = inner.indexOf('*/', i + 2);
+      if (close === -1) {
+        return null;
+      }
+      i = close + 2;
+      continue;
+    }
+    if (ch === '\\') {
+      const end = Math.min(i + 2, inner.length);
+      out += inner.slice(i, end);
+      i = end;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function extractCssFunctionRawArg(inner: string): string | null {
+  const uncommented = stripCssCommentsForUrlArg(inner);
+  if (uncommented === null) {
+    return null;
+  }
+  const trimmed = uncommented.trim();
+  if (trimmed === '') {
+    return '';
+  }
+  if (trimmed.startsWith('"') || trimmed.startsWith("'")) {
+    const { end, closed } = readCssQuotedStringChecked(trimmed, 0);
+    if (!closed || trimmed.slice(end).trim() !== '') {
+      return null;
+    }
+    return trimmed.slice(1, end - 1);
+  }
+  // Unquoted url(...) token must not contain unescaped quotes or whitespace.
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i]!;
+    if (ch === '\\') {
+      i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || /\s/u.test(ch)) {
+      return null;
+    }
   }
   return trimmed;
+}
+
+function isSafeExtractedCssUrl(rawValue: string | null): boolean {
+  return rawValue !== null && isSafeSanitizedCssUrl(rawValue);
 }
 
 function hasUnsafeUrlInImageFunction(argsCss: string): boolean {
@@ -342,8 +444,11 @@ function hasUnsafeUrlInImageFunction(argsCss: string): boolean {
   while (i < argsCss.length) {
     const ch = argsCss[i]!;
     if (ch === '"' || ch === "'") {
-      const end = readCssQuotedString(argsCss, i);
-      const inner = argsCss.slice(i + 1, end > i + 1 && argsCss[end - 1] === ch ? end - 1 : end);
+      const { end, closed } = readCssQuotedStringChecked(argsCss, i);
+      if (!closed) {
+        return true;
+      }
+      const inner = argsCss.slice(i + 1, end - 1);
       if (!isSafeSanitizedCssUrl(inner)) {
         return true;
       }
@@ -362,7 +467,7 @@ function hasUnsafeUrlInImageFunction(argsCss: string): boolean {
         const hasClose = closeEnd > identEnd + 1 && argsCss[closeEnd - 1] === ')';
         const inner = argsCss.slice(identEnd + 1, hasClose ? closeEnd - 1 : closeEnd);
         if (decodedName === 'url') {
-          if (!isSafeSanitizedCssUrl(extractCssFunctionRawArg(inner))) {
+          if (!isSafeExtractedCssUrl(extractCssFunctionRawArg(inner))) {
             return true;
           }
         } else if (IMAGE_URL_FUNCTIONS.has(decodedName) && hasUnsafeUrlInImageFunction(inner)) {
@@ -407,7 +512,7 @@ function sanitizeCssUrlFunctions(css: string): string {
         const hasClose = closeEnd > identEnd + 1 && css[closeEnd - 1] === ')';
         const inner = css.slice(identEnd + 1, hasClose ? closeEnd - 1 : closeEnd);
         if (decodedName === 'url') {
-          out += isSafeSanitizedCssUrl(extractCssFunctionRawArg(inner))
+          out += isSafeExtractedCssUrl(extractCssFunctionRawArg(inner))
             ? css.slice(i, closeEnd)
             : 'none';
           i = closeEnd;
@@ -444,11 +549,23 @@ function escapeStyleCloseTag(css: string): string {
   );
 }
 
+function stripCssAtImportsFixedPoint(css: string): string {
+  let current = css;
+  for (let pass = 0; pass < 8; pass += 1) {
+    const next = stripCssAtImports(current);
+    if (next === current) {
+      return next;
+    }
+    current = next;
+  }
+  return current;
+}
+
 /**
- * 清洗即将内联进 `<style>` 标签的原型 CSS：转义 `</style` 并拦截（含反斜杠转义后的）
- * 外网 `url(...)`、`image-set(...)` / `-webkit-image-set(...)` / `image(...)` / `src(...)` 与 `@import`，
- * 同时保留引号内的转义字符（如 `content:"\""`）。
+ * 清洗即将内联进 `<style>` 标签的原型 CSS：依次清除（含嵌套与反斜杠转义的）`@import`、
+ * 拦截外网或畸形 `url(...)` / `image-set(...)` / `-webkit-image-set(...)` / `image(...)` / `src(...)`，
+ * 最后统一转义 `</style`，同时保留引号内的转义字符（如 `content:"\""`）。
  */
 export function sanitizePrototypeCss(css: string): string {
-  return sanitizeCssUrlFunctions(stripCssAtImports(escapeStyleCloseTag(css)));
+  return escapeStyleCloseTag(sanitizeCssUrlFunctions(stripCssAtImportsFixedPoint(css)));
 }

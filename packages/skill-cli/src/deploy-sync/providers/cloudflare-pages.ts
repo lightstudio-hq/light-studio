@@ -25,6 +25,11 @@ const DEFAULT_CF_API = 'https://api.cloudflare.com/client/v4';
 const CHECK_MISSING_BATCH = 1000;
 const UPLOAD_MAX_BATCH_BYTES = 20 * 1024 * 1024;
 const UPLOAD_MAX_BATCH_COUNT = 200;
+const CF_PAGES_CONTROL_FILES = new Set(['_headers', '_redirects', '_routes.json']);
+
+function isCloudflareControlFile(file: DeployBundleFile): boolean {
+  return CF_PAGES_CONTROL_FILES.has(file.path);
+}
 
 export interface CloudflareProviderOptions {
   readonly fetchImpl?: typeof fetch;
@@ -266,6 +271,8 @@ async function getUploadJwtAndMissing(
   readonly manifest: Record<string, string>;
   readonly hashByPath: Map<string, string>;
   readonly missingHashes: Set<string>;
+  readonly assetFiles: readonly DeployBundleFile[];
+  readonly controlFiles: readonly DeployBundleFile[];
 }> {
   const fetchImpl = options.fetchImpl ?? fetch;
   const apiBase = (options.apiBaseUrl ?? DEFAULT_CF_API).replace(/\/+$/u, '');
@@ -304,8 +311,15 @@ async function getUploadJwtAndMissing(
   const hashByPath = new Map<string, string>();
   const uniqueHashes: string[] = [];
   const seen = new Set<string>();
+  const assetFiles: DeployBundleFile[] = [];
+  const controlFiles: DeployBundleFile[] = [];
 
   for (const file of files) {
+    if (isCloudflareControlFile(file)) {
+      controlFiles.push(file);
+      continue;
+    }
+    assetFiles.push(file);
     const h = cloudflareAssetHash(file.bytes, file.path);
     const manifestKey = `/${file.path}`;
     manifest[manifestKey] = h;
@@ -342,6 +356,8 @@ async function getUploadJwtAndMissing(
     manifest,
     hashByPath,
     missingHashes,
+    assetFiles,
+    controlFiles,
   };
 }
 
@@ -362,22 +378,21 @@ export async function planCloudflarePages(
     throw new Error(blocking.message);
   }
 
-  const { resolvedUrl, hashByPath, missingHashes } = await getUploadJwtAndMissing(
-    target,
-    creds,
-    collected.files,
-    options,
-  );
+  const { resolvedUrl, hashByPath, missingHashes, assetFiles, controlFiles } =
+    await getUploadJwtAndMissing(target, creds, collected.files, options);
 
   const added: string[] = [];
   let unchangedCount = 0;
-  for (const file of collected.files) {
+  for (const file of assetFiles) {
     const h = hashByPath.get(file.path)!;
     if (missingHashes.has(h)) {
       added.push(file.path);
     } else {
       unchangedCount += 1;
     }
+  }
+  for (const file of controlFiles) {
+    added.push(file.path);
   }
 
   return {
@@ -475,7 +490,7 @@ export async function syncCloudflarePages(
   }
 
   onProgress?.({ phase: 'diff', done: 0, total: collected.files.length });
-  const { uploadJwt, resolvedUrl, manifest, hashByPath, missingHashes } =
+  const { uploadJwt, resolvedUrl, manifest, hashByPath, missingHashes, assetFiles, controlFiles } =
     await getUploadJwtAndMissing(target, creds, collected.files, options);
   const allSecrets = [...secrets, uploadJwt];
 
@@ -483,7 +498,7 @@ export async function syncCloudflarePages(
   const uploadedSeen = new Set<string>();
   let skippedCount = 0;
 
-  for (const file of collected.files) {
+  for (const file of assetFiles) {
     const h = hashByPath.get(file.path)!;
     if (missingHashes.has(h)) {
       if (!uploadedSeen.has(h)) {
@@ -524,7 +539,9 @@ export async function syncCloudflarePages(
         batchBytes += entryBytes;
         index += 1;
       }
-      await cfJson(
+      const uploadResult = await cfJson<
+        boolean | { readonly unsuccessful_keys?: readonly string[] } | null
+      >(
         fetchImpl,
         `${apiBase}/pages/assets/upload`,
         uploadJwt,
@@ -535,6 +552,20 @@ export async function syncCloudflarePages(
         },
         retryOptsOf(options),
       );
+      if (
+        uploadResult !== null &&
+        typeof uploadResult === 'object' &&
+        Array.isArray(uploadResult.unsuccessful_keys) &&
+        uploadResult.unsuccessful_keys.length > 0
+      ) {
+        const sample = uploadResult.unsuccessful_keys
+          .slice(0, 3)
+          .map((key) => sanitizeSecretText(String(key), allSecrets))
+          .join(', ');
+        throw new Error(
+          `Cloudflare Pages 资源上传存在 ${String(uploadResult.unsuccessful_keys.length)} 个失败文件（示例：${sample}），已中止创建部署。`,
+        );
+      }
       uploadedBytesDone += payload.length;
       onProgress?.({
         phase: 'upload',
@@ -562,6 +593,14 @@ export async function syncCloudflarePages(
   onProgress?.({ phase: 'poll', done: 0, total: 1 });
   const form = new FormData();
   form.set('manifest', JSON.stringify(manifest));
+  for (const controlFile of controlFiles) {
+    form.set(
+      controlFile.path,
+      new File([new Uint8Array(controlFile.bytes)], controlFile.path, {
+        type: controlFile.contentType,
+      }),
+    );
+  }
   const trimmedBranch = target.branch.trim();
   if (trimmedBranch !== '') {
     form.set('branch', trimmedBranch);
@@ -605,7 +644,7 @@ export async function syncCloudflarePages(
   return {
     url: finalUrl,
     remoteDeploymentId: deploymentId,
-    uploadedCount: toUpload.length,
+    uploadedCount: toUpload.length + controlFiles.length,
     deletedCount: 0,
     skippedCount,
     filesCount: collected.files.length,

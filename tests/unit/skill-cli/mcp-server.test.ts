@@ -858,6 +858,43 @@ describe('psb mcp 真实流与子进程 stdio 端到端', () => {
     expect(() => bodyParser.push('Content-Length: 64\r\n\r\n')).toThrow(/payload exceeded/u);
   });
 
+  it('B-7: JsonRpcFrameParser 支持 Content-Type 先于 Content-Length（含分片与 LF）并拒绝畸形/冲突 Content-Length 头', () => {
+    const body = JSON.stringify({ jsonrpc: '2.0', id: 77, method: 'ping' });
+    const byteLen = Buffer.byteLength(body, 'utf8');
+
+    // 1. Content-Type 在前 + CRLF + 逐块分片
+    const parser1 = new JsonRpcFrameParser();
+    const rawCrlf = `Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: ${String(byteLen)}\r\n\r\n${body}`;
+    const collected: Array<{ readonly raw: string; readonly mode: string }> = [];
+    for (let i = 0; i < rawCrlf.length; i += 7) {
+      collected.push(...parser1.push(rawCrlf.slice(i, i + 7)));
+    }
+    expect(collected).toHaveLength(1);
+    expect(collected[0]?.mode).toBe('content-length');
+    expect(JSON.parse(collected[0]!.raw)).toEqual({ jsonrpc: '2.0', id: 77, method: 'ping' });
+
+    // 2. Content-Type 在前 + LF 分隔
+    const parser2 = new JsonRpcFrameParser();
+    const rawLf = `Content-Type: application/vscode-jsonrpc; charset=utf-8\nContent-Length: ${String(byteLen)}\n\n${body}`;
+    const lfFrames = parser2.push(rawLf);
+    expect(lfFrames).toHaveLength(1);
+    expect(lfFrames[0]?.mode).toBe('content-length');
+    expect(JSON.parse(lfFrames[0]!.raw)).toEqual({ jsonrpc: '2.0', id: 77, method: 'ping' });
+
+    // 3. 尾部垃圾值、冲突重复 Content-Length 与缺失 Content-Length 均显式拒绝
+    expect(() => new JsonRpcFrameParser().push(`Content-Length: 10junk\r\n\r\n${body}`)).toThrow(
+      /Invalid Content-Length/u,
+    );
+    expect(() =>
+      new JsonRpcFrameParser().push(
+        `Content-Length: ${String(byteLen)}\r\nContent-Length: ${String(byteLen + 1)}\r\n\r\n${body}`,
+      ),
+    ).toThrow(/Conflicting duplicate Content-Length/u);
+    expect(() =>
+      new JsonRpcFrameParser().push(`Content-Type: application/json\r\n\r\n${body}`),
+    ).toThrow(/Missing Content-Length/u);
+  });
+
   it('AMP-08: runMcpStdio 限制待处理队列上限并执行 stdin 暂停/恢复与过载错误响应', async () => {
     const root = await createV2Site('mcp-backpressure');
     const stdin = new PassThrough();

@@ -65,7 +65,7 @@ interface HtmlNode {
   nodeName?: string;
   namespaceURI?: string;
   parentNode?: HtmlNode | null;
-  attrs?: Array<{ name: string; value: string }>;
+  attrs?: Array<{ name: string; prefix?: string; value: string }>;
   childNodes?: HtmlNode[];
   content?: HtmlNode;
   value?: string;
@@ -1059,9 +1059,22 @@ export function prepareBlockMarkup(
       (node.attrs ??= []).push({ name: 'data-psb-content-main', value: '' });
     }
     if (
-      ['iframe', 'object', 'embed', 'base', 'link', 'meta', 'form', 'script', 'style'].includes(
-        node.tagName ?? '',
-      )
+      [
+        'iframe',
+        'object',
+        'embed',
+        'base',
+        'link',
+        'meta',
+        'form',
+        'script',
+        'style',
+        'set',
+        'animate',
+        'animatetransform',
+        'animatemotion',
+        'mpath',
+      ].includes((node.tagName ?? '').toLowerCase())
     )
       failed = true;
     const nodeAttrs = node.attrs;
@@ -1110,22 +1123,24 @@ export function prepareBlockMarkup(
       } else if (attribute.value.includes(itemImagePrefix)) {
         attribute.value = restoreItemImageTokens(attribute.value);
       }
+      const attrFullName =
+        attribute.prefix !== undefined && attribute.prefix !== ''
+          ? `${attribute.prefix}:${attribute.name}`.toLowerCase()
+          : attribute.name.toLowerCase();
       if (
-        attribute.name.startsWith('on') ||
-        ['srcdoc', 'srcset', 'action', 'formaction'].includes(attribute.name)
+        attrFullName.startsWith('on') ||
+        ['srcdoc', 'srcset', 'imagesrcset', 'action', 'formaction'].includes(attrFullName)
       )
         failed = true;
-      if (['src', 'poster'].includes(attribute.name)) attribute.value = rewriteUrl(attribute.value);
-      if (attribute.name === 'href' || attribute.name === 'xlink:href') {
-        if (attribute.value === '' && node.tagName === 'a') {
+      if (['src', 'poster'].includes(attrFullName)) attribute.value = rewriteUrl(attribute.value);
+      if (attrFullName === 'href' || attrFullName === 'xlink:href') {
+        if (attribute.value === '' && node.tagName === 'a' && attrFullName === 'href') {
           attribute.name = 'data-psb-no-link';
         } else if (!attribute.value.startsWith('#')) {
           const stripped = stripControlAndWhitespace(attribute.value);
           if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(stripped)) {
             const allowStaticExternalAnchor =
-              node.tagName === 'a' &&
-              attribute.name === 'href' &&
-              isSafeExternalUrl(attribute.value);
+              node.tagName === 'a' && attrFullName === 'href' && isSafeExternalUrl(attribute.value);
             if (
               !isSafeExternalUrl(attribute.value) ||
               (!allowStaticExternalAnchor &&

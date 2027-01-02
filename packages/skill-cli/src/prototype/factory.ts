@@ -8,6 +8,7 @@
  * 5. `cloneBlockToPrototype`：从官方或项目已有板块复制 HTML/CSS/JS 与示例数据到原型沙盒用于二次定制。
  */
 
+import { lstat, rmdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import {
@@ -22,10 +23,13 @@ import {
   type PageV2,
 } from '@psb/core-schema';
 import {
+  blocksDirPath,
   deletePrototype,
+  isPathWithinRoot,
   isProjectRoot,
   isValidPrototypeId,
   listPrototypes,
+  projectBlockDirPath,
   readAiPolicy,
   readPageDocument,
   readPageDocuments,
@@ -52,6 +56,7 @@ import {
   sanitizePrototypeFragmentHtml,
   scanPrototypeHtmlTags,
   validateCustomBlockScript,
+  validateRelativePath,
   type BlockInput,
   type BlockManifest,
   type ParamsNode,
@@ -62,6 +67,7 @@ import { collectOfficialBlockIds, createNodeResourceSource } from '../block-sour
 import {
   cliSourceWriteGate,
   commitChanges,
+  createDiskRollbackTracker,
   ioFailureOf,
   pendingHistoryGate,
 } from '../commands/content-shared.js';
@@ -73,7 +79,11 @@ import {
   type CliFailure,
 } from '../errors.js';
 import { withWriteLock } from '../lock.js';
-import { stageProposal, writeStagedBlockFilesToDisk } from '../proposal-engine.js';
+import {
+  stageProposal,
+  validateProposalOverlay,
+  writeStagedBlockFilesToDisk,
+} from '../proposal-engine.js';
 import type { KernelDeps } from '../types.js';
 import { resolveVisualCaptureProvider } from '../visual-audit/capture.js';
 import { buildThumbViewportSpec, evaluateVisualAudit } from '../visual-audit/metrics.js';
@@ -109,9 +119,15 @@ const FORBIDDEN_HTML_TAGS = new Set([
   'link',
   'meta',
   'form',
+  'template',
+  'set',
+  'animate',
+  'animatetransform',
+  'animatemotion',
+  'mpath',
 ]);
 
-const FORBIDDEN_HTML_ATTRS = new Set(['srcdoc', 'srcset', 'action', 'formaction']);
+const FORBIDDEN_HTML_ATTRS = new Set(['srcdoc', 'srcset', 'imagesrcset', 'action', 'formaction']);
 
 const COLOR_LITERAL_RE =
   /(?:#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})\b|\b(?:rgba?|hsla?)\s*\()/iu;
@@ -1099,9 +1115,22 @@ export async function checkPrototype(
             line: tag.line,
           });
         }
+        if (attrName === 'ping') {
+          const tokens = attr.value.trim().split(/\s+/u).filter(Boolean);
+          if (tokens.some((token) => hasForbiddenHtmlUrl(token, false))) {
+            issues.push({
+              source: 'html',
+              code: 'html.unsafe_url',
+              severity: 'error',
+              message: `禁止外链或危险协议资源：${attr.value}`,
+              file: 'fragment.html',
+              line: tag.line,
+            });
+          }
+        }
         if (
           (attrName === 'href' || attrName === 'xlink:href') &&
-          hasForbiddenHtmlUrl(attr.value, true)
+          hasForbiddenHtmlUrl(attr.value, tag.tagName === 'a' && attrName === 'href')
         ) {
           issues.push({
             source: 'html',
@@ -1804,14 +1833,20 @@ export async function promotePrototype(
     return { ok: false, failure: diagnosticsError(memLoaded.diagnostics) };
   }
 
-  let targetPageUpdate: { readonly page: PageV2; readonly body: string } | undefined;
-  if (input.addToPageId !== undefined && input.addToPageId.trim() !== '') {
-    const requestedPageId = input.addToPageId.trim();
+  const requestedPageId =
+    input.addToPageId !== undefined && input.addToPageId.trim() !== ''
+      ? input.addToPageId.trim()
+      : undefined;
+  const targetDir = `blocks/${blockId}/${version}`;
+
+  const resolveTargetPageUpdate = async (
+    pageId: string,
+  ): Promise<PrototypeFactoryResult<{ readonly page: PageV2; readonly body: string }>> => {
     let pageDoc: Awaited<ReturnType<typeof readPageDocument>> | undefined;
     try {
-      pageDoc = await readPageDocument(root, requestedPageId);
+      pageDoc = await readPageDocument(root, pageId);
     } catch {
-      if (requestedPageId === 'home') {
+      if (pageId === 'home') {
         const allPages = await readPageDocuments(root).catch(() => []);
         const homeEntry = allPages.find(
           (entry) => entry.kind === 'v2' && entry.value.kind === 'home',
@@ -1824,7 +1859,7 @@ export async function promotePrototype(
     if (pageDoc === undefined) {
       return {
         ok: false,
-        failure: preconditionError('not-found', `content/pages/${requestedPageId}.md`),
+        failure: preconditionError('not-found', `content/pages/${pageId}.md`),
       };
     }
     if (pageDoc.kind !== 'v2') {
@@ -1846,6 +1881,23 @@ export async function promotePrototype(
         workspace.manifest.title,
       ),
     };
+    if (!targetPageKinds.includes(pageDoc.value.kind)) {
+      return {
+        ok: false,
+        failure: diagnosticsError([
+          {
+            code: 'block.incompatible',
+            severity: 'error',
+            params: {
+              blockId,
+              instanceId: newBlock.instanceId,
+              reason: 'page-kind',
+            },
+            target: { kind: 'page', id: pageDoc.value.id },
+          },
+        ]),
+      };
+    }
     const nextPageCandidate: PageV2 = {
       ...pageDoc.value,
       layout: {
@@ -1867,10 +1919,46 @@ export async function promotePrototype(
         ),
       };
     }
-    targetPageUpdate = { page: parsedPage.data, body: pageDoc.body };
+    return { ok: true, value: { page: parsedPage.data, body: pageDoc.body } };
+  };
+
+  const makePromoteProposalItem = (
+    pageUpdate: { readonly page: PageV2; readonly body: string } | undefined,
+  ) => ({
+    id: `promote-${blockId}`,
+    title: `升格自定义板块 ${blockId}`,
+    meta: targetDir,
+    operation: 'promote-block' as const,
+    targetKind: 'block' as const,
+    targetId: blockId,
+    targetPath: `${targetDir}/block.json`,
+    risk: 'high' as const,
+    patch: {
+      protoId: input.protoId,
+      blockId,
+      version,
+      blockFiles: filesPayload,
+      ...(pageUpdate === undefined ? {} : { page: pageUpdate.page, body: pageUpdate.body }),
+    },
+  });
+
+  let targetPageUpdate: { readonly page: PageV2; readonly body: string } | undefined;
+  if (requestedPageId !== undefined) {
+    const resolvedPage = await resolveTargetPageUpdate(requestedPageId);
+    if (!resolvedPage.ok) {
+      return resolvedPage;
+    }
+    targetPageUpdate = resolvedPage.value;
+    const preOverlay = await validateProposalOverlay(
+      root,
+      [makePromoteProposalItem(targetPageUpdate)],
+      deps,
+    );
+    if (!preOverlay.ok) {
+      return { ok: false, failure: preOverlay.failure };
+    }
   }
 
-  const targetDir = `blocks/${blockId}/${version}`;
   const digests: Record<string, string> = {
     'block.json': computeFileSha256(encoder.encode(blockJsonText)),
     'index.html': htmlSha,
@@ -1908,35 +1996,13 @@ export async function promotePrototype(
   const safetyTier = policyRes.ok ? policyRes.value.safetyTier : 'tiered';
 
   if (safetyTier !== 'auto') {
-    const patchPayload: Record<string, unknown> = {
-      protoId: input.protoId,
-      blockId,
-      version,
-      blockFiles: filesPayload,
-      ...(targetPageUpdate === undefined
-        ? {}
-        : { page: targetPageUpdate.page, body: targetPageUpdate.body }),
-    };
-
     const staged = await stageProposal(
       root,
       {
         title: `转正组件 ${workspace.manifest.title}`,
         summary: `${targetDir}（来自原型 ${input.protoId}）`,
         safetyTier,
-        items: [
-          {
-            id: `promote-${blockId}`,
-            title: `升格自定义板块 ${blockId}`,
-            meta: targetDir,
-            operation: 'promote-block',
-            targetKind: 'block',
-            targetId: blockId,
-            targetPath: `${targetDir}/block.json`,
-            risk: 'high',
-            patch: patchPayload,
-          },
-        ],
+        items: [makePromoteProposalItem(targetPageUpdate)],
       },
       deps,
     );
@@ -1974,7 +2040,7 @@ export async function promotePrototype(
     };
   }
 
-  // safetyTier === 'auto': 持写锁原子落盘 + 验证 + 提交 + 更新原型状态为 'promoted'
+  // safetyTier === 'auto': 持写锁复查策略与页面 + 原子落盘回滚保护 + 提交 + 更新原型状态为 'promoted'
   const locked = await withWriteLock(
     root,
     {
@@ -1984,7 +2050,12 @@ export async function promotePrototype(
         : { sessionId: input.sessionId }),
     },
     { waitSeconds: 0, purpose: 'block-project' },
-    async (): Promise<PrototypeFactoryResult<{ readonly commitId: string | null }>> => {
+    async (): Promise<
+      PrototypeFactoryResult<{
+        readonly commitId: string | null;
+        readonly addedToPageId?: string;
+      }>
+    > => {
       const sourceGate = await cliSourceWriteGate(root);
       if (sourceGate !== null) {
         return { ok: false, failure: sourceGate };
@@ -1993,21 +2064,103 @@ export async function promotePrototype(
       if (pendingGate !== null) {
         return { ok: false, failure: pendingGate };
       }
+      const insidePolicyRes = await readAiPolicy(root, deps.now);
+      const insideTier = insidePolicyRes.ok ? insidePolicyRes.value.safetyTier : 'tiered';
+      if (insideTier !== 'auto') {
+        return {
+          ok: false,
+          failure: {
+            errorKind: 'precondition',
+            precondition: {
+              reason: 'human-approval-required',
+              path: '.studio/ai-policy.json',
+            },
+          },
+        };
+      }
+
+      let lockedPageUpdate: { readonly page: PageV2; readonly body: string } | undefined;
+      if (requestedPageId !== undefined) {
+        const freshPage = await resolveTargetPageUpdate(requestedPageId);
+        if (!freshPage.ok) {
+          return freshPage;
+        }
+        lockedPageUpdate = freshPage.value;
+        const lockedOverlay = await validateProposalOverlay(
+          root,
+          [makePromoteProposalItem(lockedPageUpdate)],
+          deps,
+        );
+        if (!lockedOverlay.ok) {
+          return { ok: false, failure: lockedOverlay.failure };
+        }
+      }
+
+      const tracker = createDiskRollbackTracker();
+      const blocksRoot = blocksDirPath(root);
+      const blockDir = projectBlockDirPath(root, blockId);
+      const versionDir = projectBlockDirPath(root, blockId, version);
+      const ancestorDirs = [blocksRoot, blockDir, versionDir] as const;
+      for (const ancestor of ancestorDirs) {
+        const ancestorStat = await lstat(ancestor).catch(() => null);
+        if (ancestorStat !== null && ancestorStat.isSymbolicLink()) {
+          return { ok: false, failure: preconditionError('invalid-state', targetDir) };
+        }
+        if (ancestorStat === null) {
+          tracker.addUndo(async () => {
+            await rmdir(ancestor).catch(() => undefined);
+          });
+        }
+      }
+
+      for (const [name, content] of Object.entries(filesPayload)) {
+        if (content === undefined) {
+          continue;
+        }
+        const candidatePath = join(versionDir, name);
+        if (validateRelativePath(name) !== null || !isPathWithinRoot(versionDir, candidatePath)) {
+          return {
+            ok: false,
+            failure: preconditionError('invalid-state', `${targetDir}/${name}`),
+          };
+        }
+        const fileStat = await lstat(candidatePath).catch(() => null);
+        if (fileStat !== null && fileStat.isSymbolicLink()) {
+          return {
+            ok: false,
+            failure: preconditionError('invalid-state', `${targetDir}/${name}`),
+          };
+        }
+        try {
+          await tracker.captureFile(candidatePath);
+        } catch (error) {
+          return { ok: false, failure: ioFailureOf(error) };
+        }
+      }
+
+      if (lockedPageUpdate !== undefined) {
+        try {
+          await tracker.captureFile(join(root, `content/pages/${lockedPageUpdate.page.id}.md`));
+        } catch (error) {
+          return { ok: false, failure: ioFailureOf(error) };
+        }
+      }
 
       let touchedPaths: string[];
       try {
         touchedPaths = [
           ...(await writeStagedBlockFilesToDisk(root, blockId, version, filesPayload)),
         ];
-        if (targetPageUpdate !== undefined) {
-          const pageRel = `content/pages/${targetPageUpdate.page.id}.md`;
+        if (lockedPageUpdate !== undefined) {
+          const pageRel = `content/pages/${lockedPageUpdate.page.id}.md`;
           await writeTextAtomic(
             join(root, pageRel),
-            writeFrontMatter(targetPageUpdate.page, targetPageUpdate.body),
+            writeFrontMatter(lockedPageUpdate.page, lockedPageUpdate.body),
           );
           touchedPaths.push(pageRel);
         }
       } catch (error) {
+        await tracker.rollback();
         return { ok: false, failure: ioFailureOf(error) };
       }
 
@@ -2024,9 +2177,16 @@ export async function promotePrototype(
         noCommit: input.noCommit === true,
       });
       if (!committed.ok) {
+        await tracker.rollback();
         return { ok: false, failure: committed.failure };
       }
-      return { ok: true, value: { commitId: committed.commitId } };
+      return {
+        ok: true,
+        value: {
+          commitId: committed.commitId,
+          ...(lockedPageUpdate === undefined ? {} : { addedToPageId: lockedPageUpdate.page.id }),
+        },
+      };
     },
   );
 
@@ -2049,6 +2209,7 @@ export async function promotePrototype(
     },
   });
 
+  const finalAddedPageId = locked.value.value.addedToPageId ?? targetPageUpdate?.page.id;
   return {
     ok: true,
     value: {
@@ -2062,7 +2223,7 @@ export async function promotePrototype(
       digests,
       manifestDigest,
       checkReport,
-      ...(targetPageUpdate === undefined ? {} : { addedToPageId: targetPageUpdate.page.id }),
+      ...(finalAddedPageId === undefined ? {} : { addedToPageId: finalAddedPageId }),
       ...(locked.value.value.commitId === null ? {} : { commitId: locked.value.value.commitId }),
     },
   };

@@ -197,4 +197,66 @@ describe('scopeCss', () => {
     });
     expect(fontFace.ok).toBe(false);
   });
+
+  it('B-5: 放行非 ID 的 aria-* 状态选择器与非锚点 href 选择器，同时继续隔离 IDREF 与 #fragment 选择器', () => {
+    const css = [
+      'button[aria-expanded="true"] { opacity: 1; }',
+      'a[aria-current="page"] { font-weight: 600; }',
+      '.panel[aria-hidden="true"] { display: none; }',
+      '[role="tab"][aria-selected="true"] { color: var(--psb-accent); }',
+      'a[href^="https://"]::after { content: " ↗"; }',
+      'a[href^="mailto:"] { text-decoration: underline; }',
+      '[aria-controls="panel-1"][aria-labelledby="title-1 desc-1"] { border: 1px solid currentColor; }',
+      'a[href="#panel-1"] { color: inherit; }',
+    ].join('\n');
+    const idMap = new Map([
+      ['panel-1', `${instanceId}--panel-1`],
+      ['title-1', `${instanceId}--title-1`],
+      ['desc-1', `${instanceId}--desc-1`],
+    ]);
+
+    const scoped = scopeCss(css, { blockId, instanceId, resource: 'style.css', idMap });
+    expect(scoped.ok, scoped.ok ? '' : JSON.stringify(scoped.diagnostics)).toBe(true);
+    if (!scoped.ok) return;
+    expect(scoped.value.css).toContain('[aria-expanded="true"]');
+    expect(scoped.value.css).toContain('[aria-current="page"]');
+    expect(scoped.value.css).toContain('[aria-hidden="true"]');
+    expect(scoped.value.css).toContain('[aria-selected="true"]');
+    expect(scoped.value.css).toContain('[href^="https://"]');
+    expect(scoped.value.css).toContain('[href^="mailto:"]');
+    expect(scoped.value.css).toContain(`[aria-controls="${instanceId}--panel-1"]`);
+    expect(scoped.value.css).toContain(
+      `[aria-labelledby="${instanceId}--title-1 ${instanceId}--desc-1"]`,
+    );
+    expect(scoped.value.css).toContain(`[href="#${instanceId}--panel-1"]`);
+
+    const inspected = inspectCssScope(
+      'button[aria-expanded="true"] { opacity: 1; } a[href^="https://"] { color: inherit; }',
+      { instanceId },
+    );
+    expect(inspected.ok).toBe(true);
+
+    // 缺失的真实 IDREF 仍被拦截
+    const missingIdRef = scopeCss('[aria-controls="missing-id"] { display: block; }', {
+      blockId,
+      instanceId,
+      resource: 'style.css',
+      idMap: new Map(),
+    });
+    expect(missingIdRef.ok).toBe(false);
+    if (!missingIdRef.ok) {
+      expect(missingIdRef.diagnostics[0]?.params.reason).toBe('html-reference');
+    }
+
+    const missingFragHref = scopeCss('a[href="#missing-id"] { color: red; }', {
+      blockId,
+      instanceId,
+      resource: 'style.css',
+      idMap: new Map(),
+    });
+    expect(missingFragHref.ok).toBe(false);
+    if (!missingFragHref.ok) {
+      expect(missingFragHref.diagnostics[0]?.params.reason).toBe('html-reference');
+    }
+  });
 });

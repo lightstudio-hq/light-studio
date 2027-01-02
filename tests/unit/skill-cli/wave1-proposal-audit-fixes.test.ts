@@ -2,7 +2,9 @@
  * Wave 1 提案引擎与 MCP 审计修复回归测试（AMP-03 / AMP-04）。
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -15,6 +17,7 @@ const hooks = vi.hoisted(() => ({
   renderVariantError: null as Error | null,
   writeProposalFailMessage: null as string | null,
   writeProposalCallCount: 0,
+  readAiPolicyTierSequence: null as Array<'auto' | 'tiered' | 'staging'> | null,
   runPublishFailure: null as {
     readonly errorKind: 'precondition';
     readonly precondition: { readonly reason: 'invalid-state'; readonly path: string };
@@ -53,6 +56,27 @@ vi.mock('../../../packages/project-io/src/index.js', async (importOriginal) => {
   const actual = await importOriginal<typeof ProjectIoModule>();
   return {
     ...actual,
+    readAiPolicy: async (...args: Parameters<typeof actual.readAiPolicy>) => {
+      if (hooks.readAiPolicyTierSequence !== null && hooks.readAiPolicyTierSequence.length > 0) {
+        const nextTier = hooks.readAiPolicyTierSequence.shift()!;
+        const base = await actual.readAiPolicy(...args);
+        if (base.ok) {
+          return {
+            ok: true as const,
+            value: { ...base.value, safetyTier: nextTier },
+          };
+        }
+        return {
+          ok: true as const,
+          value: {
+            version: 1 as const,
+            safetyTier: nextTier,
+            updatedAt: '2026-10-18T00:00:00.000Z',
+          },
+        };
+      }
+      return actual.readAiPolicy(...args);
+    },
     writeProposal: async (...args: Parameters<typeof actual.writeProposal>) => {
       hooks.writeProposalCallCount += 1;
       if (hooks.writeProposalFailMessage !== null) {
@@ -86,6 +110,10 @@ import {
 import { AssetSchema, type PageV2 } from '../../../packages/core-schema/src/index.js';
 import { createMcpServer } from '../../../packages/skill-cli/src/index.js';
 import { applyProposal } from '../../../packages/skill-cli/src/proposal-engine.js';
+import {
+  initPrototype,
+  promotePrototype,
+} from '../../../packages/skill-cli/src/prototype/factory.js';
 import { upgradeDirToV2 } from '../../support/block-build-fixture.js';
 import { deriveOriginals } from '../../visual/prepare-site.entry.js';
 import { FIXED_NOW, REPO_ROOT, copyMinimalFixture, makeDeps, removeDir } from './helpers.js';
@@ -102,6 +130,7 @@ afterEach(async () => {
   hooks.renderVariantError = null;
   hooks.writeProposalFailMessage = null;
   hooks.writeProposalCallCount = 0;
+  hooks.readAiPolicyTierSequence = null;
   hooks.runPublishFailure = null;
   for (const dir of createdDirs.splice(0)) {
     await removeDir(dir);
@@ -361,5 +390,74 @@ describe('AMP-03 & AMP-04: project block patch_params staging and proposal persi
       expect(afterProp.value?.baseRevision).toBe(originalBaseRev);
       expect(afterProp.value?.status).toBe('pending');
     }
+  });
+
+  it('B-6 & B-8: promotePrototype(auto) 与 psb_curate_media 在写锁内复查 ai-policy.json 防 TOCTOU，且提交失败时回滚 assets.json', async () => {
+    const root = await createV2Site('b6-b8-toctou-rollback');
+    await writeFile(
+      join(root, '.gitignore'),
+      '.studio/\n.lock\n.preview/\n.drafts/\n.trash/\nchecks/\ndist/\n',
+      'utf8',
+    );
+    const gitIdentity = ['-c', 'user.name=psb-test', '-c', 'user.email=test@example.invalid'];
+    execFileSync('git', ['init', '-q'], { cwd: root, stdio: 'ignore' });
+    execFileSync('git', [...gitIdentity, 'add', '-A'], { cwd: root, stdio: 'ignore' });
+    execFileSync('git', [...gitIdentity, 'commit', '-q', '-m', 'baseline'], {
+      cwd: root,
+      stdio: 'ignore',
+    });
+
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+    const server = createMcpServer({ root, quiet: true, deps });
+    const assetsPath = join(root, 'content', 'assets.json');
+    const assetsBefore = await readFile(assetsPath, 'utf8');
+    const assets = AssetSchema.array().parse(JSON.parse(assetsBefore) as unknown);
+    const assetId = assets[0]!.id;
+
+    // 1. B-8 TOCTOU: 锁外 tiered（单条直写），锁内已切为 staging -> 拒绝且不改盘
+    hooks.readAiPolicyTierSequence = ['tiered', 'staging'];
+    const toctouCurate = await callTool(server, 1, 'psb_curate_media', {
+      assetIds: [assetId],
+      rating: 5,
+      noCommit: true,
+    });
+    expect(toctouCurate.isError).toBe(true);
+    expect(JSON.stringify(toctouCurate.data)).toContain('human-approval-required');
+    expect(await readFile(assetsPath, 'utf8')).toBe(assetsBefore);
+    hooks.readAiPolicyTierSequence = null;
+
+    // 2. B-8 回滚: commitChanges 因 .git/index.lock 失败时回滚 content/assets.json
+    await writeAiPolicy(root, 'auto', () => FIXED_NOW);
+    const gitIndexLock = join(root, '.git', 'index.lock');
+    await writeFile(gitIndexLock, 'locked', 'utf8');
+    try {
+      const failedCurate = await callTool(server, 2, 'psb_curate_media', {
+        assetIds: [assetId],
+        rating: 4,
+        noCommit: false,
+      });
+      expect(failedCurate.isError).toBe(true);
+      expect(await readFile(assetsPath, 'utf8')).toBe(assetsBefore);
+    } finally {
+      await rm(gitIndexLock, { force: true });
+    }
+
+    // 3. B-6 TOCTOU: promotePrototype 锁外 auto、锁内已切为 tiered -> 返回 human-approval-required 且不写 blocks/
+    await initPrototype(root, { id: 'toctou-proto', title: 'TOCTOU 原型' }, deps);
+    hooks.readAiPolicyTierSequence = ['auto', 'tiered'];
+    const toctouPromote = await promotePrototype(
+      root,
+      { protoId: 'toctou-proto', blockId: 'custom-toctou-proto', noCommit: true },
+      deps,
+    );
+    expect(toctouPromote.ok).toBe(false);
+    if (!toctouPromote.ok) {
+      expect(toctouPromote.failure.errorKind).toBe('precondition');
+      expect(JSON.stringify(toctouPromote.failure)).toContain('human-approval-required');
+    }
+    expect(existsSync(join(root, 'blocks', 'custom-toctou-proto'))).toBe(false);
   });
 });

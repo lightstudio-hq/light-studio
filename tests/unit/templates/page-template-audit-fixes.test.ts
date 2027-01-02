@@ -688,3 +688,143 @@ describe('PT-72.3: BlockPreviewSchema and validatePreviewResources enforce .webp
     ).toBeNull();
   });
 });
+
+describe('B-2: sanitizePrototypeCss ordering, comment-padded url(), and srcset/imagesrcset/ping stripping', () => {
+  it('prevents </style> breakout after @import stripping and handles nested @import', () => {
+    const breakout = sanitizePrototypeCss(
+      '</@import;style><script src="data:text/javascript,alert(1)"></script>',
+    );
+    expect(breakout.toLowerCase()).not.toContain('</style');
+    expect(breakout).toContain('<\\/style');
+
+    const nestedImport = sanitizePrototypeCss(
+      '@imp@import;ort "https://evil.example/a.css"; .card { color: red; }',
+    );
+    expect(nestedImport).not.toContain('@import');
+    expect(nestedImport).not.toContain('evil.example');
+    expect(nestedImport).toContain('.card { color: red; }');
+  });
+
+  it('rejects comment-padded, modifier-suffixed, and unclosed url() values while allowing safe local urls', () => {
+    const unsafeCases = [
+      'div{background:url(/* */"https://evil.example/track.png");}',
+      'div{background:url("https://evil.example/track.png"/* */);}',
+      'div{background:url(/* */https://evil.example/track.png/* */);}',
+      'div{background:url("https://evil.example/track.png" cross-origin(anonymous));}',
+      'div{background:url("https://evil.example/track.png);}',
+      'div{background:url(/* unclosed "https://evil.example/track.png");}',
+    ];
+    for (const css of unsafeCases) {
+      const sanitized = sanitizePrototypeCss(css);
+      expect(sanitized, css).not.toContain('evil.example');
+      expect(sanitized, css).toContain('none');
+    }
+
+    const safeCommentLocal = sanitizePrototypeCss('div{background:url(/* */"./local.webp"/* */);}');
+    expect(safeCommentLocal).toContain('./local.webp');
+  });
+
+  it('strips srcset, imagesrcset, and ping in sanitizePrototypeFragmentHtml', () => {
+    const out = sanitizePrototypeFragmentHtml(
+      '<img src="data:image/png;base64,AAAA" srcset="https://evil.example/a.png 2x" imagesrcset="https://evil.example/b.png 2x" /><a href="https://ok.example" ping="https://evil.example/hit">ok</a>',
+    );
+    expect(out).not.toContain('srcset');
+    expect(out).not.toContain('imagesrcset');
+    expect(out).not.toContain('ping');
+    expect(out).not.toContain('evil.example');
+    expect(out).toContain('href="https://ok.example"');
+  });
+});
+
+describe('B-3: SVG SMIL elements and non-anchor href/xlink:href external URLs are blocked across custom block, render, and prototype sanitizers', () => {
+  it('blocks SVG SMIL tags and external non-anchor href/xlink:href in loadProjectBlock, prepareBlockMarkup, and sanitizePrototypeFragmentHtml', async () => {
+    const smilPayloads: Array<[string, string]> = [
+      [
+        'smil-set',
+        '<svg><a href="https://ok.example"><set attributeName="href" to="javascript:alert(1)"/><rect width="10" height="10"/></a></svg>',
+      ],
+      [
+        'smil-animate',
+        '<svg><rect width="10" height="10"><animate attributeName="x" from="0" to="10" dur="1s"/></rect></svg>',
+      ],
+      [
+        'smil-transform',
+        '<svg><rect width="10" height="10"><animateTransform attributeName="transform" type="rotate" from="0" to="90" dur="1s"/></rect></svg>',
+      ],
+      [
+        'smil-motion',
+        '<svg><circle r="5"><animateMotion path="M0,0 L10,10" dur="1s"><mpath href="#p"/></animateMotion></circle></svg>',
+      ],
+    ];
+
+    await withTempDir('psb-b3-smil-', async (root) => {
+      for (const [id, html] of smilPayloads) {
+        await writeProjectCustomBlock(root, { id, html });
+        const loaded = await loadProjectBlock(
+          createProjectBlocksReader(root),
+          { blockId: id, version: '1.0.0', variantId: 'default' },
+          { officialBlockIds: new Set() },
+        );
+        expect(loaded.ok, id).toBe(false);
+        if (!loaded.ok) {
+          expect(loaded.diagnostics[0]?.params['reason'], id).toBe('forbidden-html-tag');
+        }
+
+        const built = buildBlock({ html, css: 'svg { display: block; }' });
+        const rendered = prepareBlockMarkup(
+          {
+            manifest: built.manifest,
+            variant: firstVariant(built.manifest),
+            html: built.files['index.html']!,
+            css: built.files['style.css']!,
+            files: [],
+          },
+          { instanceId: 'i-smil', items: [] },
+        );
+        expect(rendered.ok, `prepareBlockMarkup:${id}`).toBe(false);
+
+        const sanitized = sanitizePrototypeFragmentHtml(html);
+        expect(sanitized.toLowerCase(), `sanitize:${id}`).not.toMatch(
+          /<(?:set|animate|animatetransform|animatemotion|mpath)\b/u,
+        );
+      }
+
+      for (const [id, html] of [
+        ['svg-ext-href', '<svg><image href="https://evil.example/track.png" /></svg>'],
+        ['svg-ext-xlink', '<svg><image xlink:href="https://evil.example/track.png" /></svg>'],
+        ['anchor-ext-xlink', '<svg><a xlink:href="https://evil.example/out"><rect/></a></svg>'],
+      ] as const) {
+        await writeProjectCustomBlock(root, { id, html });
+        const loaded = await loadProjectBlock(
+          createProjectBlocksReader(root),
+          { blockId: id, version: '1.0.0', variantId: 'default' },
+          { officialBlockIds: new Set() },
+        );
+        expect(loaded.ok, id).toBe(false);
+        if (!loaded.ok) {
+          expect(loaded.diagnostics[0]?.params['reason'], id).toBe('unsafe-html-url');
+        }
+
+        const sanitized = sanitizePrototypeFragmentHtml(html);
+        expect(sanitized, `sanitize:${id}`).not.toContain('evil.example');
+      }
+
+      // Safe <a href="https://..."> and local <svg><use href="#icon"/></svg> remain allowed
+      await writeProjectCustomBlock(root, {
+        id: 'safe-svg-anchor',
+        html: '<a href="https://ok.example"><svg><defs><path id="icon" d="M0 0"/></defs><use href="#icon"/></svg></a>',
+      });
+      const okLoaded = await loadProjectBlock(
+        createProjectBlocksReader(root),
+        { blockId: 'safe-svg-anchor', version: '1.0.0', variantId: 'default' },
+        { officialBlockIds: new Set() },
+      );
+      expect(okLoaded.ok).toBe(true);
+      const okSanitized = sanitizePrototypeFragmentHtml(
+        '<a href="https://ok.example"><svg><use href="#icon"/></svg></a>',
+      );
+      expect(okSanitized).toContain('href="https://ok.example"');
+      expect(okSanitized).toContain('href="#icon"');
+    });
+  });
+});

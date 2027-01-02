@@ -187,12 +187,32 @@ export class JsonRpcFrameParser {
 
   private tryMatchContentLengthHeader():
     null | 'incomplete' | { readonly headerEnd: number; readonly length: number } {
-    const prefix = this.buffer.subarray(0, Math.min(this.buffer.length, 64)).toString('ascii');
-    if (!/^content-length\s*:/iu.test(prefix)) {
-      if ('content-length:'.startsWith(prefix.toLowerCase()) && this.buffer.length < 16) {
-        return 'incomplete';
-      }
+    const firstByte = this.buffer[0];
+    if (
+      firstByte === undefined ||
+      !((firstByte >= 0x41 && firstByte <= 0x5a) || (firstByte >= 0x61 && firstByte <= 0x7a))
+    ) {
       return null;
+    }
+
+    const firstNewline = this.buffer.indexOf(0x0a);
+    if (firstNewline !== -1) {
+      const firstLineHead = this.buffer.subarray(0, Math.min(firstNewline, 128)).toString('ascii');
+      if (!/^[A-Za-z][A-Za-z0-9-]*\s*:/u.test(firstLineHead)) {
+        return null;
+      }
+    } else {
+      const prefix = this.buffer.subarray(0, Math.min(this.buffer.length, 128)).toString('ascii');
+      if (!/^[A-Za-z][A-Za-z0-9-]*\s*:/u.test(prefix)) {
+        if (
+          /^[A-Za-z][A-Za-z0-9-]*\s*$/u.test(prefix) &&
+          this.buffer.length < 64 &&
+          this.buffer.length <= this.maxLineBytes
+        ) {
+          return 'incomplete';
+        }
+        return null;
+      }
     }
 
     const crlfBoundary = this.buffer.indexOf('\r\n\r\n');
@@ -220,21 +240,48 @@ export class JsonRpcFrameParser {
     }
 
     const headerText = this.buffer.subarray(0, separatorIndex).toString('ascii');
-    const match = /^content-length\s*:\s*(\d+)/imu.exec(headerText);
-    if (match === null) {
-      return null;
+    const lines = headerText.split(/\r?\n/u);
+    let parsedLength: number | null = null;
+    for (const rawLine of lines) {
+      const colonIndex = rawLine.indexOf(':');
+      if (colonIndex === -1) {
+        this.buffer = Buffer.alloc(0);
+        throw new Error('Malformed Content-Length header block');
+      }
+      const headerName = rawLine.slice(0, colonIndex).trim();
+      if (!/^[A-Za-z][A-Za-z0-9-]*$/u.test(headerName)) {
+        this.buffer = Buffer.alloc(0);
+        throw new Error('Malformed Content-Length header name');
+      }
+      if (headerName.toLowerCase() === 'content-length') {
+        const valueMatch = /^\s*(\d+)\s*$/u.exec(rawLine.slice(colonIndex + 1));
+        if (valueMatch === null) {
+          this.buffer = Buffer.alloc(0);
+          throw new Error('Invalid Content-Length header value');
+        }
+        const value = Number.parseInt(valueMatch[1] ?? '', 10);
+        if (!Number.isSafeInteger(value) || value < 0) {
+          this.buffer = Buffer.alloc(0);
+          throw new Error('Invalid Content-Length header value');
+        }
+        if (parsedLength !== null && parsedLength !== value) {
+          this.buffer = Buffer.alloc(0);
+          throw new Error('Conflicting duplicate Content-Length headers');
+        }
+        parsedLength = value;
+      }
     }
-    const length = Number.parseInt(match[1] ?? '', 10);
-    if (!Number.isFinite(length) || length < 0) {
-      return null;
+    if (parsedLength === null) {
+      this.buffer = Buffer.alloc(0);
+      throw new Error('Missing Content-Length header');
     }
-    if (length > this.maxContentLengthBytes) {
+    if (parsedLength > this.maxContentLengthBytes) {
       this.buffer = Buffer.alloc(0);
       throw new Error(
         `Content-Length payload exceeded ${String(this.maxContentLengthBytes)} bytes`,
       );
     }
-    return { headerEnd: separatorIndex + separatorLength, length };
+    return { headerEnd: separatorIndex + separatorLength, length: parsedLength };
   }
 }
 

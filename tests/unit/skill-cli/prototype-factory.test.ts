@@ -900,4 +900,126 @@ describe('prototype-factory：MCP 工具、ui:// 资源与 serverMode 守卫', (
     );
     expect(allowedCheck.isError).toBe(false);
   }, 90_000);
+
+  it('B-3 & B-6: checkPrototype 拦截 <template>/SMIL/非锚点外链，promotePrototype 校验页面兼容性并在提交失败时完整回滚磁盘', async () => {
+    const root = await createV2GitSite('proto-b3-b6');
+    const { deps } = makeDeps(root, {
+      productionStyleFamilyRoots: STYLE_FAMILY_ROOTS,
+      runtimeVendorRoots: RUNTIME_VENDOR_ROOTS,
+    });
+
+    // B-3: <template>（无内嵌 script）、SVG SMIL、非 <a> 外链均在 checkPrototype 阶段直接报红
+    await initPrototype(
+      root,
+      {
+        id: 'b3-template-only',
+        title: '模板标签原型',
+        html: '<section data-slot="root"><template><p>hidden</p></template></section>',
+      },
+      deps,
+    );
+    const tplReport = await checkPrototype(root, 'b3-template-only', deps);
+    expect(tplReport.ok).toBe(true);
+    if (tplReport.ok) {
+      expect(tplReport.value.passed).toBe(false);
+      expect(tplReport.value.issues.map((i) => i.code)).toContain('html.forbidden_tag');
+    }
+
+    await initPrototype(
+      root,
+      {
+        id: 'b3-smil-image',
+        title: 'SMIL 与外链 SVG',
+        html: '<section data-slot="root"><svg><a href="https://ok.example"><set attributeName="href" to="javascript:alert(1)"/></a><image href="https://evil.example/t.png"/></svg></section>',
+      },
+      deps,
+    );
+    const smilReport = await checkPrototype(root, 'b3-smil-image', deps);
+    expect(smilReport.ok).toBe(true);
+    if (smilReport.ok) {
+      expect(smilReport.value.passed).toBe(false);
+      const codes = smilReport.value.issues.map((i) => i.code);
+      expect(codes).toContain('html.forbidden_tag');
+      expect(codes).toContain('html.unsafe_url');
+    }
+
+    // B-6 (1): targetPageKinds 与目标页面 kind 不兼容时，dryRun / tiered / auto 一律拦截
+    await initPrototype(
+      root,
+      {
+        id: 'about-only-proto',
+        title: '仅关于页组件',
+        targetPageKinds: ['about'],
+      },
+      deps,
+    );
+    const dryIncompatible = await promotePrototype(
+      root,
+      {
+        protoId: 'about-only-proto',
+        blockId: 'custom-about-only',
+        addToPageId: HOME_PAGE_ID,
+        dryRun: true,
+      },
+      deps,
+    );
+    expect(dryIncompatible.ok).toBe(false);
+    if (!dryIncompatible.ok) {
+      expect(dryIncompatible.failure.errorKind).toBe('diagnostics');
+      expect(JSON.stringify(dryIncompatible.failure)).toContain('page-kind');
+    }
+
+    await writeAiPolicy(root, 'auto', deps.now);
+    const autoIncompatible = await promotePrototype(
+      root,
+      {
+        protoId: 'about-only-proto',
+        blockId: 'custom-about-only',
+        addToPageId: HOME_PAGE_ID,
+        noCommit: true,
+      },
+      deps,
+    );
+    expect(autoIncompatible.ok).toBe(false);
+    if (!autoIncompatible.ok) {
+      expect(autoIncompatible.failure.errorKind).toBe('diagnostics');
+      expect(JSON.stringify(autoIncompatible.failure)).toContain('page-kind');
+    }
+    expect(existsSync(join(root, 'blocks', 'custom-about-only'))).toBe(false);
+
+    // B-6 (2): auto 档位落盘后若 Git 提交失败（.git/index.lock），完整回滚 blocks/ 与目标页面并保持 draft 状态
+    await initPrototype(
+      root,
+      {
+        id: 'auto-rollback-proto',
+        title: '回滚验证组件',
+        targetPageKinds: ['home'],
+      },
+      deps,
+    );
+    const homePagePath = join(root, 'content', 'pages', `${HOME_PAGE_ID}.md`);
+    const homeBefore = await readFile(homePagePath, 'utf8');
+    const gitIndexLock = join(root, '.git', 'index.lock');
+    await writeFile(gitIndexLock, 'locked', 'utf8');
+    try {
+      const failedPromote = await promotePrototype(
+        root,
+        {
+          protoId: 'auto-rollback-proto',
+          blockId: 'custom-auto-rollback',
+          version: '1.0.0',
+          addToPageId: HOME_PAGE_ID,
+        },
+        deps,
+      );
+      expect(failedPromote.ok).toBe(false);
+      expect(existsSync(join(root, 'blocks', 'custom-auto-rollback'))).toBe(false);
+      expect(existsSync(join(root, 'blocks'))).toBe(false);
+      expect(await readFile(homePagePath, 'utf8')).toBe(homeBefore);
+      const protoAfter = await readPrototype(root, 'auto-rollback-proto');
+      expect(protoAfter?.manifest.status).toBe('draft');
+    } finally {
+      await removeDir(gitIndexLock);
+    }
+  }, 90_000);
 });
