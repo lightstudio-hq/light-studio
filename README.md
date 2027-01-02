@@ -1,4 +1,4 @@
-[English](README.md) | [简体中文](README.zh-CN.md)
+[English](README.md) | [简体中文](README.zh-CN.md) | [Public Roadmap](https://github.com/lightstudio-hq/light-studio/issues/84)
 
 <p align="center">
   <img src=".github/assets/banner.png" alt="Light Studio Banner" width="100%" />
@@ -10,6 +10,7 @@
   <a href="package.json"><img src="https://img.shields.io/badge/pnpm-12-f69220?style=flat-square" alt="pnpm 12" /></a>
   <a href="apps/site-runtime/style-families"><img src="https://img.shields.io/badge/Blocks-597%20%C2%B7%20616%20Variants-1f6feb?style=flat-square" alt="Blocks 597 · 616 Variants" /></a>
   <a href="packages/i18n"><img src="https://img.shields.io/badge/i18n-zh--CN%20%7C%20zh--TW%20%7C%20en%20%7C%20ja-6e7681?style=flat-square" alt="i18n zh-CN | zh-TW | en | ja" /></a>
+  <a href="https://github.com/lightstudio-hq/light-studio/issues/84"><img src="https://img.shields.io/badge/Roadmap-v0.2--v0.3-1d76db?style=flat-square" alt="Public Roadmap v0.2–v0.3" /></a>
 </p>
 
 **Light Studio（光影工坊）** is a **local-first, Git-backed, zero-dependency static photography portfolio builder**—manage photo originals on your own disk, compose editorial galleries visually in Studio or with an AI coding agent via the `psb` CLI, and export pure static websites you can host anywhere.
@@ -40,8 +41,8 @@ Light Studio keeps your content, history, and output on one verifiable pipeline:
 | `swiss-editorial` | **Production** | **270 blocks** / **279 variants** (9 expanded `S1`–`S9`) | 6 official compositions | Crisp paper-white editorial grids, rules, and catalog layouts |
 | `soft-minimal` | **Production** | **327 blocks** / **337 variants** (10 expanded `M1`–`M10`) | 6 official compositions | Soft rounded gallery cards, generous whitespace, uncropped aspect preservation |
 | **Production Total** | **2 official families** | **597 official blocks · 616 variants** | **12 compositions · 5 site recipes + `blank`** | **40** button kits · **32** section heading styles · 4 locales (`zh-CN`, `zh-TW`, `en`, `ja`) |
-| `black-gold` | **In Active Design (`后续版本推出`)** | Upcoming 3rd official family | Planned | High-contrast obsidian & architectural gold darkroom curation family in iterative design for a future release |
 
+- **Official style-family scope**: Light Studio focuses exclusively on maintaining its two existing production official families (`swiss-editorial` and `soft-minimal`). We have no plans to add a third official family or expand official block variants; creative customization flows through site-private custom blocks (`blocks/<id>/<version>/`), upcoming portable custom block packages ([`#77`](https://github.com/lightstudio-hq/light-studio/issues/77)), and offline custom fonts ([`#78`](https://github.com/lightstudio-hq/light-studio/issues/78)). See the [Public Roadmap (`#84`)](https://github.com/lightstudio-hq/light-studio/issues/84) for details.
 - Official site starter recipes (**5 official recipes + `blank`**): `swiss-editorial-portfolio` (default), `soft-minimal-gallery`, `darkroom-narrative`, `swiss-exhibition-chronicle`, `soft-minimal-monograph`, plus `blank`.
 - Legacy `folio-paper`, `folio-gallery`, 9 `v1` static templates, `photography-portfolio`, and `v1 → v2` migration routes were formally retired per [`ADR-0101`](docs/adr/0101-retire-v1-templates-and-folio-families.md) (`D-302`); read-only `v1` project loading remains supported.
 
