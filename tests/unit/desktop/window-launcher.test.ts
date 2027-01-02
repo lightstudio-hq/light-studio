@@ -33,6 +33,8 @@ import {
   applyWindowZoom,
   classifyWindowOpenUrl,
   DARKROOM_TITLEBAR_OVERLAY,
+  isAllowedMainWindowUiUrl,
+  isAllowedSubframeUrl,
   LIGHT_TITLEBAR_OVERLAY,
   MAC_TRAFFIC_LIGHT_POSITION,
   macTrafficLightPositionForZoom,
@@ -340,6 +342,91 @@ describe('桌面无框主窗口与快捷键', () => {
     expect(classifyWindowOpenUrl('', uiUrl)).toEqual({
       kind: 'deny',
     });
+  });
+
+  it('C-1：isAllowedMainWindowUiUrl / isAllowedSubframeUrl 阻断主窗口落入 /api/* 并严控子帧白名单与预览令牌注入', () => {
+    const uiUrl = 'http://127.0.0.1:4317/';
+
+    // 主窗口仅允许同源非 /api 界面路径
+    expect(isAllowedMainWindowUiUrl('http://127.0.0.1:4317/', uiUrl)).toBe(true);
+    expect(isAllowedMainWindowUiUrl('http://127.0.0.1:4317/?lang=zh-CN#pages', uiUrl)).toBe(true);
+    expect(isAllowedMainWindowUiUrl('http://127.0.0.1:4317/index.html', uiUrl)).toBe(true);
+    expect(
+      isAllowedMainWindowUiUrl(
+        'http://127.0.0.1:4317/admin/?lang=en',
+        'http://127.0.0.1:4317/admin/',
+      ),
+    ).toBe(true);
+    expect(
+      isAllowedMainWindowUiUrl('http://127.0.0.1:4317/other', 'http://127.0.0.1:4317/admin/'),
+    ).toBe(false);
+
+    // 拒绝所有同源 /api 与 /api/* 路径（含大小写、双斜杠、百分号编码、点段穿越）
+    for (const blockedMain of [
+      'http://127.0.0.1:4317/api',
+      'http://127.0.0.1:4317/api/',
+      'http://127.0.0.1:4317/api/preview/zh-CN/',
+      'http://127.0.0.1:4317/api/blocks/preview/swiss-editorial/hero/1.0.0',
+      'http://127.0.0.1:4317/api/ai/prototypes/proto-1/preview',
+      'http://127.0.0.1:4317/API/preview/zh-CN/',
+      'http://127.0.0.1:4317/%61pi/preview/zh-CN/',
+      'http://127.0.0.1:4317//api/preview/zh-CN/',
+      'http://127.0.0.1:4317/foo/../api/preview/zh-CN/',
+      'http://127.0.0.1:4317/api%2fpreview/zh-CN/',
+      'http://127.0.0.1:4318/',
+      'https://evil.example/',
+      'http://user:pass@127.0.0.1:4317/',
+      'http://127.0.0.1:4317/\r\n',
+      'file:///C:/Windows/System32/calc.exe',
+      'javascript:alert(1)',
+      'about:blank',
+      '/relative-only',
+      '',
+    ]) {
+      expect(isAllowedMainWindowUiUrl(blockedMain, uiUrl), blockedMain).toBe(false);
+    }
+
+    // 子帧仅放行 about:blank / about:srcdoc 与明确同源受控预览路由
+    for (const allowedSubframe of [
+      'about:blank',
+      'about:srcdoc',
+      'http://127.0.0.1:4317/api/preview/zh-CN/',
+      'http://127.0.0.1:4317/api/preview/en/works/1/?v=2',
+      'http://127.0.0.1:4317/api/blocks/preview/swiss-editorial/hero/1.0.0?tone=dark',
+      'http://127.0.0.1:4317/api/blocks/preview-composition/swiss-editorial/comp-1?tone=light',
+      'http://127.0.0.1:4317/api/blocks/preview-starter/swiss-editorial-portfolio?tone=dark',
+      'http://127.0.0.1:4317/api/ai/prototypes/proto-1/preview?tone=dark',
+    ]) {
+      expect(isAllowedSubframeUrl(allowedSubframe, uiUrl), allowedSubframe).toBe(true);
+    }
+
+    for (const blockedSubframe of [
+      'http://127.0.0.1:4317/',
+      'http://127.0.0.1:4317/api/state',
+      'http://127.0.0.1:4317/api/deploy/overview',
+      'http://127.0.0.1:4317/api/ai/prototypes/proto-1/assets/photo-1.webp',
+      'http://127.0.0.1:4317/api/ai/prototypes/../preview',
+      'http://127.0.0.1:4317/api/preview/%2e%2e/secret',
+      'http://127.0.0.1:4318/api/preview/zh-CN/',
+      'https://evil.example/api/preview/zh-CN/',
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'data:text/html,<h1>x</h1>',
+      'blob:http://127.0.0.1:4317/0000-0000',
+      '',
+    ]) {
+      expect(isAllowedSubframeUrl(blockedSubframe, uiUrl), blockedSubframe).toBe(false);
+    }
+
+    // 静态核对 window.ts 与 main.ts 全部主帧导航、子帧导航、IPC 验真与主帧令牌跳过逻辑
+    const windowSource = readFileSync(join(DESKTOP_SRC, 'window.ts'), 'utf8');
+    const mainSource = readFileSync(join(DESKTOP_SRC, 'main.ts'), 'utf8');
+    expect(windowSource).toContain('if (!isAllowedMainWindowUiUrl(url, uiUrl))');
+    expect(windowSource).toContain('if (!isAllowedSubframeUrl(details.url, uiUrl))');
+    expect(windowSource).toContain('if (!isAllowedMainWindowUiUrl(details.url, uiUrl))');
+    expect(mainSource).toContain('return isAllowedMainWindowUiUrl(frameUrl, session.uiUrl);');
+    expect(mainSource).toContain("details.resourceType === 'mainFrame'");
+    expect(mainSource).toContain('details.webContentsId === mainWindow.webContents.id');
   });
 
   it('window.ts 与 launcher-window.ts 按平台配置无框标题栏与 macOS 编辑菜单', () => {

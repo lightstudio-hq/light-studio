@@ -499,6 +499,126 @@ export type WindowOpenClassification =
 
 const PATH_TRAVERSAL_RE = /(?:%2e|%2f|%5c|\.\.|\\)/iu;
 
+function extractRawUrlPath(rawUrl: string): string {
+  const withoutHashOrQuery = rawUrl.split('#')[0]?.split('?')[0] ?? '';
+  const schemeEnd = withoutHashOrQuery.indexOf('://');
+  if (schemeEnd >= 0) {
+    const pathStart = withoutHashOrQuery.indexOf('/', schemeEnd + 3);
+    return pathStart >= 0 ? withoutHashOrQuery.slice(pathStart) : '/';
+  }
+  return withoutHashOrQuery;
+}
+
+function parseSameOriginPath(
+  rawUrl: string,
+  uiUrl: string,
+): {
+  readonly allowed: URL;
+  readonly parsed: URL;
+  readonly decodedPathname: string;
+} | null {
+  // eslint-disable-next-line no-control-regex
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '' || /[\u0000-\u001f\u007f]/u.test(rawUrl)) {
+    return null;
+  }
+  let allowed: URL;
+  let parsed: URL;
+  try {
+    allowed = new URL(uiUrl);
+    parsed = new URL(rawUrl);
+  } catch {
+    return null;
+  }
+  if (
+    (allowed.protocol !== 'http:' && allowed.protocol !== 'https:') ||
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')
+  ) {
+    return null;
+  }
+  if (parsed.username !== '' || parsed.password !== '' || parsed.origin !== allowed.origin) {
+    return null;
+  }
+  const rawPathPart = extractRawUrlPath(rawUrl);
+  if (PATH_TRAVERSAL_RE.test(rawPathPart) || PATH_TRAVERSAL_RE.test(parsed.pathname)) {
+    return null;
+  }
+  let decodedPathname: string;
+  try {
+    decodedPathname = decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+  if (decodedPathname.includes('\\') || decodedPathname.split('/').includes('..')) {
+    return null;
+  }
+  return { allowed, parsed, decodedPathname };
+}
+
+/**
+ * 校验主窗口顶层导航与 IPC 发送方 URL（ADR-0028 / D-150）：
+ * 仅允许同源且落在 Studio UI 前缀下的页面地址，明确拒绝 `/api` 与 `/api/*`
+ * （含大小写、重复斜杠与百分号编码变形），防止不可信项目/板块预览页落入带 preload 的主帧。
+ */
+export function isAllowedMainWindowUiUrl(rawUrl: string, uiUrl: string): boolean {
+  const checked = parseSameOriginPath(rawUrl, uiUrl);
+  if (checked === null) {
+    return false;
+  }
+  const { allowed, parsed, decodedPathname } = checked;
+  const normalizedDecoded = decodedPathname.replace(/\/+/gu, '/');
+  const normalizedLower = normalizedDecoded.toLowerCase();
+  if (
+    parsed.pathname === '/api' ||
+    parsed.pathname.startsWith('/api/') ||
+    normalizedLower === '/api' ||
+    normalizedLower.startsWith('/api/')
+  ) {
+    return false;
+  }
+  return (
+    parsed.pathname.startsWith(allowed.pathname) && normalizedDecoded.startsWith(allowed.pathname)
+  );
+}
+
+/**
+ * 校验主窗口内嵌子帧（iframe）导航目标（ADR-0028 / D-150）：
+ * 仅放行 `about:blank`、`about:srcdoc` 以及 Studio UI 实际使用的同源受控预览路由
+ * （`/api/preview*`、`/api/blocks/preview*`、`/api/ai/prototypes/:id/preview*`），
+ * 拒绝其余同源敏感接口、主界面路由、外域及危险协议。
+ */
+export function isAllowedSubframeUrl(rawUrl: string, uiUrl: string): boolean {
+  // eslint-disable-next-line no-control-regex
+  if (typeof rawUrl !== 'string' || rawUrl.trim() === '' || /[\u0000-\u001f\u007f]/u.test(rawUrl)) {
+    return false;
+  }
+  if (rawUrl === 'about:blank' || rawUrl === 'about:srcdoc') {
+    return true;
+  }
+  if (classifyWindowOpenUrl(rawUrl, uiUrl).kind === 'local-preview') {
+    return true;
+  }
+  const checked = parseSameOriginPath(rawUrl, uiUrl);
+  if (checked === null) {
+    return false;
+  }
+  const path = checked.parsed.pathname;
+  if (
+    path === '/api/preview' ||
+    path.startsWith('/api/preview/') ||
+    path === '/api/blocks/preview' ||
+    path.startsWith('/api/blocks/preview/') ||
+    path.startsWith('/api/blocks/preview-')
+  ) {
+    return true;
+  }
+  const protoMatch = /^\/api\/ai\/prototypes\/([^/]+)\/preview(?:$|\/|-)/u.exec(path);
+  if (protoMatch !== null) {
+    const protoId = protoMatch[1]!;
+    return protoId !== '.' && protoId !== '..';
+  }
+  return false;
+}
+
 /**
  * 校验从渲染进程窗口触发的新窗口 / 外链请求（ADR-0028 安全边界）：
  * - 仅放行 `http:` / `https:`，拒绝 `file:`、`javascript:`、`data:` 等危险协议；
@@ -744,15 +864,8 @@ export function createMainWindow(
     }
   });
 
-  // D-150：页面不可信——主窗口只放行本机 UI 导航；同源本地预览打开独立无 preload 沙箱窗，
-  // 外部 https/http 转交系统默认浏览器，其余协议或敏感接口一概拒绝。
-  let allowedPrefix = uiUrl;
-  try {
-    const parsedBase = new URL(uiUrl);
-    allowedPrefix = `${parsedBase.origin}${parsedBase.pathname}`;
-  } catch {
-    allowedPrefix = uiUrl;
-  }
+  // D-150：页面不可信——主窗口只放行本机 UI 导航（明确排除 `/api/*`）；子帧仅放行受控预览路由与 `about:blank`/`about:srcdoc`；
+  // 同源本地预览新窗口打开独立无 preload 沙箱窗，外部 https/http 转交系统默认浏览器，其余协议或敏感接口一概拒绝。
   win.webContents.setWindowOpenHandler(({ url }) => {
     const classified = classifyWindowOpenUrl(url, uiUrl);
     if (classified.kind === 'local-preview') {
@@ -773,19 +886,18 @@ export function createMainWindow(
     }
   });
   win.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(allowedPrefix)) {
+    if (!isAllowedMainWindowUiUrl(url, uiUrl)) {
       event.preventDefault();
     }
   });
   win.webContents.on('will-frame-navigate', (details) => {
     if (!details.isMainFrame) {
-      const classified = classifyWindowOpenUrl(details.url, uiUrl);
-      if (classified.kind !== 'local-preview' && !details.url.startsWith(allowedPrefix)) {
+      if (!isAllowedSubframeUrl(details.url, uiUrl)) {
         details.preventDefault();
       }
       return;
     }
-    if (!details.url.startsWith(allowedPrefix)) {
+    if (!isAllowedMainWindowUiUrl(details.url, uiUrl)) {
       details.preventDefault();
     }
   });

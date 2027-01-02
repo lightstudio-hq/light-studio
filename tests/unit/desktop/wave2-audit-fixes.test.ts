@@ -2,6 +2,7 @@ import { spawnSync, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { copyFileSync, readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { request as httpRequest } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -17,6 +18,7 @@ vi.mock('electron', () => ({
 import { resolveDesktopGit, runCreateSite } from '../../../apps/desktop/src/create-project.js';
 import {
   resolveCaptureCsp,
+  startOffscreenCaptureServer,
   validateCapturePayload,
 } from '../../../apps/desktop/src/offscreen-capture.js';
 import {
@@ -381,5 +383,125 @@ describe('AMP-01：offscreen-capture 接收并校验 target.csp，且只收紧�
     expect(hostile).not.toContain('evil.com');
     expect(hostile).not.toContain('unsafe-eval');
     expect(hostile).not.toContain('report-uri');
+  });
+
+  it('C-6：离屏截图 HTTP 服务在超大请求体与客户端中途断连时不抛 uncaughtException/unhandledRejection 且干净返回 413', async () => {
+    const captureServer = await startOffscreenCaptureServer();
+    const uncaught: unknown[] = [];
+    const unhandled: unknown[] = [];
+    const onUncaught = (err: unknown): void => {
+      uncaught.push(err);
+    };
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('uncaughtException', onUncaught);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      // 1. 超过 4 MiB 上限的请求体：在写完 413 响应前不得提前 req.destroy() 截断连接
+      const oversizedPayload = Buffer.alloc(4 * 1024 * 1024 + 1024, 0x61);
+      const oversizeRes = await new Promise<{
+        status: number;
+        connection: string | undefined;
+        body: string;
+      }>((resolveRes, rejectRes) => {
+        const req = httpRequest(
+          `${captureServer.url}/capture`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-psb-capture-token': captureServer.token,
+              'content-length': String(oversizedPayload.byteLength),
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => {
+              resolveRes({
+                status: res.statusCode ?? 0,
+                connection: res.headers.connection,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          },
+        );
+        req.on('error', rejectRes);
+        req.end(oversizedPayload);
+      });
+      expect(oversizeRes.status).toBe(413);
+      expect(oversizeRes.connection?.toLowerCase()).toBe('close');
+      expect(JSON.parse(oversizeRes.body)).toMatchObject({ ok: false });
+
+      // 1b. 无 Content-Length 的分块超大请求体同样在写完 413 前不破坏连接
+      const chunkedRes = await new Promise<{
+        status: number;
+        connection: string | undefined;
+        body: string;
+      }>((resolveRes, rejectRes) => {
+        const req = httpRequest(
+          `${captureServer.url}/capture`,
+          {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-psb-capture-token': captureServer.token,
+              'transfer-encoding': 'chunked',
+            },
+          },
+          (res) => {
+            const chunks: Buffer[] = [];
+            res.on('data', (c: Buffer) => chunks.push(c));
+            res.on('end', () => {
+              resolveRes({
+                status: res.statusCode ?? 0,
+                connection: res.headers.connection,
+                body: Buffer.concat(chunks).toString('utf8'),
+              });
+            });
+          },
+        );
+        req.on('error', rejectRes);
+        req.write(Buffer.alloc(2 * 1024 * 1024, 0x61));
+        req.end(Buffer.alloc(2 * 1024 * 1024 + 512, 0x62));
+      });
+      expect(chunkedRes.status).toBe(413);
+      expect(chunkedRes.connection?.toLowerCase()).toBe('close');
+      expect(JSON.parse(chunkedRes.body)).toMatchObject({ ok: false });
+
+      // 2. 客户端在发送半截 body 后粗暴销毁套接字：服务端稳健吸收 socket error 且继续正常服务
+      await new Promise<void>((resolveAbort) => {
+        const req = httpRequest(`${captureServer.url}/capture`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            'x-psb-capture-token': captureServer.token,
+            'content-length': '1024',
+          },
+        });
+        req.on('error', () => undefined);
+        req.write('{"partial":');
+        setTimeout(() => {
+          req.destroy(new Error('client-abrupt-abort'));
+          setTimeout(resolveAbort, 40);
+        }, 15);
+      });
+
+      // 服务仍存活并可正常响应后续请求
+      const probeRes = await fetch(`${captureServer.url}/capture`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: '{}',
+      });
+      expect(probeRes.status).toBe(401);
+      await new Promise((r) => setTimeout(r, 30));
+    } finally {
+      process.off('uncaughtException', onUncaught);
+      process.off('unhandledRejection', onUnhandled);
+      await captureServer.close();
+    }
+    expect(uncaught).toEqual([]);
+    expect(unhandled).toEqual([]);
   });
 });

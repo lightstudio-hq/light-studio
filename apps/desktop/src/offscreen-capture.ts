@@ -768,6 +768,60 @@ function injectBaseTagIfLoopback(html: string, baseUrl: string | undefined): str
   return `${baseTag}${html}`;
 }
 
+const MAX_DISCARD_CAPTURE_BYTES = 2 * 1024 * 1024;
+const OVERSIZED_DRAIN_WAIT_MS = 250;
+
+function discardCaptureRequestBounded(
+  req: IncomingMessage,
+  maxBodyBytes: number,
+  alreadyReadBytes: number,
+): Promise<void> {
+  if (req.complete || req.readableEnded || req.destroyed) {
+    return Promise.resolve();
+  }
+  const rawContentLength = req.headers['content-length'];
+  const declared =
+    typeof rawContentLength === 'string' && /^\d+$/u.test(rawContentLength.trim())
+      ? Number.parseInt(rawContentLength.trim(), 10)
+      : Number.NaN;
+  const maxDrainBytes = Math.max(0, maxBodyBytes - alreadyReadBytes) + MAX_DISCARD_CAPTURE_BYTES;
+  if (Number.isFinite(declared) && declared > maxBodyBytes + MAX_DISCARD_CAPTURE_BYTES) {
+    req.pause();
+    return Promise.resolve();
+  }
+  return new Promise<void>((resolveDrain) => {
+    let discarded = 0;
+    let done = false;
+    const cleanup = (pause: boolean): void => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      req.off('data', onDiscard);
+      req.off('end', onDone);
+      req.off('close', onDone);
+      req.off('error', onDone);
+      if (pause && !req.destroyed) {
+        req.pause();
+      }
+      resolveDrain();
+    };
+    const onDone = (): void => cleanup(false);
+    const onDiscard = (chunk: Buffer): void => {
+      discarded += chunk.byteLength;
+      if (discarded > maxDrainBytes) {
+        cleanup(true);
+      }
+    };
+    const timer = setTimeout(() => cleanup(true), OVERSIZED_DRAIN_WAIT_MS);
+    timer.unref();
+    req.on('data', onDiscard);
+    req.once('end', onDone);
+    req.once('close', onDone);
+    req.once('error', onDone);
+    req.resume();
+  });
+}
+
 function readJsonBody(
   req: IncomingMessage,
   maxBytes: number,
@@ -781,48 +835,82 @@ function readJsonBody(
     const chunks: Buffer[] = [];
     let total = 0;
     let finished = false;
-    req.on('data', (chunk: Buffer) => {
+    let abortingOversized = false;
+    const settle = (
+      result:
+        | { readonly ok: true; readonly body: unknown }
+        | { readonly ok: false; readonly status: 400 | 413; readonly error: string },
+    ): void => {
       if (finished) return;
+      finished = true;
+      resolveBody(result);
+    };
+    const abortOversized = (): void => {
+      if (finished || abortingOversized) return;
+      abortingOversized = true;
+      chunks.length = 0;
+      req.off('data', onData);
+      void discardCaptureRequestBounded(req, maxBytes, total).finally(() => {
+        settle({ ok: false, status: 413, error: m.bodyTooLarge });
+      });
+    };
+    const onData = (chunk: Buffer): void => {
+      if (finished || abortingOversized) return;
       total += chunk.byteLength;
       if (total > maxBytes) {
-        finished = true;
-        resolveBody({ ok: false, status: 413, error: m.bodyTooLarge });
-        req.destroy();
+        abortOversized();
         return;
       }
       chunks.push(chunk);
-    });
+    };
+
+    const rawContentLength = req.headers['content-length'];
+    if (typeof rawContentLength === 'string' && /^\d+$/u.test(rawContentLength.trim())) {
+      const declared = Number.parseInt(rawContentLength.trim(), 10);
+      if (Number.isFinite(declared) && declared > maxBytes) {
+        abortOversized();
+        return;
+      }
+    }
+
+    req.on('data', onData);
     req.on('end', () => {
-      if (finished) return;
-      finished = true;
+      if (finished || abortingOversized) return;
       try {
         const text = Buffer.concat(chunks).toString('utf8');
-        resolveBody({ ok: true, body: JSON.parse(text) as unknown });
+        settle({ ok: true, body: JSON.parse(text) as unknown });
       } catch {
-        resolveBody({ ok: false, status: 400, error: m.invalidJsonBody });
+        settle({ ok: false, status: 400, error: m.invalidJsonBody });
       }
     });
     req.on('error', () => {
-      if (finished) return;
-      finished = true;
-      resolveBody({ ok: false, status: 400, error: m.readRequestFailed });
+      if (abortingOversized) return;
+      settle({ ok: false, status: 400, error: m.readRequestFailed });
     });
     req.on('close', () => {
-      if (finished || req.complete) return;
-      finished = true;
-      resolveBody({ ok: false, status: 400, error: m.readRequestAborted });
+      if (finished || abortingOversized || req.complete) return;
+      settle({ ok: false, status: 400, error: m.readRequestAborted });
     });
   });
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  if (res.writableEnded || res.destroyed) {
+    return;
+  }
   const bytes = Buffer.from(`${JSON.stringify(payload)}\n`, 'utf8');
-  res.writeHead(status, {
+  const headers: Record<string, string> = {
     'content-type': 'application/json; charset=utf-8',
     'content-length': String(bytes.byteLength),
     'cache-control': 'no-store',
-  });
-  res.end(bytes);
+    ...(status === 413 ? { connection: 'close' } : {}),
+  };
+  try {
+    res.writeHead(status, headers);
+    res.end(bytes);
+  } catch {
+    // 忽略连接已提前关闭时的写出异常
+  }
 }
 
 /**
@@ -1211,22 +1299,36 @@ export async function startOffscreenCaptureServer(
   };
 
   const server: HttpServer = createHttpServer((req, res) => {
+    req.on('error', () => undefined);
+    res.on('error', () => undefined);
+
     const pathname = (req.url ?? '/').split('?')[0] ?? '/';
     if (req.method === 'GET' && pathname.startsWith('/__render/')) {
       const route = renderedHtmlRoutes.get(pathname);
-      if (route === undefined) {
-        res.writeHead(404);
-        res.end('Not Found');
+      if (res.writableEnded || res.destroyed) {
         return;
       }
-      res.writeHead(200, {
-        'content-type': 'text/html; charset=utf-8',
-        'content-length': String(route.html.byteLength),
-        'cache-control': 'no-store',
-        'content-security-policy': route.csp,
-        'x-content-type-options': 'nosniff',
-      });
-      res.end(route.html);
+      if (route === undefined) {
+        try {
+          res.writeHead(404);
+          res.end('Not Found');
+        } catch {
+          // 忽略连接已断开时的写出异常
+        }
+        return;
+      }
+      try {
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': String(route.html.byteLength),
+          'cache-control': 'no-store',
+          'content-security-policy': route.csp,
+          'x-content-type-options': 'nosniff',
+        });
+        res.end(route.html);
+      } catch {
+        // 忽略连接已断开时的写出异常
+      }
       return;
     }
 
@@ -1256,12 +1358,10 @@ export async function startOffscreenCaptureServer(
         sendJson(res, 200, captureResult);
       })
       .catch((error: unknown) => {
-        if (!res.writableEnded) {
-          sendJson(res, 500, {
-            ok: false,
-            error: error instanceof Error ? error.message : String(error),
-          });
-        }
+        sendJson(res, 500, {
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
       });
   });
 

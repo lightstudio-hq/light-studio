@@ -816,6 +816,7 @@ describe('Wave 2 Studio Server Audit Fixes', () => {
           root,
           appVersion: '0.0.0-test',
           bumpRevision: () => {},
+          serializeWrite: <T>(fn: () => Promise<T>) => fn(),
           state: stateSpy,
           importDeps: {
             onFilesWritten: (paths: readonly string[]) => {

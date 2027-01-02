@@ -368,6 +368,23 @@ describe('自托管模式 ③：POSIX 原子目录切换、K=3 回退、流式�
     ).json()) as { ok: boolean; precondition?: { reason: string } };
     expect(rbCorrupt.ok).toBe(false);
     expect(rbCorrupt.precondition?.reason).toBe('release-corrupt');
+
+    // C-7：releases.json 损坏时 GET /api/publish/releases 返回结构化 env 信封，不逃逸为 internal
+    await writeFile(join(webRoot, 'releases.json'), '{corrupt-releases-json', 'utf8');
+    const corruptReleasesRes = await fetch(`${server.url}/api/publish/releases`, {
+      headers: { cookie, origin: ADMIN_ORIGIN },
+    });
+    expect(corruptReleasesRes.status).toBe(200);
+    const corruptReleasesJson = (await corruptReleasesRes.json()) as {
+      ok: boolean;
+      errorKind?: string;
+      params?: { reason?: string };
+    };
+    expect(corruptReleasesJson).toMatchObject({
+      ok: false,
+      errorKind: 'env',
+      params: { reason: 'io-error' },
+    });
   });
 
   it('POST /api/backup/archive 流式 .tar.gz 打包（白名单精准包含，排除运行态与锁冲突）', async () => {

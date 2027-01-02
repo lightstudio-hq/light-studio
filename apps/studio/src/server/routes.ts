@@ -2459,7 +2459,7 @@ export async function handleRequest(
           sendEnvelope(res, notOpen());
           return;
         }
-        sendEnvelope(res, { ok: true, value: await readWebReleases(deps.webRoot) });
+        sendEnvelope(res, await readWebReleases(deps.webRoot));
       });
       return;
     case '/api/publish-record':

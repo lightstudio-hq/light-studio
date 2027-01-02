@@ -82,7 +82,17 @@ function customPrecondition(reason: string, path?: string): StudioFailure {
 
 type LockTrashResult<T> =
   | { readonly ok: true; readonly value: T }
-  | { readonly ok: false; readonly failure: StudioEnvelope };
+  | {
+      readonly ok: false;
+      readonly failure: StudioEnvelope;
+      readonly headUpdated?: true;
+      readonly id?: string;
+      readonly asset?: {
+        readonly id: string;
+        readonly sha256: string;
+        readonly originalPath: string;
+      };
+    };
 
 function broadcastStateChanged(
   ctx: AiRouteContext,
@@ -223,6 +233,13 @@ async function commitAssetTrashHistory(
     });
     return committed.commitId;
   } catch (error) {
+    // 空仓库（unborn-head）或无效 .git 占位跳过历史提交，不阻断回收站移入/恢复（对齐 content-trash-routes.ts / state.ts）。
+    if (
+      error instanceof GitIsolatedCommitError &&
+      (error.reason === 'unborn-head' || error.reason === 'no-repository')
+    ) {
+      return null;
+    }
     if (
       error instanceof GitIsolatedCommitError &&
       error.headUpdated &&
@@ -377,90 +394,104 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
         sendEnvelope(ctx.res, purposeDoc.failure);
         return;
       }
-      const outcome = await withWriteLock<
-        LockTrashResult<{
-          readonly id: string;
-          readonly trashPath: string;
-          readonly changedPaths: readonly string[];
-          readonly fileMissing?: boolean;
-        }>
-      >(
-        root,
-        { appVersion: ctx.deps.service.appVersion },
-        { waitSeconds: 0, ...(purposeDoc.isV2 ? { purpose: 'block-project' as const } : {}) },
-        async () => {
-          const gate = await v2WriteGateFailure(root, 'content/assets.json');
-          if (gate !== null) {
-            return { ok: false, failure: gate };
-          }
-          const snapshots = await Promise.all([
-            readFileSnapshot(join(root, GITIGNORE_FILE_NAME)),
-            readFileSnapshot(assetsIndexFilePath(root)),
-            readFileSnapshot(trashManifestPath(root)),
-          ]);
-          const deletedSha = await readAssetShaFromIndex(root, id);
-          const moved = await moveAssetToTrash(root, id, {
-            deletedAt: ctx.deps.service.importDeps.now().toISOString(),
-          });
-          if (!moved.ok) {
-            switch (moved.reason) {
-              case 'invalid-id':
-                return { ok: false, failure: usageFailure('id', 'ULID', id) };
-              case 'not-found':
-                return {
-                  ok: false,
-                  failure: customPrecondition('not-found', `content/assets.json#${id}`),
-                };
-              case 'referenced':
-                return {
-                  ok: false,
-                  failure: {
-                    ok: false,
-                    errorKind: 'precondition',
-                    precondition: { reason: 'referenced' },
-                    references: moved.references ?? [],
-                  } as unknown as StudioFailure,
-                };
-              case 'path-escape':
-                return {
-                  ok: false,
-                  failure: preconditionFailure('invalid-state', moved.detail ?? 'path-escape'),
-                };
-              case 'unreadable':
-                return {
-                  ok: false,
-                  failure: ioFailure(new Error(moved.detail ?? 'asset trash failed')),
-                };
+      const outcome = await ctx.deps.service.serializeWrite(() =>
+        withWriteLock<
+          LockTrashResult<{
+            readonly id: string;
+            readonly trashPath: string;
+            readonly changedPaths: readonly string[];
+            readonly fileMissing?: boolean;
+          }>
+        >(
+          root,
+          { appVersion: ctx.deps.service.appVersion },
+          { waitSeconds: 0, ...(purposeDoc.isV2 ? { purpose: 'block-project' as const } : {}) },
+          async () => {
+            const gate = await v2WriteGateFailure(root, 'content/assets.json');
+            if (gate !== null) {
+              return { ok: false, failure: gate };
             }
-          }
-          try {
-            await commitAssetTrashHistory(
-              root,
-              moved.record.changedPaths,
-              'asset trash',
-              `移出原片 ${id} 至回收站`,
+            const snapshots = await Promise.all([
+              readFileSnapshot(join(root, GITIGNORE_FILE_NAME)),
+              readFileSnapshot(assetsIndexFilePath(root)),
+              readFileSnapshot(trashManifestPath(root)),
+            ]);
+            const deletedSha = await readAssetShaFromIndex(root, id);
+            const moved = await moveAssetToTrash(root, id, {
+              deletedAt: ctx.deps.service.importDeps.now().toISOString(),
+            });
+            if (!moved.ok) {
+              switch (moved.reason) {
+                case 'invalid-id':
+                  return { ok: false, failure: usageFailure('id', 'ULID', id) };
+                case 'not-found':
+                  return {
+                    ok: false,
+                    failure: customPrecondition('not-found', `content/assets.json#${id}`),
+                  };
+                case 'referenced':
+                  return {
+                    ok: false,
+                    failure: {
+                      ok: false,
+                      errorKind: 'precondition',
+                      precondition: { reason: 'referenced' },
+                      references: moved.references ?? [],
+                    } as unknown as StudioFailure,
+                  };
+                case 'path-escape':
+                  return {
+                    ok: false,
+                    failure: preconditionFailure('invalid-state', moved.detail ?? 'path-escape'),
+                  };
+                case 'unreadable':
+                  return {
+                    ok: false,
+                    failure: ioFailure(new Error(moved.detail ?? 'asset trash failed')),
+                  };
+              }
+            }
+            ctx.deps.service.importDeps.onFilesWritten(
+              Array.from(new Set([...moved.record.changedPaths, moved.record.originalPath])),
             );
-          } catch (error) {
-            if (!(error instanceof GitIsolatedCommitError && error.headUpdated)) {
-              const rollbackErrors = await rollbackAssetMoveToTrash(
+            try {
+              await commitAssetTrashHistory(
                 root,
-                moved.record.originalPath,
-                moved.record.trashPath,
-                snapshots,
+                moved.record.changedPaths,
+                'asset trash',
+                `移出原片 ${id} 至回收站`,
               );
+            } catch (error) {
+              const headUpdated = error instanceof GitIsolatedCommitError && error.headUpdated;
+              if (!headUpdated) {
+                const rollbackErrors = await rollbackAssetMoveToTrash(
+                  root,
+                  moved.record.originalPath,
+                  moved.record.trashPath,
+                  snapshots,
+                );
+                return {
+                  ok: false,
+                  failure: ioFailure(formatCommitAndRollbackError(error, rollbackErrors)),
+                };
+              }
+              if (deletedSha !== null) {
+                await cleanupUnsharedPublicVariants(root, deletedSha);
+              }
               return {
                 ok: false,
-                failure: ioFailure(formatCommitAndRollbackError(error, rollbackErrors)),
+                failure: ioFailure(error),
+                headUpdated: true,
+                id: moved.record.id,
               };
             }
-            return { ok: false, failure: ioFailure(error) };
-          }
-          if (deletedSha !== null) {
-            // 移入回收站成功后清理不再被任何活体素材共享的派生图目录，防止重导时残留旧档位/旧摘要污染（V-05）。
-            await cleanupUnsharedPublicVariants(root, deletedSha);
-          }
-          return { ok: true, value: moved.record };
-        },
+            if (deletedSha !== null) {
+              // 移入回收站成功后清理不再被任何活体素材共享的派生图目录，防止重导时残留旧档位/旧摘要污染（V-05）。
+              await cleanupUnsharedPublicVariants(root, deletedSha);
+            }
+            return { ok: true, value: moved.record };
+          },
+        ),
       );
       if (!outcome.ok) {
         sendEnvelope(ctx.res, failureOf(outcome.failure));
@@ -468,11 +499,14 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
       }
       const inner = outcome.value;
       if (!inner.ok) {
+        if (inner.headUpdated === true) {
+          ctx.deps.service.bumpRevision();
+          broadcastStateChanged(ctx, 'asset.deleted', inner.id ?? id, 'content/assets.json');
+        }
         sendEnvelope(ctx.res, inner.failure);
         return;
       }
       ctx.deps.service.bumpRevision();
-      ctx.deps.service.importDeps.onFilesWritten(inner.value.changedPaths);
       broadcastStateChanged(ctx, 'asset.deleted', inner.value.id, 'content/assets.json');
       sendEnvelope(ctx.res, {
         ok: true,
@@ -543,106 +577,122 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
         sendEnvelope(ctx.res, purposeDoc.failure);
         return;
       }
-      const outcome = await withWriteLock<
-        LockTrashResult<{
-          readonly asset: {
-            readonly id: string;
-            readonly sha256: string;
-            readonly title: string;
-            readonly originalPath: string;
-          };
-          readonly changedPaths: readonly string[];
-          readonly commit: string | null;
-        }>
-      >(
-        root,
-        { appVersion: ctx.deps.service.appVersion },
-        { waitSeconds: 0, ...(purposeDoc.isV2 ? { purpose: 'block-project' as const } : {}) },
-        async () => {
-          const gate = await v2WriteGateFailure(root, 'content/assets.json');
-          if (gate !== null) {
-            return { ok: false, failure: gate };
-          }
-          const trashedBefore = (await listTrashedAssets(root)).find((entry) => entry.id === id);
-          const existedAtOriginal =
-            trashedBefore !== undefined
-              ? (await resolveSafeOriginalPath(root, trashedBefore.originalPath)).ok
-              : false;
-          const snapshots = await Promise.all([
-            readFileSnapshot(assetsIndexFilePath(root)),
-            readFileSnapshot(trashManifestPath(root)),
-          ]);
-          const restored = await restoreAssetFromTrash(root, id, {
-            restoredAt: ctx.deps.service.importDeps.now().toISOString(),
-          });
-          if (!restored.ok) {
-            switch (restored.reason) {
-              case 'invalid-id':
-                return { ok: false, failure: usageFailure('id', 'ULID', id) };
-              case 'not-found':
-                return {
-                  ok: false,
-                  failure: customPrecondition('not-found', `.trash/assets/${id}`),
-                };
-              case 'already-exists':
-                return {
-                  ok: false,
-                  failure: customPrecondition('already-exists', `content/assets.json#${id}`),
-                };
-              case 'target-exists':
-                return {
-                  ok: false,
-                  failure: customPrecondition('target-exists', restored.detail),
-                };
-              case 'file-missing':
-                return {
-                  ok: false,
-                  failure: customPrecondition('file-missing', `.trash/assets/${id}`),
-                };
-              case 'path-escape':
-                return {
-                  ok: false,
-                  failure: preconditionFailure('invalid-state', restored.detail ?? 'path-escape'),
-                };
-              case 'unreadable':
-                return {
-                  ok: false,
-                  failure: ioFailure(new Error(restored.detail ?? 'asset restore failed')),
-                };
+      const outcome = await ctx.deps.service.serializeWrite(() =>
+        withWriteLock<
+          LockTrashResult<{
+            readonly asset: {
+              readonly id: string;
+              readonly sha256: string;
+              readonly title: string;
+              readonly originalPath: string;
+            };
+            readonly changedPaths: readonly string[];
+            readonly commit: string | null;
+          }>
+        >(
+          root,
+          { appVersion: ctx.deps.service.appVersion },
+          { waitSeconds: 0, ...(purposeDoc.isV2 ? { purpose: 'block-project' as const } : {}) },
+          async () => {
+            const gate = await v2WriteGateFailure(root, 'content/assets.json');
+            if (gate !== null) {
+              return { ok: false, failure: gate };
             }
-          }
-          let commit: string | null;
-          try {
-            commit = await commitAssetTrashHistory(
-              root,
-              restored.changedPaths,
-              'asset restore',
-              `从回收站恢复原片 ${id}`,
+            const trashedBefore = (await listTrashedAssets(root)).find((entry) => entry.id === id);
+            const existedAtOriginal =
+              trashedBefore !== undefined
+                ? (await resolveSafeOriginalPath(root, trashedBefore.originalPath)).ok
+                : false;
+            const snapshots = await Promise.all([
+              readFileSnapshot(assetsIndexFilePath(root)),
+              readFileSnapshot(trashManifestPath(root)),
+            ]);
+            const restored = await restoreAssetFromTrash(root, id, {
+              restoredAt: ctx.deps.service.importDeps.now().toISOString(),
+            });
+            if (!restored.ok) {
+              switch (restored.reason) {
+                case 'invalid-id':
+                  return { ok: false, failure: usageFailure('id', 'ULID', id) };
+                case 'not-found':
+                  return {
+                    ok: false,
+                    failure: customPrecondition('not-found', `.trash/assets/${id}`),
+                  };
+                case 'already-exists':
+                  return {
+                    ok: false,
+                    failure: customPrecondition('already-exists', `content/assets.json#${id}`),
+                  };
+                case 'target-exists':
+                  return {
+                    ok: false,
+                    failure: customPrecondition('target-exists', restored.detail),
+                  };
+                case 'file-missing':
+                  return {
+                    ok: false,
+                    failure: customPrecondition('file-missing', `.trash/assets/${id}`),
+                  };
+                case 'path-escape':
+                  return {
+                    ok: false,
+                    failure: preconditionFailure('invalid-state', restored.detail ?? 'path-escape'),
+                  };
+                case 'unreadable':
+                  return {
+                    ok: false,
+                    failure: ioFailure(new Error(restored.detail ?? 'asset restore failed')),
+                  };
+              }
+            }
+            ctx.deps.service.importDeps.onFilesWritten(
+              Array.from(new Set([...restored.changedPaths, restored.asset.originalPath])),
             );
-          } catch (error) {
-            if (!(error instanceof GitIsolatedCommitError && error.headUpdated)) {
-              const rollbackErrors =
-                trashedBefore !== undefined
-                  ? await rollbackAssetRestore(
-                      root,
-                      trashedBefore.originalPath,
-                      trashedBefore.trashPath,
-                      existedAtOriginal,
-                      snapshots,
-                    )
-                  : await restoreFileSnapshots(snapshots);
+            let commit: string | null;
+            try {
+              commit = await commitAssetTrashHistory(
+                root,
+                restored.changedPaths,
+                'asset restore',
+                `从回收站恢复原片 ${id}`,
+              );
+            } catch (error) {
+              const headUpdated = error instanceof GitIsolatedCommitError && error.headUpdated;
+              if (!headUpdated) {
+                const rollbackErrors =
+                  trashedBefore !== undefined
+                    ? await rollbackAssetRestore(
+                        root,
+                        trashedBefore.originalPath,
+                        trashedBefore.trashPath,
+                        existedAtOriginal,
+                        snapshots,
+                      )
+                    : await restoreFileSnapshots(snapshots);
+                return {
+                  ok: false,
+                  failure: ioFailure(formatCommitAndRollbackError(error, rollbackErrors)),
+                };
+              }
               return {
                 ok: false,
-                failure: ioFailure(formatCommitAndRollbackError(error, rollbackErrors)),
+                failure: ioFailure(error),
+                headUpdated: true,
+                id: restored.asset.id,
+                asset: {
+                  id: restored.asset.id,
+                  sha256: restored.asset.sha256,
+                  originalPath: restored.asset.originalPath,
+                },
               };
             }
-            return { ok: false, failure: ioFailure(error) };
-          }
-          return {
-            ok: true,
-            value: { asset: restored.asset, changedPaths: restored.changedPaths, commit },
-          };
-        },
+            return {
+              ok: true,
+              value: { asset: restored.asset, changedPaths: restored.changedPaths, commit },
+            };
+          },
+        ),
       );
       if (!outcome.ok) {
         sendEnvelope(ctx.res, failureOf(outcome.failure));
@@ -650,11 +700,28 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
       }
       const inner = outcome.value;
       if (!inner.ok) {
+        if (inner.headUpdated === true) {
+          ctx.deps.service.bumpRevision();
+          if (ctx.deps.service.backgroundDerivation && inner.asset !== undefined) {
+            scheduleVariantCompletion(
+              root,
+              [
+                {
+                  assetId: inner.asset.id,
+                  sha256: inner.asset.sha256,
+                  originalPath: inner.asset.originalPath,
+                  workId: null,
+                },
+              ],
+              ctx.deps.variantCompletion,
+            );
+          }
+          broadcastStateChanged(ctx, 'asset.restored', inner.id ?? id, 'content/assets.json');
+        }
         sendEnvelope(ctx.res, inner.failure);
         return;
       }
       ctx.deps.service.bumpRevision();
-      ctx.deps.service.importDeps.onFilesWritten(inner.value.changedPaths);
       if (ctx.deps.service.backgroundDerivation) {
         scheduleVariantCompletion(
           root,
@@ -728,44 +795,44 @@ export async function handleAssetTrashRoutes(ctx: AiRouteContext): Promise<boole
         sendEnvelope(ctx.res, purposeDoc.failure);
         return;
       }
-      const outcome = await withWriteLock<
-        LockTrashResult<{ readonly id: string; readonly removedFile: boolean }>
-      >(
-        root,
-        { appVersion: ctx.deps.service.appVersion },
-        { waitSeconds: 0, ...(purposeDoc.isV2 ? { purpose: 'block-project' as const } : {}) },
-        async () => {
-          const gate = await v2WriteGateFailure(root, `.trash/assets/${id}`);
-          if (gate !== null) {
-            return { ok: false, failure: gate };
-          }
-          const purged = await purgeTrashedAsset(root, id);
-          if (!purged.ok) {
-            switch (purged.reason) {
-              case 'invalid-id':
-                return { ok: false, failure: usageFailure('id', 'ULID', id) };
-              case 'not-found':
-                return {
-                  ok: false,
-                  failure: customPrecondition('not-found', `.trash/assets/${id}`),
-                };
-              case 'path-escape':
-                return {
-                  ok: false,
-                  failure: preconditionFailure('invalid-state', purged.detail ?? 'path-escape'),
-                };
-              case 'unreadable':
-                return {
-                  ok: false,
-                  failure: ioFailure(new Error(purged.detail ?? 'asset purge failed')),
-                };
+      const outcome = await ctx.deps.service.serializeWrite(() =>
+        withWriteLock<LockTrashResult<{ readonly id: string; readonly removedFile: boolean }>>(
+          root,
+          { appVersion: ctx.deps.service.appVersion },
+          { waitSeconds: 0, ...(purposeDoc.isV2 ? { purpose: 'block-project' as const } : {}) },
+          async () => {
+            const gate = await v2WriteGateFailure(root, `.trash/assets/${id}`);
+            if (gate !== null) {
+              return { ok: false, failure: gate };
             }
-          }
-          return {
-            ok: true,
-            value: { id: purged.id, removedFile: purged.removedFile },
-          };
-        },
+            const purged = await purgeTrashedAsset(root, id);
+            if (!purged.ok) {
+              switch (purged.reason) {
+                case 'invalid-id':
+                  return { ok: false, failure: usageFailure('id', 'ULID', id) };
+                case 'not-found':
+                  return {
+                    ok: false,
+                    failure: customPrecondition('not-found', `.trash/assets/${id}`),
+                  };
+                case 'path-escape':
+                  return {
+                    ok: false,
+                    failure: preconditionFailure('invalid-state', purged.detail ?? 'path-escape'),
+                  };
+                case 'unreadable':
+                  return {
+                    ok: false,
+                    failure: ioFailure(new Error(purged.detail ?? 'asset purge failed')),
+                  };
+              }
+            }
+            return {
+              ok: true,
+              value: { id: purged.id, removedFile: purged.removedFile },
+            };
+          },
+        ),
       );
       if (!outcome.ok) {
         sendEnvelope(ctx.res, failureOf(outcome.failure));

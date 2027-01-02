@@ -12,9 +12,15 @@ import { existsSync } from 'node:fs';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as GitServiceModule from '../../../../packages/git-service/src/index.js';
 
+import { handleAssetTrashRoutes } from '../../../../apps/studio/src/server/asset-trash-routes.js';
 import { createStudioServer, type StudioServer } from '../../../../apps/studio/src/server/index.js';
+import { handleTimelineRestoreRoutes } from '../../../../apps/studio/src/server/timeline-restore-routes.js';
+import { failureOf, StudioService } from '../../../../apps/studio/src/server/state.js';
+import { EventHub, TaskRunner } from '../../../../apps/studio/src/server/tasks.js';
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   api,
   FIXED_NOW,
@@ -26,6 +32,56 @@ import {
   stopServer,
   TYPICAL_FIXTURE,
 } from './helpers.js';
+
+const gitMockControl = vi.hoisted(() => ({
+  throwHeadUpdatedOnCommit: false,
+}));
+
+vi.mock('@psb/git-service', async (importOriginal) => {
+  const actual = await importOriginal<typeof GitServiceModule>();
+  return {
+    ...actual,
+    gitCommitPathsIsolated: async (...args: Parameters<typeof actual.gitCommitPathsIsolated>) => {
+      if (gitMockControl.throwHeadUpdatedOnCommit) {
+        gitMockControl.throwHeadUpdatedOnCommit = false;
+        throw new actual.GitIsolatedCommitError(
+          'git-failed',
+          'simulated index refresh failure',
+          '',
+          {
+            headUpdated: true,
+            indexRefreshFailed: true,
+            commitId: 'b'.repeat(40),
+          },
+        );
+      }
+      return actual.gitCommitPathsIsolated(...args);
+    },
+  };
+});
+
+vi.mock('../../../../packages/git-service/src/index.js', async (importOriginal) => {
+  const actual = await importOriginal<typeof GitServiceModule>();
+  return {
+    ...actual,
+    gitCommitPathsIsolated: async (...args: Parameters<typeof actual.gitCommitPathsIsolated>) => {
+      if (gitMockControl.throwHeadUpdatedOnCommit) {
+        gitMockControl.throwHeadUpdatedOnCommit = false;
+        throw new actual.GitIsolatedCommitError(
+          'git-failed',
+          'simulated index refresh failure',
+          '',
+          {
+            headUpdated: true,
+            indexRefreshFailed: true,
+            commitId: 'b'.repeat(40),
+          },
+        );
+      }
+      return actual.gitCommitPathsIsolated(...args);
+    },
+  };
+});
 
 const UNREF_ID = '01JD8Q2W3X4Y5Z6A7B8C9DA001';
 const REF_ID = '01JD8Q2W3X4Y5Z6A7B8C9DA002';
@@ -541,5 +597,176 @@ describe('R2-A 安全与对称路由', () => {
     expect(lockedRes.status).toBe(423);
     expect(lockedRes.json()).toMatchObject({ ok: false, errorKind: 'locked' });
     await rm(join(root, '.lock'), { force: true });
+  });
+
+  it('C-5：unborn-HEAD 空仓库下原片移入回收站与恢复均成功，不因 unborn-head 阻断', async () => {
+    const started = await startServerOnV2Site('r2a-unborn-head', { git: false });
+    cleanups.push(() => stopServer(started.server, started.root));
+    const { server, root } = started;
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    expect((await api(server, 'POST', '/api/open', { body: { root } })).json()).toMatchObject({
+      ok: true,
+    });
+    const { unrefRel } = await seedV2Assets(root);
+
+    const delRes = await api(server, 'POST', `/api/content/asset/${UNREF_ID}/delete`, {
+      body: { confirm: true },
+    });
+    expect(delRes.status).toBe(200);
+    expect(delRes.json()).toMatchObject({ ok: true, value: { id: UNREF_ID } });
+    expect(existsSync(join(root, unrefRel))).toBe(false);
+
+    const restoreRes = await api(server, 'POST', `/api/trash/assets/${UNREF_ID}/restore`, {
+      body: { confirm: true },
+    });
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.json()).toMatchObject({ ok: true, value: { asset: { id: UNREF_ID } } });
+    expect(existsSync(join(root, unrefRel))).toBe(true);
+  });
+
+  it('C-5：原片回收站与时间线还原均经 serializeWrite 串行化，且 headUpdated=true 部分提交不遗漏派生图清理、修订递增、抑制原片路径与广播', async () => {
+    const started = await startServerOnV2Site('r2a-c5-partial-and-serialize', { git: true });
+    cleanups.push(() => stopServer(started.server, started.root));
+    const { root } = started;
+    const { unrefRel } = await seedV2Assets(root);
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    execFileSync('git', ['commit', '-q', '-m', 'seed assets'], { cwd: root });
+    const firstCommit = gitHead(root);
+
+    const unrefSha = sha256Bytes(await readFile(join(root, unrefRel)));
+    const derivedDir = join(root, 'assets', 'public', unrefSha);
+    await mkdir(derivedDir, { recursive: true });
+    await writeFile(join(derivedDir, '480.webp'), 'fake-variant', 'utf8');
+
+    const writtenBatches: string[][] = [];
+    const hub = new EventHub();
+    const runner = new TaskRunner(hub);
+    const service = new StudioService({
+      appVersion: '0.0.0-test',
+      now: () => FIXED_NOW,
+      newId: () => '01JD8Q2W3X4Y5Z6A7B8C9DC501',
+      onFilesWritten: (paths) => {
+        writtenBatches.push([...paths]);
+      },
+      runner,
+      backgroundDerivation: false,
+    });
+    expect((await service.open(root)).ok).toBe(true);
+
+    const serializeSpy = vi.spyOn(service, 'serializeWrite');
+    const bumpSpy = vi.spyOn(service, 'bumpRevision');
+    const broadcastSpy = vi.spyOn(hub, 'broadcast');
+
+    const makeRes = () => {
+      const state = {
+        statusCode: 0,
+        body: '',
+        writableEnded: false,
+        writeHead(status: number) {
+          this.statusCode = status;
+          return this;
+        },
+        end(chunk?: string | Buffer) {
+          if (chunk !== undefined) {
+            this.body += Buffer.isBuffer(chunk) ? chunk.toString('utf8') : chunk;
+          }
+          this.writableEnded = true;
+          return this;
+        },
+      };
+      return state;
+    };
+
+    const callRoute = async (
+      handler: typeof handleAssetTrashRoutes | typeof handleTimelineRestoreRoutes,
+      pathname: string,
+      body: unknown,
+    ) => {
+      const resState = makeRes();
+      await handler({
+        req: {} as IncomingMessage,
+        res: resState as unknown as ServerResponse,
+        url: new URL(`http://127.0.0.1${pathname}`),
+        rawPathname: pathname,
+        pathname,
+        method: 'POST',
+        runtimeMode: 'desktop',
+        authMode: 'desktop-token',
+        blockPreviewAssets: {} as never,
+        deps: {
+          token: 't',
+          service,
+          hub,
+        } as never,
+        hasEncodedTraversal: () => false,
+        respondRead: async (fn) => {
+          await fn();
+        },
+        respondWrite: async (fn) => {
+          await fn(body);
+        },
+        sendHtml: () => {},
+        sendJson: () => {},
+        notOpen: () =>
+          failureOf({ errorKind: 'precondition', precondition: { reason: 'not-a-project' } }),
+        describeType: (v) => typeof v,
+      });
+      return JSON.parse(resState.body) as Record<string, unknown>;
+    };
+
+    // 1. delete 遇 headUpdated=true：清理未共享派生图目录、提前抑制 originalPath、递增 revision 并广播 asset.deleted
+    gitMockControl.throwHeadUpdatedOnCommit = true;
+    const delEnvelope = await callRoute(
+      handleAssetTrashRoutes,
+      `/api/content/asset/${UNREF_ID}/delete`,
+      { confirm: true },
+    );
+    expect(delEnvelope).toMatchObject({ ok: false, errorKind: 'env' });
+    expect(serializeSpy).toHaveBeenCalledTimes(1);
+    expect(existsSync(derivedDir)).toBe(false);
+    expect(writtenBatches.at(-1)).toContain(unrefRel);
+    expect(writtenBatches.at(-1)).toContain('content/assets.json');
+    expect(bumpSpy).toHaveBeenCalledTimes(1);
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'state.changed', reason: 'asset.deleted', id: UNREF_ID }),
+    );
+
+    // 2. restore 遇 headUpdated=true：提前抑制 originalPath、递增 revision 并广播 asset.restored
+    gitMockControl.throwHeadUpdatedOnCommit = true;
+    const restoreEnvelope = await callRoute(
+      handleAssetTrashRoutes,
+      `/api/trash/assets/${UNREF_ID}/restore`,
+      { confirm: true },
+    );
+    expect(restoreEnvelope).toMatchObject({ ok: false, errorKind: 'env' });
+    expect(serializeSpy).toHaveBeenCalledTimes(2);
+    expect(writtenBatches.at(-1)).toContain(unrefRel);
+    expect(bumpSpy).toHaveBeenCalledTimes(2);
+    expect(broadcastSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'state.changed', reason: 'asset.restored', id: UNREF_ID }),
+    );
+
+    // 3. purge 同样经 serializeWrite 串行化
+    await callRoute(handleAssetTrashRoutes, `/api/content/asset/${UNREF_ID}/delete`, {
+      confirm: true,
+    });
+    const purgeEnvelope = await callRoute(
+      handleAssetTrashRoutes,
+      `/api/trash/assets/${UNREF_ID}/purge`,
+      { confirm: true, permanent: true },
+    );
+    expect(purgeEnvelope).toMatchObject({ ok: true, value: { id: UNREF_ID, removedFile: true } });
+    expect(serializeSpy).toHaveBeenCalledTimes(4);
+
+    // 4. POST /api/timeline/restore 同样经 serializeWrite 串行化
+    const timelineEnvelope = await callRoute(handleTimelineRestoreRoutes, '/api/timeline/restore', {
+      commit: firstCommit,
+      confirm: true,
+    });
+    expect(timelineEnvelope).toMatchObject({
+      ok: true,
+      value: { targetCommitId: firstCommit },
+    });
+    expect(serializeSpy).toHaveBeenCalledTimes(5);
   });
 });

@@ -105,7 +105,7 @@ import {
 import type { DesktopTheme, RecentEntry, WindowBounds } from './session.js';
 import { BUILD_DONE_PROTOCOL, buildBuildDoneToast } from './toast.js';
 import { checkUpdateFrom, isManifestUrl } from './update.js';
-import { applyWindowTheme, createMainWindow } from './window.js';
+import { applyWindowTheme, createMainWindow, isAllowedMainWindowUiUrl } from './window.js';
 import type { ShellState } from './window.js';
 
 /** API 与界面的就绪超时（任务书 S2：15s）。 */
@@ -342,13 +342,7 @@ function isTrustedIpcEvent(
   if (session === null) {
     return false;
   }
-  try {
-    const allowed = new URL(session.uiUrl);
-    const actual = new URL(frameUrl);
-    return actual.origin === allowed.origin && actual.pathname.startsWith(allowed.pathname);
-  } catch {
-    return false;
-  }
+  return isAllowedMainWindowUiUrl(frameUrl, session.uiUrl);
 }
 
 function assertTrustedIpc(
@@ -841,7 +835,12 @@ function installPreviewToken(apiPort: number, token: string): void {
   electronSession.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: previewTokenFilterUrls(apiPort) },
     (details, callback) => {
-      if (shouldAttachPreviewToken(details.url, apiPort)) {
+      const isMainWindowMainFrame =
+        details.resourceType === 'mainFrame' &&
+        mainWindow !== null &&
+        !mainWindow.isDestroyed() &&
+        details.webContentsId === mainWindow.webContents.id;
+      if (!isMainWindowMainFrame && shouldAttachPreviewToken(details.url, apiPort)) {
         details.requestHeaders['x-psb-token'] = token;
       }
       callback({ requestHeaders: details.requestHeaders });

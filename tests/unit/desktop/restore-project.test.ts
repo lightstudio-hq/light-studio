@@ -517,4 +517,100 @@ describe('restore-project：桌面 .tar.gz 安全恢复', () => {
     expect(res).toMatchObject({ ok: false, code: 'archive-too-large' });
     expect(existsSync(targetRoot)).toBe(false);
   });
+
+  it('C-4：父目录为 Git 仓库时拒绝含空/损坏 .git/ 的归档，绝不向上继承父仓提交，且截断归档零未处理拒绝', async () => {
+    const git = resolveDesktopGit({ packaged: false, resourcesPath: '' });
+    if (!git.available) return;
+
+    const work = await makeTempDir();
+    const parentRepo = join(work, 'parent-repo');
+    await mkdir(parentRepo, { recursive: true });
+    await writeFile(join(parentRepo, 'README.md'), 'parent\n', 'utf8');
+    spawnSync(git.command, ['init', '-b', 'main'], { cwd: parentRepo });
+    spawnSync(git.command, ['config', 'user.name', 'Parent'], { cwd: parentRepo });
+    spawnSync(git.command, ['config', 'user.email', 'parent@example.com'], { cwd: parentRepo });
+    spawnSync(git.command, ['add', '.'], { cwd: parentRepo });
+    spawnSync(git.command, ['commit', '-m', 'parent commit'], { cwd: parentRepo });
+
+    // 1. 归档包含空的 .git/ 目录（无 HEAD/objects/refs）——目标目录位于父 Git 仓库内
+    const emptyGitArchive = join(work, 'empty-git.tar.gz');
+    await writeFile(
+      emptyGitArchive,
+      createTarGzBuffer([
+        { path: 'project.json', content: VALID_PROJECT_JSON },
+        { path: 'content/pages/home.md', content: '# ok\n' },
+        { path: '.git/', typeFlag: '5' },
+      ]),
+    );
+    const targetInsideParent1 = join(parentRepo, 'child-empty-git');
+    const res1 = await restoreProjectArchive({
+      archivePath: emptyGitArchive,
+      targetRoot: targetInsideParent1,
+      packaged: false,
+      resourcesPath: '',
+    });
+    expect(res1).toMatchObject({ ok: false, code: 'invalid-git-history' });
+    expect(existsSync(targetInsideParent1)).toBe(false);
+
+    // 2. 归档包含伪造损坏 .git/HEAD（缺 objects/refs 或 HEAD 内容非法）
+    const corruptHeadArchive = join(work, 'corrupt-head-git.tar.gz');
+    await writeFile(
+      corruptHeadArchive,
+      createTarGzBuffer([
+        { path: 'project.json', content: VALID_PROJECT_JSON },
+        { path: 'content/pages/home.md', content: '# ok\n' },
+        { path: '.git/', typeFlag: '5' },
+        { path: '.git/HEAD', content: 'not-a-ref\n' },
+        { path: '.git/objects/', typeFlag: '5' },
+        { path: '.git/refs/', typeFlag: '5' },
+      ]),
+    );
+    const targetInsideParent2 = join(parentRepo, 'child-corrupt-head');
+    const res2 = await restoreProjectArchive({
+      archivePath: corruptHeadArchive,
+      targetRoot: targetInsideParent2,
+      packaged: false,
+      resourcesPath: '',
+    });
+    expect(res2).toMatchObject({ ok: false, code: 'invalid-git-history' });
+    expect(existsSync(targetInsideParent2)).toBe(false);
+
+    // 3. 截断损坏的 tar.gz 在流关闭/出错期间不得泄漏 unhandledRejection
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown): void => {
+      unhandled.push(reason);
+    };
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const fullGz = createTarGzBuffer([
+        { path: 'project.json', content: VALID_PROJECT_JSON },
+        { path: 'content/pages/home.md', content: 'A'.repeat(65_536) },
+      ]);
+      const truncatedArchive = join(work, 'truncated.tar.gz');
+      await writeFile(truncatedArchive, fullGz.subarray(0, Math.floor(fullGz.length / 2)));
+      const truncatedTarget = join(work, 'truncated-target');
+      const res3 = await restoreProjectArchive({
+        archivePath: truncatedArchive,
+        targetRoot: truncatedTarget,
+        packaged: false,
+        resourcesPath: '',
+      });
+      expect(res3.ok).toBe(false);
+      expect(existsSync(truncatedTarget)).toBe(false);
+      await new Promise((r) => setTimeout(r, 30));
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
+
+    // 4. 源码确认 Git 隔离参数与流关闭等待已就位
+    const restoreSrc = await readFile(
+      join(process.cwd(), 'apps', 'desktop', 'src', 'restore-project.ts'),
+      'utf8',
+    );
+    expect(restoreSrc).toContain("env['GIT_CEILING_DIRECTORIES']");
+    expect(restoreSrc).toContain("'core.hooksPath='");
+    expect(restoreSrc).toContain("'init.templateDir='");
+    expect(restoreSrc).toContain('waitForStreamClose');
+  });
 });

@@ -497,16 +497,21 @@ export class UploadManager {
     if (!isPathWithinRoot(baseDir, sessionDir)) {
       return { ok: true, value: { uploadId, cancelled: false } };
     }
-    const info = await stat(sessionDir).catch(() => null);
-    if (info === null || !info.isDirectory()) {
-      return { ok: true, value: { uploadId, cancelled: false } };
-    }
+    this.committing.add(uploadId);
     try {
-      await rmWithRetry(sessionDir, { recursive: true, force: true });
-    } catch (error) {
-      return ioFailure(error);
+      const info = await stat(sessionDir).catch(() => null);
+      if (info === null || !info.isDirectory()) {
+        return { ok: true, value: { uploadId, cancelled: false } };
+      }
+      try {
+        await rmWithRetry(sessionDir, { recursive: true, force: true });
+      } catch (error) {
+        return ioFailure(error);
+      }
+      return { ok: true, value: { uploadId, cancelled: true } };
+    } finally {
+      this.committing.delete(uploadId);
     }
-    return { ok: true, value: { uploadId, cancelled: true } };
   }
 
   async writeChunk(

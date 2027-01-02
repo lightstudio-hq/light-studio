@@ -766,4 +766,70 @@ describe('自托管模式 ②：3 步断点分片上传、四重 CSRF 与配额�
       ),
     ).toBe(true);
   });
+
+  it('C-2：cancelUpload 同步占坑，防止与并发 commitUpload / writeChunk 竞争导致 ENOENT 或孤儿目录复活', async () => {
+    const { PassThrough } = await import('node:stream');
+    const { UploadManager } = await import('../../../../apps/studio/src/server/upload.js');
+    const root = await createV2Site('cancel-upload-toctou');
+    initGitRepo(root);
+    const manager = new UploadManager({ now: () => FIXED_NOW });
+
+    const png = makePng(16, 16, 100);
+    const initRes = await manager.initUpload(root, {
+      fileName: 'cancel-race.png',
+      bytes: png.length,
+      mime: 'image/png',
+      totalChunks: 1,
+      chunkSize: png.length,
+    });
+    expect(initRes.ok).toBe(true);
+    if (!initRes.ok || !('uploadId' in initRes.value)) return;
+    const uploadId = initRes.value.uploadId;
+
+    const firstStream = new PassThrough();
+    (firstStream as unknown as { headers: Record<string, string> }).headers = {
+      'content-length': String(png.length),
+    };
+    const firstPut = manager.writeChunk(root, uploadId, '0', firstStream as never);
+    firstStream.end(png);
+    expect((await firstPut).kind).toBe('ok');
+
+    // 同一同步 tick 内并发触发 cancelUpload、commitUpload 与 writeChunk
+    const racingStream = new PassThrough();
+    (racingStream as unknown as { headers: Record<string, string> }).headers = {
+      'content-length': String(png.length),
+    };
+    const cancelPromise = manager.cancelUpload(root, uploadId);
+    const commitPromise = manager.commitUpload(
+      root,
+      uploadId,
+      {},
+      {
+        appVersion: '0.0.0-test',
+        now: () => FIXED_NOW,
+        newId: () => '01ARZ3NDEKTSV4RRFFQ69G5FA4',
+        onFilesWritten: () => {},
+      },
+      false,
+    );
+    const chunkPromise = manager.writeChunk(root, uploadId, '0', racingStream as never);
+    racingStream.end(png);
+
+    const [cancelRes, commitRes, chunkRes] = await Promise.all([
+      cancelPromise,
+      commitPromise,
+      chunkPromise,
+    ]);
+    expect(cancelRes).toEqual({ ok: true, value: { uploadId, cancelled: true } });
+    expect(commitRes).toMatchObject({
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'upload-commit-in-progress' },
+    });
+    expect(chunkRes).toMatchObject({
+      kind: 'transport',
+      failure: { status: 404 },
+    });
+    expect(existsSync(join(root, '.studio', 'uploads', uploadId))).toBe(false);
+  });
 });

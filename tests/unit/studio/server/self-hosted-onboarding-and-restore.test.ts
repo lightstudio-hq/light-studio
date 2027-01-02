@@ -862,4 +862,78 @@ describe('自托管第一批：空目录冷启动、网页向导建站与分片�
     expect(stateCheck.ok).toBe(true);
     expect(stateCheck.value.project.site.name).toBe('安全基线站');
   }, 45_000);
+
+  it('C-2：cancelRestore 同步占坑，防止与并发 commitRestore / writeChunk 竞争导致中途 ENOENT 或孤儿目录复活', async () => {
+    const { PassThrough } = await import('node:stream');
+    const { BackupRestoreManager, RESTORE_CHUNK_SIZE } =
+      await import('../../../../apps/studio/src/server/backup-restore.js');
+    const { ServerLifecycleMutex } =
+      await import('../../../../apps/studio/src/server/server-init.js');
+    const root = await freshDir('cancel-restore-toctou');
+    dirs.push(root);
+    const manager = new BackupRestoreManager({
+      now: () => FIXED_NOW,
+      getAvailableDiskBytes: () => Promise.resolve(64 * 1024 * 1024 * 1024),
+    });
+
+    const archive = buildTarGz([
+      {
+        name: 'project.json',
+        type: 'file',
+        data: JSON.stringify({
+          schemaVersion: 2,
+          site: { name: 'R', author: 'A', sourceLocale: 'zh-CN', locales: ['zh-CN'] },
+        }),
+      },
+      { name: 'content/', type: 'dir' },
+    ]);
+    const initRes = await manager.initRestore({
+      root,
+      hasProject: false,
+      runningTaskKind: null,
+      body: {
+        fileName: 'race.tar.gz',
+        bytes: archive.length,
+        totalChunks: 1,
+        chunkSize: Math.min(RESTORE_CHUNK_SIZE, archive.length),
+      },
+    });
+    expect(initRes.ok).toBe(true);
+    if (!initRes.ok) return;
+    const restoreId = initRes.value.restoreId;
+
+    // 同一同步 tick 内并发触发 cancelRestore、commitRestore 与 writeChunk
+    const racingStream = new PassThrough();
+    (racingStream as unknown as { headers: Record<string, string> }).headers = {
+      'content-length': String(archive.length),
+    };
+    const cancelPromise = manager.cancelRestore(root, restoreId);
+    const commitPromise = manager.commitRestore({
+      root,
+      restoreId,
+      body: { confirmReplace: true },
+      service: {} as never,
+      hub: { broadcast: () => {} } as never,
+      mutex: new ServerLifecycleMutex(),
+    });
+    const chunkPromise = manager.writeChunk(root, restoreId, '0', racingStream as never);
+    racingStream.end(archive);
+
+    const [cancelRes, commitRes, chunkRes] = await Promise.all([
+      cancelPromise,
+      commitPromise,
+      chunkPromise,
+    ]);
+    expect(cancelRes).toEqual({ ok: true, value: { restoreId, cancelled: true } });
+    expect(commitRes).toMatchObject({
+      ok: false,
+      errorKind: 'precondition',
+      precondition: { reason: 'restore-commit-in-progress' },
+    });
+    expect(chunkRes).toMatchObject({
+      kind: 'transport',
+      failure: { status: 404 },
+    });
+    expect(existsSync(join(root, '.studio', 'restore-uploads', restoreId))).toBe(false);
+  });
 });

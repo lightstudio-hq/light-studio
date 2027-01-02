@@ -140,62 +140,64 @@ export async function handleTimelineRestoreRoutes(ctx: AiRouteContext): Promise<
         return;
       }
 
-      const outcome = await withWriteLock<LockRestoreResult>(
-        root,
-        { appVersion: ctx.deps.service.appVersion },
-        { waitSeconds: 0, ...(isV2 ? { purpose: 'block-project' as const } : {}) },
-        async () => {
-          const gate = await v2WriteGateFailure(root);
-          if (gate !== null) {
-            return { ok: false, failure: gate };
-          }
-          const gitService = createGitService(root, { queue: sharedRestoreQueue });
-          const restored = await gitService.restoreCommitForward(commit);
-          if (!restored.ok) {
-            switch (restored.reason) {
-              case 'invalid-commit':
-                return {
-                  ok: false,
-                  failure: usageFailure('commit', '7-64 hex commit hash', commit),
-                };
-              case 'commit-not-found':
-                return { ok: false, failure: customPrecondition('not-found', commit) };
-              case 'index-lock':
-                return {
-                  ok: false,
-                  failure: failureOf({ errorKind: 'locked', lock: null, lockReadable: false }),
-                };
-              case 'head-moved':
-                return {
-                  ok: false,
-                  failure: preconditionFailure('invalid-state', restored.detail),
-                };
-              case 'not-a-repository':
-              case 'unborn-head':
-              case 'git-failed':
-                return {
-                  ok: false,
-                  failure: ioFailure(
-                    new Error(
-                      restored.snapshotCommitId
-                        ? `${restored.detail} (snapshot: ${restored.snapshotCommitId})`
-                        : restored.detail,
-                    ),
-                  ),
-                };
+      const outcome = await ctx.deps.service.serializeWrite(() =>
+        withWriteLock<LockRestoreResult>(
+          root,
+          { appVersion: ctx.deps.service.appVersion },
+          { waitSeconds: 0, ...(isV2 ? { purpose: 'block-project' as const } : {}) },
+          async () => {
+            const gate = await v2WriteGateFailure(root);
+            if (gate !== null) {
+              return { ok: false, failure: gate };
             }
-          }
-          return {
-            ok: true,
-            value: {
-              restoredCommitId: restored.restoredCommitId,
-              targetCommitId: restored.targetCommitId,
-              previousCommitId: restored.previousCommitId,
-              snapshotCommitId: restored.snapshotCommitId,
-              checkRecommended: true,
-            },
-          };
-        },
+            const gitService = createGitService(root, { queue: sharedRestoreQueue });
+            const restored = await gitService.restoreCommitForward(commit);
+            if (!restored.ok) {
+              switch (restored.reason) {
+                case 'invalid-commit':
+                  return {
+                    ok: false,
+                    failure: usageFailure('commit', '7-64 hex commit hash', commit),
+                  };
+                case 'commit-not-found':
+                  return { ok: false, failure: customPrecondition('not-found', commit) };
+                case 'index-lock':
+                  return {
+                    ok: false,
+                    failure: failureOf({ errorKind: 'locked', lock: null, lockReadable: false }),
+                  };
+                case 'head-moved':
+                  return {
+                    ok: false,
+                    failure: preconditionFailure('invalid-state', restored.detail),
+                  };
+                case 'not-a-repository':
+                case 'unborn-head':
+                case 'git-failed':
+                  return {
+                    ok: false,
+                    failure: ioFailure(
+                      new Error(
+                        restored.snapshotCommitId
+                          ? `${restored.detail} (snapshot: ${restored.snapshotCommitId})`
+                          : restored.detail,
+                      ),
+                    ),
+                  };
+              }
+            }
+            return {
+              ok: true,
+              value: {
+                restoredCommitId: restored.restoredCommitId,
+                targetCommitId: restored.targetCommitId,
+                previousCommitId: restored.previousCommitId,
+                snapshotCommitId: restored.snapshotCommitId,
+                checkRecommended: true,
+              },
+            };
+          },
+        ),
       );
 
       if (!outcome.ok) {

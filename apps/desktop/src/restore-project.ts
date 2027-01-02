@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { createReadStream, createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream, realpathSync } from 'node:fs';
 import {
   cp,
   lstat,
@@ -13,7 +13,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, isAbsolute, join, relative, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { createGunzip } from 'node:zlib';
 import {
   inspectNewSiteTarget,
@@ -344,6 +344,18 @@ function isInside(root: string, target: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
 }
 
+async function waitForStreamClose(stream: {
+  readonly closed?: boolean;
+  once(event: 'close', listener: () => void): unknown;
+}): Promise<void> {
+  if (stream.closed === true) {
+    return;
+  }
+  await new Promise<void>((resolveClose) => {
+    stream.once('close', resolveClose);
+  });
+}
+
 class TarStreamReader {
   private readonly iterator: AsyncIterator<Buffer>;
   private chunks: Buffer[] = [];
@@ -425,12 +437,41 @@ class TarStreamReader {
 
   async pipeExactToFile(n: number, outPath: string): Promise<void> {
     const out = createWriteStream(outPath);
-    const outError = new Promise<never>((_resolve, reject) => {
-      out.once('error', reject);
+    const errState: { outErr: Error | null; onOutErr: ((err: Error) => void) | null } = {
+      outErr: null,
+      onOutErr: null,
+    };
+    out.once('error', (err: unknown) => {
+      const normalized = err instanceof Error ? err : new Error(String(err));
+      errState.outErr = normalized;
+      errState.onOutErr?.(normalized);
     });
+    const waitDrain = (): Promise<void> =>
+      new Promise<void>((resolveDrain, rejectDrain) => {
+        if (errState.outErr !== null) {
+          rejectDrain(errState.outErr);
+          return;
+        }
+        const handleDrain = (): void => {
+          errState.onOutErr = null;
+          resolveDrain();
+        };
+        errState.onOutErr = (err: Error) => {
+          out.off('drain', handleDrain);
+          rejectDrain(err);
+        };
+        out.once('drain', handleDrain);
+      });
+    const throwIfOutError = (): void => {
+      const err = errState.outErr;
+      if (err !== null) {
+        throw err;
+      }
+    };
     let remaining = n;
-    const writeBody = async (): Promise<void> => {
+    try {
       while (remaining > 0) {
+        throwIfOutError();
         if (this.bufferedLen === 0) {
           const ok = await this.pullMore();
           if (!ok) {
@@ -443,23 +484,28 @@ class TarStreamReader {
         const piece = this.consumeFromQueue(remaining);
         remaining -= piece.length;
         if (!out.write(piece)) {
-          await Promise.race([
-            new Promise<void>((resDrain) => {
-              out.once('drain', resDrain);
-            }),
-            outError,
-          ]);
+          await waitDrain();
         }
       }
+      throwIfOutError();
       await new Promise<void>((resolveEnd, rejectEnd) => {
-        out.once('error', rejectEnd);
-        out.end(() => resolveEnd());
+        if (errState.outErr !== null) {
+          rejectEnd(errState.outErr);
+          return;
+        }
+        errState.onOutErr = rejectEnd;
+        out.end(() => {
+          errState.onOutErr = null;
+          resolveEnd();
+        });
       });
-    };
-    try {
-      await Promise.race([writeBody(), outError]);
+      await waitForStreamClose(out);
+      throwIfOutError();
     } catch (error) {
-      out.destroy();
+      if (!out.closed) {
+        out.destroy();
+        await waitForStreamClose(out);
+      }
       throw error;
     }
   }
@@ -611,6 +657,7 @@ async function extractSafeTarGz(
   } finally {
     fileStream.destroy();
     gunzip.destroy();
+    await waitForStreamClose(fileStream);
   }
 
   return { restoredFiles };
@@ -670,6 +717,16 @@ async function runDesktopGitCommand(
     env['GIT_AUTHOR_EMAIL'] = RESTORE_GIT_EMAIL;
     env['GIT_COMMITTER_NAME'] = RESTORE_GIT_NAME;
     env['GIT_COMMITTER_EMAIL'] = RESTORE_GIT_EMAIL;
+    let resolvedCwd: string;
+    try {
+      resolvedCwd = realpathSync(cwd);
+    } catch {
+      resolvedCwd = resolve(cwd);
+    }
+    const ceiling = dirname(resolvedCwd);
+    if (ceiling !== resolvedCwd) {
+      env['GIT_CEILING_DIRECTORIES'] = ceiling;
+    }
 
     const child = spawn(
       gitCommand,
@@ -678,6 +735,10 @@ async function runDesktopGitCommand(
         'core.fsmonitor=false',
         '-c',
         'core.sshCommand=false',
+        '-c',
+        'core.hooksPath=',
+        '-c',
+        'init.templateDir=',
         '-c',
         'diff.external=',
         '-c',
@@ -708,6 +769,46 @@ async function runDesktopGitCommand(
       resolveRun({ code, stdout, stderr });
     });
   });
+}
+
+async function isValidDesktopGitRepository(
+  targetRoot: string,
+  gitCommand: string,
+): Promise<boolean> {
+  const gitDir = join(targetRoot, '.git');
+  const gitDirInfo = await stat(gitDir).catch(() => null);
+  if (gitDirInfo === null || !gitDirInfo.isDirectory()) {
+    return false;
+  }
+  const headPath = join(gitDir, 'HEAD');
+  const headInfo = await stat(headPath).catch(() => null);
+  if (headInfo === null || !headInfo.isFile() || headInfo.size <= 0) {
+    return false;
+  }
+  const headText = (await readFile(headPath, 'utf8').catch(() => '')).trim();
+  if (!/^(?:ref:\s*refs\/\S+|[0-9a-f]{40,64})$/iu.test(headText)) {
+    return false;
+  }
+  const objectsInfo = await stat(join(gitDir, 'objects')).catch(() => null);
+  const refsInfo = await stat(join(gitDir, 'refs')).catch(() => null);
+  if (
+    objectsInfo === null ||
+    !objectsInfo.isDirectory() ||
+    refsInfo === null ||
+    !refsInfo.isDirectory()
+  ) {
+    return false;
+  }
+  await writeFile(join(gitDir, 'config'), CLEAN_GIT_CONFIG, 'utf8');
+  const probe = await runDesktopGitCommand(['rev-parse', '--git-dir'], targetRoot, gitCommand);
+  if (probe.code !== 0) {
+    return false;
+  }
+  const resolvedProbe = resolve(targetRoot, probe.stdout.trim());
+  const resolvedGitDir = resolve(gitDir);
+  return process.platform === 'win32'
+    ? resolvedProbe.toLowerCase() === resolvedGitDir.toLowerCase()
+    : resolvedProbe === resolvedGitDir;
 }
 
 async function validateStagedBackup(
@@ -881,7 +982,15 @@ export async function restoreProjectArchive(
     const hasExistingGit = gitDirInfo !== null && gitDirInfo.isDirectory();
 
     if (hasExistingGit) {
-      await writeFile(join(targetRoot, '.git', 'config'), CLEAN_GIT_CONFIG, 'utf8');
+      const validRepo = await isValidDesktopGitRepository(targetRoot, git.command);
+      if (!validRepo) {
+        await rollbackTarget();
+        return {
+          ok: false,
+          code: 'invalid-git-history',
+          message: m.invalidGitHistory,
+        };
+      }
       const check = await runDesktopGitCommand(
         ['rev-list', '--count', 'HEAD'],
         targetRoot,

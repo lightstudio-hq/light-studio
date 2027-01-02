@@ -621,15 +621,26 @@ export async function syncReleaseToWebRoot(
 
 export async function readWebReleases(
   webRoot: string | undefined,
-): Promise<PublishReleasesPayload> {
+): Promise<ServiceResult<PublishReleasesPayload>> {
   if (webRoot === undefined || webRoot.trim() === '') {
-    return { configured: false, currentPublishId: null, releases: [] };
+    return {
+      ok: true,
+      value: { configured: false, currentPublishId: null, releases: [] },
+    };
   }
-  const index = await readReleasesIndex(webRoot);
+  let index: WebReleasesIndex;
+  try {
+    index = await readReleasesIndex(webRoot);
+  } catch (error) {
+    return ioFailure(error);
+  }
   return {
-    configured: true,
-    currentPublishId: index.currentPublishId,
-    releases: index.releases,
+    ok: true,
+    value: {
+      configured: true,
+      currentPublishId: index.currentPublishId,
+      releases: index.releases,
+    },
   };
 }
 

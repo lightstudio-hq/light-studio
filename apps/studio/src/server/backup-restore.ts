@@ -974,16 +974,21 @@ export class BackupRestoreManager {
     if (!isPathWithinRoot(baseDir, sessionDir)) {
       return { ok: true, value: { restoreId, cancelled: false } };
     }
-    const info = await stat(sessionDir).catch(() => null);
-    if (info === null || !info.isDirectory()) {
-      return { ok: true, value: { restoreId, cancelled: false } };
-    }
+    this.committing.add(restoreId);
     try {
-      await rmWithRetry(sessionDir, { recursive: true, force: true });
-    } catch (error) {
-      return ioFailure(error);
+      const info = await stat(sessionDir).catch(() => null);
+      if (info === null || !info.isDirectory()) {
+        return { ok: true, value: { restoreId, cancelled: false } };
+      }
+      try {
+        await rmWithRetry(sessionDir, { recursive: true, force: true });
+      } catch (error) {
+        return ioFailure(error);
+      }
+      return { ok: true, value: { restoreId, cancelled: true } };
+    } finally {
+      this.committing.delete(restoreId);
     }
-    return { ok: true, value: { restoreId, cancelled: true } };
   }
 
   private runInitSerialized<T>(task: () => Promise<T>): Promise<T> {
