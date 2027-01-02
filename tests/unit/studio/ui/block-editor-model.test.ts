@@ -11,6 +11,8 @@ import {
   installComposition,
   moveBlock,
   replaceBlock,
+  replaceBlockParams,
+  updateBlockParams,
   newBlockId,
   filterBlockCatalog,
   switchBindingToWorksFromCollection,
@@ -291,5 +293,40 @@ describe('block page draft model', () => {
       'suppresses-conflict',
       'consecutive-headings',
     ]);
+  });
+
+  it('D-1: replaceBlockParams removes omitted keys while preserving sibling keys and updateBlockParams keeps partial-merge semantics', () => {
+    const base = Object.freeze({
+      ...createBlockInstance(block(), 'default', BLOCK_ID),
+      params: Object.freeze({
+        density: 'compact',
+        limit: 12,
+        headerTitle: '序章',
+      }),
+    });
+    const replaced = replaceBlockParams(base, {
+      density: 'compact',
+      headerTitle: '序章',
+    });
+    expect(replaced).not.toBe(base);
+    expect('limit' in replaced.params).toBe(false);
+    expect(replaced.params).toEqual({
+      density: 'compact',
+      headerTitle: '序章',
+    });
+    expect(base.params).toEqual({
+      density: 'compact',
+      limit: 12,
+      headerTitle: '序章',
+    });
+
+    // Partial-merge contract remains intact for callers like HeaderPresetPicker.
+    const merged = updateBlockParams(base, { headerPreset: 'editorial-1' });
+    expect(merged.params).toEqual({
+      density: 'compact',
+      limit: 12,
+      headerTitle: '序章',
+      headerPreset: 'editorial-1',
+    });
   });
 });

@@ -711,7 +711,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         runtimeMode: 'server',
         authMode: 'server-session',
         initialized: true,
-        projectInitialized: true,
+        projectInitialized: previous.projectInitialized,
         authenticated: false,
         sessionExpired: true,
       };
@@ -807,16 +807,17 @@ export function StudioApp(props: StudioAppProps): ReactElement {
         if (!result.ok) {
           const reason = result.precondition?.reason ?? result.reason;
           if (reason === 'session') {
-            setAuthBoot({
+            setAuthBoot((previous) => ({
+              ...previous,
               status: 'ready',
               runtimeMode: 'server',
               authMode: 'server-session',
               initialized: true,
-              projectInitialized: true,
+              projectInitialized: previous.projectInitialized,
               authenticated: false,
               setupCodeRequired: false,
               sessionExpired: true,
-            });
+            }));
             return;
           }
           if (result.errorKind === 'usage' || reason === 'token' || isDesktopEnv) {
@@ -1843,18 +1844,35 @@ export function StudioApp(props: StudioAppProps): ReactElement {
       setTheme(readStoredTheme());
       setSnapshot({ status: 'loading' });
       setTimeline({ status: 'loading' });
-      setAuthBoot(({ lockRetryAfterSec: _cleared, errorKind: _err, ...previous }) => ({
-        ...previous,
-        status: 'ready',
-        initialized: true,
-        authenticated: true,
-        ...(outcome?.projectInitialized === undefined
-          ? {}
-          : { projectInitialized: outcome.projectInitialized }),
-        sessionExpired: false,
-      }));
+      if (outcome?.projectInitialized === undefined && authBoot.authMode === 'server-session') {
+        setAuthBoot(({ lockRetryAfterSec: _cleared, errorKind: _err, ...previous }) => ({
+          ...previous,
+          status: 'checking',
+          initialized: true,
+          authenticated: true,
+          sessionExpired: false,
+        }));
+        setAuthBootRetrySeq((seq) => seq + 1);
+        return;
+      }
+      setAuthBoot(({ lockRetryAfterSec: _cleared, errorKind: _err, ...previous }) => {
+        const nextProjectInitialized =
+          outcome?.projectInitialized === undefined
+            ? previous.projectInitialized
+            : outcome.projectInitialized;
+        const { projectCorrupt, ...rest } = previous;
+        return {
+          ...rest,
+          status: 'ready',
+          initialized: true,
+          authenticated: true,
+          projectInitialized: nextProjectInitialized,
+          ...(!nextProjectInitialized && projectCorrupt === true ? { projectCorrupt: true } : {}),
+          sessionExpired: false,
+        };
+      });
     },
-    [],
+    [authBoot.authMode],
   );
 
   const handleProjectReady = useCallback((): void => {
@@ -1866,7 +1884,7 @@ export function StudioApp(props: StudioAppProps): ReactElement {
     setDiagnosticsRaw([]);
     setHasChecked(false);
     setCheckError(null);
-    setAuthBoot((previous) => ({
+    setAuthBoot(({ projectCorrupt: _clearedCorrupt, ...previous }) => ({
       ...previous,
       status: 'ready',
       initialized: true,

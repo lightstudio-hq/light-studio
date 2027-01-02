@@ -40,22 +40,23 @@ function useLeasedImage(request: ImageRequest | null): string | null {
   const [, bumpTick] = useState(0);
 
   useEffect(() => {
-    if (id === null || typeof store.subscribe !== 'function') {
+    if ((id === null && sha === null) || typeof store.subscribe !== 'function') {
       return undefined;
     }
     return store.subscribe(() => {
       bumpTick((prev) => prev + 1);
     });
-  }, [store, id]);
+  }, [store, id, sha]);
 
+  const generation = typeof store.getGeneration === 'function' ? store.getGeneration() : 0;
   const assetRev =
     id !== null && typeof store.getAssetRevision === 'function' ? store.getAssetRevision(id) : 0;
   const key =
     request === null
       ? null
       : request.kind === 'asset'
-        ? `asset:${request.id}:${String(request.width)}:r${String(assetRev)}`
-        : `thumb:${request.sha}`;
+        ? `asset:${request.id}:${String(request.width)}:r${String(assetRev)}:g${String(generation)}`
+        : `thumb:${request.sha}:g${String(generation)}`;
   const [loaded, setLoaded] = useState<LoadedImage | null>(null);
 
   // 依赖只有原始值：调用方每次渲染新建的闭包不会再触发请求。旧键的 URL

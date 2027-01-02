@@ -59,6 +59,7 @@ import {
   resolveCollectionWorkIds,
   resolveEnumControlState,
   switchBindingToWorksFromCollection,
+  replaceBlockParams,
   updateBlockBinding,
   updateBlockClickAction,
   updateBlockFallback,
@@ -2318,7 +2319,7 @@ function BlockInspectorInner(props: {
           disabled={isDisabled}
           excludeGroup="header"
           onChange={(value) =>
-            emitChange(updateBlockParams(props.block, value as Record<string, unknown>))
+            emitChange(replaceBlockParams(props.block, value as Record<string, unknown>))
           }
         />
       )}
@@ -2397,7 +2398,7 @@ function BlockInspectorInner(props: {
           onlyGroup="header"
           label={text.headerSection}
           onChange={(value) =>
-            emitChange(updateBlockParams(props.block, value as Record<string, unknown>))
+            emitChange(replaceBlockParams(props.block, value as Record<string, unknown>))
           }
         />
       ) : null}

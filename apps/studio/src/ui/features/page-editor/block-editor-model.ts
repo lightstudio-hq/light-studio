@@ -412,6 +412,13 @@ export function updateBlockParams(
   return { ...block, params: ParamsSchema.parse({ ...block.params, ...structuredClone(patch) }) };
 }
 
+export function replaceBlockParams(
+  block: EditableBlockInstance,
+  nextParams: Readonly<Record<string, unknown>>,
+): EditableBlockInstance {
+  return { ...block, params: ParamsSchema.parse(structuredClone(nextParams)) };
+}
+
 export function updateBlockBinding(
   block: EditableBlockInstance,
   inputName: string,

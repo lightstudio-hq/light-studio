@@ -1765,6 +1765,7 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     activeSelector: '.settings-nav-btn[aria-selected="true"]',
     radius: 8,
     maxStretchPx: 18,
+    keyboardNav: false,
     layoutKey: `${lang}:${navCollapsed ? '1' : '0'}:${visibleTabs.join(',')}:${navHorizontal ? 'h' : 'v'}`,
   });
 
@@ -1834,10 +1835,38 @@ export function SettingsPage(props: SettingsPageProps): ReactElement {
     saveBarText = interpolate(copy.unsavedCount, { count: dirtyCount });
   }
 
+  const resolveFocusedTabKey = (node: EventTarget | null): SettingsTabKey | null => {
+    if (node === null || typeof node !== 'object') {
+      return null;
+    }
+    const prefix = 'settings-tab-';
+    const el = node as {
+      readonly id?: unknown;
+      readonly closest?: (selector: string) => { readonly id?: unknown } | null;
+    };
+    const rawId =
+      typeof el.id === 'string' && el.id.startsWith(prefix)
+        ? el.id
+        : typeof el.closest === 'function'
+          ? el.closest(`[id^="${prefix}"]`)?.id
+          : undefined;
+    if (typeof rawId !== 'string' || !rawId.startsWith(prefix)) {
+      return null;
+    }
+    const candidate = rawId.slice(prefix.length);
+    return visibleTabs.find((tab) => tab === candidate) ?? null;
+  };
+
   const handleSettingsTabKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
+    if (event.defaultPrevented) {
+      return;
+    }
     const prevKey = navHorizontal ? 'ArrowLeft' : 'ArrowUp';
     const nextKey = navHorizontal ? 'ArrowRight' : 'ArrowDown';
-    const currentIndex = visibleTabs.indexOf(activeTab);
+    const focusedTab =
+      resolveFocusedTabKey(event.target) ??
+      (typeof document !== 'undefined' ? resolveFocusedTabKey(document.activeElement) : null);
+    const currentIndex = visibleTabs.indexOf(focusedTab ?? activeTab);
     if (currentIndex < 0) {
       return;
     }

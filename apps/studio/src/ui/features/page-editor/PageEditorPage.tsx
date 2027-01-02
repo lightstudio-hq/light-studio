@@ -268,16 +268,56 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
     historyRef.current = history;
   }, [history]);
   const lastTextEditAtRef = useRef(0);
-  const [loadedSiteTheme, setLoadedSiteTheme] = useState<SiteThemeView | undefined>(undefined);
-  const [savedSiteThemeOverride, setSavedSiteThemeOverride] = useState<SiteThemeView | undefined>(
-    undefined,
+  const projectMetaSeqRef = useRef(0);
+  const prevPropSiteThemeRef = useRef<SiteThemeView | undefined>(props.siteTheme);
+  const [trackedPropSiteTheme, setTrackedPropSiteTheme] = useState<SiteThemeView | undefined>(
+    props.siteTheme,
   );
+  const [siteThemeOverride, setSiteThemeOverride] = useState<
+    Readonly<{ theme: SiteThemeView | undefined }> | undefined
+  >(undefined);
   const [siteThemeDraftState, setSiteThemeDraftState] = useState<SiteThemeView | undefined>(
     undefined,
   );
   const [siteFooterOverrides, setSiteFooterOverrides] = useState<Record<string, string>>({});
-  const siteThemeSaved = savedSiteThemeOverride ?? props.siteTheme ?? loadedSiteTheme;
-  const siteThemeDraft = siteThemeDraftState ?? siteThemeSaved;
+  const propSiteThemeChanged = !sameSiteTheme(trackedPropSiteTheme, props.siteTheme);
+  const prevSiteThemeSaved =
+    siteThemeOverride !== undefined ? siteThemeOverride.theme : trackedPropSiteTheme;
+  const shouldClearDraftOnPropThemeChange =
+    propSiteThemeChanged &&
+    siteThemeDraftState !== undefined &&
+    (sameSiteTheme(siteThemeDraftState, prevSiteThemeSaved) ||
+      sameSiteTheme(siteThemeDraftState, props.siteTheme));
+  if (propSiteThemeChanged) {
+    setTrackedPropSiteTheme(props.siteTheme);
+    setSiteThemeOverride(undefined);
+    if (shouldClearDraftOnPropThemeChange) {
+      setSiteThemeDraftState(undefined);
+    }
+  }
+  const effectiveSiteThemeOverride = propSiteThemeChanged ? undefined : siteThemeOverride;
+  const siteThemeSaved =
+    effectiveSiteThemeOverride !== undefined ? effectiveSiteThemeOverride.theme : props.siteTheme;
+  const effectiveSiteThemeDraftState = shouldClearDraftOnPropThemeChange
+    ? undefined
+    : siteThemeDraftState;
+  const siteThemeDraft = effectiveSiteThemeDraftState ?? siteThemeSaved;
+  const siteThemeSavedRef = useRef<SiteThemeView | undefined>(siteThemeSaved);
+  useEffect(() => {
+    siteThemeSavedRef.current = siteThemeSaved;
+  }, [siteThemeSaved]);
+  useEffect(() => {
+    if (!sameSiteTheme(prevPropSiteThemeRef.current, props.siteTheme)) {
+      prevPropSiteThemeRef.current = props.siteTheme;
+      projectMetaSeqRef.current += 1;
+    }
+  }, [props.siteTheme]);
+  const handleSiteThemeChange = useCallback(
+    (next: SiteThemeView): void => {
+      setSiteThemeDraftState(sameSiteTheme(next, siteThemeSaved) ? undefined : next);
+    },
+    [siteThemeSaved],
+  );
   // 读盘时的 intro 完整映射：保存补丁要整对象替换，其它语言键从这里带回。
   const [introAll, setIntroAll] = useState<Readonly<Record<string, unknown>>>(
     () => initialWarmEntry?.introAll ?? {},
@@ -492,12 +532,20 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
   }, [client, currentPageKey, projectRoot, props.pageId, props.sourceLocale]);
 
   const refreshProjectMeta = useCallback(() => {
+    const seq = ++projectMetaSeqRef.current;
     return client
       .state()
       .then((result) => {
-        if (!pageAliveRef.current || !result.ok) return;
-        if (props.siteTheme === undefined) {
-          setLoadedSiteTheme(result.value.project.site.theme);
+        if (!pageAliveRef.current || !result.ok || seq !== projectMetaSeqRef.current) return;
+        if (!saveSessionRef.current.saving) {
+          const freshTheme = result.value.project.site.theme;
+          setSiteThemeOverride({ theme: freshTheme });
+          setSiteThemeDraftState((curr) =>
+            curr !== undefined &&
+            (sameSiteTheme(curr, siteThemeSavedRef.current) || sameSiteTheme(curr, freshTheme))
+              ? undefined
+              : curr,
+          );
         }
         setProjectMeta({
           fetched: true,
@@ -509,7 +557,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         });
       })
       .catch(() => undefined);
-  }, [client, props.siteTheme]);
+  }, [client]);
 
   const hasLocalMetaLock = effectiveLock !== null && props.readOnly !== true;
   useEffect(() => {
@@ -1179,9 +1227,10 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
             return;
           }
           if (themeDirty && submittedTheme !== undefined) {
-            setSavedSiteThemeOverride(submittedTheme);
+            projectMetaSeqRef.current += 1;
+            setSiteThemeOverride({ theme: submittedTheme });
             setSiteThemeDraftState((curr) =>
-              curr === undefined || sameSiteTheme(curr, submittedTheme) ? submittedTheme : curr,
+              curr === undefined || sameSiteTheme(curr, submittedTheme) ? undefined : curr,
             );
           }
           if (footerDirty) {
@@ -1499,7 +1548,7 @@ export function PageEditorPage(props: PageEditorPageProps): ReactElement {
         {...(projectBlockDiagnostics === undefined ? {} : { projectBlockDiagnostics })}
         {...(siteThemeDraft === undefined ? {} : { siteTheme: siteThemeDraft })}
         siteThemeDirty={!sameSiteTheme(siteThemeDraft, siteThemeSaved)}
-        onSiteThemeChange={setSiteThemeDraftState}
+        onSiteThemeChange={handleSiteThemeChange}
         footerDraftOverrides={siteFooterOverrides}
         onFooterDraftOverridesChange={setSiteFooterOverrides}
         locales={memoAvailableLocales}

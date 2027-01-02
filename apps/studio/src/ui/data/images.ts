@@ -26,6 +26,8 @@ export interface ImageStore {
   invalidateAsset?(id: string): void;
   /** 读取单张素材当前的缓存修订号（初始为 0，每次 invalidateAsset 递增）。 */
   getAssetRevision?(id: string): number;
+  /** 读取缓存代次（初始为 0，每次 clear() 递增）。 */
+  getGeneration?(): number;
   /** 订阅缓存失效 / 清空事件，返回取消订阅函数。 */
   subscribe?(listener: () => void): () => void;
   /** 吊销全部 object URL（界面卸载 / 项目关闭时调用）。 */
@@ -220,6 +222,7 @@ export function createImageStore(client: ImageClient, options: ImageStoreOptions
       notifyListeners();
     },
     getAssetRevision: (id: string) => assetRevisions.get(id) ?? 0,
+    getGeneration: () => generation,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => {

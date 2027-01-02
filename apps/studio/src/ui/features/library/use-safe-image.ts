@@ -19,6 +19,10 @@ interface LoadedLease {
   readonly url: string | null;
 }
 
+interface RetainedLease extends LoadedLease {
+  readonly generation: number;
+}
+
 export interface DecodeImageTask {
   readonly promise: Promise<boolean>;
   readonly cancel: () => void;
@@ -82,14 +86,16 @@ function useOptionalLeasedImage(
   const [, bumpTick] = useState(0);
 
   useEffect(() => {
-    if (store === null || id === null || typeof store.subscribe !== 'function') {
+    if (store === null || (id === null && sha === null) || typeof store.subscribe !== 'function') {
       return undefined;
     }
     return store.subscribe(() => {
       bumpTick((prev) => prev + 1);
     });
-  }, [store, id]);
+  }, [store, id, sha]);
 
+  const generation =
+    store !== null && typeof store.getGeneration === 'function' ? store.getGeneration() : 0;
   const assetRev =
     store !== null && id !== null && typeof store.getAssetRevision === 'function'
       ? store.getAssetRevision(id)
@@ -98,10 +104,10 @@ function useOptionalLeasedImage(
     store === null || request === null
       ? null
       : request.kind === 'asset'
-        ? `asset:${request.id}:${String(request.width)}:r${String(assetRev)}`
+        ? `asset:${request.id}:${String(request.width)}:r${String(assetRev)}:g${String(generation)}`
         : thumbWidth === undefined
-          ? `thumb:${request.sha}`
-          : `thumb:${request.sha}:${String(thumbWidth)}`;
+          ? `thumb:${request.sha}:g${String(generation)}`
+          : `thumb:${request.sha}:${String(thumbWidth)}:g${String(generation)}`;
   const [loaded, setLoaded] = useState<LoadedLease | null>(null);
 
   useEffect(() => {
@@ -178,16 +184,20 @@ export function useRetainedAssetImageUrl(
     });
   }, [store, id]);
 
+  const generation =
+    store !== null && typeof store.getGeneration === 'function' ? store.getGeneration() : 0;
   const assetRev =
     store !== null && id !== null && typeof store.getAssetRevision === 'function'
       ? store.getAssetRevision(id)
       : 0;
   const key =
-    store === null || id === null ? null : `asset:${id}:${String(width)}:r${String(assetRev)}`;
+    store === null || id === null
+      ? null
+      : `asset:${id}:${String(width)}:r${String(assetRev)}:g${String(generation)}`;
 
   const activeLeaseRef = useRef<ImageLease | null>(null);
   const seqRef = useRef(0);
-  const [displayed, setDisplayed] = useState<LoadedLease | null>(null);
+  const [displayed, setDisplayed] = useState<RetainedLease | null>(null);
 
   useEffect(() => {
     return () => {
@@ -219,7 +229,7 @@ export function useRetainedAssetImageUrl(
     const clearToFallback = (): void => {
       const prevLease = activeLeaseRef.current;
       activeLeaseRef.current = null;
-      setDisplayed({ store, key, url: null });
+      setDisplayed({ store, key, generation, url: null });
       prevLease?.release();
     };
 
@@ -248,7 +258,7 @@ export function useRetainedAssetImageUrl(
         }
         const prevLease = activeLeaseRef.current;
         activeLeaseRef.current = nextLease;
-        setDisplayed({ store, key, url: nextLease.url });
+        setDisplayed({ store, key, generation, url: nextLease.url });
         prevLease?.release();
       },
       () => {
@@ -264,9 +274,15 @@ export function useRetainedAssetImageUrl(
       activeDecode?.cancel();
       activeDecode = null;
     };
-  }, [store, id, key, width]);
+  }, [store, id, key, width, generation]);
 
-  if (store === null || id === null || displayed === null || displayed.store !== store) {
+  if (
+    store === null ||
+    id === null ||
+    displayed === null ||
+    displayed.store !== store ||
+    displayed.generation !== generation
+  ) {
     return null;
   }
   return displayed.url;

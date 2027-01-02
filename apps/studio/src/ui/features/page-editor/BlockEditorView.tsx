@@ -800,6 +800,8 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
     };
   }, [swapDialogOpen, startersLoaded, props.client]);
 
+  const skipRouteGuardRef = useRef(false);
+
   // 未保存离开守卫
   useEffect(() => {
     if (!dirty || typeof window === 'undefined') return;
@@ -808,6 +810,10 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
       event.returnValue = '';
     };
     const navigate = (event: Event): void => {
+      if (skipRouteGuardRef.current) {
+        skipRouteGuardRef.current = false;
+        return;
+      }
       if (!window.confirm(text.leave)) event.preventDefault();
     };
     window.addEventListener('beforeunload', unload);
@@ -4399,6 +4405,7 @@ export function BlockEditorView(props: BlockEditorViewProps): ReactElement {
                 return;
               }
               if (target.id === props.options.pageId) {
+                skipRouteGuardRef.current = true;
                 navigateHash(routeToHash('project'));
               }
             })

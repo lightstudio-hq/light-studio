@@ -298,4 +298,28 @@ describe('createImageStore', () => {
     thumbLarge?.release();
     expect(store.size).toBe(0);
   });
+
+  it('D-4：getGeneration 初始为 0，invalidateAsset 不递增，clear 先递增代次再通知订阅者', async () => {
+    const { store } = setup();
+    expect(store.getGeneration?.()).toBe(0);
+
+    const observed: number[] = [];
+    const unsub = store.subscribe?.(() => {
+      observed.push(store.getGeneration?.() ?? -1);
+    });
+
+    await store.acquireAsset('a1', 480);
+    store.invalidateAsset?.('a1');
+    expect(store.getGeneration?.()).toBe(0);
+    expect(observed).toEqual([0]);
+
+    store.clear();
+    expect(store.getGeneration?.()).toBe(1);
+    expect(observed).toEqual([0, 1]);
+
+    store.clear();
+    expect(store.getGeneration?.()).toBe(2);
+    expect(observed).toEqual([0, 1, 2]);
+    unsub?.();
+  });
 });

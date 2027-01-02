@@ -4222,7 +4222,7 @@ dialog.diag-drawer[popover]:popover-open {
   height: 56px;
   border-radius: 50%;
   border: 1px solid var(--line);
-  background: var(--surface-raised);
+  background: var(--psb-surface-raised, var(--surface-highest));
   color: var(--text-muted);
   display: grid;
   place-items: center;

@@ -5,7 +5,7 @@
  *   确保 SSR 纯视图单测（`renderToStaticMarkup`）无需包 Provider 也能稳定渲染。
  * - 错误文案完全使用普通摄影师能听懂的表述，不暴露技术名词、校验字段路径或文件内部结构。
  */
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { pickText, type Locale } from '../../app/messages.js';
 import type { StudioClient } from '../../data/client.js';
@@ -35,12 +35,31 @@ export function useReadOnlyLock(
   const client = clientOverride === undefined ? contextClient : clientOverride;
   const [lock, setLock] = useState<LockSnapshotView | null>(null);
   const [lockUnreadable, setLockUnreadable] = useState(false);
+  const aliveRef = useRef(true);
+  const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    aliveRef.current = true;
+    return () => {
+      aliveRef.current = false;
+      reqSeqRef.current += 1;
+    };
+  }, []);
 
   const refreshLock = useCallback(async (): Promise<LockSnapshotView | null> => {
     if (client === null) {
       return null;
     }
-    const result = await client.state();
+    const seq = ++reqSeqRef.current;
+    let result: Awaited<ReturnType<StudioClient['state']>>;
+    try {
+      result = await client.state();
+    } catch {
+      return null;
+    }
+    if (!aliveRef.current || seq !== reqSeqRef.current) {
+      return null;
+    }
     if (!result.ok) {
       if (result.errorKind === 'locked' || result.errorKind === 'readonly') {
         setLockUnreadable(true);
@@ -55,23 +74,28 @@ export function useReadOnlyLock(
 
   useEffect(() => {
     if (client === null) {
+      reqSeqRef.current += 1;
       return;
     }
     let cancelled = false;
     const sync = (): void => {
-      void client.state().then((result) => {
-        if (cancelled) {
-          return;
-        }
-        if (!result.ok) {
-          if (result.errorKind === 'locked' || result.errorKind === 'readonly') {
-            setLockUnreadable(true);
+      const seq = ++reqSeqRef.current;
+      void client
+        .state()
+        .then((result) => {
+          if (cancelled || !aliveRef.current || seq !== reqSeqRef.current) {
+            return;
           }
-          return;
-        }
-        setLock(result.value.lock ?? null);
-        setLockUnreadable(isCorruptLockState(result.value));
-      });
+          if (!result.ok) {
+            if (result.errorKind === 'locked' || result.errorKind === 'readonly') {
+              setLockUnreadable(true);
+            }
+            return;
+          }
+          setLock(result.value.lock ?? null);
+          setLockUnreadable(isCorruptLockState(result.value));
+        })
+        .catch(() => undefined);
     };
     sync();
     const onStateChanged = (): void => {
@@ -82,6 +106,7 @@ export function useReadOnlyLock(
     }
     return () => {
       cancelled = true;
+      reqSeqRef.current += 1;
       if (typeof window !== 'undefined') {
         window.removeEventListener('psb:state-changed', onStateChanged);
       }
